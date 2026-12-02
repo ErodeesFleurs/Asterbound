@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     auto reportError = [](StarException const& error) {
         auto diagnostic =
             Star::format("{}", Star::output_exception(ExceptionDiagnostic(error), true));
-        QMessageBox::critical(nullptr, "Error", toQString(String(diagnostic)));
+        QMessageBox::critical(nullptr, "Error", to_q_string(String(diagnostic)));
         if (!Star::print("{}\n", diagnostic))
             std::_Exit(1);
     };

@@ -16,10 +16,10 @@ import star.benchmark_byte_fingerprint;
 namespace {
 using Star::ByteArray;
 using Star::StarException;
-constexpr std::size_t batch_size = 32;
-constexpr std::size_t codec_batch_size = 4;
+constexpr std::size_t BATCH_SIZE = 32;
+constexpr std::size_t CODEC_BATCH_SIZE = 4;
 
-using BenchmarkFixtures::fingerprint;
+using benchmark_fixtures::fingerprint;
 std::string fixture(std::size_t size) {
     std::string bytes(size, '\0');
     for (std::size_t i = 0; i != size; ++i)
@@ -58,7 +58,7 @@ void account(benchmark::State& state, std::size_t bytes, std::size_t batch) {
     state.SetBytesProcessed(state.iterations() * batch * bytes);
 }
 
-enum class operation {
+enum class Operation {
     append,
     append_reserved,
     push_back,
@@ -72,54 +72,54 @@ enum class operation {
     borrowed_subspan
 };
 
-template <operation Operation>
+template <Operation operation>
 void measure_bytes(benchmark::State& state) {
     auto bytes = fixture(static_cast<std::size_t>(state.range(0)));
     auto input = ByteArray::from_string(bytes);
     auto other = ByteArray::from_string(bytes);
-    if constexpr (Operation == operation::compare_unequal)
+    if constexpr (operation == Operation::compare_unequal)
         other[other.size() - 1] ^= 1;
-    if constexpr (Operation == operation::combine_extend)
+    if constexpr (operation == Operation::combine_extend)
         other.remove_suffix(other.size() / 3);
     auto expected = bytes;
-    if constexpr (Operation == operation::terminated_text)
+    if constexpr (operation == Operation::terminated_text)
         expected += '\0';
-    if constexpr (Operation == operation::insert)
+    if constexpr (operation == Operation::insert)
         expected.insert(expected.size() / 2, 1, '\x5a');
-    if constexpr (Operation == operation::combine_extend)
+    if constexpr (operation == Operation::combine_extend)
         for (std::size_t i = 0; i != other.size(); ++i)
             expected[i] =
                 char(static_cast<unsigned char>(bytes[i]) ^ static_cast<unsigned char>(bytes[i]));
-    if constexpr (Operation == operation::owning_substr || Operation == operation::borrowed_subspan)
+    if constexpr (operation == Operation::owning_substr || operation == Operation::borrowed_subspan)
         expected = bytes.substr(bytes.size() / 4, bytes.size() / 2);
 
     auto evaluate = [&]() {
-        if constexpr (Operation == operation::terminated_text)
+        if constexpr (operation == Operation::terminated_text)
             return ByteArray::from_string_with_null(bytes);
-        else if constexpr (Operation == operation::owning_substr)
+        else if constexpr (operation == Operation::owning_substr)
             return input.substr(bytes.size() / 4, bytes.size() / 2);
-        else if constexpr (Operation == operation::borrowed_subspan)
+        else if constexpr (operation == Operation::borrowed_subspan)
             return input.span().subspan(bytes.size() / 4, bytes.size() / 2);
-        else if constexpr (Operation == operation::compare_equal ||
-                           Operation == operation::compare_unequal)
+        else if constexpr (operation == Operation::compare_equal ||
+                           operation == Operation::compare_unequal)
             return input == other;
-        else if constexpr (Operation == operation::combine_extend)
+        else if constexpr (operation == Operation::combine_extend)
             return input.combine(
                 [](char a, char b) {
                     return char(static_cast<unsigned char>(a) ^ static_cast<unsigned char>(b));
                 },
                 other, true);
-        else if constexpr (Operation == operation::insert) {
+        else if constexpr (operation == Operation::insert) {
             ByteArray output(input);
             output.insert(output.size() / 2, '\x5a');
             return output;
         } else {
             ByteArray output;
-            if constexpr (Operation == operation::append_reserved ||
-                          Operation == operation::push_back_reserved)
+            if constexpr (operation == Operation::append_reserved ||
+                          operation == Operation::push_back_reserved)
                 output.reserve(bytes.size());
-            if constexpr (Operation == operation::push_back ||
-                          Operation == operation::push_back_reserved) {
+            if constexpr (operation == Operation::push_back ||
+                          operation == Operation::push_back_reserved) {
                 for (char byte : bytes)
                     output.push_back(byte);
             } else {
@@ -133,16 +133,16 @@ void measure_bytes(benchmark::State& state) {
     };
     {
         auto validation = evaluate();
-        if constexpr (Operation == operation::compare_equal ||
-                      Operation == operation::compare_unequal) {
-            constexpr bool expected_comparison = Operation == operation::compare_equal;
-            if (!require(state, validation == expected_comparison,
+        if constexpr (operation == Operation::compare_equal ||
+                      operation == Operation::compare_unequal) {
+            constexpr bool EXPECTED_COMPARISON = operation == Operation::compare_equal;
+            if (!require(state, validation == EXPECTED_COMPARISON,
                          "comparison differs from independent fixture"))
                 return;
-            expected.assign(1, char(expected_comparison));
+            expected.assign(1, char(EXPECTED_COMPARISON));
             // Both complete comparison operands belong to the fixture fingerprint.
             bytes.append(std::string_view(other.span()));
-        } else if constexpr (Operation == operation::borrowed_subspan) {
+        } else if constexpr (operation == Operation::borrowed_subspan) {
             if (!require(state, equal_bytes(validation, expected),
                          "complete borrowed result differs"))
                 return;
@@ -150,16 +150,16 @@ void measure_bytes(benchmark::State& state) {
                             "complete owning result differs"))
             return;
     }
-    label(state, std::span<char const>(bytes), std::span<char const>(expected), batch_size);
+    label(state, std::span<char const>(bytes), std::span<char const>(expected), BATCH_SIZE);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i != batch_size; ++i) {
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
             benchmark::ClobberMemory();
             auto output = evaluate();
-            if constexpr (Operation == operation::compare_equal ||
-                          Operation == operation::compare_unequal)
+            if constexpr (operation == Operation::compare_equal ||
+                          operation == Operation::compare_unequal)
                 benchmark::DoNotOptimize(output);
-            else if constexpr (Operation == operation::borrowed_subspan) {
+            else if constexpr (operation == Operation::borrowed_subspan) {
                 benchmark::DoNotOptimize(output.data());
                 benchmark::DoNotOptimize(output.size());
             } else {
@@ -169,21 +169,21 @@ void measure_bytes(benchmark::State& state) {
             benchmark::ClobberMemory();
         }
     }
-    account(state, input.size(), batch_size);
+    account(state, input.size(), BATCH_SIZE);
 }
 
 // Independent fixture encoders: never manufacture expected decoded bytes with the API under test.
 std::string encode_hex(std::string_view bytes) {
-    constexpr std::string_view digits = "0123456789abcdef";
+    constexpr std::string_view DIGITS = "0123456789abcdef";
     std::string output;
     for (unsigned char byte : bytes) {
-        output += digits[byte >> 4];
-        output += digits[byte & 15];
+        output += DIGITS[byte >> 4];
+        output += DIGITS[byte & 15];
     }
     return output;
 }
 std::string encode_base64(std::string_view bytes) {
-    constexpr std::string_view alphabet =
+    constexpr std::string_view ALPHABET =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string output;
     for (std::size_t i = 0; i < bytes.size(); i += 3) {
@@ -193,10 +193,10 @@ std::string encode_base64(std::string_view bytes) {
             word |= unsigned(static_cast<unsigned char>(bytes[i + 1])) << 8;
         if (remaining > 2)
             word |= unsigned(static_cast<unsigned char>(bytes[i + 2]));
-        output += alphabet[(word >> 18) & 63];
-        output += alphabet[(word >> 12) & 63];
-        output += remaining > 1 ? alphabet[(word >> 6) & 63] : '=';
-        output += remaining > 2 ? alphabet[word & 63] : '=';
+        output += ALPHABET[(word >> 18) & 63];
+        output += ALPHABET[(word >> 12) & 63];
+        output += remaining > 1 ? ALPHABET[(word >> 6) & 63] : '=';
+        output += remaining > 2 ? ALPHABET[word & 63] : '=';
     }
     return output;
 }
@@ -224,17 +224,17 @@ void measure_decode(benchmark::State& state, bool base64, bool permissive) {
     if (!require(state, equal_bytes(validation.span(), expected),
                  "complete decoded bytes differ from independent fixture"))
         return;
-    label(state, std::span<char const>(encoded), validation.span(), batch_size);
+    label(state, std::span<char const>(encoded), validation.span(), BATCH_SIZE);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i != batch_size; ++i) {
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
             auto output = evaluate();
             benchmark::DoNotOptimize(output.span().data());
             benchmark::DoNotOptimize(output.size());
             benchmark::ClobberMemory();
         }
     }
-    account(state, encoded.size(), batch_size);
+    account(state, encoded.size(), BATCH_SIZE);
 }
 
 // Native one-shot codecs are independent untimed fixture producers/validators.
@@ -300,10 +300,10 @@ void measure_codec(benchmark::State& state, bool zstd, bool decompress) {
         std::format("fixture-fnv1a={:016x}; complete-result-fnv1a={:016x}; result-bytes={}; "
                     "decompressed-golden-fnv1a={:016x}; batch={}; ownership/destruction timed",
                     fingerprint(input.span()), fingerprint(validation->span()), validation->size(),
-                    fingerprint(std::span<char const>(golden)), codec_batch_size));
+                    fingerprint(std::span<char const>(golden)), CODEC_BATCH_SIZE));
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i != codec_batch_size; ++i) {
+        for (std::size_t i = 0; i != CODEC_BATCH_SIZE; ++i) {
             auto output = evaluate();
             if (!checked(state, output))
                 return;
@@ -312,14 +312,14 @@ void measure_codec(benchmark::State& state, bool zstd, bool decompress) {
             benchmark::ClobberMemory();
         }
     }
-    account(state, golden.size(), codec_batch_size);
+    account(state, golden.size(), CODEC_BATCH_SIZE);
 }
 
-template <operation Operation>
+template <Operation operation>
 void register_bytes(char const* name) {
-    auto entry = benchmark::RegisterBenchmark(name, measure_bytes<Operation>);
+    auto entry = benchmark::RegisterBenchmark(name, measure_bytes<operation>);
     entry->Arg(17)->Arg(4096);
-    if constexpr (Operation == operation::append || Operation == operation::append_reserved)
+    if constexpr (operation == Operation::append || operation == Operation::append_reserved)
         for (auto size : {51, 52, 53, 3327, 3328, 3329})
             entry->Arg(size);
 }
@@ -327,17 +327,17 @@ void register_bytes(char const* name) {
 
 int main(int argc, char** argv) {
     return Star::run_benchmarks(argc, argv, [](int) {
-        register_bytes<operation::append>("ByteArray/AppendChunks13");
-        register_bytes<operation::append_reserved>("ByteArray/AppendChunks13Reserved");
-        register_bytes<operation::push_back>("ByteArray/PushBack");
-        register_bytes<operation::push_back_reserved>("ByteArray/PushBackReserved");
-        register_bytes<operation::terminated_text>("ByteArray/TerminatedText");
-        register_bytes<operation::insert>("ByteArray/InsertMiddle");
-        register_bytes<operation::combine_extend>("ByteArray/CombineExtend");
-        register_bytes<operation::compare_equal>("ByteArray/CompareEqual");
-        register_bytes<operation::compare_unequal>("ByteArray/CompareUnequalLast");
-        register_bytes<operation::owning_substr>("ByteArray/OwningSubstring");
-        register_bytes<operation::borrowed_subspan>("ByteArray/BorrowedSubspan");
+        register_bytes<Operation::append>("ByteArray/AppendChunks13");
+        register_bytes<Operation::append_reserved>("ByteArray/AppendChunks13Reserved");
+        register_bytes<Operation::push_back>("ByteArray/PushBack");
+        register_bytes<Operation::push_back_reserved>("ByteArray/PushBackReserved");
+        register_bytes<Operation::terminated_text>("ByteArray/TerminatedText");
+        register_bytes<Operation::insert>("ByteArray/InsertMiddle");
+        register_bytes<Operation::combine_extend>("ByteArray/CombineExtend");
+        register_bytes<Operation::compare_equal>("ByteArray/CompareEqual");
+        register_bytes<Operation::compare_unequal>("ByteArray/CompareUnequalLast");
+        register_bytes<Operation::owning_substr>("ByteArray/OwningSubstring");
+        register_bytes<Operation::borrowed_subspan>("ByteArray/BorrowedSubspan");
         for (bool base64 : {false, true})
             for (bool permissive : {false, true}) {
                 auto name = std::format("ByteArray/Decode/{}/{}", base64 ? "Base64" : "Hex",

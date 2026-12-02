@@ -36,7 +36,7 @@ struct FileFixture {
     std::vector<char> bytes;
     std::shared_ptr<File> handle;
 
-    explicit FileFixture(benchmark::State& benchmark_state) : state(benchmark_state) {}
+    explicit FileFixture(benchmark::State& benchmarkState) : state(benchmarkState) {}
 
     ~FileFixture() {
         if (handle) {
@@ -136,9 +136,9 @@ struct FileFixture {
     }
 };
 
-bool check_lock(benchmark::State& state, Star::LockFile& lock, std::int64_t timeout_ms,
+bool check_lock(benchmark::State& state, Star::LockFile& lock, std::int64_t timeoutMs,
                 bool expected) {
-    auto acquired = lock.lock(timeout_ms);
+    auto acquired = lock.lock(timeoutMs);
     if (!acquired) {
         state.SkipWithError(acquired.error().what());
         return false;
@@ -177,10 +177,10 @@ void lock_file_contention(benchmark::State& state) {
         return;
     {
         Star::LockFile contender(fixture.path);
-        auto timeout_ms = state.range(0);
+        auto timeoutMs = state.range(0);
         for (auto _ : state) {
             (void)_;
-            if (!check_lock(state, contender, timeout_ms, false))
+            if (!check_lock(state, contender, timeoutMs, false))
                 break;
         }
     }
@@ -397,9 +397,9 @@ void file_positioned_read(benchmark::State& state) {
     if (!fixture.prepare(1024 * 1024) || !fixture.open_at_cursor())
         return;
     std::array<char, 4096> buffer;
-    constexpr Star::StreamOffset offset = 8193;
-    auto validate_read = [&] {
-        auto read = fixture.handle->read_absolute(offset, buffer);
+    constexpr Star::StreamOffset OFFSET = 8193;
+    auto validateRead = [&] {
+        auto read = fixture.handle->read_absolute(OFFSET, buffer);
         if (!read) {
             state.SkipWithError(read.error().what());
             return false;
@@ -407,16 +407,16 @@ void file_positioned_read(benchmark::State& state) {
         return require(state,
                        *read == buffer.size() &&
                            std::ranges::equal(buffer, std::span<char const>(fixture.bytes)
-                                                          .subspan(offset, buffer.size())),
+                                                          .subspan(OFFSET, buffer.size())),
                        "Positioned read returned incorrect bytes or length") &&
                fixture.validate_cursor();
     };
-    if (!validate_read())
+    if (!validateRead())
         return;
     state.SetLabel("warm page-cache 4KiB positioned read; open handle; cursor preserved");
     for (auto _ : state) {
         (void)_;
-        auto read = fixture.handle->read_absolute(offset, buffer);
+        auto read = fixture.handle->read_absolute(OFFSET, buffer);
         if (!read) {
             state.SkipWithError(read.error().what());
             break;
@@ -428,7 +428,7 @@ void file_positioned_read(benchmark::State& state) {
     }
     require(state,
             std::ranges::equal(buffer,
-                               std::span<char const>(fixture.bytes).subspan(offset, buffer.size())),
+                               std::span<char const>(fixture.bytes).subspan(OFFSET, buffer.size())),
             "Timed positioned read returned incorrect bytes");
     fixture.validate_cursor();
     state.SetItemsProcessed(state.iterations());

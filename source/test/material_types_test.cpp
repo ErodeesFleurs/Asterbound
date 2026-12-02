@@ -32,7 +32,7 @@ using namespace Star;
 namespace {
 
 const GameTestRegistration
-    hue_conversion("MaterialHueTest", "FiniteDegreesTruncateAndWrap", [](GameTest& fixture) {
+    HUE_CONVERSION("MaterialHueTest", "FiniteDegreesTruncateAndWrap", [](GameTest& fixture) {
         struct HueCase {
             float degrees;
             unsigned hue;
@@ -45,10 +45,10 @@ const GameTestRegistration
                                "truncate signed degrees before wrapping to a byte"))
                 return;
         }
-        constexpr std::array invalid{std::numeric_limits<float>::quiet_NaN(),
+        constexpr std::array INVALID{std::numeric_limits<float>::quiet_NaN(),
                                      std::numeric_limits<float>::infinity(),
                                      -std::numeric_limits<float>::infinity()};
-        for (float const& angle : invalid) {
+        for (float const& angle : INVALID) {
             if (!fixture.check(!material_hue_from_degrees(angle),
                                "reject nonfinite degrees before integer conversion"))
                 return;
@@ -64,7 +64,7 @@ const GameTestRegistration
                       "the final byte decodes to a full turn");
     });
 
-const GameTestRegistration material_id_classes(
+const GameTestRegistration MATERIAL_ID_CLASSES(
     "MaterialTypesTest", "LegacyIdRangesAndConnectivity", [](GameTest& fixture) {
         for (unsigned word = 0; word < 65536; ++word) {
             auto id = static_cast<MaterialId>(word);
@@ -78,7 +78,7 @@ const GameTestRegistration material_id_classes(
         }
     });
 
-const GameTestRegistration material_item_width(
+const GameTestRegistration MATERIAL_ITEM_WIDTH(
     "MaterialTypesTest", "ItemIdCannotAliasAnotherBlock", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto items = root.item_database();
@@ -87,8 +87,8 @@ const GameTestRegistration material_item_width(
         auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
         if (!fixture.check(bool(dirt), "load stock material item"))
             return;
-        auto dirt_id = dirt->config.get_int("materialId");
-        if (!fixture.check(bool(dirt_id), "read registered dirt ID"))
+        auto dirtId = dirt->config.get_int("materialId");
+        if (!fixture.check(bool(dirtId), "read registered dirt ID"))
             return;
         auto make = [&](Json id) -> std::expected<std::shared_ptr<MaterialItem>, StarException> {
             auto config = dirt->config.set("materialId", std::move(id));
@@ -96,10 +96,10 @@ const GameTestRegistration material_item_width(
                 return std::unexpected(std::move(config.error()));
             return MaterialItem::create(root, *config, dirt->directory, dirt->parameters);
         };
-        if (!fixture.check(bool(make(static_cast<double>(*dirt_id))),
+        if (!fixture.check(bool(make(static_cast<double>(*dirtId))),
                            "a whole-valued JSON number still selects dirt"))
             return;
-        for (Json id : {Json{*dirt_id + 65536}, Json{*dirt_id - 65536}, Json{*dirt_id + 0.5}}) {
+        for (Json id : {Json{*dirtId + 65536}, Json{*dirtId - 65536}, Json{*dirtId + 0.5}}) {
             auto item = make(std::move(id));
             if (!fixture.check(!item, "reject a value that would alias dirt when truncated"))
                 return;
@@ -107,7 +107,7 @@ const GameTestRegistration material_item_width(
     });
 
 const GameTestRegistration
-    material_falling_behavior("MaterialDatabaseTest", "FallingBehavior", [](GameTest& fixture) {
+    MATERIAL_FALLING_BEHAVIOR("MaterialDatabaseTest", "FallingBehavior", [](GameTest& fixture) {
         auto materials = fixture.root().material_database();
         ASSERT_TRUE(materials) << materials.error().what();
         for (auto const& [name, expected] :
@@ -133,12 +133,12 @@ const GameTestRegistration
         EXPECT_FALSE((*materials)->falling_behavior(missing));
     });
 
-const GameTestRegistration material_rule_join_names(
+const GameTestRegistration MATERIAL_RULE_JOIN_NAMES(
     "MaterialRenderProfile", "RuleJoinNamesPreserveDefaultsCaseAndErrors", [](GameTest& fixture) {
         auto metadata = fixture.root().image_metadata_database();
         if (!fixture.check(bool(metadata), "load image metadata for material rules"))
             return;
-        auto make_spec = [](Json rule) -> Json {
+        auto makeSpec = [](Json rule) -> Json {
             return JsonObject{{"representativePiece", ""},
                               {"rules", JsonObject{{"test", std::move(rule)}}},
                               {"pieces", JsonObject{}},
@@ -152,7 +152,7 @@ const GameTestRegistration material_rule_join_names(
              {std::pair{Json(JsonObject{}), MaterialJoinType::All},
               std::pair{Json(JsonObject{{"join", "aLl"}}), MaterialJoinType::All},
               std::pair{Json(JsonObject{{"join", "aNy"}}), MaterialJoinType::Any}}) {
-            auto profile = parse_material_render_profile(**metadata, make_spec(rule));
+            auto profile = parse_material_render_profile(**metadata, makeSpec(rule));
             if (!fixture.check(bool(profile), "compile material join"))
                 return;
             if (!fixture.check(!profile->main_matches().empty(), "compile the root match"))
@@ -166,19 +166,19 @@ const GameTestRegistration material_rule_join_names(
         for (String const& name :
              {String("unknown"), String("日本語"), String(std::string_view("All\0", 4))}) {
             auto profile =
-                parse_material_render_profile(**metadata, make_spec(JsonObject{{"join", name}}));
+                parse_material_render_profile(**metadata, makeSpec(JsonObject{{"join", name}}));
             fixture.check(!profile && profile.error().is<MapException>(),
                           "reject unknown material join");
         }
         auto invalid =
             parse_material_render_profile(**metadata,
-                                          make_spec(JsonObject{
+                                          makeSpec(JsonObject{
                                               {"join", String(std::string_view("All\xff", 4))}}));
         fixture.check(!invalid && invalid.error().is<UnicodeException>(),
                       "report malformed UTF-8 in material join");
     });
 
-const GameTestRegistration profile_geometry(
+const GameTestRegistration PROFILE_GEOMETRY(
     "MaterialRenderProfile", "AtlasRowsPreserveExplicitSelectionAndWrap", [](GameTest& fixture) {
         auto metadata = fixture.root().image_metadata_database();
         if (!fixture.check(bool(metadata), "load image metadata"))
@@ -223,12 +223,12 @@ const GameTestRegistration profile_geometry(
                       "select distinct overlay endpoints");
 
         spec["variants"] = 0;
-        auto no_variants = parse_material_render_profile(**metadata, spec);
-        if (!fixture.check(bool(no_variants), "zero variants remain loadable"))
+        auto noVariants = parse_material_render_profile(**metadata, spec);
+        if (!fixture.check(bool(noVariants), "zero variants remain loadable"))
             return;
-        auto empty_piece = no_variants->find_piece("tile");
-        fixture.check(empty_piece && !empty_piece->get().world_rectangle(0, 0) &&
-                          !no_variants->piece_image("tile", 0),
+        auto emptyPiece = noVariants->find_piece("tile");
+        fixture.check(emptyPiece && !emptyPiece->get().world_rectangle(0, 0) &&
+                          !noVariants->piece_image("tile", 0),
                       "an empty piece does not silently draw a rectangle");
         tile["colorStride"] = JsonArray{0, 0};
         spec["pieces"] = JsonObject{{"tile", tile}};
@@ -237,15 +237,15 @@ const GameTestRegistration profile_geometry(
         auto full = parse_material_render_profile(**metadata, spec);
         if (!fixture.check(bool(full), "compile all 256 authored rows"))
             return;
-        auto last_row = full->piece_image("tile", 0, 255);
-        fixture.check(last_row && full->piece_image("tile", 0, 0) == *last_row,
+        auto lastRow = full->piece_image("tile", 0, 255);
+        fixture.check(lastRow && full->piece_image("tile", 0, 0) == *lastRow,
                       "select row 255 without wrapping the row count");
         spec["variants"] = std::int64_t{1} << 32;
         fixture.check(!parse_material_render_profile(**metadata, spec),
                       "reject unrepresentable atlas size before allocation");
     });
 
-const GameTestRegistration profile_rebinding(
+const GameTestRegistration PROFILE_REBINDING(
     "MaterialRenderProfile", "EarlierListsKeepOriginalChildren", [](GameTest& fixture) {
         auto metadata = fixture.root().image_metadata_database();
         if (!fixture.check(bool(metadata), "load image metadata"))
@@ -277,7 +277,7 @@ const GameTestRegistration profile_rebinding(
                       "earlier references keep their binding after a name is reused");
     });
 
-const GameTestRegistration profile_bounds(
+const GameTestRegistration PROFILE_BOUNDS(
     "MaterialRenderProfile", "RejectsWrappedIdsCountsAndNeighborOffsets", [](GameTest& fixture) {
         auto metadata = fixture.root().image_metadata_database();
         if (!fixture.check(bool(metadata), "load image metadata"))
@@ -296,15 +296,15 @@ const GameTestRegistration profile_bounds(
                                    {"matches", JsonArray{JsonArray{"main", JsonArray{match}}}}};
             return parse_material_render_profile(**metadata, spec);
         };
-        constexpr std::int64_t high_bit = std::int64_t{1} << 32;
-        auto valid = parse(255, high_bit - 1, 65535, -2);
-        fixture.check(valid && valid->colorVariants == 255 && valid->zLevel == high_bit - 1,
+        constexpr std::int64_t HIGH_BIT = std::int64_t{1} << 32;
+        auto valid = parse(255, HIGH_BIT - 1, 65535, -2);
+        fixture.check(valid && valid->colorVariants == 255 && valid->zLevel == HIGH_BIT - 1,
                       "accept representable counts and sort keys without requiring a texture for "
                       "an empty piece table");
         fixture.check(!parse(256, 0, 1, 0), "color count cannot alias zero");
-        fixture.check(!parse(0, high_bit, 1, 0), "sort key cannot alias the lowest layer");
+        fixture.check(!parse(0, HIGH_BIT, 1, 0), "sort key cannot alias the lowest layer");
         fixture.check(!parse(0, 0, 65536, 0), "EqualsId cannot alias material zero");
-        fixture.check(!parse(0, 0, 1, std::numeric_limits<int>::min()) && !parse(0, 0, 1, high_bit),
+        fixture.check(!parse(0, 0, 1, std::numeric_limits<int>::min()) && !parse(0, 0, 1, HIGH_BIT),
                       "reject distant neighbors before absolute value or narrowing");
     });
 
@@ -353,19 +353,19 @@ load_material_fixtures(GameTest& fixture, String const& directory, Logger& logge
     auto particles = root.particle_database();
     if (!particles)
         return std::unexpected(std::move(particles.error()));
-    auto image_metadata = root.image_metadata_database();
-    if (!image_metadata)
-        return std::unexpected(std::move(image_metadata.error()));
+    auto imageMetadata = root.image_metadata_database();
+    if (!imageMetadata)
+        return std::unexpected(std::move(imageMetadata.error()));
     Assets::Settings settings{};
     settings.workerPoolSize = 1;
     settings.assetTimeToLive = 10;
     auto assets = Assets::create(logger, root.random(), root.log_map(), settings, {directory});
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    return MaterialDatabase::create(**assets, **particles, **image_metadata, logger, root.random());
+    return MaterialDatabase::create(**assets, **particles, **imageMetadata, logger, root.random());
 }
 
-const GameTestRegistration material_catalog_guards(
+const GameTestRegistration MATERIAL_CATALOG_GUARDS(
     "MaterialDatabaseTest", "RejectsInvalidRegistrationAndFieldWidths", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), directory ? "create isolated material fixtures"
@@ -374,38 +374,38 @@ const GameTestRegistration material_catalog_guards(
         auto cleanup = make_scope_exit(
             [&] { fixture.check(bool(File::remove_all(*directory)), "remove material fixtures"); });
         Logger logger;
-        unsigned case_number = 0;
+        unsigned caseNumber = 0;
         auto reject = [&](String const& filename, Json spec, std::string_view field,
-                          bool require_field = true) {
+                          bool requireField = true) {
             auto loaded =
                 load_material_fixtures(fixture,
-                                       File::relative_to(*directory, std::to_string(case_number++)),
+                                       File::relative_to(*directory, std::to_string(caseNumber++)),
                                        logger, {{filename, std::move(spec)}});
             fixture.check(!loaded && loaded.error().is<MaterialException>() &&
                               loaded.error().what().contains(filename.utf8()) &&
-                              (!require_field || loaded.error().what().contains(field)),
+                              (!requireField || loaded.error().what().contains(field)),
                           std::format("{} rejects {}: {}", filename.utf8(), field,
                                       loaded ? "unexpectedly loaded" : loaded.error().what()));
         };
 
-        constexpr auto id_overflow = std::int64_t{std::numeric_limits<MaterialId>::max()} + 1;
-        constexpr auto liquid_overflow = std::int64_t{std::numeric_limits<LiquidId>::max()} + 1;
-        constexpr auto harvest_overflow = std::int64_t{std::numeric_limits<unsigned>::max()} + 1;
-        for (auto id : {std::int64_t{-1}, std::int64_t{FIRST_META_MATERIAL_ID}, id_overflow + 1})
+        constexpr auto ID_OVERFLOW = std::int64_t{std::numeric_limits<MaterialId>::max()} + 1;
+        constexpr auto LIQUID_OVERFLOW = std::int64_t{std::numeric_limits<LiquidId>::max()} + 1;
+        constexpr auto HARVEST_OVERFLOW = std::int64_t{std::numeric_limits<unsigned>::max()} + 1;
+        for (auto id : {std::int64_t{-1}, std::int64_t{FIRST_META_MATERIAL_ID}, ID_OVERFLOW + 1})
             reject("fixture.material", material_fixture(id), "materialId");
-        for (auto id : {std::int64_t{-1}, std::int64_t{FIRST_META_MOD}, id_overflow + 1})
+        for (auto id : {std::int64_t{-1}, std::int64_t{FIRST_META_MOD}, ID_OVERFLOW + 1})
             reject("fixture.matmod", mod_fixture(id), "modId");
 
-        constexpr std::pair<std::string_view, std::int64_t> material_limits[] =
-            {{"tillableMod", id_overflow}, {"requiredHarvestLevel", harvest_overflow}};
-        for (auto const& [field, overflow] : material_limits) {
+        constexpr std::pair<std::string_view, std::int64_t> MATERIAL_LIMITS[] =
+            {{"tillableMod", ID_OVERFLOW}, {"requiredHarvestLevel", HARVEST_OVERFLOW}};
+        for (auto const& [field, overflow] : MATERIAL_LIMITS) {
             for (auto value : {std::int64_t{-1}, overflow}) {
                 auto material = material_fixture(1);
                 material[String(field)] = value;
                 reject("fixture.material", std::move(material), field);
             }
         }
-        for (auto value : {std::int64_t{-1}, harvest_overflow}) {
+        for (auto value : {std::int64_t{-1}, HARVEST_OVERFLOW}) {
             auto mod = mod_fixture(1);
             mod["harvestLevel"] = value;
             reject("fixture.matmod", std::move(mod), "harvestLevel");
@@ -413,9 +413,9 @@ const GameTestRegistration material_catalog_guards(
         for (bool mod : {false, true}) {
             std::string_view transform = mod ? "transformModId" : "transformMaterialId";
             std::pair<std::string_view, std::int64_t> limits[] = {{"liquidId", -1},
-                                                                  {"liquidId", liquid_overflow},
+                                                                  {"liquidId", LIQUID_OVERFLOW},
                                                                   {transform, -1},
-                                                                  {transform, id_overflow}};
+                                                                  {transform, ID_OVERFLOW}};
             for (auto const& [field, value] : limits) {
                 auto spec = mod ? mod_fixture(1) : material_fixture(1);
                 JsonObject rule{{"liquidId", 1}};
@@ -433,34 +433,34 @@ const GameTestRegistration material_catalog_guards(
                    "shortdescription", false);
         }
 
-        auto both_declarations = [](StarException const& error, std::string_view a,
-                                    std::string_view b) {
+        auto bothDeclarations = [](StarException const& error, std::string_view a,
+                                   std::string_view b) {
             auto brief = exception_summary(error);
             return brief.contains(a) && brief.contains(b) &&
                    brief.contains("first declaration provider: asset source '") &&
                    brief.contains("Asset provider: asset source '");
         };
-        for (bool duplicate_id : {false, true}) {
-            auto second_id = duplicate_id ? 1 : 2;
-            auto second_name = duplicate_id ? String("other") : String("fixture");
+        for (bool duplicateId : {false, true}) {
+            auto secondId = duplicateId ? 1 : 2;
+            auto secondName = duplicateId ? String("other") : String("fixture");
             auto materials =
                 load_material_fixtures(fixture,
-                                       File::relative_to(*directory, std::to_string(case_number++)),
+                                       File::relative_to(*directory, std::to_string(caseNumber++)),
                                        logger,
                                        {{"a.material", material_fixture(1)},
-                                        {"b.material", material_fixture(second_id, second_name)}});
+                                        {"b.material", material_fixture(secondId, secondName)}});
             fixture.check(!materials && materials.error().is<MaterialException>() &&
-                              both_declarations(materials.error(), "/a.material", "/b.material"),
+                              bothDeclarations(materials.error(), "/a.material", "/b.material"),
                           materials ? "reject duplicate material identity"
                                     : materials.error().what());
             auto mods =
                 load_material_fixtures(fixture,
-                                       File::relative_to(*directory, std::to_string(case_number++)),
+                                       File::relative_to(*directory, std::to_string(caseNumber++)),
                                        logger,
                                        {{"a.matmod", mod_fixture(1)},
-                                        {"b.matmod", mod_fixture(second_id, second_name)}});
+                                        {"b.matmod", mod_fixture(secondId, secondName)}});
             fixture.check(!mods && mods.error().is<MaterialException>() &&
-                              both_declarations(mods.error(), "/a.matmod", "/b.matmod"),
+                              bothDeclarations(mods.error(), "/a.matmod", "/b.matmod"),
                           mods ? "reject duplicate mod identity" : mods.error().what());
         }
     });
@@ -480,7 +480,7 @@ public:
     std::vector<std::string> messages;
 };
 
-const GameTestRegistration material_meta_catalog(
+const GameTestRegistration MATERIAL_META_CATALOG(
     "MaterialDatabaseTest", "LogsAndSkipsInvalidMetamaterials", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), directory ? "create isolated metamaterial fixtures"
@@ -492,9 +492,9 @@ const GameTestRegistration material_meta_catalog(
         Logger logger;
         auto sink = std::make_shared<MetamaterialLog>();
         logger.add_sink(sink);
-        constexpr auto meta_id = FIRST_META_MATERIAL_ID;
-        constexpr auto wrapped_id =
-            std::int64_t{std::numeric_limits<MaterialId>::max()} + 1 + meta_id;
+        constexpr auto META_ID = FIRST_META_MATERIAL_ID;
+        constexpr auto WRAPPED_ID =
+            std::int64_t{std::numeric_limits<MaterialId>::max()} + 1 + META_ID;
         auto meta = [](String name, std::int64_t id) -> Json {
             return JsonObject{{"name", std::move(name)},
                               {"materialId", id},
@@ -502,19 +502,19 @@ const GameTestRegistration material_meta_catalog(
         };
         auto loaded =
             load_material_fixtures(fixture, *directory, logger, {},
-                                   JsonArray{meta("negative", -1), meta("wrapped", wrapped_id),
-                                             meta("real", meta_id - 1),
+                                   JsonArray{meta("negative", -1), meta("wrapped", WRAPPED_ID),
+                                             meta("real", META_ID - 1),
                                              meta("engine", FIRST_ENGINE_META_MATERIAL_ID),
-                                             meta("fixture", meta_id), meta("collision", meta_id),
-                                             meta("fixture", meta_id + 1),
-                                             meta("next", meta_id + 2)});
+                                             meta("fixture", META_ID), meta("collision", META_ID),
+                                             meta("fixture", META_ID + 1),
+                                             meta("next", META_ID + 2)});
         if (!fixture.check(bool(loaded), loaded ? "load catalog after logging invalid metamaterials"
                                                 : loaded.error().what()))
             return;
         auto const& catalog = **loaded;
-        constexpr std::string_view skipped[] = {"negative", "wrapped",   "real",
+        constexpr std::string_view SKIPPED[] = {"negative", "wrapped",   "real",
                                                 "engine",   "collision", "fixture"};
-        for (auto name : skipped) {
+        for (auto name : SKIPPED) {
             auto qualified = "metamaterial:" + std::string(name);
             fixture.check(std::ranges::any_of(sink->messages,
                                               [&](std::string const& message) {
@@ -525,18 +525,18 @@ const GameTestRegistration material_meta_catalog(
                 fixture.check(!catalog.is_material_name(String(qualified)), "skip " + qualified);
         }
         fixture.check(catalog.is_meta_material_name("metamaterial:fixture") &&
-                          catalog.material_id("metamaterial:fixture") == meta_id &&
-                          !catalog.is_valid_material_id(meta_id + 1) &&
-                          catalog.material_id("metamaterial:next") == meta_id + 2,
+                          catalog.material_id("metamaterial:fixture") == META_ID &&
+                          !catalog.is_valid_material_id(META_ID + 1) &&
+                          catalog.material_id("metamaterial:next") == META_ID + 2,
                       "retain first registration and continue loading after duplicates");
-        fixture.check(catalog.material_collision_kind(meta_id) == CollisionKind::Platform &&
-                          catalog.blocks_liquid_flow(meta_id) == false &&
-                          catalog.material_collision_kind(meta_id + 1) == CollisionKind::Block &&
-                          !catalog.blocks_liquid_flow(meta_id + 1),
+        fixture.check(catalog.material_collision_kind(META_ID) == CollisionKind::Platform &&
+                          catalog.blocks_liquid_flow(META_ID) == false &&
+                          catalog.material_collision_kind(META_ID + 1) == CollisionKind::Block &&
+                          !catalog.blocks_liquid_flow(META_ID + 1),
                       "registered meta flags differ from an unregistered meta-range ID");
     });
 
-const GameTestRegistration material_catalog_lookup(
+const GameTestRegistration MATERIAL_CATALOG_LOOKUP(
     "MaterialDatabaseTest", "PreservesBorrowedAssetsAndLookupSemantics", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), directory ? "create isolated lookup fixtures"
@@ -545,38 +545,38 @@ const GameTestRegistration material_catalog_lookup(
         auto cleanup = make_scope_exit(
             [&] { fixture.check(bool(File::remove_all(*directory)), "remove lookup fixtures"); });
         Logger logger;
-        constexpr MaterialId material_id = 1;
-        constexpr MaterialId next_material_id = 2;
-        constexpr ModId mod_id = 1;
-        constexpr ModId next_mod_id = 2;
+        constexpr MaterialId MATERIAL_ID = 1;
+        constexpr MaterialId NEXT_MATERIAL_ID = 2;
+        constexpr ModId MOD_ID = 1;
+        constexpr ModId NEXT_MOD_ID = 2;
 
-        auto material = material_fixture(material_id);
+        auto material = material_fixture(MATERIAL_ID);
         material["description"] = "material fallback";
         material["shortdescription"] = "material short";
         material["humanDescription"] = "human material";
         material["avianDescription"] = false;
         material["soil"] = true;
         material["foregroundOnly"] = true;
-        material["tillableMod"] = next_mod_id;
+        material["tillableMod"] = NEXT_MOD_ID;
         material["renderTemplate"] = "probe.template";
         material["renderParameters"] = JsonObject{{"foregroundLightTransparent", true}};
         material["requiredHarvestLevel"] = 7;
         material["harvestLevel"] = "not read for a material";
         material["liquidInteractions"] =
             JsonArray{JsonObject{{"liquidId", std::numeric_limits<LiquidId>::max()},
-                                 {"transformMaterialId", next_material_id},
+                                 {"transformMaterialId", NEXT_MATERIAL_ID},
                                  {"consumeLiquid", 0.25},
                                  {"topOnly", true}},
                       JsonObject{{"liquidId", 0}, {"transformMaterialId", NULL_MATERIAL_ID}},
                       JsonObject{{"liquidId", 1}, {"transformMaterialId", FIRST_META_MATERIAL_ID}}};
-        auto next_material = material_fixture(next_material_id, "second");
-        next_material["tillableMod"] = NO_MOD_ID;
-        next_material["liquidInteractions"] =
+        auto nextMaterial = material_fixture(NEXT_MATERIAL_ID, "second");
+        nextMaterial["tillableMod"] = NO_MOD_ID;
+        nextMaterial["liquidInteractions"] =
             JsonArray{JsonObject{{"liquidId", std::numeric_limits<LiquidId>::max()},
-                                 {"transformMaterialId", material_id}},
+                                 {"transformMaterialId", MATERIAL_ID}},
                       JsonObject{{"liquidId", 1}}};
 
-        auto mod = mod_fixture(mod_id);
+        auto mod = mod_fixture(MOD_ID);
         mod["description"] = "mod fallback";
         mod["shortdescription"] = "mod short";
         mod["humanDescription"] = "human mod";
@@ -589,21 +589,21 @@ const GameTestRegistration material_catalog_lookup(
         mod["requiredHarvestLevel"] = "not read for a mod";
         mod["liquidInteractions"] =
             JsonArray{JsonObject{{"liquidId", std::numeric_limits<LiquidId>::max()},
-                                 {"transformModId", next_mod_id},
+                                 {"transformModId", NEXT_MOD_ID},
                                  {"consumeLiquid", 0.5},
                                  {"topOnly", true}},
                       JsonObject{{"liquidId", 0}, {"transformModId", NO_MOD_ID}},
                       JsonObject{{"liquidId", 1}, {"transformModId", BIOME_MOD_ID}}};
-        auto next_mod = mod_fixture(next_mod_id, "second");
-        next_mod["shortdescription"] = Json{};
-        next_mod["harvestLevel"] = std::numeric_limits<unsigned>::max();
-        next_mod["liquidInteractions"] =
+        auto nextMod = mod_fixture(NEXT_MOD_ID, "second");
+        nextMod["shortdescription"] = Json{};
+        nextMod["harvestLevel"] = std::numeric_limits<unsigned>::max();
+        nextMod["liquidInteractions"] =
             JsonArray{JsonObject{{"liquidId", std::numeric_limits<LiquidId>::max()},
-                                 {"transformModId", mod_id}},
+                                 {"transformModId", MOD_ID}},
                       JsonObject{{"liquidId", 1}}};
 
-        auto render_template = [](unsigned z_level) -> Json {
-            return JsonObject{{"zLevel", z_level},
+        auto renderTemplate = [](unsigned zLevel) -> Json {
+            return JsonObject{{"zLevel", zLevel},
                               {"representativePiece", ""},
                               {"rules", JsonObject{}},
                               {"pieces", JsonObject{}},
@@ -612,20 +612,20 @@ const GameTestRegistration material_catalog_lookup(
         auto loaded = load_material_fixtures(fixture, *directory, logger,
                                              {{"nested/a.material", std::move(material)},
                                               {"nested/a.matmod", std::move(mod)},
-                                              {"nested/z.material", std::move(next_material)},
-                                              {"nested/z.matmod", std::move(next_mod)},
-                                              {"probe.template", render_template(3)},
-                                              {"nested/probe.template", render_template(5)}});
+                                              {"nested/z.material", std::move(nextMaterial)},
+                                              {"nested/z.matmod", std::move(nextMod)},
+                                              {"probe.template", renderTemplate(3)},
+                                              {"nested/probe.template", renderTemplate(5)}});
         if (!fixture.check(bool(loaded), loaded ? "load lookup fixtures" : loaded.error().what()))
             return;
         auto const& catalog = **loaded;
 
-        fixture.check(catalog.material_id("fixture") == material_id &&
-                          catalog.mod_id("fixture") == mod_id &&
+        fixture.check(catalog.material_id("fixture") == MATERIAL_ID &&
+                          catalog.mod_id("fixture") == MOD_ID &&
                           catalog.is_material_name("fixture") &&
                           !catalog.is_meta_material_name("fixture") &&
-                          catalog.is_valid_material_id(material_id) &&
-                          catalog.is_valid_mod_id(mod_id),
+                          catalog.is_valid_material_id(MATERIAL_ID) &&
+                          catalog.is_valid_mod_id(MOD_ID),
                       "register real materials and mods with independent names");
         fixture.check(catalog.is_material_name("metamaterial:empty") &&
                           catalog.is_meta_material_name("metamaterial:empty") &&
@@ -634,143 +634,143 @@ const GameTestRegistration material_catalog_lookup(
                           catalog.is_mod_name("metamod:none") &&
                           catalog.mod_id("metamod:none") == NO_MOD_ID,
                       "built-in meta names and IDs are registered too");
-        fixture.check(catalog.is_soil(material_id) == true &&
-                          catalog.blocks_liquid_flow(material_id) == true &&
-                          catalog.supports_mod(material_id, mod_id) == true &&
-                          catalog.is_tilled_mod(mod_id) == true &&
-                          catalog.mod_breaks_with_tile(mod_id) == true &&
-                          catalog.can_place_in_layer(material_id, TileLayer::Foreground) == true &&
-                          catalog.can_place_in_layer(material_id, TileLayer::Background) == false,
+        fixture.check(catalog.is_soil(MATERIAL_ID) == true &&
+                          catalog.blocks_liquid_flow(MATERIAL_ID) == true &&
+                          catalog.supports_mod(MATERIAL_ID, MOD_ID) == true &&
+                          catalog.is_tilled_mod(MOD_ID) == true &&
+                          catalog.mod_breaks_with_tile(MOD_ID) == true &&
+                          catalog.can_place_in_layer(MATERIAL_ID, TileLayer::Foreground) == true &&
+                          catalog.can_place_in_layer(MATERIAL_ID, TileLayer::Background) == false,
                       "real records retain configured flags and block defaults");
         fixture.check(catalog.is_soil(STRUCTURE_MATERIAL_ID) == false &&
                           catalog.blocks_liquid_flow(STRUCTURE_MATERIAL_ID) == true &&
                           catalog.blocks_liquid_flow(EMPTY_MATERIAL_ID) == false &&
                           catalog.is_tilled_mod(NO_MOD_ID) == false &&
                           catalog.mod_breaks_with_tile(NO_MOD_ID) == false &&
-                          catalog.supports_mod(STRUCTURE_MATERIAL_ID, mod_id) == false &&
+                          catalog.supports_mod(STRUCTURE_MATERIAL_ID, MOD_ID) == false &&
                           catalog.supports_mod(STRUCTURE_MATERIAL_ID, NO_MOD_ID) == true,
                       "meta properties and explicit NoMod support preserve their defaults");
 
-        constexpr auto max_liquid = std::numeric_limits<LiquidId>::max();
-        auto material_forward = catalog.liquid_material_interaction(max_liquid, material_id);
-        auto material_back = catalog.liquid_material_interaction(max_liquid, next_material_id);
-        auto mod_forward = catalog.liquid_mod_interaction(max_liquid, mod_id);
-        auto mod_back = catalog.liquid_mod_interaction(max_liquid, next_mod_id);
+        constexpr auto MAX_LIQUID = std::numeric_limits<LiquidId>::max();
+        auto materialForward = catalog.liquid_material_interaction(MAX_LIQUID, MATERIAL_ID);
+        auto materialBack = catalog.liquid_material_interaction(MAX_LIQUID, NEXT_MATERIAL_ID);
+        auto modForward = catalog.liquid_mod_interaction(MAX_LIQUID, MOD_ID);
+        auto modBack = catalog.liquid_mod_interaction(MAX_LIQUID, NEXT_MOD_ID);
         // Mutual references exercise a forward target regardless of scan order.
-        fixture.check(material_forward && material_forward->transformTo == next_material_id &&
-                          material_forward->consumeLiquid == 0.25f && material_forward->topOnly &&
-                          material_back && material_back->transformTo == material_id &&
-                          mod_forward && mod_forward->transformTo == next_mod_id &&
-                          mod_forward->consumeLiquid == 0.5f && mod_forward->topOnly && mod_back &&
-                          mod_back->transformTo == mod_id,
+        fixture.check(materialForward && materialForward->transformTo == NEXT_MATERIAL_ID &&
+                          materialForward->consumeLiquid == 0.25f && materialForward->topOnly &&
+                          materialBack && materialBack->transformTo == MATERIAL_ID && modForward &&
+                          modForward->transformTo == NEXT_MOD_ID &&
+                          modForward->consumeLiquid == 0.5f && modForward->topOnly && modBack &&
+                          modBack->transformTo == MOD_ID,
                       "preserve forward transforms and the largest liquid ID");
-        auto material_sentinel = catalog.liquid_material_interaction(0, material_id);
-        auto material_meta = catalog.liquid_material_interaction(1, material_id);
-        auto material_default = catalog.liquid_material_interaction(1, next_material_id);
-        fixture.check(material_sentinel && material_sentinel->transformTo == NULL_MATERIAL_ID &&
-                          material_meta && material_meta->transformTo == FIRST_META_MATERIAL_ID &&
-                          material_default && material_default->transformTo == NULL_MATERIAL_ID &&
-                          !material_default->topOnly && material_default->consumeLiquid == 0 &&
+        auto materialSentinel = catalog.liquid_material_interaction(0, MATERIAL_ID);
+        auto materialMeta = catalog.liquid_material_interaction(1, MATERIAL_ID);
+        auto materialDefault = catalog.liquid_material_interaction(1, NEXT_MATERIAL_ID);
+        fixture.check(materialSentinel && materialSentinel->transformTo == NULL_MATERIAL_ID &&
+                          materialMeta && materialMeta->transformTo == FIRST_META_MATERIAL_ID &&
+                          materialDefault && materialDefault->transformTo == NULL_MATERIAL_ID &&
+                          !materialDefault->topOnly && materialDefault->consumeLiquid == 0 &&
                           !catalog.is_valid_material_id(FIRST_META_MATERIAL_ID),
                       "stored material transforms may reference sentinels or unregistered "
                       "meta-range IDs");
-        auto mod_sentinel = catalog.liquid_mod_interaction(0, mod_id);
-        auto mod_meta = catalog.liquid_mod_interaction(1, mod_id);
-        auto mod_default = catalog.liquid_mod_interaction(1, next_mod_id);
-        fixture.check(mod_sentinel && mod_sentinel->transformTo == NO_MOD_ID && mod_meta &&
-                          mod_meta->transformTo == BIOME_MOD_ID && mod_default &&
-                          mod_default->transformTo == NO_MOD_ID && !mod_default->topOnly &&
-                          mod_default->consumeLiquid == 0 &&
-                          catalog.tilled_mod_for(material_id) == next_mod_id &&
-                          catalog.tilled_mod_for(next_material_id) == NO_MOD_ID,
+        auto modSentinel = catalog.liquid_mod_interaction(0, MOD_ID);
+        auto modMeta = catalog.liquid_mod_interaction(1, MOD_ID);
+        auto modDefault = catalog.liquid_mod_interaction(1, NEXT_MOD_ID);
+        fixture.check(modSentinel && modSentinel->transformTo == NO_MOD_ID && modMeta &&
+                          modMeta->transformTo == BIOME_MOD_ID && modDefault &&
+                          modDefault->transformTo == NO_MOD_ID && !modDefault->topOnly &&
+                          modDefault->consumeLiquid == 0 &&
+                          catalog.tilled_mod_for(MATERIAL_ID) == NEXT_MOD_ID &&
+                          catalog.tilled_mod_for(NEXT_MATERIAL_ID) == NO_MOD_ID,
                       "preserve sentinel and forward mod IDs in reactions and tillableMod");
 
-        fixture.check(catalog.material_description(material_id) == String("material fallback") &&
-                          catalog.material_description(material_id, "floran") ==
+        fixture.check(catalog.material_description(MATERIAL_ID) == String("material fallback") &&
+                          catalog.material_description(MATERIAL_ID, "floran") ==
                               String("material fallback") &&
-                          catalog.material_description(material_id, "human") ==
+                          catalog.material_description(MATERIAL_ID, "human") ==
                               String("human material") &&
-                          catalog.material_short_description(material_id) ==
+                          catalog.material_short_description(MATERIAL_ID) ==
                               String("material short"),
                       "material descriptions honor fallback, species and short values");
-        fixture.check(catalog.mod_description(mod_id) == String("mod fallback") &&
-                          catalog.mod_description(mod_id, "floran") == String("mod fallback") &&
-                          catalog.mod_description(mod_id, "human") == String("human mod") &&
-                          catalog.mod_short_description(mod_id) == String("mod short"),
+        fixture.check(catalog.mod_description(MOD_ID) == String("mod fallback") &&
+                          catalog.mod_description(MOD_ID, "floran") == String("mod fallback") &&
+                          catalog.mod_description(MOD_ID, "human") == String("human mod") &&
+                          catalog.mod_short_description(MOD_ID) == String("mod short"),
                       "mod descriptions honor fallback, species and short values");
-        auto bad_material_description = catalog.material_description(material_id, "avian");
-        auto bad_mod_description = catalog.mod_description(mod_id, "avian");
-        fixture.check(!bad_material_description &&
-                          bad_material_description.error().is<JsonException>() &&
-                          !bad_mod_description && bad_mod_description.error().is<JsonException>() &&
-                          catalog.material_description(next_material_id) == String{} &&
-                          catalog.mod_description(next_mod_id) == String{} &&
-                          catalog.material_short_description(next_material_id) == String{} &&
-                          catalog.mod_short_description(next_mod_id) == String{},
+        auto badMaterialDescription = catalog.material_description(MATERIAL_ID, "avian");
+        auto badModDescription = catalog.mod_description(MOD_ID, "avian");
+        fixture.check(!badMaterialDescription &&
+                          badMaterialDescription.error().is<JsonException>() &&
+                          !badModDescription && badModDescription.error().is<JsonException>() &&
+                          catalog.material_description(NEXT_MATERIAL_ID) == String{} &&
+                          catalog.mod_description(NEXT_MOD_ID) == String{} &&
+                          catalog.material_short_description(NEXT_MATERIAL_ID) == String{} &&
+                          catalog.mod_short_description(NEXT_MOD_ID) == String{},
                       "malformed species values fail on lookup, while omitted descriptions return "
                       "empty strings");
 
-        auto material_asset = catalog.material_asset(material_id);
-        auto mod_asset = catalog.mod_asset(mod_id);
-        fixture.check(material_asset && *material_asset &&
-                          (**material_asset).get().path == String("/nested/a.material") &&
-                          (**material_asset).get().config.get_string("materialName") ==
+        auto materialAsset = catalog.material_asset(MATERIAL_ID);
+        auto modAsset = catalog.mod_asset(MOD_ID);
+        fixture.check(materialAsset && *materialAsset &&
+                          (**materialAsset).get().path == String("/nested/a.material") &&
+                          (**materialAsset).get().config.get_string("materialName") ==
                               String("fixture") &&
-                          mod_asset && *mod_asset &&
-                          (**mod_asset).get().path == String("/nested/a.matmod") &&
-                          (**mod_asset).get().config.get_string("modName") == String("fixture"),
+                          modAsset && *modAsset &&
+                          (**modAsset).get().path == String("/nested/a.matmod") &&
+                          (**modAsset).get().config.get_string("modName") == String("fixture"),
                       "each real asset supplies its original path and config together");
-        auto meta_material_asset = catalog.material_asset(FIRST_META_MATERIAL_ID);
-        auto meta_mod_asset = catalog.mod_asset(FIRST_META_MOD);
-        fixture.check(meta_material_asset && !*meta_material_asset && meta_mod_asset &&
-                          !*meta_mod_asset && !catalog.material_asset(0) && !catalog.mod_asset(0),
+        auto metaMaterialAsset = catalog.material_asset(FIRST_META_MATERIAL_ID);
+        auto metaModAsset = catalog.mod_asset(FIRST_META_MOD);
+        fixture.check(metaMaterialAsset && !*metaMaterialAsset && metaModAsset && !*metaModAsset &&
+                          !catalog.material_asset(0) && !catalog.mod_asset(0),
                       "reserved-range asset lookups are empty, but real holes are errors");
 
-        auto material_render = catalog.material_render_profile(material_id);
-        auto mod_render = catalog.mod_render_profile(mod_id);
+        auto materialRender = catalog.material_render_profile(MATERIAL_ID);
+        auto modRender = catalog.mod_render_profile(MOD_ID);
         static_assert(
-            std::same_as<decltype(material_render),
+            std::same_as<decltype(materialRender),
                          std::optional<std::reference_wrapper<MaterialRenderProfile const>>>);
-        static_assert(std::same_as<decltype(mod_render), decltype(material_render)>);
-        fixture.check(material_render && material_render->get().zLevel == 5 && mod_render &&
-                          mod_render->get().zLevel == 3 &&
-                          catalog.foreground_light_transparent(material_id) == true &&
-                          catalog.background_light_transparent(material_id) == false,
+        static_assert(std::same_as<decltype(modRender), decltype(materialRender)>);
+        fixture.check(materialRender && materialRender->get().zLevel == 5 && modRender &&
+                          modRender->get().zLevel == 3 &&
+                          catalog.foreground_light_transparent(MATERIAL_ID) == true &&
+                          catalog.background_light_transparent(MATERIAL_ID) == false,
                       "material resolves its template relative to the asset, while mod resolves "
                       "from the asset root");
         fixture.check(!catalog.material_render_profile(0) && !catalog.mod_render_profile(0) &&
-                          !catalog.material_render_profile(next_material_id) &&
-                          !catalog.mod_render_profile(next_mod_id) &&
+                          !catalog.material_render_profile(NEXT_MATERIAL_ID) &&
+                          !catalog.mod_render_profile(NEXT_MOD_ID) &&
                           !catalog.material_render_profile(STRUCTURE_MATERIAL_ID) &&
                           !catalog.mod_render_profile(NO_MOD_ID) &&
-                          catalog.foreground_light_transparent(next_material_id) == true &&
+                          catalog.foreground_light_transparent(NEXT_MATERIAL_ID) == true &&
                           catalog.foreground_light_transparent(STRUCTURE_MATERIAL_ID) == false,
                       "render profile absence covers holes, unrendered real records, and meta IDs");
 
-        auto material_damage = catalog.material_damage_parameters(material_id);
-        auto mod_damage = catalog.mod_damage_parameters(mod_id);
+        auto materialDamage = catalog.material_damage_parameters(MATERIAL_ID);
+        auto modDamage = catalog.mod_damage_parameters(MOD_ID);
         static_assert(
             std::same_as<
-                decltype(material_damage),
+                decltype(materialDamage),
                 std::expected<std::reference_wrapper<TileDamageParameters const>, StarException>>);
-        static_assert(std::same_as<decltype(mod_damage), decltype(material_damage)>);
-        fixture.check(material_damage && material_damage->get().required_harvest_level() == 7 &&
-                          mod_damage && mod_damage->get().required_harvest_level() == 9,
+        static_assert(std::same_as<decltype(modDamage), decltype(materialDamage)>);
+        fixture.check(materialDamage && materialDamage->get().required_harvest_level() == 7 &&
+                          modDamage && modDamage->get().required_harvest_level() == 9,
                       "material and mod read different harvest override keys");
-        auto real_default = catalog.material_damage_parameters(next_material_id);
-        auto maximum_harvest = catalog.mod_damage_parameters(next_mod_id);
-        fixture.check(maximum_harvest && maximum_harvest->get().required_harvest_level() ==
-                                             std::numeric_limits<unsigned>::max(),
+        auto realDefault = catalog.material_damage_parameters(NEXT_MATERIAL_ID);
+        auto maximumHarvest = catalog.mod_damage_parameters(NEXT_MOD_ID);
+        fixture.check(maximumHarvest && maximumHarvest->get().required_harvest_level() ==
+                                            std::numeric_limits<unsigned>::max(),
                       "harvest level accepts the largest representable value");
-        auto meta_material_damage = catalog.material_damage_parameters(FIRST_META_MATERIAL_ID);
-        auto meta_mod_damage = catalog.mod_damage_parameters(NO_MOD_ID);
+        auto metaMaterialDamage = catalog.material_damage_parameters(FIRST_META_MATERIAL_ID);
+        auto metaModDamage = catalog.mod_damage_parameters(NO_MOD_ID);
         fixture
-            .check(real_default && real_default->get().required_harvest_level() == 1 &&
-                       real_default->get().total_health() == 1 && meta_material_damage &&
-                       meta_material_damage->get().required_harvest_level() == 0 &&
-                       meta_material_damage->get().total_health() == 0 && meta_mod_damage &&
-                       meta_mod_damage->get().required_harvest_level() == 0 &&
-                       meta_mod_damage->get().total_health() == 0 &&
+            .check(realDefault && realDefault->get().required_harvest_level() == 1 &&
+                       realDefault->get().total_health() == 1 && metaMaterialDamage &&
+                       metaMaterialDamage->get().required_harvest_level() == 0 &&
+                       metaMaterialDamage->get().total_health() == 0 && metaModDamage &&
+                       metaModDamage->get().required_harvest_level() == 0 &&
+                       metaModDamage->get().total_health() == 0 &&
                        !catalog.material_damage_parameters(0) && !catalog.mod_damage_parameters(0),
                    "real holes fail, while real config defaults and meta damage defaults differ");
     });

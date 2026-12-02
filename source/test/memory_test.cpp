@@ -4,34 +4,34 @@ import star.memory;
 #include "gtest/gtest.h"
 
 TEST(MemoryTest, FailedReallocationPreservesOwnedBytes) {
-    constexpr std::size_t size = 513;
+    constexpr std::size_t SIZE = 513;
     Star::MemoryAllocation data;
-    ASSERT_TRUE(data.resize(size));
-    for (std::size_t i = 0; i < size; ++i)
+    ASSERT_TRUE(data.resize(SIZE));
+    for (std::size_t i = 0; i < SIZE; ++i)
         data.span()[i] = static_cast<char>(i);
 
     ASSERT_FALSE(data.resize(std::numeric_limits<std::size_t>::max()));
-    ASSERT_EQ(data.size(), size);
-    for (std::size_t i = 0; i < size; ++i)
+    ASSERT_EQ(data.size(), SIZE);
+    for (std::size_t i = 0; i < SIZE; ++i)
         EXPECT_EQ(data.span()[i], static_cast<char>(i));
 }
 
 TEST(MemoryTest, FirstAllocationOnFreshThreadCanShrinkTransferredBytes) {
-    constexpr std::size_t size = 1024;
-    constexpr std::size_t resized_size = 768;
+    constexpr std::size_t SIZE = 1024;
+    constexpr std::size_t RESIZED_SIZE = 768;
     Star::MemoryAllocation data;
-    ASSERT_TRUE(data.resize(size));
-    for (std::size_t i = 0; i < size; ++i)
+    ASSERT_TRUE(data.resize(SIZE));
+    for (std::size_t i = 0; i < SIZE; ++i)
         data.span()[i] = static_cast<char>(i);
 
     std::thread consumer([owned = std::move(data), &data]() mutable {
-        ASSERT_TRUE(owned.resize(resized_size));
+        ASSERT_TRUE(owned.resize(RESIZED_SIZE));
         data = std::move(owned);
         EXPECT_TRUE(owned.span().empty());
     });
     consumer.join();
-    ASSERT_EQ(data.size(), resized_size);
-    for (std::size_t i = 0; i < resized_size; ++i)
+    ASSERT_EQ(data.size(), RESIZED_SIZE);
+    for (std::size_t i = 0; i < RESIZED_SIZE; ++i)
         EXPECT_EQ(data.span()[i], static_cast<char>(i));
     EXPECT_TRUE(data.resize(0));
     EXPECT_TRUE(data.span().empty());
@@ -61,27 +61,27 @@ TEST(MemoryTest, LargeAlignedObjectsTransferAcrossThreads) {
 }
 
 TEST(MemoryTest, LargeDynamicAlignmentTransfersAcrossThreads) {
-    constexpr std::size_t alignment = 131072;
-    constexpr std::size_t payloadSize = 257;
+    constexpr std::size_t ALIGNMENT = 131072;
+    constexpr std::size_t PAYLOAD_SIZE = 257;
     auto release = [](unsigned char* ptr) {
-        ::operator delete[](ptr, std::align_val_t{alignment});
+        ::operator delete[](ptr, std::align_val_t{ALIGNMENT});
     };
     std::unique_ptr<unsigned char[], decltype(release)> bytes(static_cast<unsigned char*>(
-                                                                  ::operator new[](2 * alignment,
+                                                                  ::operator new[](2 * ALIGNMENT,
                                                                                    std::align_val_t{
-                                                                                       alignment})),
+                                                                                       ALIGNMENT})),
                                                               release);
-    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(bytes.get()) % alignment, 0u);
-    for (std::size_t i = 0; i < payloadSize; ++i) {
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(bytes.get()) % ALIGNMENT, 0u);
+    for (std::size_t i = 0; i < PAYLOAD_SIZE; ++i) {
         bytes[i] = static_cast<unsigned char>(i);
-        bytes[alignment + i] = static_cast<unsigned char>(i + 17);
+        bytes[ALIGNMENT + i] = static_cast<unsigned char>(i + 17);
     }
 
     bool intact = true;
     std::thread consumer([owned = std::move(bytes), &intact] {
-        for (std::size_t i = 0; i < payloadSize; ++i) {
+        for (std::size_t i = 0; i < PAYLOAD_SIZE; ++i) {
             intact &= owned[i] == static_cast<unsigned char>(i);
-            intact &= owned[alignment + i] == static_cast<unsigned char>(i + 17);
+            intact &= owned[ALIGNMENT + i] == static_cast<unsigned char>(i + 17);
         }
     });
     consumer.join();

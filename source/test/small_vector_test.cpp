@@ -620,7 +620,7 @@ TEST(SmallVectorTest, EraseIncludesElementsAppendedByMoveAssignment) {
 
 #if GTEST_HAS_DEATH_TEST
 TEST(SmallVectorTest, RejectsWrappedByteCapacityInsteadOfAllocatingZeroBytes) {
-    auto previous_style = GTEST_FLAG_GET(death_test_style);
+    auto previousStyle = GTEST_FLAG_GET(death_test_style);
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     using Vector = SmallVector<std::uint64_t, 0>;
     EXPECT_DEATH(
@@ -629,7 +629,7 @@ TEST(SmallVectorTest, RejectsWrappedByteCapacityInsteadOfAllocatingZeroBytes) {
             values.reserve(std::numeric_limits<std::size_t>::max() / sizeof(std::uint64_t) + 1);
         },
         "");
-    GTEST_FLAG_SET(death_test_style, std::move(previous_style));
+    GTEST_FLAG_SET(death_test_style, std::move(previousStyle));
 }
 #endif
 

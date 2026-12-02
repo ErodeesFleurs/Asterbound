@@ -31,8 +31,8 @@ using Star::StringView;
 // adaptations are spelling substitutions, hash_append overloads forwarding to
 // the old xxHash*Push, and the owning conversion in set_contains_borrowed below.
 // No implementation or compatibility interface belongs in production modules.
-std::uint64_t runtime_salt = 0;
-constexpr std::size_t batch_size = 64;
+std::uint64_t gRuntimeSalt = 0;
+constexpr std::size_t BATCH_SIZE = 64;
 
 bool require(benchmark::State& state, bool condition, char const* message) {
     if (!condition)
@@ -57,18 +57,18 @@ bool set_contains_borrowed(Star::StringSet const& set, std::string_view query) {
     return set.contains(query);
 }
 
-enum class byte_input { short_path, long_ascii, utf8, embedded_nul };
-enum class byte_owner { string, view, byte_array };
-enum class byte_algorithm { pl, xx32, xx64, xx3 };
+enum class ByteInput { short_path, long_ascii, utf8, embedded_nul };
+enum class ByteOwner { string, view, byte_array };
+enum class ByteAlgorithm { pl, xx32, xx64, xx3 };
 
-std::string make_bytes(byte_input kind, std::size_t index) {
-    auto result = std::format("/items/materials/{:03}/{}", index, runtime_salt % 97);
-    if (kind == byte_input::long_ascii)
+std::string make_bytes(ByteInput kind, std::size_t index) {
+    auto result = std::format("/items/materials/{:03}/{}", index, gRuntimeSalt % 97);
+    if (kind == ByteInput::long_ascii)
         result.append(4096 + index % 17, static_cast<char>('a' + index % 26));
-    else if (kind == byte_input::utf8)
+    else if (kind == ByteInput::utf8)
         for (std::size_t i = 0; i != 40 + index % 7; ++i)
             result += "\xc3\xa9\xe4\xb8\x96\xf0\x9f\x8c\x8d";
-    else if (kind == byte_input::embedded_nul) {
+    else if (kind == ByteInput::embedded_nul) {
         result.push_back('\0');
         result.append(80 + index % 7, static_cast<char>('A' + index % 26));
         result += "/after-nul";
@@ -76,16 +76,16 @@ std::string make_bytes(byte_input kind, std::size_t index) {
     return result;
 }
 
-template <byte_algorithm Algorithm>
+template <ByteAlgorithm algorithm>
 std::uint64_t reference_byte_hash(std::string_view bytes) {
-    if constexpr (Algorithm == byte_algorithm::pl) {
+    if constexpr (algorithm == ByteAlgorithm::pl) {
         return reference_pl(bytes);
     } else {
         // Independent incremental input segmentation, not the measured one-shot
         // wrapper, checks all bytes including UTF-8 continuation bytes and NULs.
         using Hasher = std::conditional_t<
-            Algorithm == byte_algorithm::xx32, Star::XXHash32,
-            std::conditional_t<Algorithm == byte_algorithm::xx64, Star::XXHash64, Star::XXHash3>>;
+            algorithm == ByteAlgorithm::xx32, Star::XXHash32,
+            std::conditional_t<algorithm == ByteAlgorithm::xx64, Star::XXHash64, Star::XXHash3>>;
         Hasher hasher;
         for (char const& byte : bytes)
             hasher.push(std::span<char const>(&byte, 1));
@@ -93,81 +93,81 @@ std::uint64_t reference_byte_hash(std::string_view bytes) {
     }
 }
 
-template <byte_algorithm Algorithm, byte_owner Owner>
-void byte_hash(benchmark::State& state, byte_input kind) {
+template <ByteAlgorithm algorithm, ByteOwner owner>
+void byte_hash(benchmark::State& state, ByteInput kind) {
     std::vector<std::string> input;
     std::vector<String> strings;
     std::vector<ByteArray> arrays;
-    std::uint64_t byte_count = 0;
-    for (std::size_t i = 0; i != batch_size; ++i) {
+    std::uint64_t byteCount = 0;
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
         input.push_back(make_bytes(kind, i));
-        byte_count += input.back().size();
+        byteCount += input.back().size();
         strings.emplace_back(input.back());
         arrays.emplace_back(std::span<char const>(input.back()));
     }
-    auto hash_one = [&](std::size_t i) -> std::uint64_t {
-        if constexpr (Algorithm == byte_algorithm::pl) {
-            if constexpr (Owner == byte_owner::string)
+    auto hashOne = [&](std::size_t i) -> std::uint64_t {
+        if constexpr (algorithm == ByteAlgorithm::pl) {
+            if constexpr (owner == ByteOwner::string)
                 return Star::ValueHash<String>{}(strings[i]);
-            else if constexpr (Owner == byte_owner::view)
+            else if constexpr (owner == ByteOwner::view)
                 return Star::ValueHash<String>{}(StringView(std::string_view(input[i])));
             else
                 return Star::ValueHash<ByteArray>{}(arrays[i]);
         } else {
             auto const& value = [&]() -> auto const& {
-                if constexpr (Owner == byte_owner::string)
+                if constexpr (owner == ByteOwner::string)
                     return strings[i];
-                else if constexpr (Owner == byte_owner::byte_array)
+                else if constexpr (owner == ByteOwner::byte_array)
                     return arrays[i];
                 else
                     return input[i];
             }();
-            if constexpr (Owner == byte_owner::view) {
+            if constexpr (owner == ByteOwner::view) {
                 auto bytes = std::span<char const>(value);
-                if constexpr (Algorithm == byte_algorithm::xx32)
+                if constexpr (algorithm == ByteAlgorithm::xx32)
                     return Star::xx_hash32(bytes);
-                else if constexpr (Algorithm == byte_algorithm::xx64)
+                else if constexpr (algorithm == ByteAlgorithm::xx64)
                     return Star::xx_hash64(bytes);
                 else
                     return Star::xx_hash3(bytes);
-            } else if constexpr (Algorithm == byte_algorithm::xx32) {
+            } else if constexpr (algorithm == ByteAlgorithm::xx32) {
                 return Star::xx_hash32(value);
-            } else if constexpr (Algorithm == byte_algorithm::xx64) {
+            } else if constexpr (algorithm == ByteAlgorithm::xx64) {
                 return Star::xx_hash64(value);
             } else {
                 return Star::xx_hash3(value);
             }
         }
     };
-    for (std::size_t i = 0; i != batch_size; ++i)
-        if (!require(state, hash_one(i) == reference_byte_hash<Algorithm>(input[i]),
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i)
+        if (!require(state, hashOne(i) == reference_byte_hash<algorithm>(input[i]),
                      "byte hash differs from independent byte expectation"))
             return;
     state.SetLabel("64 runtime inputs; hash only; owners/destruction untimed; bytes include NULs");
     for (auto _ : state) {
         (void)_;
         benchmark::ClobberMemory();
-        for (std::size_t i = 0; i != batch_size; ++i) {
-            auto output = hash_one(i);
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
+            auto output = hashOne(i);
             benchmark::DoNotOptimize(output);
         }
     }
-    state.SetItemsProcessed(state.iterations() * batch_size);
-    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(byte_count));
+    state.SetItemsProcessed(state.iterations() * BATCH_SIZE);
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(byteCount));
 }
 
-using string_map = Star::FlatHashMap<String, std::uint64_t>;
-enum class map_operation { insert_grow, insert_reserved, duplicate, reserve_grow };
+using StringMap = Star::FlatHashMap<String, std::uint64_t>;
+enum class MapOperation { insert_grow, insert_reserved, duplicate, reserve_grow };
 
 std::vector<String> map_keys(std::size_t size) {
     std::vector<String> keys;
     for (std::size_t i = 0; i != size; ++i)
         keys.emplace_back(
-            std::format("/objects/benchmark/{:05}/{}-owned-string-key", i, runtime_salt % 97));
+            std::format("/objects/benchmark/{:05}/{}-owned-string-key", i, gRuntimeSalt % 97));
     return keys;
 }
 
-bool validate_map(benchmark::State& state, string_map const& map, std::vector<String> const& keys) {
+bool validate_map(benchmark::State& state, StringMap const& map, std::vector<String> const& keys) {
     if (!require(state, map.size() == keys.size(), "map size differs from independent key fixture"))
         return false;
     for (std::size_t i = 0; i != keys.size(); ++i) {
@@ -179,7 +179,7 @@ bool validate_map(benchmark::State& state, string_map const& map, std::vector<St
     return true;
 }
 
-template <map_operation Operation>
+template <MapOperation operation>
 void flat_map(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     auto keys = map_keys(count);
@@ -187,12 +187,12 @@ void flat_map(benchmark::State& state) {
         std::views::iota(std::size_t{0}, count) | std::views::transform([&](std::size_t i) {
             return std::pair<String const&, std::uint64_t>(keys[i], i + 11);
         });
-    auto fill = [&](string_map& map) { return BenchmarkFixtures::fill_map(map, entries); };
-    string_map fixture;
+    auto fill = [&](StringMap& map) { return benchmark_fixtures::fill_map(map, entries); };
+    StringMap fixture;
     if (!require(state, fill(fixture) == count, "new map insertion did not insert every key") ||
         !validate_map(state, fixture, keys))
         return;
-    if constexpr (Operation == map_operation::duplicate) {
+    if constexpr (operation == MapOperation::duplicate) {
         if (!require(state, fill(fixture) == 0,
                      "duplicate map insertion inserted an existing key") ||
             !validate_map(state, fixture, keys))
@@ -210,13 +210,13 @@ void flat_map(benchmark::State& state) {
             return;
     } else {
         auto factory = [&] {
-            if constexpr (Operation == map_operation::reserve_grow) {
+            if constexpr (operation == MapOperation::reserve_grow) {
                 auto result = fixture;
                 result.reserve(count * 4);
                 return result;
             } else {
-                return BenchmarkFixtures::make_filled_map<
-                    string_map, Operation == map_operation::insert_reserved>(count, fill);
+                return benchmark_fixtures::make_filled_map<
+                    StringMap, operation == MapOperation::insert_reserved>(count, fill);
             }
         };
         {
@@ -224,7 +224,7 @@ void flat_map(benchmark::State& state) {
             if (!validate_map(state, result, keys))
                 return;
         }
-        state.SetLabel(Operation == map_operation::reserve_grow
+        state.SetLabel(operation == MapOperation::reserve_grow
                            ? "copy populated map + reserve 4N + full owning destruction timed"
                            : "empty construction + all insertions + optional reserve + full owning "
                              "destruction timed");
@@ -247,7 +247,7 @@ void string_set_lookup(benchmark::State& state) {
     std::vector<std::string> queries;
     for (std::size_t i = 0; i != keys.size(); ++i) {
         queries.push_back(keys[i].utf8());
-        queries.push_back(std::format("/objects/benchmark/missing/{}/{}", i, runtime_salt));
+        queries.push_back(std::format("/objects/benchmark/missing/{}/{}", i, gRuntimeSalt));
     }
     for (std::size_t i = 0; i != queries.size(); ++i)
         if (!require(state, set_contains_borrowed(set, queries[i]) == (i % 2 == 0),
@@ -275,17 +275,17 @@ void append_native(std::vector<char>& bytes, T value) {
     bytes.insert(bytes.end(), representation.begin(), representation.end());
 }
 
-struct json_fixture {
+struct JsonFixture {
     Json value;
     std::vector<char> expected;
 };
 
-json_fixture make_json(std::size_t count, bool nested, bool reverse) {
+JsonFixture make_json(std::size_t count, bool nested, bool reverse) {
     JsonObject object;
     std::vector<char> expected{static_cast<char>(Json::Type::Object)};
     // Zero-padded keys ensure this independent construction order is lexical.
     for (std::size_t i = 0; i != count; ++i) {
-        auto key = std::format("key-{:03}-{}", i, runtime_salt % 97);
+        auto key = std::format("key-{:03}-{}", i, gRuntimeSalt % 97);
         expected.insert(expected.end(), key.begin(), key.end());
         if (nested) {
             expected.push_back(static_cast<char>(Json::Type::Object));
@@ -293,10 +293,10 @@ json_fixture make_json(std::size_t count, bool nested, bool reverse) {
             expected.push_back(static_cast<char>(Json::Type::Array));
         }
         expected.push_back(static_cast<char>(Json::Type::Int));
-        append_native(expected, static_cast<std::int64_t>(i * 13 + runtime_salt % 101));
+        append_native(expected, static_cast<std::int64_t>(i * 13 + gRuntimeSalt % 101));
         if (nested) {
             expected.push_back(static_cast<char>(Json::Type::String));
-            auto text = make_bytes(byte_input::embedded_nul, i);
+            auto text = make_bytes(ByteInput::embedded_nul, i);
             expected.insert(expected.end(), text.begin(), text.end());
             expected.push_back(static_cast<char>(Json::Type::Bool));
             expected.push_back(static_cast<char>(i % 2));
@@ -304,12 +304,12 @@ json_fixture make_json(std::size_t count, bool nested, bool reverse) {
     }
     for (std::size_t position = 0; position != count; ++position) {
         auto i = reverse ? count - position - 1 : position;
-        auto key = String(std::format("key-{:03}-{}", i, runtime_salt % 97));
-        Json value(static_cast<std::int64_t>(i * 13 + runtime_salt % 101));
+        auto key = String(std::format("key-{:03}-{}", i, gRuntimeSalt % 97));
+        Json value(static_cast<std::int64_t>(i * 13 + gRuntimeSalt % 101));
         if (nested) {
             JsonArray array;
             array.push_back(std::move(value));
-            array.push_back(Json(make_bytes(byte_input::embedded_nul, i)));
+            array.push_back(Json(make_bytes(ByteInput::embedded_nul, i)));
             array.push_back(Json(i % 2 != 0));
             JsonObject inner;
             inner.insert({String("a"), Json(std::move(array))});
@@ -353,61 +353,61 @@ void json_hash(benchmark::State& state, bool nested, bool reverse) {
     state.counters["members_per_hash"] = static_cast<double>(count);
 }
 
-enum class composite_kind { primitive, hash_of, pair, tuple, optional, array, list };
+enum class CompositeKind { primitive, hash_of, pair, tuple, optional, array, list };
 
-template <composite_kind Kind>
+template <CompositeKind kind>
 void composite_hash(benchmark::State& state) {
-    std::array<std::array<std::int64_t, 4>, batch_size> values;
+    std::array<std::array<std::int64_t, 4>, BATCH_SIZE> values;
     std::vector<Star::Array<std::int64_t, 4>> arrays;
     std::vector<Star::List<std::int64_t>> lists;
-    for (std::size_t i = 0; i != batch_size; ++i) {
-        values[i] = {static_cast<std::int64_t>(runtime_salt + i * 31),
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
+        values[i] = {static_cast<std::int64_t>(gRuntimeSalt + i * 31),
                      -static_cast<std::int64_t>(i + 7), static_cast<std::int64_t>(i * 997),
-                     static_cast<std::int64_t>(runtime_salt ^ (i + 19))};
+                     static_cast<std::int64_t>(gRuntimeSalt ^ (i + 19))};
         arrays.emplace_back(values[i][0], values[i][1], values[i][2], values[i][3]);
         lists.push_back({values[i][0], values[i][1], values[i][2], values[i][3]});
     }
-    auto hash_one = [&](std::size_t i) {
+    auto hashOne = [&](std::size_t i) {
         auto const& v = values[i];
-        if constexpr (Kind == composite_kind::primitive)
+        if constexpr (kind == CompositeKind::primitive)
             return Star::hash_of(v[0]);
-        else if constexpr (Kind == composite_kind::hash_of)
+        else if constexpr (kind == CompositeKind::hash_of)
             return Star::hash_of(v[0], v[1], v[2], v[3]);
-        else if constexpr (Kind == composite_kind::pair)
+        else if constexpr (kind == CompositeKind::pair)
             return Star::hash_of(std::pair(v[0], v[1]));
-        else if constexpr (Kind == composite_kind::tuple)
+        else if constexpr (kind == CompositeKind::tuple)
             return Star::hash_of(std::tuple(v[0], v[1], v[2], v[3]));
-        else if constexpr (Kind == composite_kind::optional)
+        else if constexpr (kind == CompositeKind::optional)
             return Star::hash_of(i % 2 ? std::optional<std::int64_t>(v[0]) : std::nullopt);
-        else if constexpr (Kind == composite_kind::array)
+        else if constexpr (kind == CompositeKind::array)
             return Star::hash_of(arrays[i]);
         else
             return Star::hash_of(lists[i]);
     };
-    for (std::size_t i = 0; i != batch_size; ++i) {
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
         std::array<std::size_t, 4> h;
         for (std::size_t j = 0; j != 4; ++j)
             h[j] = std::hash<std::int64_t>{}(values[i][j]);
         auto expected = h[0];
-        if constexpr (Kind == composite_kind::hash_of)
+        if constexpr (kind == CompositeKind::hash_of)
             expected =
                 reference_combine(h[0], reference_combine(h[1], reference_combine(h[2], h[3])));
-        else if constexpr (Kind == composite_kind::pair)
+        else if constexpr (kind == CompositeKind::pair)
             expected = reference_combine(h[0], h[1]);
-        else if constexpr (Kind == composite_kind::tuple)
+        else if constexpr (kind == CompositeKind::tuple)
             expected =
                 reference_combine(h[0],
                                   reference_combine(h[1],
                                                     reference_combine(h[2],
                                                                       reference_combine(h[3], 0))));
-        else if constexpr (Kind == composite_kind::optional)
+        else if constexpr (kind == CompositeKind::optional)
             expected = i % 2 ? h[0] : 0;
-        else if constexpr (Kind == composite_kind::array || Kind == composite_kind::list) {
+        else if constexpr (kind == CompositeKind::array || kind == CompositeKind::list) {
             expected = 0;
             for (auto element : h)
                 expected = reference_combine(expected, element);
         }
-        if (!require(state, hash_one(i) == expected,
+        if (!require(state, hashOne(i) == expected,
                      "composite hash differs from independent association/fold expectation"))
             return;
     }
@@ -415,28 +415,28 @@ void composite_hash(benchmark::State& state) {
     for (auto _ : state) {
         (void)_;
         benchmark::ClobberMemory();
-        for (std::size_t i = 0; i != batch_size; ++i) {
-            auto output = hash_one(i);
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
+            auto output = hashOne(i);
             benchmark::DoNotOptimize(output);
         }
     }
-    state.SetItemsProcessed(state.iterations() * batch_size);
+    state.SetItemsProcessed(state.iterations() * BATCH_SIZE);
 }
 
-struct coordinate {
+struct Coordinate {
     std::int32_t x;
     std::int32_t y;
     std::int64_t world;
     char label[24]{};
 };
 
-std::array<coordinate, batch_size> coordinates() {
-    std::array<coordinate, batch_size> result{};
+std::array<Coordinate, BATCH_SIZE> coordinates() {
+    std::array<Coordinate, BATCH_SIZE> result{};
     for (std::size_t i = 0; i != result.size(); ++i) {
         auto& value = result[i];
-        value.x = static_cast<std::int32_t>(i * 117 + runtime_salt % 997);
+        value.x = static_cast<std::int32_t>(i * 117 + gRuntimeSalt % 997);
         value.y = -static_cast<std::int32_t>(i * 731 + 1);
-        value.world = static_cast<std::int64_t>((runtime_salt << 32) ^ (i * 12345678901ULL));
+        value.world = static_cast<std::int64_t>((gRuntimeSalt << 32) ^ (i * 12345678901ULL));
         auto length = std::array<std::size_t, 4>{0, 1, 7, 23}[i % 4];
         for (std::size_t j = 0; j != length; ++j)
             value.label[j] = static_cast<char>('a' + (j + i) % 26);
@@ -461,7 +461,7 @@ void pack_little(std::array<char, 40>& bytes, std::size_t& size, Integer value) 
         bytes[size++] = static_cast<char>((bits >> (i * 8)) & 0xffu);
 }
 
-std::size_t pack_coordinate(std::array<char, 40>& bytes, coordinate const& value) {
+std::size_t pack_coordinate(std::array<char, 40>& bytes, Coordinate const& value) {
     std::size_t size = 0;
     pack_little(bytes, size, value.x);
     pack_little(bytes, size, value.y);
@@ -482,7 +482,7 @@ void reference_little(std::vector<char>& bytes, Integer value) {
     bytes.insert(bytes.end(), representation.begin(), representation.end());
 }
 
-std::vector<char> reference_coordinate(coordinate const& value) {
+std::vector<char> reference_coordinate(Coordinate const& value) {
     std::vector<char> bytes;
     reference_little(bytes, value.x);
     reference_little(bytes, value.y);
@@ -493,38 +493,38 @@ std::vector<char> reference_coordinate(coordinate const& value) {
     return bytes;
 }
 
-template <bool Wide, bool Candidate>
-std::uint64_t deterministic_hash(coordinate const& value) {
-    if constexpr (Candidate) {
+template <bool wide, bool candidate>
+std::uint64_t deterministic_hash(Coordinate const& value) {
+    if constexpr (candidate) {
         std::array<char, 40> bytes;
         auto size = pack_coordinate(bytes, value);
-        if constexpr (Wide)
+        if constexpr (wide)
             return XXH64(bytes.data(), size, 1997293021376312589ULL);
         else
             return XXH32(bytes.data(), size, 2938728349u);
-    } else if constexpr (Wide) {
+    } else if constexpr (wide) {
         return Star::static_random_hash64(value.x, value.y, value.world, value.label);
     } else {
         return Star::static_random_hash32(value.x, value.y, value.world, value.label);
     }
 }
 
-template <bool Wide, bool Candidate>
+template <bool wide, bool candidate>
 void deterministic_short(benchmark::State& state) {
     auto input = coordinates();
-    std::uint64_t byte_count = 0;
+    std::uint64_t byteCount = 0;
     for (auto const& value : input) {
         auto reference = reference_coordinate(value);
         std::array<char, 40> packed;
         auto size = pack_coordinate(packed, value);
-        byte_count += size;
+        byteCount += size;
         if (!require(state,
                      size == reference.size() &&
                          std::equal(reference.begin(), reference.end(), packed.begin()),
                      "private stack candidate differs from canonical coordinate/label bytes"))
             return;
         auto expected = [&]() -> std::uint64_t {
-            if constexpr (Wide) {
+            if constexpr (wide) {
                 Star::XXHash64 hash(1997293021376312589ULL);
                 hash.push(reference);
                 return hash.digest();
@@ -535,12 +535,12 @@ void deterministic_short(benchmark::State& state) {
             }
         }();
         if (!require(state,
-                     deterministic_hash<Wide, false>(value) == expected &&
-                         deterministic_hash<Wide, true>(value) == expected,
+                     deterministic_hash<wide, false>(value) == expected &&
+                         deterministic_hash<wide, true>(value) == expected,
                      "streaming/static_random/stack candidate digest equivalence failed"))
             return;
         // Also cover the new append interface independently of static_random.
-        if constexpr (Wide) {
+        if constexpr (wide) {
             Star::XXHash64 hash(1997293021376312589ULL);
             Star::hash_append(hash, value.x);
             Star::hash_append(hash, value.y);
@@ -564,32 +564,32 @@ void deterministic_short(benchmark::State& state) {
         (void)_;
         benchmark::ClobberMemory();
         for (auto const& value : input) {
-            auto output = deterministic_hash<Wide, Candidate>(value);
+            auto output = deterministic_hash<wide, candidate>(value);
             benchmark::DoNotOptimize(output);
         }
     }
-    state.SetItemsProcessed(state.iterations() * batch_size);
-    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(byte_count));
+    state.SetItemsProcessed(state.iterations() * BATCH_SIZE);
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(byteCount));
 }
 
-template <byte_algorithm Algorithm, byte_owner Owner>
+template <ByteAlgorithm algorithmKind, ByteOwner ownerKind>
 void register_bytes(char const* algorithm, char const* owner) {
     for (auto [kind, name] :
-         {std::pair(byte_input::short_path, "ShortAssetPath"),
-          std::pair(byte_input::long_ascii, "LongASCII"), std::pair(byte_input::utf8, "UTF8"),
-          std::pair(byte_input::embedded_nul, "EmbeddedNUL")}) {
-        auto name_string = std::format("Hash/Bytes/{}/{}/{}/HashOnly", algorithm, owner, name);
-        benchmark::RegisterBenchmark(name_string.c_str(), [kind](benchmark::State& state) {
-            byte_hash<Algorithm, Owner>(state, kind);
+         {std::pair(ByteInput::short_path, "ShortAssetPath"),
+          std::pair(ByteInput::long_ascii, "LongASCII"), std::pair(ByteInput::utf8, "UTF8"),
+          std::pair(ByteInput::embedded_nul, "EmbeddedNUL")}) {
+        auto nameString = std::format("Hash/Bytes/{}/{}/{}/HashOnly", algorithm, owner, name);
+        benchmark::RegisterBenchmark(nameString.c_str(), [kind](benchmark::State& state) {
+            byte_hash<algorithmKind, ownerKind>(state, kind);
         });
     }
 }
 
-template <byte_algorithm Algorithm>
+template <ByteAlgorithm algorithmKind>
 void register_byte_family(char const* algorithm) {
-    register_bytes<Algorithm, byte_owner::string>(algorithm, "String");
-    register_bytes<Algorithm, byte_owner::view>(algorithm, "View");
-    register_bytes<Algorithm, byte_owner::byte_array>(algorithm, "ByteArray");
+    register_bytes<algorithmKind, ByteOwner::string>(algorithm, "String");
+    register_bytes<algorithmKind, ByteOwner::view>(algorithm, "View");
+    register_bytes<algorithmKind, ByteOwner::byte_array>(algorithm, "ByteArray");
 }
 
 }  // namespace
@@ -600,27 +600,27 @@ int main(int argc, char** argv) {
     return Star::run_benchmarks(argc, argv, [](int argc) {
         // Same deterministic runtime salt in before/after even if binary paths differ.
         // Its value crosses a compiler barrier before any fixture construction.
-        runtime_salt = static_cast<std::uint64_t>(argc + 73);
-        benchmark::DoNotOptimize(runtime_salt);
+        gRuntimeSalt = static_cast<std::uint64_t>(argc + 73);
+        benchmark::DoNotOptimize(gRuntimeSalt);
         register_spatial_hash_benchmarks();
-        register_byte_family<byte_algorithm::pl>("PL");
-        register_byte_family<byte_algorithm::xx32>("XXH32");
-        register_byte_family<byte_algorithm::xx64>("XXH64");
-        register_byte_family<byte_algorithm::xx3>("XXH3");
+        register_byte_family<ByteAlgorithm::pl>("PL");
+        register_byte_family<ByteAlgorithm::xx32>("XXH32");
+        register_byte_family<ByteAlgorithm::xx64>("XXH64");
+        register_byte_family<ByteAlgorithm::xx3>("XXH3");
         benchmark::RegisterBenchmark("Hash/FlatMap/NewInsertGrowConstructDestroy",
-                                     &flat_map<map_operation::insert_grow>)
+                                     &flat_map<MapOperation::insert_grow>)
             ->Arg(64)
             ->Arg(1024);
         benchmark::RegisterBenchmark("Hash/FlatMap/NewInsertReservedConstructDestroy",
-                                     &flat_map<map_operation::insert_reserved>)
+                                     &flat_map<MapOperation::insert_reserved>)
             ->Arg(64)
             ->Arg(1024);
         benchmark::RegisterBenchmark("Hash/FlatMap/DuplicateInsertOnly",
-                                     &flat_map<map_operation::duplicate>)
+                                     &flat_map<MapOperation::duplicate>)
             ->Arg(64)
             ->Arg(1024);
         benchmark::RegisterBenchmark("Hash/FlatMap/CopyReserveGrowDestroy",
-                                     &flat_map<map_operation::reserve_grow>)
+                                     &flat_map<MapOperation::reserve_grow>)
             ->Arg(64)
             ->Arg(1024);
         benchmark::RegisterBenchmark("Hash/StringSet/BorrowedLookupHitMiss", &string_set_lookup)
@@ -629,8 +629,8 @@ int main(int argc, char** argv) {
         for (auto [nested, reverse, name] :
              {std::tuple(false, false, "Object"), std::tuple(false, true, "ObjectOrderPermuted"),
               std::tuple(true, false, "Nested"), std::tuple(true, true, "NestedOrderPermuted")}) {
-            auto name_string = std::format("Hash/Json/{}/HashOnly", name);
-            benchmark::RegisterBenchmark(name_string.c_str(),
+            auto nameString = std::format("Hash/Json/{}/HashOnly", name);
+            benchmark::RegisterBenchmark(nameString.c_str(),
                                          [nested, reverse](benchmark::State& state) {
                                              json_hash(state, nested, reverse);
                                          })
@@ -640,19 +640,19 @@ int main(int argc, char** argv) {
                 ->Arg(64);
         }
         benchmark::RegisterBenchmark("Hash/Composite/Int64/HashOnly",
-                                     &composite_hash<composite_kind::primitive>);
+                                     &composite_hash<CompositeKind::primitive>);
         benchmark::RegisterBenchmark("Hash/Composite/HashOf4/HashOnly",
-                                     &composite_hash<composite_kind::hash_of>);
+                                     &composite_hash<CompositeKind::hash_of>);
         benchmark::RegisterBenchmark("Hash/Composite/Pair2/HashOnly",
-                                     &composite_hash<composite_kind::pair>);
+                                     &composite_hash<CompositeKind::pair>);
         benchmark::RegisterBenchmark("Hash/Composite/Tuple4TerminalZero/HashOnly",
-                                     &composite_hash<composite_kind::tuple>);
+                                     &composite_hash<CompositeKind::tuple>);
         benchmark::RegisterBenchmark("Hash/Composite/OptionalInt64/HashOnly",
-                                     &composite_hash<composite_kind::optional>);
+                                     &composite_hash<CompositeKind::optional>);
         benchmark::RegisterBenchmark("Hash/Composite/Array4LeftFoldZero/HashOnly",
-                                     &composite_hash<composite_kind::array>);
+                                     &composite_hash<CompositeKind::array>);
         benchmark::RegisterBenchmark("Hash/Composite/List4LeftFoldZero/HashOnly",
-                                     &composite_hash<composite_kind::list>);
+                                     &composite_hash<CompositeKind::list>);
         benchmark::RegisterBenchmark("Hash/StaticRandom/Hash32/CoordinateLabelStreaming",
                                      &deterministic_short<false, false>);
         benchmark::RegisterBenchmark("Hash/StaticRandom/Hash64/CoordinateLabelStreaming",

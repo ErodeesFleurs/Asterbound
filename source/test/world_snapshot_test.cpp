@@ -221,15 +221,15 @@ geometry_probe_delta(std::span<GeometryProbePiece const> pieces, bool truncate =
     return delta.take_data();
 }
 
-const GameTestRegistration plant_geometry(
+const GameTestRegistration PLANT_GEOMETRY(
     "PlantGeometry", "RescansReplaceShapeAndRetryFailedPayloads", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        auto write_png = [&](String const& filename, unsigned tiles_wide) {
-            unsigned width = TILE_PIXELS * tiles_wide;
+        auto writePng = [&](String const& filename, unsigned tilesWide) {
+            unsigned width = TILE_PIXELS * tilesWide;
             Image image(width, TILE_PIXELS, PixelFormat::RGBA32);
             for (unsigned y = 0; y < TILE_PIXELS; ++y)
                 for (unsigned x = 0; x < width; ++x)
@@ -238,14 +238,14 @@ const GameTestRegistration plant_geometry(
             ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
             ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, filename)));
         };
-        ASSERT_NO_FATAL_FAILURE(write_png("plant-geometry-wide.png", 3));
-        ASSERT_NO_FATAL_FAILURE(write_png("plant-geometry-narrow.png", 1));
-        std::array const repair_names{String("plant-geometry-floor.png"),
-                                      String("plant-geometry-ceiling.png")};
-        for (auto const& name : repair_names)
+        ASSERT_NO_FATAL_FAILURE(writePng("plant-geometry-wide.png", 3));
+        ASSERT_NO_FATAL_FAILURE(writePng("plant-geometry-narrow.png", 1));
+        std::array const repairNames{String("plant-geometry-floor.png"),
+                                     String("plant-geometry-ceiling.png")};
+        for (auto const& name : repairNames)
             ASSERT_TRUE(File::write_file(String("not a PNG"), File::relative_to(overlay, name)));
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -262,7 +262,7 @@ const GameTestRegistration plant_geometry(
         auto created = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         Vec2I const position(1024, 1024);
         ASSERT_TRUE(world->generate_region(RectI::with_size(position - Vec2I(4, 4), Vec2I(9, 9))));
         auto materials = (*root)->material_database();
@@ -272,67 +272,67 @@ const GameTestRegistration plant_geometry(
 
         std::array const wide{GeometryProbePiece{"/plant-geometry-wide.png"}};
         std::array const narrow{GeometryProbePiece{"/plant-geometry-narrow.png"}};
-        auto narrow_delta = geometry_probe_delta(narrow);
-        ASSERT_TRUE(narrow_delta) << narrow_delta.error().what();
+        auto narrowDelta = geometry_probe_delta(narrow);
+        ASSERT_TRUE(narrowDelta) << narrowDelta.error().what();
 
         for (bool ceiling : {false, true}) {
             SCOPED_TRACE(ceiling);
-            auto const& repair_name = repair_names[ceiling ? 1 : 0];
+            auto const& repairName = repairNames[ceiling ? 1 : 0];
             std::array const repair{
                 GeometryProbePiece{narrow.front().image, 1},
-                GeometryProbePiece{String("/") + repair_name, 2},
+                GeometryProbePiece{String("/") + repairName, 2},
             };
-            auto bad_delta = geometry_probe_delta(repair);
-            auto truncated_delta = geometry_probe_delta(repair, true);
-            ASSERT_TRUE(bad_delta && truncated_delta);
+            auto badDelta = geometry_probe_delta(repair);
+            auto truncatedDelta = geometry_probe_delta(repair, true);
+            ASSERT_TRUE(badDelta && truncatedDelta);
 
-            auto wide_store = geometry_probe_store(position, ceiling, wide);
-            auto bad_store = geometry_probe_store(position, ceiling, repair);
-            auto master = Plant::create(**root, wide_store);
+            auto wideStore = geometry_probe_store(position, ceiling, wide);
+            auto badStore = geometry_probe_store(position, ceiling, repair);
+            auto master = Plant::create(**root, wideStore);
             ASSERT_TRUE(master) << master.error().what();
-            EXPECT_FALSE(Plant::create(**root, bad_store));
-            auto net_store = (*master)->net_store();
-            ASSERT_TRUE(net_store) << net_store.error().what();
-            auto short_store = *net_store;
-            short_store.resize(short_store.size() - 1);
-            EXPECT_FALSE(Plant::create(**root, short_store));
-            auto from_network = Plant::create(**root, *net_store);
-            ASSERT_TRUE(from_network) << from_network.error().what();
-            auto& plant = **from_network;
+            EXPECT_FALSE(Plant::create(**root, badStore));
+            auto netStore = (*master)->net_store();
+            ASSERT_TRUE(netStore) << netStore.error().what();
+            auto shortStore = *netStore;
+            shortStore.resize(shortStore.size() - 1);
+            EXPECT_FALSE(Plant::create(**root, shortStore));
+            auto fromNetwork = Plant::create(**root, *netStore);
+            ASSERT_TRUE(fromNetwork) << fromNetwork.error().what();
+            auto& plant = **fromNetwork;
             ASSERT_TRUE(plant.init(*world, 1234, EntityMode::Slave));
 
-            int const root_y = ceiling ? 1 : -1;
-            auto expect_geometry = [&](List<Vec2I> const& spaces, List<Vec2I> const& roots,
-                                       float max_x) {
+            int const rootY = ceiling ? 1 : -1;
+            auto expectGeometry = [&](List<Vec2I> const& spaces, List<Vec2I> const& roots,
+                                      float maxX) {
                 EXPECT_EQ(plant.spaces(), spaces);
                 EXPECT_EQ(plant.roots(), roots);
-                EXPECT_EQ(plant.interactive_bound_box(), RectF(0, 0, max_x, 0));
-                EXPECT_EQ(plant.meta_bound_box(), RectF(-1, -1, max_x + 2, 2));
+                EXPECT_EQ(plant.interactive_bound_box(), RectF(0, 0, maxX, 0));
+                EXPECT_EQ(plant.meta_bound_box(), RectF(-1, -1, maxX + 2, 2));
             };
-            expect_geometry({{0, 0}, {1, 0}, {2, 0}}, {{0, root_y}, {1, root_y}, {2, root_y}}, 2);
-            for (auto const& root_position : plant.roots()) {
-                auto tile = world->modify_server_tile(position + root_position, true);
+            expectGeometry({{0, 0}, {1, 0}, {2, 0}}, {{0, rootY}, {1, rootY}, {2, rootY}}, 2);
+            for (auto const& rootPosition : plant.roots()) {
+                auto tile = world->modify_server_tile(position + rootPosition, true);
                 ASSERT_TRUE(tile && *tile);
                 (*tile)->get().foreground = *dirt;
             }
             for (int attempt = 0; attempt < 2; ++attempt) {
-                ASSERT_TRUE(plant.read_net_state(*narrow_delta));
-                expect_geometry({{0, 0}}, {{0, root_y}}, 0);
+                ASSERT_TRUE(plant.read_net_state(*narrowDelta));
+                expectGeometry({{0, 0}}, {{0, rootY}}, 0);
             }
-            auto old_support = world->modify_server_tile(position + Vec2I(2, root_y), true);
-            ASSERT_TRUE(old_support && *old_support);
-            (*old_support)->get().foreground = EMPTY_MATERIAL_ID;
+            auto oldSupport = world->modify_server_tile(position + Vec2I(2, rootY), true);
+            ASSERT_TRUE(oldSupport && *oldSupport);
+            (*oldSupport)->get().foreground = EMPTY_MATERIAL_ID;
             auto broken = plant.check_broken();
             ASSERT_TRUE(broken) << broken.error().what();
             EXPECT_FALSE(*broken);
 
-            EXPECT_FALSE(plant.read_net_state(*truncated_delta));
-            expect_geometry({{0, 0}}, {{0, root_y}}, 0);
+            EXPECT_FALSE(plant.read_net_state(*truncatedDelta));
+            expectGeometry({{0, 0}}, {{0, rootY}}, 0);
             EXPECT_FALSE(plant.read_net_state(ByteArray{}));
-            ASSERT_TRUE(plant.read_net_state(*narrow_delta));
+            ASSERT_TRUE(plant.read_net_state(*narrowDelta));
 
-            EXPECT_FALSE(plant.read_net_state(*bad_delta));
-            expect_geometry({{0, 0}}, {{0, root_y}}, 0);
+            EXPECT_FALSE(plant.read_net_state(*badDelta));
+            expectGeometry({{0, 0}}, {{0, rootY}}, 0);
             auto retained = plant.pieces();
             ASSERT_EQ(retained.size(), 1u);
             EXPECT_EQ(retained.front().image, narrow.front().image);
@@ -340,19 +340,19 @@ const GameTestRegistration plant_geometry(
             EXPECT_EQ(retained.front().imageSize, Vec2U(TILE_PIXELS, TILE_PIXELS));
             EXPECT_FALSE(plant.read_net_state(ByteArray{}));
 
-            ASSERT_NO_FATAL_FAILURE(write_png(repair_name, 1));
+            ASSERT_NO_FATAL_FAILURE(writePng(repairName, 1));
             (*assets)->hot_reload();
             auto reapplied = ceiling ? plant.update(0.0f, 1) : plant.read_net_state(ByteArray{});
             ASSERT_TRUE(reapplied) << reapplied.error().what();
-            expect_geometry({{0, 0}, {1, 0}, {2, 0}}, {{0, root_y}, {1, root_y}, {2, root_y}}, 2);
+            expectGeometry({{0, 0}, {1, 0}, {2, 0}}, {{0, rootY}, {1, rootY}, {2, rootY}}, 2);
             EXPECT_EQ(plant.pieces().size(), 2u);
-            auto restored = Plant::create(**root, bad_store);
+            auto restored = Plant::create(**root, badStore);
             ASSERT_TRUE(restored) << restored.error().what();
             EXPECT_EQ((*restored)->roots(), plant.roots());
         }
     });
 
-const GameTestRegistration reentrant_replacement(
+const GameTestRegistration REENTRANT_REPLACEMENT(
     "WorldEntityMessageQueue", "ReentrantReplacementSurvivesNestedDrainAndGrowth",
     [](GameTest& fixture) {
         EntityMessagePromiseQueue<Uuid> queue;
@@ -371,10 +371,10 @@ const GameTestRegistration reentrant_replacement(
                 for (char byte = 1; byte <= 64; ++byte) {
                     std::array<char, UUID_SIZE> bytes{};
                     bytes.front() = byte;
-                    auto another_key = Uuid::from_bytes(bytes);
-                    if (!another_key)
-                        return std::unexpected(std::move(another_key.error()));
-                    queue.insert_or_assign(*another_key, pending);
+                    auto anotherKey = Uuid::from_bytes(bytes);
+                    if (!anotherKey)
+                        return std::unexpected(std::move(anotherKey.error()));
+                    queue.insert_or_assign(*anotherKey, pending);
                 }
                 queue.insert_or_assign(key, RpcPromise<Json>::make_fulfilled(Json(2)));
                 fixture.check(queue.drain(deliver).has_value(), "nested drain does not poll");
@@ -394,7 +394,7 @@ const GameTestRegistration reentrant_replacement(
         fixture.check(queue.empty(), "clear removes the pending registrations");
     });
 
-const GameTestRegistration disconnect_cleanup(
+const GameTestRegistration DISCONNECT_CLEANUP(
     "WorldEntityMessageQueue", "DisconnectInvalidatesOldRegistrationButNotOtherClient",
     [](GameTest& fixture) {
         using Key = std::pair<ConnectionId, Uuid>;
@@ -414,31 +414,31 @@ const GameTestRegistration disconnect_cleanup(
             return;
         queue.insert_or_assign(disconnected, std::move(*original));
 
-        std::optional<Json> disconnected_reply;
-        std::optional<Json> other_reply;
+        std::optional<Json> disconnectedReply;
+        std::optional<Json> otherReply;
         auto deliver = [&](Key const& key, std::expected<Json, String> reply) {
             if (!fixture.check(reply.has_value() && key.second == uuid,
                                "reply succeeds with the shared UUID") ||
                 !fixture.check(key == disconnected || key == other,
                                "reply targets one of the registered clients"))
                 return;
-            auto& slot = key == disconnected ? disconnected_reply : other_reply;
+            auto& slot = key == disconnected ? disconnectedReply : otherReply;
             fixture.check(!slot, "reply delivered only once");
             slot = std::move(*reply);
         };
         fixture.check(queue.drain(deliver).has_value(), "drain across disconnect");
-        fixture.check(!disconnected_reply && !other_reply,
+        fixture.check(!disconnectedReply && !otherReply,
                       "no stale or still pending reply delivered");
         fixture.check(keeper.fulfill(Json(3)).has_value(), "fulfill other client's reply");
         fixture.check(queue.drain(deliver).has_value(), "drain both completed registrations");
-        fixture.check(disconnected_reply == Json(2),
+        fixture.check(disconnectedReply == Json(2),
                       "reused connection receives only its own reply");
-        fixture.check(other_reply == Json(3),
+        fixture.check(otherReply == Json(3),
                       "other client retains its registration for the same UUID");
         fixture.check(queue.empty(), "completed registrations are removed");
     });
 
-const GameTestRegistration diagnostics_retry(
+const GameTestRegistration DIAGNOSTICS_RETRY(
     "WorldEntityMessageQueue", "DiagnosticsRetryUnlessClearedDuringObservation",
     [](GameTest& fixture) {
         EntityMessagePromiseQueue<Uuid> queue;
@@ -509,7 +509,7 @@ TEST(PacketWire, PauseUsesStreamVersionThroughBaseInterface) {
     }
 }
 
-const GameTestRegistration regional_liquid_sampling_across_seam(
+const GameTestRegistration REGIONAL_LIQUID_SAMPLING_ACROSS_SEAM(
     "WorldSnapshot", "RegionalLiquidSamplingAcrossSeam", [](GameTest& fixture) {
         TileSectorArray<ClientTile, 4> tiles(Vec2U(8, 4));
         tiles.load_default_sector({0, 0});
@@ -528,13 +528,13 @@ const GameTestRegistration regional_liquid_sampling_across_seam(
         if (!fixture.check(left && right, "load tiles on both sides of the seam"))
             return;
 
-        constexpr LiquidId high_id = std::numeric_limits<LiquidId>::max();
-        left->get().liquid = {high_id, 2.0f};
-        right->get().liquid = {high_id, 0.5f};
+        constexpr LiquidId HIGH_ID = std::numeric_limits<LiquidId>::max();
+        left->get().liquid = {HIGH_ID, 2.0f};
+        right->get().liquid = {HIGH_ID, 0.5f};
         auto single = world_impl::liquid_level(tiles, region);
         if (!fixture.check(bool(single), "sample single-liquid region"))
             return;
-        fixture.check(single->liquid == high_id && single->level == 0.5f,
+        fixture.check(single->liquid == HIGH_ID && single->level == 0.5f,
                       "single liquid uses fractional coverage and includes the empty row");
 
         // Both liquids contribute, but the lower ID wins the tie despite being
@@ -547,9 +547,9 @@ const GameTestRegistration regional_liquid_sampling_across_seam(
         fixture.check(std::abs(mixed->level - 2.0f / 3.0f) <= std::numeric_limits<float>::epsilon(),
                       "mixed level includes both liquids");
 
-        constexpr float tiny = std::numeric_limits<float>::min();
-        for (auto const& zero_region : {RectF(0.5f, 0, 0.5f, 1), RectF(0, 0, tiny, tiny)}) {
-            auto zero = world_impl::liquid_level(tiles, zero_region);
+        constexpr float TINY = std::numeric_limits<float>::min();
+        for (auto const& zeroRegion : {RectF(0.5f, 0, 0.5f, 1), RectF(0, 0, TINY, TINY)}) {
+            auto zero = world_impl::liquid_level(tiles, zeroRegion);
             if (!fixture.check(bool(zero), "sample zero-area region"))
                 return;
             fixture.check(zero->liquid == EMPTY_LIQUID_ID && zero->level == 0.0f,
@@ -557,19 +557,19 @@ const GameTestRegistration regional_liquid_sampling_across_seam(
         }
     });
 
-const GameTestRegistration regional_liquid_sampling_retains_ordered_sums(
+const GameTestRegistration REGIONAL_LIQUID_SAMPLING_RETAINS_ORDERED_SUMS(
     "WorldSnapshot", "RegionalLiquidSamplingRetainsOrderedSums", [](GameTest& fixture) {
         TileSectorArray<ClientTile, 4> tiles(Vec2U(12, 4));
         tiles.load_default_sector({0, 0});
         tiles.load_default_sector({1, 0});
 
-        constexpr float half_ulp = 0x1p-24f;
-        std::array<LiquidLevel, 6> const row{{{3, half_ulp / 2},
-                                              {3, half_ulp / 2},
-                                              {2, half_ulp},
+        constexpr float HALF_ULP = 0x1p-24f;
+        std::array<LiquidLevel, 6> const row{{{3, HALF_ULP / 2},
+                                              {3, HALF_ULP / 2},
+                                              {2, HALF_ULP},
                                               {1, 1.0f},
-                                              {1, half_ulp},
-                                              {1, half_ulp}}};
+                                              {1, HALF_ULP},
+                                              {1, HALF_ULP}}};
         auto populated =
             tiles.tile_eval(RectI(0, 0, 6, 1),
                             [&](Vec2I const& position,
@@ -613,10 +613,10 @@ namespace {
 // Samples a fixed grid around the surface of a world.  Reading a tile
 // generates the sector it is in, so only the sampled sectors are generated.
 [[nodiscard]] std::expected<std::uint64_t, StarException> sample_world(WorldServer& world,
-                                                                       float surface_level) {
+                                                                       float surfaceLevel) {
     std::uint64_t hash = 0;
     for (int x : {0, 128, 256, 384, 512, 640, 768, 896}) {
-        for (int y = (int)surface_level - 1280; y <= (int)surface_level + 512; y += 128) {
+        for (int y = (int)surfaceLevel - 1280; y <= (int)surfaceLevel + 512; y += 128) {
             auto tile = world.get_server_tile(Vec2I(x, y));
             if (!tile)
                 return std::unexpected(std::move(tile.error()));
@@ -630,7 +630,7 @@ namespace {
 }
 }  // namespace
 
-const GameTestRegistration worldMessageBatchDrainsAfterFailure(
+const GameTestRegistration WORLD_MESSAGE_BATCH_DRAINS_AFTER_FAILURE(
     "WorldSnapshot", "WorldMessageBatchDrainsAfterFailure", [](GameTest&) {
         for (bool handlerFailure : {true, false}) {
             List<WorldServerThread::Message> messages;
@@ -686,7 +686,7 @@ const GameTestRegistration worldMessageBatchDrainsAfterFailure(
         }
     });
 
-const GameTestRegistration terrainNamedSelector(
+const GameTestRegistration TERRAIN_NAMED_SELECTOR(
     "TerrainDatabaseTest", "UnknownNamesAndSeededNamedSelectorsPreserveSampling",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -743,7 +743,7 @@ const GameTestRegistration terrainNamedSelector(
         }
     });
 
-const GameTestRegistration worldTimersPreserveOrderAndDeferReentrantActions(
+const GameTestRegistration WORLD_TIMERS_PRESERVE_ORDER_AND_DEFER_REENTRANT_ACTIONS(
     "WorldTimers", "PreserveOrderAndDeferReentrantActions", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -777,7 +777,7 @@ const GameTestRegistration worldTimersPreserveOrderAndDeferReentrantActions(
         EXPECT_EQ(fired, (std::vector<int>{1, 2, 3, 4}));
     });
 
-const GameTestRegistration celestial_chunk_response(
+const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
     "CelestialDatabase", "ChunkResponsePreservesWireBytesAndCachedSystems", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto directory = File::temporary_directory(root.random());
@@ -837,18 +837,18 @@ const GameTestRegistration celestial_chunk_response(
         ASSERT_TRUE(loaded) << loaded.error().what();
         auto planets = loaded->systemObjects.get(location);
         ASSERT_TRUE(planets) << planets.error().what();
-        DataStreamBuffer system_wire;
-        ASSERT_TRUE(system_wire.write(std::uint8_t{2}));
-        ASSERT_TRUE(system_wire.write(CelestialSystemObjects{location, planets->get()}));
-        auto legacy_chunk = *loaded;
-        legacy_chunk.systemObjects.clear();
-        DataStreamBuffer chunk_wire;
-        ASSERT_TRUE(chunk_wire.write(std::uint8_t{1}));
-        ASSERT_TRUE(chunk_wire.write(legacy_chunk));
+        DataStreamBuffer systemWire;
+        ASSERT_TRUE(systemWire.write(std::uint8_t{2}));
+        ASSERT_TRUE(systemWire.write(CelestialSystemObjects{location, planets->get()}));
+        auto legacyChunk = *loaded;
+        legacyChunk.systemObjects.clear();
+        DataStreamBuffer chunkWire;
+        ASSERT_TRUE(chunkWire.write(std::uint8_t{1}));
+        ASSERT_TRUE(chunkWire.write(legacyChunk));
 
         auto database = CelestialMasterDatabase::create(root, path);
         ASSERT_TRUE(database) << database.error().what();
-        auto close_database = make_scope_exit([&] { EXPECT_TRUE((*database)->close()); });
+        auto closeDatabase = make_scope_exit([&] { EXPECT_TRUE((*database)->close()); });
         for (int pass = 0; pass < 2; ++pass) {
             auto chunk = (*database)->respond_to_request(make_left(seed.chunkIndex));
             ASSERT_TRUE(chunk) << chunk.error().what();
@@ -856,20 +856,20 @@ const GameTestRegistration celestial_chunk_response(
             EXPECT_TRUE(chunk->left_ref().persistent);  // Not serialized.
             auto summary = DataStreamBuffer::serialize(*chunk);
             ASSERT_TRUE(summary) << summary.error().what();
-            EXPECT_EQ(*summary, chunk_wire.data());
+            EXPECT_EQ(*summary, chunkWire.data());
 
             auto system = (*database)->respond_to_request(make_right(location));
             ASSERT_TRUE(system) << system.error().what();
             auto objects = DataStreamBuffer::serialize(*system);
             ASSERT_TRUE(objects) << objects.error().what();
-            EXPECT_EQ(*objects, system_wire.data());
+            EXPECT_EQ(*objects, systemWire.data());
         }
     });
 
-const GameTestRegistration compact_candidates_retain_names(
+const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(
     "WorldTemplate", "CompactCandidatesRetainNamesAcrossSourceReplacement", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto ocean_dungeon = [&](String name) {
+        auto oceanDungeon = [&](String name) {
             return BiomeItemDistribution::create(root,
                                                  JsonObject{{"mode", "ocean"},
                                                             {"priority", 0.5},
@@ -881,8 +881,8 @@ const GameTestRegistration compact_candidates_retain_names(
                                                                         {"blockProbability", 1}}}},
                                                  42);
         };
-        auto natural = ocean_dungeon("natural-anchor");
-        auto queued = ocean_dungeon("queued-anchor");
+        auto natural = oceanDungeon("natural-anchor");
+        auto queued = oceanDungeon("queued-anchor");
         auto ordinary =
             BiomeItemDistribution::create(root,
                                           JsonObject{{"mode", "ocean"},
@@ -899,8 +899,8 @@ const GameTestRegistration compact_candidates_retain_names(
         Biome biome;
         biome.surfacePlaceables.itemDistributions.push_back(std::move(*ordinary));
         biome.surfacePlaceables.itemDistributions.push_back(std::move(*natural));
-        auto stored_biome = biome.to_json();
-        if (!fixture.check(stored_biome.has_value(), "store the natural placement distributions"))
+        auto storedBiome = biome.to_json();
+        if (!fixture.check(storedBiome.has_value(), "store the natural placement distributions"))
             return;
 
         WorldRegion region;
@@ -910,7 +910,7 @@ const GameTestRegistration compact_candidates_retain_names(
         auto layout =
             WorldLayout::create(root,
                                 JsonObject{{"worldSize", JsonArray{16, 16}},
-                                           {"biomes", JsonArray{std::move(*stored_biome)}},
+                                           {"biomes", JsonArray{std::move(*storedBiome)}},
                                            {"terrainSelectors", JsonArray{}},
                                            {"layers",
                                             JsonArray{JsonObject{{"yStart", 0},
@@ -926,9 +926,9 @@ const GameTestRegistration compact_candidates_retain_names(
         auto source = (*world)->biome(1);
         if (!fixture.check(source && *source, "read the original biome owner"))
             return;
-        std::weak_ptr<Biome const> natural_owner = *source;
-        auto observe_names = [](BiomeItemDistribution const& distribution,
-                                int x) -> std::weak_ptr<StringSet const> {
+        std::weak_ptr<Biome const> naturalOwner = *source;
+        auto observeNames = [](BiomeItemDistribution const& distribution,
+                               int x) -> std::weak_ptr<StringSet const> {
             auto sample = distribution.item_at(x, 5);
             if (!sample || !*sample)
                 return {};
@@ -937,9 +937,9 @@ const GameTestRegistration compact_candidates_retain_names(
                 return {};
             return std::get<MicroDungeonNames>(item).names;
         };
-        auto natural_names = observe_names((*source)->surfacePlaceables.itemDistributions[1], 12);
-        auto queued_names = observe_names(*queued, -4);
-        if (!fixture.check(!natural_names.expired() && !queued_names.expired(),
+        auto naturalNames = observeNames((*source)->surfacePlaceables.itemDistributions[1], 12);
+        auto queuedNames = observeNames(*queued, -4);
+        if (!fixture.check(!naturalNames.expired() && !queuedNames.expired(),
                            "observe both immutable dungeon-name sets"))
             return;
         source->reset();
@@ -971,8 +971,7 @@ const GameTestRegistration compact_candidates_retain_names(
         (*world)->set_world_layout({});
         distributions.clear();
         if (!fixture
-                 .check(natural_owner.expired() && !natural_names.expired() &&
-                            !queued_names.expired(),
+                 .check(naturalOwner.expired() && !naturalNames.expired() && !queuedNames.expired(),
                         "retained candidates keep their name sets, not the original distributions"))
             return;
         fixture.check(candidates[0].position == Vec2I(12, 5) && candidates[0].priority == 0.5f &&
@@ -985,38 +984,37 @@ const GameTestRegistration compact_candidates_retain_names(
                           candidates[2].dungeonNames->contains("queued-anchor"),
                       "queued candidate keeps its raw sampling coordinates and original names");
         candidates.clear();
-        fixture.check(natural_names.expired() && queued_names.expired(),
+        fixture.check(naturalNames.expired() && queuedNames.expired(),
                       "the last candidates release both name sets");
     });
 
 // This configured asset/math-profile baseline catches unintended world changes.
 // Independently constructed worlds must also agree. Update the fixed hash only
 // for an intentional generation contract change, not to hide nondeterminism.
-const GameTestRegistration fixed_coordinate_generation_is_deterministic(
+const GameTestRegistration FIXED_COORDINATE_GENERATION_IS_DETERMINISTIC(
     "WorldSnapshot", "FixedCoordinateGenerationIsDeterministic", [](GameTest& fixture) {
-        auto storage_path = File::temporary_directory(fixture.root().random());
-        ASSERT_TRUE(storage_path) << storage_path.error().what();
-        auto finally_guard =
-            make_scope_exit([&storage_path]() { EXPECT_TRUE(File::remove_all(*storage_path)); });
-        auto celestial_database =
+        auto storagePath = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(storagePath) << storagePath.error().what();
+        auto finallyGuard =
+            make_scope_exit([&storagePath]() { EXPECT_TRUE(File::remove_all(*storagePath)); });
+        auto celestialDatabase =
             CelestialMasterDatabase::create(fixture.root(),
-                                            File::relative_to(*storage_path, "universe.chunks"));
-        ASSERT_TRUE(celestial_database) << celestial_database.error().what();
-        auto close_database =
-            make_scope_exit([&]() { EXPECT_TRUE((*celestial_database)->close()); });
+                                            File::relative_to(*storagePath, "universe.chunks"));
+        ASSERT_TRUE(celestialDatabase) << celestialDatabase.error().what();
+        auto closeDatabase = make_scope_exit([&]() { EXPECT_TRUE((*celestialDatabase)->close()); });
 
         // Find a real planet: the celestial generator places systems sparsely, and a
         // hand picked coordinate is most likely empty.
         auto systems =
-            (*celestial_database)->scan_systems(RectI::with_size(Vec2I(0, 0), Vec2I(32, 32)));
+            (*celestialDatabase)->scan_systems(RectI::with_size(Vec2I(0, 0), Vec2I(32, 32)));
         ASSERT_TRUE(systems) << systems.error().what();
         ASSERT_FALSE(systems->empty());
         std::optional<CelestialCoordinate> coordinate;
         for (auto const& system : *systems) {
-            auto children = (*celestial_database)->children(system);
+            auto children = (*celestialDatabase)->children(system);
             ASSERT_TRUE(children) << children.error().what();
             for (auto const& child : *children) {
-                auto parameters = (*celestial_database)->parameters(child);
+                auto parameters = (*celestialDatabase)->parameters(child);
                 ASSERT_TRUE(parameters) << parameters.error().what();
                 if (child.is_planetary_body() && *parameters) {
                     coordinate = child;
@@ -1029,43 +1027,43 @@ const GameTestRegistration fixed_coordinate_generation_is_deterministic(
         ASSERT_TRUE(coordinate.has_value()) << "no planetary body found in the scanned region";
         // A separate template for the surface level: a template handed to a WorldServer
         // is modified by world generation.
-        auto surface_template =
-            WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
-        ASSERT_TRUE(surface_template) << surface_template.error().what();
-        auto surface_level = (*surface_template)->surface_level();
+        auto surfaceTemplate =
+            WorldTemplate::create(fixture.root(), *coordinate, *celestialDatabase);
+        ASSERT_TRUE(surfaceTemplate) << surfaceTemplate.error().what();
+        auto surfaceLevel = (*surfaceTemplate)->surface_level();
 
-        auto make_world = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
-            auto world_template =
-                WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
-            if (!world_template)
-                return std::unexpected(std::move(world_template.error()));
+        auto makeWorld = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
+            auto worldTemplate =
+                WorldTemplate::create(fixture.root(), *coordinate, *celestialDatabase);
+            if (!worldTemplate)
+                return std::unexpected(std::move(worldTemplate.error()));
             auto storage = File::ephemeral_file(fixture.root().random());
             if (!storage)
                 return std::unexpected(std::move(storage.error()));
-            return WorldServer::create(fixture.root(), *world_template, *storage);
+            return WorldServer::create(fixture.root(), *worldTemplate, *storage);
         };
-        auto first_world = make_world();
-        ASSERT_TRUE(first_world) << first_world.error().what();
-        auto close_first = make_scope_exit([&]() { EXPECT_TRUE((*first_world)->close()); });
-        auto second_world = make_world();
-        ASSERT_TRUE(second_world) << second_world.error().what();
-        auto close_second = make_scope_exit([&]() { EXPECT_TRUE((*second_world)->close()); });
+        auto firstWorld = makeWorld();
+        ASSERT_TRUE(firstWorld) << firstWorld.error().what();
+        auto closeFirst = make_scope_exit([&]() { EXPECT_TRUE((*firstWorld)->close()); });
+        auto secondWorld = makeWorld();
+        ASSERT_TRUE(secondWorld) << secondWorld.error().what();
+        auto closeSecond = make_scope_exit([&]() { EXPECT_TRUE((*secondWorld)->close()); });
 
-        auto first_hash = sample_world(**first_world, surface_level);
-        ASSERT_TRUE(first_hash) << first_hash.error().what();
-        auto second_hash = sample_world(**second_world, surface_level);
-        ASSERT_TRUE(second_hash) << second_hash.error().what();
+        auto firstHash = sample_world(**firstWorld, surfaceLevel);
+        ASSERT_TRUE(firstHash) << firstHash.error().what();
+        auto secondHash = sample_world(**secondWorld, surfaceLevel);
+        ASSERT_TRUE(secondHash) << secondHash.error().what();
         auto reported = Star::print(*stderr, "WorldSnapshot: {} hashes to 0x{:x}\n",
-                                    coordinate->id(), *first_hash);
+                                    coordinate->id(), *firstHash);
         ASSERT_TRUE(reported) << reported.error().what();
 
-        EXPECT_EQ(*first_hash, *second_hash);
+        EXPECT_EQ(*firstHash, *secondHash);
         // Bounded WeightedPool selection intentionally changes old dungeon choices.
-        EXPECT_EQ(*first_hash, 0xc45d53a5d2740da5ull) << "update the expected hash (printed above)";
+        EXPECT_EQ(*firstHash, 0xc45d53a5d2740da5ull) << "update the expected hash (printed above)";
     });
 
 const GameTestRegistration
-    shipWorldIsDeterministic("WorldSnapshot", "ShipWorldIsDeterministic", [](GameTest& fixture) {
+    SHIP_WORLD_IS_DETERMINISTIC("WorldSnapshot", "ShipWorldIsDeterministic", [](GameTest& fixture) {
         // The ship world does not depend on celestial parameters, so it has its own
         // stable hash.
         auto assets = fixture.root().assets();
@@ -1138,7 +1136,7 @@ const GameTestRegistration
         EXPECT_EQ(firstHash, 0x96a3df5c62832b0bull) << "update the expected hash (printed above)";
     });
 
-const GameTestRegistration stoppedWorldRetainsClientsAndExportsRecoverableChunks(
+const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE_CHUNKS(
     "WorldSnapshot", "StoppedWorldRetainsClientsAndExportsRecoverableChunks",
     [](GameTest& fixture) {
         auto storageResult = File::temporary_file(fixture.root().random());
@@ -1231,7 +1229,7 @@ const GameTestRegistration stoppedWorldRetainsClientsAndExportsRecoverableChunks
         EXPECT_TRUE((*fromFile)->close());
     });
 
-const GameTestRegistration delayedExplosionOutlivesProjectile(
+const GameTestRegistration DELAYED_EXPLOSION_OUTLIVES_PROJECTILE(
     "ProjectileActions", "DelayedExplosionOutlivesProjectile", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -1244,9 +1242,9 @@ const GameTestRegistration delayedExplosionOutlivesProjectile(
         ASSERT_TRUE(
             world->generate_region(RectI::with_size(tilePosition - Vec2I(4, 4), Vec2I(9, 9))));
         world->set_tile_protection_enabled(false);
-        auto material_database = root.material_database();
-        ASSERT_TRUE(material_database) << material_database.error().what();
-        auto dirt = (*material_database)->material_id("dirt");
+        auto materialDatabase = root.material_database();
+        ASSERT_TRUE(materialDatabase) << materialDatabase.error().what();
+        auto dirt = (*materialDatabase)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
         auto modified = world->modify_server_tile(tilePosition, true);
         ASSERT_TRUE(modified) << modified.error().what();
@@ -1289,7 +1287,7 @@ const GameTestRegistration delayedExplosionOutlivesProjectile(
         EXPECT_EQ(world->material(tilePosition, TileLayer::Foreground), EMPTY_MATERIAL_ID);
     });
 
-const GameTestRegistration firstContactTriggersCollisionActionOnce(
+const GameTestRegistration FIRST_CONTACT_TRIGGERS_COLLISION_ACTION_ONCE(
     "ProjectileActions", "FirstContactTriggersCollisionActionOnce", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -1403,7 +1401,7 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce(
 
 Root::Settings projectile_dispatch_settings(GameTest& fixture, String const& directory,
                                             String const& overlay) {
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
@@ -1444,7 +1442,7 @@ std::expected<void, StarException> write_projectile_action(Json const& action, S
     return File::write_file(*serialized, file);
 }
 
-const GameTestRegistration projectile_collision_action_cursor(
+const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
     "ProjectileLifecycle", "CollisionAndReapResumeNestedActionsWithoutReplay",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1459,12 +1457,11 @@ const GameTestRegistration projectile_collision_action_cursor(
                            "create projectile action overlay"))
             return;
 
-        auto dispatch_file = File::relative_to(overlay, "projectile-dispatch.config");
-        auto repair_file = File::relative_to(overlay, "projectile-dispatch-repair.config");
-        auto const repair_action =
+        auto dispatchFile = File::relative_to(overlay, "projectile-dispatch.config");
+        auto repairFile = File::relative_to(overlay, "projectile-dispatch-repair.config");
+        auto const repairAction =
             projectile_dispatch_reference("/projectile-dispatch-repair.config");
-        auto const cycle_action =
-            projectile_dispatch_reference("/PROJECTILE-DISPATCH.config:chain");
+        auto const cycleAction = projectile_dispatch_reference("/PROJECTILE-DISPATCH.config:chain");
         Json document = JsonObject{
             {"mark", projectile_dispatch_child(1)},
             {"Mark", projectile_dispatch_child(3)},
@@ -1475,31 +1472,30 @@ const GameTestRegistration projectile_collision_action_cursor(
                              projectile_dispatch_reference("/PROJECTILE-DISPATCH.config:mark"),
                              projectile_dispatch_reference("/projectile-dispatch.config:mark"),
                              JsonObject{{"action", "option"},
-                                        {"options", JsonArray{repair_action, cycle_action}}},
+                                        {"options", JsonArray{repairAction, cycleAction}}},
                              projectile_dispatch_reference("/projectile-dispatch.config:Mark"),
                          }}}},
         };
-        if (!fixture.check(write_projectile_action(document, dispatch_file).has_value(),
+        if (!fixture.check(write_projectile_action(document, dispatchFile).has_value(),
                            "write nested projectile actions") ||
-            !fixture.check(write_projectile_action(cycle_action, repair_file).has_value(),
+            !fixture.check(write_projectile_action(cycleAction, repairFile).has_value(),
                            "write mixed-case indirect cycle"))
             return;
 
-        auto created_root =
-            Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
-        if (!fixture.check(created_root.has_value(),
-                           created_root ? "create fixture Root" : created_root.error().what()))
+        auto createdRoot = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+        if (!fixture.check(createdRoot.has_value(),
+                           createdRoot ? "create fixture Root" : createdRoot.error().what()))
             return;
-        auto& root = **created_root;
+        auto& root = **createdRoot;
         auto storage = File::ephemeral_file(root.random());
         if (!fixture.check(storage.has_value(), "create ephemeral server storage"))
             return;
-        auto created_world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
-        if (!fixture.check(created_world.has_value(),
-                           created_world ? "create world" : created_world.error().what()))
+        auto createdWorld = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+        if (!fixture.check(createdWorld.has_value(),
+                           createdWorld ? "create world" : createdWorld.error().what()))
             return;
-        auto& world = **created_world;
-        auto close_world = make_scope_exit(
+        auto& world = **createdWorld;
+        auto closeWorld = make_scope_exit(
             [&] { fixture.check(world.close().has_value(), "close projectile fixture world"); });
         world.set_spawning_enabled(false);
         world.set_tile_protection_enabled(false);
@@ -1556,7 +1552,7 @@ const GameTestRegistration projectile_collision_action_cursor(
                                                                {"body",
                                                                 JsonArray{projectile_dispatch_child(
                                                                               4),
-                                                                          repair_action,
+                                                                          repairAction,
                                                                           projectile_dispatch_child(
                                                                               5)}}}}},
                                                {"actionOnHit", JsonArray{}},
@@ -1584,8 +1580,8 @@ const GameTestRegistration projectile_collision_action_cursor(
             }
             return counts;
         };
-        constexpr float dt = 0.025f;
-        if (!fixture.check(projectile.update(dt, 1).has_value(), "sticky first contact succeeds") ||
+        constexpr float DT = 0.025f;
+        if (!fixture.check(projectile.update(DT, 1).has_value(), "sticky first contact succeeds") ||
             !fixture.check(markers() == std::array{0u, 0u, 0u, 0u, 0u, 0u},
                            "contact actions wait until the next tick"))
             return;
@@ -1595,7 +1591,7 @@ const GameTestRegistration projectile_collision_action_cursor(
         RandomSource expected(seed);
         (void)expected.uniform_uint(1);
         root.random().seed(seed);
-        auto failed = projectile.update(dt, 2);
+        auto failed = projectile.update(DT, 2);
         auto chain = failed ? std::string_view{} : std::string_view(failed.error().what());
         if (!fixture.check(!failed && chain.contains("Recursive projectile config action") &&
                                chain.contains("/projectile-dispatch.config:chain") &&
@@ -1607,12 +1603,12 @@ const GameTestRegistration projectile_collision_action_cursor(
             !fixture.check(root.random().next_u64() == expected.next_u64(),
                            "only the selected option consumes RNG"))
             return;
-        if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repair_file)
+        if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repairFile)
                                .has_value(),
                            "repair only the selected config"))
             return;
         (*assets)->hot_reload();
-        auto retried = projectile.update(dt, 3);
+        auto retried = projectile.update(DT, 3);
         if (!fixture.check(retried.has_value(),
                            retried ? "resume collision dispatch" : retried.error().what()) ||
             !fixture.check(root.random().next_u64() == expected.next_u64(),
@@ -1620,23 +1616,23 @@ const GameTestRegistration projectile_collision_action_cursor(
             !fixture.check(markers() == std::array{2u, 1u, 1u, 0u, 0u, 0u},
                            "resume selected config and case-sensitive JSON tail without replay"))
             return;
-        if (!fixture.check(projectile.update(dt, 4).has_value(), "tick continued sticky contact") ||
+        if (!fixture.check(projectile.update(DT, 4).has_value(), "tick continued sticky contact") ||
             !fixture.check(markers() == std::array{2u, 1u, 1u, 0u, 0u, 0u},
                            "continuous contact does not retrigger"))
             return;
 
-        if (!fixture.check(write_projectile_action(repair_action, repair_file).has_value(),
+        if (!fixture.check(write_projectile_action(repairAction, repairFile).has_value(),
                            "install a direct cycle for reap"))
             return;
         (*assets)->hot_reload();
         auto id = projectile.entity_id();
-        auto failed_reap = world.remove_entity(id, true);
-        if (!fixture.check(!failed_reap && world.entity(id) == *source,
+        auto failedReap = world.remove_entity(id, true);
+        if (!fixture.check(!failedReap && world.entity(id) == *source,
                            "failed master reap stays available for retry") ||
             !fixture.check(markers() == std::array{2u, 1u, 1u, 1u, 0u, 0u},
                            "preserve loop cursor and defer timeout"))
             return;
-        if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repair_file)
+        if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repairFile)
                                .has_value(),
                            "repair reap config"))
             return;
@@ -1672,7 +1668,7 @@ struct ProjectileParticleSink : NullRenderCallback {
     StringList accepted;
 };
 
-const GameTestRegistration projectile_spawn_audio(
+const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
     "ProjectileActions", "ZeroTimeOneShotSurvivesReplicaStartupHiding", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1693,14 +1689,14 @@ const GameTestRegistration projectile_spawn_audio(
         auto universe = TestUniverse::create(**root, Vec2U(100, 100));
         ASSERT_TRUE(universe) << universe.error().what();
         (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
-        ASSERT_TRUE((*universe)->waitForWorldReady());
-        auto world = (*universe)->worldClient();
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        ASSERT_TRUE((*universe)->wait_for_world_ready());
+        auto world = (*universe)->world_client();
         auto catalog = (*root)->projectile_database();
         ASSERT_TRUE(world && catalog);
-        constexpr float dt = 1.0f / 32;
+        constexpr float DT = 1.0f / 32;
         ASSERT_TRUE(world->handle_incoming_packets({std::make_shared<StepUpdatePacket>(0.0)}));
-        ASSERT_TRUE(world->update(dt));
+        ASSERT_TRUE(world->update(DT));
 
         auto parameters = Json::parse(R"({
     "scripts":[], "power":0, "speed":0, "timeToLive":10,
@@ -1725,7 +1721,7 @@ const GameTestRegistration projectile_spawn_audio(
         // Four ticks of lead: silence before reveal, both cues on reveal, then
         // only the repeat. Hidden repeating cues must not be replayed as a burst.
         for (int expected : {0, 0, 0, 2, 1, 1}) {
-            ASSERT_TRUE(world->update(dt));
+            ASSERT_TRUE(world->update(DT));
             auto sounds = world->pull_pending_audio();
             EXPECT_EQ(std::ranges::count_if(sounds,
                                             [&](auto const& sound) {
@@ -1736,7 +1732,7 @@ const GameTestRegistration projectile_spawn_audio(
         }
     });
 
-const GameTestRegistration projectile_render_commit(
+const GameTestRegistration PROJECTILE_RENDER_COMMIT(
     "ProjectileLifecycle", "ClientPublishesAcknowledgedEffectsOnMasterAndReplicaFailure",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1750,18 +1746,17 @@ const GameTestRegistration projectile_render_commit(
         if (!fixture.check(File::create_directory(overlay).has_value(),
                            "create client projectile action overlay"))
             return;
-        auto repair_file = File::relative_to(overlay, "projectile-render-repair.config");
-        auto repair_action = projectile_dispatch_reference("/projectile-render-repair.config");
-        if (!fixture.check(write_projectile_action(repair_action, repair_file).has_value(),
+        auto repairFile = File::relative_to(overlay, "projectile-render-repair.config");
+        auto repairAction = projectile_dispatch_reference("/projectile-render-repair.config");
+        if (!fixture.check(write_projectile_action(repairAction, repairFile).has_value(),
                            "install failing render action"))
             return;
 
-        auto created_root =
-            Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
-        if (!fixture.check(created_root.has_value(),
-                           created_root ? "create client Root" : created_root.error().what()))
+        auto createdRoot = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+        if (!fixture.check(createdRoot.has_value(),
+                           createdRoot ? "create client Root" : createdRoot.error().what()))
             return;
-        auto& root = **created_root;
+        auto& root = **createdRoot;
         auto universe = TestUniverse::create(root, Vec2U(100, 100));
         if (!fixture.check(universe.has_value(),
                            universe ? "create client and server" : universe.error().what()))
@@ -1770,11 +1765,12 @@ const GameTestRegistration projectile_render_commit(
             fixture.check((*universe)->close().has_value(), "close client projectile fixture");
         });
         (*universe)->client()->main_player()->log().set_intro_complete(true);
-        if (!fixture.check((*universe)->warpPlayer(InstanceWorldId("outpost")).has_value(),
+        if (!fixture.check((*universe)->warp_player(InstanceWorldId("outpost")).has_value(),
                            "enter client test world") ||
-            !fixture.check((*universe)->waitForWorldReady().has_value(), "wait for client world"))
+            !fixture.check((*universe)->wait_for_world_ready().has_value(),
+                           "wait for client world"))
             return;
-        auto world = (*universe)->worldClient();
+        auto world = (*universe)->world_client();
         auto catalog = root.projectile_database();
         auto assets = root.assets();
         if (!fixture.check(world && catalog && assets, "load active client and projectile catalog"))
@@ -1782,7 +1778,7 @@ const GameTestRegistration projectile_render_commit(
         world->set_async_lighting(false);
         world->set_full_bright(true);
         Vec2F const origin(world->client_window().center());
-        auto make_projectile = [&](JsonArray actions) {
+        auto makeProjectile = [&](JsonArray actions) {
             return (*catalog)
                 ->create_projectile("grenade", JsonObject{{"timeToLive", 10},
                                                           {"power", 0},
@@ -1806,9 +1802,9 @@ const GameTestRegistration projectile_render_commit(
         // Fault the sink itself while the action work is already complete; both
         // authorities must keep the rejected particle and the untouched suffix.
         for (auto mode : {EntityMode::Master, EntityMode::Slave}) {
-            auto probe = make_projectile({projectile_dispatch_particle("sink-prefix"),
-                                          projectile_dispatch_particle("sink-middle"),
-                                          projectile_dispatch_particle("sink-tail")});
+            auto probe = makeProjectile({projectile_dispatch_particle("sink-prefix"),
+                                         projectile_dispatch_particle("sink-middle"),
+                                         projectile_dispatch_particle("sink-tail")});
             if (!fixture.check(probe && (*probe)->init(*world, 16318, mode),
                                "initialize projectile with a fault-injecting sink"))
                 return;
@@ -1816,13 +1812,13 @@ const GameTestRegistration projectile_render_commit(
                 fixture.check((*probe)->uninit().has_value(), "uninitialize isolated sink fixture");
             });
             ProjectileParticleSink sink;
-            auto sink_ref = std::ref(static_cast<RenderCallback&>(sink));
-            auto rejected = (*probe)->destroy(sink_ref);
+            auto sinkRef = std::ref(static_cast<RenderCallback&>(sink));
+            auto rejected = (*probe)->destroy(sinkRef);
             if (!fixture.check(!rejected && sink.accepted == StringList{"sink-prefix"},
                                "sink acknowledges only the first event") ||
-                !fixture.check((*probe)->destroy(sink_ref).has_value(),
+                !fixture.check((*probe)->destroy(sinkRef).has_value(),
                                "retry the failed particle submission") ||
-                !fixture.check((*probe)->destroy(sink_ref).has_value(),
+                !fixture.check((*probe)->destroy(sinkRef).has_value(),
                                "death dispatch is complete after success") ||
                 !fixture.check(sink.accepted ==
                                    StringList{"sink-prefix", "sink-middle", "sink-tail"},
@@ -1830,49 +1826,49 @@ const GameTestRegistration projectile_render_commit(
                 return;
         }
 
-        auto master = make_projectile({projectile_dispatch_particle("master-prefix"), repair_action,
-                                       projectile_dispatch_particle("master-tail")});
-        auto donor = make_projectile({projectile_dispatch_particle("replica-prefix"), repair_action,
-                                      projectile_dispatch_particle("replica-tail")});
+        auto master = makeProjectile({projectile_dispatch_particle("master-prefix"), repairAction,
+                                      projectile_dispatch_particle("master-tail")});
+        auto donor = makeProjectile({projectile_dispatch_particle("replica-prefix"), repairAction,
+                                     projectile_dispatch_particle("replica-tail")});
         if (!fixture.check(master && donor && world->add_entity(*master) && (*master)->is_master(),
                            "register the real client master projectile"))
             return;
-        auto master_id = (*master)->entity_id();
+        auto masterId = (*master)->entity_id();
         auto store = (*donor)->net_store();
         auto state = (*donor)->write_net_state();
-        constexpr EntityId replica_id = 16319;
+        constexpr EntityId REPLICA_ID = 16319;
         if (!fixture.check(store && state, "encode replica projectile network state") ||
             !fixture.check(world
                                ->handle_incoming_packets(
                                    {std::make_shared<EntityCreatePacket>(EntityType::Projectile,
                                                                          std::move(*store),
                                                                          std::move(state->first),
-                                                                         replica_id)})
+                                                                         REPLICA_ID)})
                                .has_value(),
                            "publish projectile replica through the client packet path"))
             return;
-        auto replica = world->entity(replica_id);
+        auto replica = world->entity(REPLICA_ID);
         if (!fixture.check(replica && replica->is_slave(), "install replica with slave authority"))
             return;
-        constexpr float dt = 1.0f / 60;
+        constexpr float DT = 1.0f / 60;
         for (int tick = 0; tick < 30; ++tick) {
-            if (!fixture.check(world->update(dt).has_value(), "advance past startup hiding"))
+            if (!fixture.check(world->update(DT).has_value(), "advance past startup hiding"))
                 return;
         }
 
         auto received = world->handle_incoming_packets(
-            {std::make_shared<EntityDestroyPacket>(replica_id, ByteArray{}, true)});
+            {std::make_shared<EntityDestroyPacket>(REPLICA_ID, ByteArray{}, true)});
         if (!fixture.check(received.has_value(), "accept authoritative projectile death packet"))
             return;
-        for (int tick = 0; tick < 30 && world->entity(replica_id); ++tick) {
-            if (!fixture.check(world->update(dt).has_value(),
+        for (int tick = 0; tick < 30 && world->entity(REPLICA_ID); ++tick) {
+            if (!fixture.check(world->update(DT).has_value(),
                                "advance interpolation until replica retirement"))
                 return;
         }
-        auto master_failed = world->remove_entity(master_id, true);
-        if (!fixture.check(!master_failed && world->entity(master_id) == *master,
+        auto masterFailed = world->remove_entity(masterId, true);
+        if (!fixture.check(!masterFailed && world->entity(masterId) == *master,
                            "master failure stays attached") ||
-            !fixture.check(!world->entity(replica_id) && replica->in_world(),
+            !fixture.check(!world->entity(REPLICA_ID) && replica->in_world(),
                            "authoritative slave removal detaches its remaining presentation work"))
             return;
         WorldRenderData display;
@@ -1887,22 +1883,21 @@ const GameTestRegistration projectile_render_commit(
                            "client publishes both accepted prefixes without a premature tail"))
             return;
         if (!fixture.check(write_projectile_action(projectile_dispatch_particle("repaired-middle"),
-                                                   repair_file)
+                                                   repairFile)
                                .has_value(),
                            "repair client death action"))
             return;
         (*assets)->hot_reload();
-        auto master_reaped = world->remove_entity(master_id, true);
-        if (!fixture.check(master_reaped.has_value(), master_reaped
-                                                          ? "finish client master removal"
-                                                          : master_reaped.error().what()) ||
-            !fixture.check(world->update(dt).has_value(),
+        auto masterReaped = world->remove_entity(masterId, true);
+        if (!fixture.check(masterReaped.has_value(), masterReaped ? "finish client master removal"
+                                                                  : masterReaped.error().what()) ||
+            !fixture.check(world->update(DT).has_value(),
                            "finish detached replica work next tick") ||
             !fixture
                  .check(world->render(display, 0, std::nullopt, PresentationContext()).has_value(),
                         "render acknowledged suffixes"))
             return;
-        fixture.check(!world->entity(master_id) && !replica->in_world(),
+        fixture.check(!world->entity(masterId) && !replica->in_world(),
                       "both projectiles finish removal");
         fixture.check(count("master-prefix") == 1 && count("replica-prefix") == 1 &&
                           count("repaired-middle") == 2 && count("master-tail") == 1 &&
@@ -1911,7 +1906,7 @@ const GameTestRegistration projectile_render_commit(
                       "retries");
     });
 
-const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
+const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSITIONS(
     "WorldSnapshot", "ClientSnapshotsRetainPresenceAcrossCameraTransitions", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -2141,7 +2136,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
         }
     });
 
-const GameTestRegistration entity_update_set_borrows_packet(
+const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
     "WorldSnapshot", "EntityUpdateSetBorrowsSharedPacketAndForwardsEmptyUpdate",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -2149,14 +2144,14 @@ const GameTestRegistration entity_update_set_borrows_packet(
         if (!fixture.check(universe.has_value(),
                            universe ? "create test universe" : universe.error().what()))
             return;
-        auto close_universe = make_scope_exit(
+        auto closeUniverse = make_scope_exit(
             [&] { fixture.check((*universe)->close().has_value(), "close test universe"); });
         auto uuid = (*universe)->client()->main_player()->uuid();
         if (!fixture.check(uuid.has_value(), "get observer player UUID") ||
-            !fixture.check((*universe)->warpPlayer(ClientShipWorldId(*uuid)).has_value(),
+            !fixture.check((*universe)->warp_player(ClientShipWorldId(*uuid)).has_value(),
                            "enter the observer world"))
             return;
-        auto client = (*universe)->worldClient();
+        auto client = (*universe)->world_client();
         if (!fixture.check(client && client->in_world(), "observer client is in a world"))
             return;
         ConnectionId const observer = client->connection();
@@ -2170,7 +2165,7 @@ const GameTestRegistration entity_update_set_borrows_packet(
         if (!fixture.check(server.has_value(),
                            server ? "create world server" : server.error().what()))
             return;
-        auto close_server = make_scope_exit(
+        auto closeServer = make_scope_exit(
             [&] { fixture.check((*server)->close().has_value(), "close world server"); });
         (*server)->set_spawning_enabled(false);
         for (auto connection : {owner, observer}) {

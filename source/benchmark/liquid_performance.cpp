@@ -20,9 +20,9 @@ struct LiquidScenario {
     int height;
     std::optional<unsigned> budget;
     bool monitored;
-    bool multiple_liquids;
-    bool read_recovery;
-    bool steady_windows = false;
+    bool multipleLiquids;
+    bool readRecovery;
+    bool steadyWindows = false;
 };
 
 // This is the engine's real environment boundary: a finite, horizontally wrapped
@@ -40,7 +40,7 @@ public:
 
     std::expected<CellularLiquidCell<LiquidId>, StarException>
     cell(Vec2I const& position) const override {
-        if (std::exchange(fail_next_read, false))
+        if (std::exchange(failNextRead, false))
             return std::unexpected(StarException("Transient performance basin read failure"));
         auto point = unique_location(position);
         if (point[1] < 0 || point[1] >= height)
@@ -59,15 +59,15 @@ public:
         return {};
     }
 
-    std::expected<void, StarException> liquid_interaction(Vec2I const& a, LiquidId a_liquid,
+    std::expected<void, StarException> liquid_interaction(Vec2I const& a, LiquidId aLiquid,
                                                           Vec2I const& b,
-                                                          LiquidId b_liquid) override {
+                                                          LiquidId bLiquid) override {
         mix(a[0]);
         mix(a[1]);
-        mix(a_liquid);
+        mix(aLiquid);
         mix(b[0]);
         mix(b[1]);
-        mix(b_liquid);
+        mix(bLiquid);
         return {};
     }
 
@@ -95,7 +95,7 @@ public:
     int width;
     int height;
     std::vector<CellularLiquidFlowCell<LiquidId>> cells;
-    mutable bool fail_next_read = false;
+    mutable bool failNextRead = false;
     std::uint64_t trace = 1469598103934665603ULL;
 };
 
@@ -106,7 +106,7 @@ struct LiquidRun {
           engine(0x43bd159, parameters, basin) {
         for (int y = 0; y < scenario.height; ++y) {
             for (int x = 0; x < scenario.width; ++x) {
-                auto liquid = scenario.multiple_liquids && x >= scenario.width / 2 ? lava : water;
+                auto liquid = scenario.multipleLiquids && x >= scenario.width / 2 ? lava : water;
                 float level = 0.75f + static_cast<float>((x * 13 + y * 7) % 9) / 32.0f;
                 basin->cells[y * scenario.width + x] = {liquid, level,
                                                         static_cast<float>(scenario.height - y)};
@@ -128,15 +128,15 @@ struct LiquidRun {
                  RectI(scenario.width / 2, 8, scenario.width / 2 + 8, 12),
                  RectI(scenario.width - 4, 0, scenario.width, 4)});
         }
-        if (scenario.multiple_liquids)
+        if (scenario.multipleLiquids)
             engine.set_liquid_tick_delta(lava, 2);
-        if (scenario.steady_windows) {
+        if (scenario.steadyWindows) {
             auto warmed = engine.update();
             if (!warmed)
                 return std::unexpected(std::move(warmed.error()));
         }
-        if (scenario.read_recovery) {
-            basin->fail_next_read = true;
+        if (scenario.readRecovery) {
+            basin->failNextRead = true;
             auto failed = engine.update();
             if (failed)
                 return std::unexpected(
@@ -194,21 +194,21 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
         auto prepared = reference.prepare(scenario, *lava);
         if (!prepared)
             return std::unexpected(std::move(prepared.error()));
-        auto initial_mass = reference.basin->mass();
-        auto initial_active = reference.engine.active_cells();
+        auto initialMass = reference.basin->mass();
+        auto initialActive = reference.engine.active_cells();
         auto updated = reference.engine.update();
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        auto expected_digest = reference.digest();
-        auto expected_active = reference.engine.active_cells();
-        if (std::abs(reference.basin->mass() - initial_mass) > initial_mass * 0.000001)
+        auto expectedDigest = reference.digest();
+        auto expectedActive = reference.engine.active_cells();
+        if (std::abs(reference.basin->mass() - initialMass) > initialMass * 0.000001)
             return std::unexpected(
                 StarException("Liquid benchmark reference did not conserve mass"));
 
         benchmark::RegisterBenchmark(scenario.name.data(), [&session, scenario, parameters,
                                                             water = *water, lava = *lava,
-                                                            initial_mass, initial_active,
-                                                            expected_digest, expected_active](
+                                                            initialMass, initialActive,
+                                                            expectedDigest, expectedActive](
                                                                benchmark::State& state) {
             for (auto _ : state) {
                 state.PauseTiming();
@@ -227,9 +227,9 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
                         session.fail(state, updated.error());
                         break;
                     }
-                    if (run.digest() != expected_digest ||
-                        run.engine.active_cells() != expected_active ||
-                        std::abs(run.basin->mass() - initial_mass) > initial_mass * 0.000001) {
+                    if (run.digest() != expectedDigest ||
+                        run.engine.active_cells() != expectedActive ||
+                        std::abs(run.basin->mass() - initialMass) > initialMass * 0.000001) {
                         session.fail(state, "Liquid benchmark changed selected cells, callback "
                                             "order, output or mass");
                         break;
@@ -239,11 +239,11 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
             }
             // Exact split counters survive JSON's double representation and permit
             // comparison of production state, active selection and callback order A/B.
-            state.counters["digest_hi"] = static_cast<std::uint32_t>(expected_digest >> 32);
-            state.counters["digest_lo"] = static_cast<std::uint32_t>(expected_digest);
-            state.counters["active_after"] = expected_active;
-            state.counters["active_before"] = initial_active;
-            state.counters["mass_before"] = initial_mass;
+            state.counters["digest_hi"] = static_cast<std::uint32_t>(expectedDigest >> 32);
+            state.counters["digest_lo"] = static_cast<std::uint32_t>(expectedDigest);
+            state.counters["active_after"] = expectedActive;
+            state.counters["active_before"] = initialActive;
+            state.counters["mass_before"] = initialMass;
         });
     }
     return {};

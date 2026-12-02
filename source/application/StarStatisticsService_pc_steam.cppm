@@ -53,15 +53,15 @@ public:
     [[nodiscard]] std::expected<void, StarException> flush() override;
     bool reset() override;
 private:
-    std::expected<void, StarException> on_user_stats_stored(UserStatsStored_t& callback);
-    std::expected<void, StarException> on_achievement_stored(UserAchievementStored_t& callback);
+    std::expected<void, StarException> on_user_stats_stored_(UserStatsStored_t& callback);
+    std::expected<void, StarException> on_achievement_stored_(UserAchievementStored_t& callback);
 
-    std::shared_ptr<PcPlatformServicesState> m_state;
-    std::uint64_t m_app_id;
-    bool m_initialized = false;
-    std::optional<StarException> m_error;
-    SteamCallback<SteamStatisticsService, UserStatsStored_t> m_callback_user_stats_stored;
-    SteamCallback<SteamStatisticsService, UserAchievementStored_t> m_callback_achievement_stored;
+    std::shared_ptr<PcPlatformServicesState> state_;
+    std::uint64_t appId_;
+    bool initialized_ = false;
+    std::optional<StarException> error_;
+    SteamCallback<SteamStatisticsService, UserStatsStored_t> callbackUserStatsStored_;
+    SteamCallback<SteamStatisticsService, UserAchievementStored_t> callbackAchievementStored_;
 };
 
 }  // namespace Star

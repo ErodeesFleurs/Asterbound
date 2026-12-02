@@ -27,12 +27,12 @@ namespace {
 namespace fs = std::filesystem;
 using State = StandaloneUpdateState;
 #ifdef STAR_SYSTEM_WINDOWS
-constexpr auto Helper = "asterbound-updater.exe";
+constexpr auto HELPER = "asterbound-updater.exe";
 #else
-constexpr auto Helper = "asterbound-updater";
+constexpr auto HELPER = "asterbound-updater";
 #endif
 
-fs::path executablePath() {
+fs::path executable_path() {
     std::error_code error;
 #if defined(STAR_SYSTEM_WINDOWS) && (defined(__x86_64__) || defined(_M_X64))
     std::wstring path(256, L'\0');
@@ -60,7 +60,7 @@ fs::path executablePath() {
 #endif
 }
 
-bool isPackagedClient(fs::path const& path) {
+bool is_packaged_client(fs::path const& path) {
 #ifdef STAR_SYSTEM_WINDOWS
     return path.filename() == "asterbound.exe" && path.parent_path().filename() == "win";
 #else
@@ -74,7 +74,7 @@ bool isPackagedClient(fs::path const& path) {
 #endif
 }
 
-bool regularHelper(fs::path const& helper) {
+bool regular_helper(fs::path const& helper) {
 #ifdef STAR_SYSTEM_WINDOWS
     auto attributes = GetFileAttributesW(helper.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES &&
@@ -87,7 +87,7 @@ bool regularHelper(fs::path const& helper) {
 #endif
 }
 
-bool createPrivateDirectory(fs::path const& path) {
+bool create_private_directory(fs::path const& path) {
 #ifdef STAR_SYSTEM_WINDOWS
     // Do not inherit a permissive DACL from a shared TEMP. Owner Rights also
     // applies to the copy subsequently created inside this directory.
@@ -109,7 +109,7 @@ bool createPrivateDirectory(fs::path const& path) {
 // SDL 3.4.8's argv encoder does not double *runs* of backslashes before
 // quotes. Encode the CommandLineToArgvW/Go convention explicitly: every
 // argument is quoted, including empty strings. There is no command shell.
-std::string windowsCommandLine(std::vector<char const*> const& args) {
+std::string windows_command_line(std::vector<char const*> const& args) {
     std::string line;
     for (auto arg : args) {
         if (!arg)
@@ -135,25 +135,25 @@ std::string windowsCommandLine(std::vector<char const*> const& args) {
 #endif
 }  // namespace
 
-void StandaloneUpdate::captureLaunch(StringList const& arguments) {
-    auto client = executablePath();
-    if (!isPackagedClient(client) || !regularHelper(client.parent_path() / Helper))
+void StandaloneUpdate::capture_launch(StringList const& arguments) {
+    auto client = executable_path();
+    if (!is_packaged_client(client) || !regular_helper(client.parent_path() / HELPER))
         return;
     auto cwd = File::current_directory();
     if (!cwd)
         return;
-    m_client = std::move(client);
-    m_workingDirectory = std::move(*cwd);
-    m_arguments = arguments;
-    m_state = State::Ready;
+    client_ = std::move(client);
+    workingDirectory_ = std::move(*cwd);
+    arguments_ = arguments;
+    state_ = State::Ready;
 }
 
 void StandaloneUpdate::start(String const& targetVersion) {
-    if (m_state != State::Ready && m_state != State::Failed)
+    if (state_ != State::Ready && state_ != State::Failed)
         return;
-    m_state = State::Failed;
-    auto helper = m_client.parent_path() / Helper;
-    if (!regularHelper(helper))
+    state_ = State::Failed;
+    auto helper = client_.parent_path() / HELPER;
+    if (!regular_helper(helper))
         return;
     std::error_code error;
 #ifdef STAR_SYSTEM_WINDOWS
@@ -167,18 +167,18 @@ void StandaloneUpdate::start(String const& targetVersion) {
     if (error || !temp.is_absolute() || !secure_random_fill(nonce))
         return;
     auto dir = temp / ("asterbound-update-" + hex_encode(nonce).utf8());
-    if (!createPrivateDirectory(dir))
+    if (!create_private_directory(dir))
         return;
-    auto copy = dir / Helper;
+    auto copy = dir / HELPER;
     if (fs::copy_file(helper, copy, error)) {
         auto executable = copy.u8string();
-        auto client = m_client.u8string();
+        auto client = client_.u8string();
         std::vector<char const*> args;
-        args.reserve(6 + m_arguments.size());
+        args.reserve(6 + arguments_.size());
         args.insert(args.end(), {reinterpret_cast<char const*>(executable.c_str()), "--install",
                                  PRODUCT_VERSION.data(), targetVersion.utf8().c_str(),
                                  reinterpret_cast<char const*>(client.c_str())});
-        for (auto const& arg : m_arguments)
+        for (auto const& arg : arguments_)
             args.push_back(arg.utf8().c_str());
         args.push_back(nullptr);
         auto props = SDL_CreateProperties();
@@ -186,21 +186,21 @@ void StandaloneUpdate::start(String const& targetVersion) {
             SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args.data()) &&
 #ifdef STAR_SYSTEM_WINDOWS
             SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_CMDLINE_STRING,
-                                  windowsCommandLine(args).c_str()) &&
+                                  windows_command_line(args).c_str()) &&
             SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN,
                                    true) &&  // CREATE_NO_WINDOW, still a direct child on Windows
 #endif
             SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING,
-                                  m_workingDirectory.utf8().c_str()) &&
+                                  workingDirectory_.utf8().c_str()) &&
             SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,
                                   SDL_PROCESS_STDIO_APP) &&
             SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,
                                   SDL_PROCESS_STDIO_APP))
-            m_process.reset(SDL_CreateProcessWithProperties(props));
+            process_.reset(SDL_CreateProcessWithProperties(props));
         if (props)
             SDL_DestroyProperties(props);
     }
-    if (!m_process) {
+    if (!process_) {
         EmergencyLog::warn("Could not launch standalone updater: {}",
                            error ? error.message() : std::string(SDL_GetError()));
         fs::remove(copy, error);
@@ -211,33 +211,33 @@ void StandaloneUpdate::start(String const& targetVersion) {
     // helper that rejects its installation before finding a trusted cleanup
     // sibling cannot unlink its running executable: reap that case here.
 #ifdef STAR_SYSTEM_WINDOWS
-    m_tempDirectory = std::move(dir);
+    tempDirectory_ = std::move(dir);
 #endif
-    m_readyBytes = 0;
-    m_afterExit = State::Failed;
-    m_state = State::Preparing;
+    readyBytes_ = 0;
+    afterExit_ = State::Failed;
+    state_ = State::Preparing;
 }
 
-void StandaloneUpdate::closeInput(State afterExit) {
-    if (auto input = SDL_GetProcessInput(m_process.get()))
+void StandaloneUpdate::close_input_(State afterExit) {
+    if (auto input = SDL_GetProcessInput(process_.get()))
         SDL_CloseIO(input);
-    m_afterExit = afterExit;
-    m_state = State::Cancelling;
+    afterExit_ = afterExit;
+    state_ = State::Cancelling;
 }
 
 void StandaloneUpdate::cancel() {
-    if (m_process && m_state == State::Preparing)
-        closeInput(State::Ready);
+    if (process_ && state_ == State::Preparing)
+        close_input_(State::Ready);
 }
 
 bool StandaloneUpdate::poll() {
-    if (!m_process)
+    if (!process_)
         return false;
-    if (SDL_WaitProcess(m_process.get(), false, nullptr)) {
-        m_process.reset();
+    if (SDL_WaitProcess(process_.get(), false, nullptr)) {
+        process_.reset();
 #ifdef STAR_SYSTEM_WINDOWS
         // Pin the directory against rename; never follow a replacement junction.
-        auto dir = CreateFileW(m_tempDirectory.c_str(), FILE_READ_ATTRIBUTES,
+        auto dir = CreateFileW(tempDirectory_.c_str(), FILE_READ_ATTRIBUTES,
                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (dir != INVALID_HANDLE_VALUE) {
@@ -246,38 +246,38 @@ bool StandaloneUpdate::poll() {
                         (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
                         !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
             if (safe)
-                DeleteFileW((m_tempDirectory / Helper).c_str());
+                DeleteFileW((tempDirectory_ / HELPER).c_str());
             CloseHandle(dir);
             if (safe)
-                RemoveDirectoryW(m_tempDirectory.c_str());
+                RemoveDirectoryW(tempDirectory_.c_str());
         }
-        m_tempDirectory.clear();
+        tempDirectory_.clear();
 #endif
-        m_state = m_afterExit;
+        state_ = afterExit_;
         return false;
     }
-    if (m_state != State::Preparing)
+    if (state_ != State::Preparing)
         return false;
-    constexpr std::string_view ready = "READY\n", commit = "COMMIT\n";
-    auto output = SDL_GetProcessOutput(m_process.get());
-    std::array<char, ready.size() + 1> buffer;
+    constexpr std::string_view READY = "READY\n", COMMIT = "COMMIT\n";
+    auto output = SDL_GetProcessOutput(process_.get());
+    std::array<char, READY.size() + 1> buffer;
     auto count = output ? SDL_ReadIO(output, buffer.data(), buffer.size()) : 0;
     if (!count && output && SDL_GetIOStatus(output) == SDL_IO_STATUS_NOT_READY)
         return false;
-    if (!count || !ready.substr(m_readyBytes).starts_with(std::string_view(buffer.data(), count))) {
-        closeInput(State::Failed);
+    if (!count || !READY.substr(readyBytes_).starts_with(std::string_view(buffer.data(), count))) {
+        close_input_(State::Failed);
         return false;
     }
-    m_readyBytes += count;
-    if (m_readyBytes != ready.size())
+    readyBytes_ += count;
+    if (readyBytes_ != READY.size())
         return false;
-    auto input = SDL_GetProcessInput(m_process.get());
-    if (!input || SDL_WriteIO(input, commit.data(), commit.size()) != commit.size()) {
-        closeInput(State::Failed);
+    auto input = SDL_GetProcessInput(process_.get());
+    if (!input || SDL_WriteIO(input, COMMIT.data(), COMMIT.size()) != COMMIT.size()) {
+        close_input_(State::Failed);
         return false;
     }
-    m_state = State::Restarting;
-    m_process.reset();  // closes the pipes; never waits for the installer or the restarted game
+    state_ = State::Restarting;
+    process_.reset();  // closes the pipes; never waits for the installer or the restarted game
     return true;
 }
 

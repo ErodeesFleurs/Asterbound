@@ -22,28 +22,28 @@ Image patterned_image(Vec2U size, PixelFormat format) {
 }
 
 void expect_png_pixels(std::string_view name, std::string_view png, Vec2U size, PixelFormat format,
-                       std::span<Vec4B const> bottom_up_pixels) {
+                       std::span<Vec4B const> bottomUpPixels) {
     SCOPED_TRACE(name);
     Logger logger;
     logger.remove_stdout_sink();
     ExternalBuffer source(png);
     auto metadata = Image::read_png_metadata(logger, source);
     ASSERT_TRUE(metadata) << metadata.error().what();
-    auto [metadata_size, metadata_format] = *metadata;
-    EXPECT_EQ(metadata_size, size);
-    EXPECT_EQ(metadata_format, format);
+    auto [metadataSize, metadataFormat] = *metadata;
+    EXPECT_EQ(metadataSize, size);
+    EXPECT_EQ(metadataFormat, format);
 
     ASSERT_TRUE(source.seek(0));
     auto decoded = Image::read_png(logger, source);
     ASSERT_TRUE(decoded) << decoded.error().what();
     ASSERT_EQ(decoded->size(), size);
     ASSERT_EQ(decoded->pixel_format(), format);
-    ASSERT_EQ(bottom_up_pixels.size(), size[0] * size[1]);
+    ASSERT_EQ(bottomUpPixels.size(), size[0] * size[1]);
     for (unsigned y = 0; y < size[1]; ++y)
         for (unsigned x = 0; x < size[0]; ++x) {
             auto pixel = decoded->get(x, y);
             ASSERT_TRUE(pixel) << pixel.error().what();
-            EXPECT_EQ(*pixel, bottom_up_pixels[y * size[0] + x]) << "at (" << x << ", " << y << ")";
+            EXPECT_EQ(*pixel, bottomUpPixels[y * size[0] + x]) << "at (" << x << ", " << y << ")";
         }
 }
 }  // namespace
@@ -83,23 +83,23 @@ TEST(ImageStorageTest, RectangleClippingDoesNotWrapUnsignedEndpoints) {
 
 TEST(ImageStorageTest, CropsAndClippedCopiesPreserveRawChannelsAcrossByteFormats) {
     // One case per 3/4-byte width path, including raw BGR ordering.
-    constexpr std::array formats{std::pair{PixelFormat::RGB24, PixelFormat::BGR24},
+    constexpr std::array FORMATS{std::pair{PixelFormat::RGB24, PixelFormat::BGR24},
                                  std::pair{PixelFormat::BGR24, PixelFormat::RGBA32},
                                  std::pair{PixelFormat::RGBA32, PixelFormat::RGB24},
                                  std::pair{PixelFormat::BGRA32, PixelFormat::RGBA32}};
-    for (auto [source_format, target_format] : formats) {
-        Image source = patterned_image({5, 3}, source_format);
+    for (auto [sourceFormat, targetFormat] : FORMATS) {
+        Image source = patterned_image({5, 3}, sourceFormat);
         auto original = std::vector<std::uint8_t>(source.span().begin(), source.span().end());
         unsigned from = source.bytes_per_pixel();
         auto cropped = source.sub_image({2, 1}, {3, 2});
         ASSERT_TRUE(cropped);
-        EXPECT_EQ(cropped->pixel_format(), source_format);
+        EXPECT_EQ(cropped->pixel_format(), sourceFormat);
         for (unsigned y = 0; y < 2; ++y)
             for (unsigned x = 0; x < 3; ++x)
                 for (unsigned c = 0; c < from; ++c)
                     EXPECT_EQ(cropped->span()[(y * 3 + x) * from + c],
                               original[((y + 1) * 5 + x + 2) * from + c]);
-        Image target = Image::filled({4, 3}, {91, 92, 93, 94}, target_format);
+        Image target = Image::filled({4, 3}, {91, 92, 93, 94}, targetFormat);
         auto expected = std::vector<std::uint8_t>(target.span().begin(), target.span().end());
         unsigned to = target.bytes_per_pixel();
         for (unsigned y = 0; y < 2; ++y)
@@ -109,8 +109,8 @@ TEST(ImageStorageTest, CropsAndClippedCopiesPreserveRawChannelsAcrossByteFormats
                         c < from ? original[(y * 5 + x) * from + c] : 255;
         ASSERT_TRUE(target.copy_into({1, 1}, source));
         EXPECT_TRUE(std::ranges::equal(target.span(), expected));
-        Image converted = source.convert(target_format);
-        EXPECT_EQ(converted.pixel_format(), target_format);
+        Image converted = source.convert(targetFormat);
+        EXPECT_EQ(converted.pixel_format(), targetFormat);
         for (std::size_t p = 0; p < 15; ++p)
             for (unsigned c = 0; c < to; ++c)
                 EXPECT_EQ(converted.span()[p * to + c], c < from ? original[p * from + c] : 255);
@@ -126,13 +126,13 @@ TEST(ImageStorageTest, AliasedPasteAndSourceOverRetainForwardFeedback) {
     EXPECT_EQ(paste.get32(1, 0), Vec4B(1, 0, 0, 255));
     EXPECT_EQ(paste.get32(2, 0), Vec4B(1, 0, 0, 255));
     Image vertical = patterned_image({2, 3}, PixelFormat::RGB24);
-    std::array<std::uint8_t, 6> first_row;
-    std::copy_n(vertical.span().begin(), first_row.size(), first_row.begin());
+    std::array<std::uint8_t, 6> firstRow;
+    std::copy_n(vertical.span().begin(), firstRow.size(), firstRow.begin());
     ASSERT_TRUE(vertical.copy_into({0, 1}, vertical));
     for (unsigned y = 1; y < 3; ++y)
         EXPECT_TRUE(
-            std::ranges::equal(vertical.span().subspan(y * first_row.size(), first_row.size()),
-                               first_row));
+            std::ranges::equal(vertical.span().subspan(y * firstRow.size(), firstRow.size()),
+                               firstRow));
     Image draw(3, 1);
     draw.set32(0, 0, {50, 0, 0, 128});
     draw.set32(1, 0, {100, 0, 0, 64});
@@ -153,14 +153,14 @@ TEST(ImageStorageTest, SourceOverTruncatesOnlyTheFinalPremultipliedChannels) {
         for (unsigned alpha = 0; alpha != 256; ++alpha)
             source.set32(alpha, 0, {11, 127, 255, static_cast<std::uint8_t>(alpha)});
         ASSERT_TRUE(target.draw_into({0, 1}, source));
-        auto destination_alpha = target.bytes_per_pixel() == 4 ? 253 : 255;
+        auto destinationAlpha = target.bytes_per_pixel() == 4 ? 253 : 255;
         for (unsigned alpha = 0; alpha != 256; ++alpha) {
             auto actual = target.get(alpha, 1);
             ASSERT_TRUE(actual);
-            auto coverage = alpha * 255 + destination_alpha * (255 - alpha);
+            auto coverage = alpha * 255 + destinationAlpha * (255 - alpha);
             EXPECT_EQ(*actual, Vec4B(11 * coverage / 65025, 127 * coverage / 65025, coverage / 255,
                                      coverage / 255));
-            EXPECT_EQ(*target.get(alpha, 0), Vec4B(11, 127, 255, destination_alpha));
+            EXPECT_EQ(*target.get(alpha, 0), Vec4B(11, 127, 255, destinationAlpha));
         }
     }
 }
@@ -173,15 +173,15 @@ TEST(ImageStorageTest, ResetAndFloatOwnershipPreserveTheirStorageContracts) {
     image.reset({2, 3});
     EXPECT_TRUE(std::ranges::all_of(image.span(), [](auto byte) { return byte == 0; }));
     Image floating({2, 1}, PixelFormat::RGBA_F);
-    constexpr std::array<std::uint32_t, 8> bits{0x7fc00019, 0x80000000, 0x3f800000, 0,
+    constexpr std::array<std::uint32_t, 8> BITS{0x7fc00019, 0x80000000, 0x3f800000, 0,
                                                 0xffc00123, 1,          0x7f800000, 0xff800000};
-    std::memcpy(floating.span().data(), bits.data(), sizeof(bits));
+    std::memcpy(floating.span().data(), BITS.data(), sizeof(BITS));
     Image copy = floating;
     Image assigned;
     assigned = floating;
     floating.span()[0] ^= 0xff;
-    EXPECT_EQ(std::memcmp(copy.span().data(), bits.data(), sizeof(bits)), 0);
-    EXPECT_EQ(std::memcmp(assigned.span().data(), bits.data(), sizeof(bits)), 0);
+    EXPECT_EQ(std::memcmp(copy.span().data(), BITS.data(), sizeof(BITS)), 0);
+    EXPECT_EQ(std::memcmp(assigned.span().data(), BITS.data(), sizeof(BITS)), 0);
 }
 
 TEST(ImageStorageTest, BorrowedMoveOnlyCallbacksCommitOnlySuccessfulPixels) {
@@ -273,7 +273,7 @@ TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {
     using namespace std::string_view_literals;
     // Hand-packed scanlines in PNG order (top row first), compressed with zlib.
     // The palette's third entry is absent from tRNS and must default to opaque.
-    constexpr auto indexed = "\x89PNG\r\n\x1a\n"
+    constexpr auto INDEXED = "\x89PNG\r\n\x1a\n"
                              "\x00\x00\x00\x0d"
                              "IHDR"
                              "\x00\x00\x00\x03\x00\x00\x00\x02\x02\x03\x00\x00\x00\xe0\x1a\x8e\x89"
@@ -289,7 +289,7 @@ TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {
                              "\x00\x00\x00\x00"
                              "IEND"
                              "\xae\x42\x60\x82"sv;
-    constexpr auto packed_gray =
+    constexpr auto PACKED_GRAY =
         "\x89PNG\r\n\x1a\n"
         "\x00\x00\x00\x0d"
         "IHDR"
@@ -300,7 +300,7 @@ TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {
         "\x00\x00\x00\x00"
         "IEND"
         "\xae\x42\x60\x82"sv;
-    constexpr auto keyed_gray =
+    constexpr auto KEYED_GRAY =
         "\x89PNG\r\n\x1a\n"
         "\x00\x00\x00\x0d"
         "IHDR"
@@ -315,14 +315,14 @@ TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {
         "IEND"
         "\xae\x42\x60\x82"sv;
 
-    constexpr Vec4B transparent(13, 23, 37, 0), partial(41, 53, 67, 109), opaque(71, 89, 97, 255);
-    expect_png_pixels("2-bit palette with short tRNS", indexed, {3, 2}, PixelFormat::RGBA32,
-                      std::array{opaque, partial, transparent, transparent, partial, opaque});
-    expect_png_pixels("4-bit grayscale", packed_gray, {3, 2}, PixelFormat::RGB24,
+    constexpr Vec4B TRANSPARENT(13, 23, 37, 0), PARTIAL(41, 53, 67, 109), OPAQUE(71, 89, 97, 255);
+    expect_png_pixels("2-bit palette with short tRNS", INDEXED, {3, 2}, PixelFormat::RGBA32,
+                      std::array{OPAQUE, PARTIAL, TRANSPARENT, TRANSPARENT, PARTIAL, OPAQUE});
+    expect_png_pixels("4-bit grayscale", PACKED_GRAY, {3, 2}, PixelFormat::RGB24,
                       std::array{Vec4B(238, 238, 238, 255), Vec4B(34, 34, 34, 255),
                                  Vec4B(68, 68, 68, 255), Vec4B(17, 17, 17, 255),
                                  Vec4B(136, 136, 136, 255), Vec4B(255, 255, 255, 255)});
-    expect_png_pixels("2-bit grayscale with tRNS", keyed_gray, {3, 2}, PixelFormat::RGBA32,
+    expect_png_pixels("2-bit grayscale with tRNS", KEYED_GRAY, {3, 2}, PixelFormat::RGBA32,
                       std::array{Vec4B(255, 255, 255, 255), Vec4B(170, 170, 170, 0),
                                  Vec4B(85, 85, 85, 255), Vec4B(0, 0, 0, 255),
                                  Vec4B(85, 85, 85, 255), Vec4B(170, 170, 170, 0)});
@@ -332,7 +332,7 @@ TEST(ImageStorageTest, PngKeepsSixteenBitHighBytesAndComparesFullTransparencyKey
     using namespace std::string_view_literals;
     // The first two samples have identical high bytes, but only the first
     // matches the 16-bit tRNS key (12ef, 5680, 9a7f).
-    constexpr auto keyed_rgb16 =
+    constexpr auto KEYED_RGB16 =
         "\x89PNG\r\n\x1a\n"
         "\x00\x00\x00\x0d"
         "IHDR"
@@ -347,7 +347,7 @@ TEST(ImageStorageTest, PngKeepsSixteenBitHighBytesAndComparesFullTransparencyKey
         "\x00\x00\x00\x00"
         "IEND"
         "\xae\x42\x60\x82"sv;
-    constexpr auto gray_alpha16 =
+    constexpr auto GRAY_ALPHA16 =
         "\x89PNG\r\n\x1a\n"
         "\x00\x00\x00\x0d"
         "IHDR"
@@ -359,10 +359,10 @@ TEST(ImageStorageTest, PngKeepsSixteenBitHighBytesAndComparesFullTransparencyKey
         "IEND"
         "\xae\x42\x60\x82"sv;
 
-    expect_png_pixels("16-bit RGB with tRNS", keyed_rgb16, {3, 1}, PixelFormat::RGBA32,
+    expect_png_pixels("16-bit RGB with tRNS", KEYED_RGB16, {3, 1}, PixelFormat::RGBA32,
                       std::array{Vec4B(0x12, 0x56, 0x9a, 0), Vec4B(0x12, 0x56, 0x9a, 255),
                                  Vec4B(0xff, 0x01, 0x99, 255)});
-    expect_png_pixels("16-bit grayscale with alpha", gray_alpha16, {2, 1}, PixelFormat::RGBA32,
+    expect_png_pixels("16-bit grayscale with alpha", GRAY_ALPHA16, {2, 1}, PixelFormat::RGBA32,
                       std::array{Vec4B(0x37, 0x37, 0x37, 0), Vec4B(0x01, 0x01, 0x01, 0x9c)});
 }
 
@@ -370,7 +370,7 @@ TEST(ImageStorageTest, PngDecodesAdam7BottomUpAndPreservesHiddenRgb) {
     using namespace std::string_view_literals;
     // Independently packed RGBA pixels (all seven passes, with a Sub filter
     // that restarts at each pass row). The coordinate pattern is asymmetric.
-    constexpr auto adam7 =
+    constexpr auto ADAM7 =
         "\x89PNG\r\n\x1a\n"
         "\x00\x00\x00\x0d"
         "IHDR"
@@ -389,12 +389,12 @@ TEST(ImageStorageTest, PngDecodesAdam7BottomUpAndPreservesHiddenRgb) {
         "\xae\x42\x60\x82"sv;
     std::array<Vec4B, 30> expected;
     for (unsigned y = 0; y < 6; ++y) {
-        unsigned top_down_y = 5 - y;
+        unsigned topDownY = 5 - y;
         for (unsigned x = 0; x < 5; ++x)
             expected[y * 5 + x] =
-                Vec4B(11 + 23 * x + 7 * top_down_y, 19 + 13 * x + 29 * top_down_y,
-                      31 + 17 * x + 11 * top_down_y,
-                      (x + 2 * top_down_y) % 3 == 0 ? 0 : 35 + 5 * x + 17 * top_down_y);
+                Vec4B(11 + 23 * x + 7 * topDownY, 19 + 13 * x + 29 * topDownY,
+                      31 + 17 * x + 11 * topDownY,
+                      (x + 2 * topDownY) % 3 == 0 ? 0 : 35 + 5 * x + 17 * topDownY);
     }
-    expect_png_pixels("5x6 Adam7 RGBA", adam7, {5, 6}, PixelFormat::RGBA32, expected);
+    expect_png_pixels("5x6 Adam7 RGBA", ADAM7, {5, 6}, PixelFormat::RGBA32, expected);
 }

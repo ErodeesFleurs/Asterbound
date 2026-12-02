@@ -22,7 +22,7 @@ import star.string;
 // heap probe table. Live bytes mean requested bytes not yet deleted at the
 // named snapshot; total bytes sum all requests, including subsequently deleted
 // storage. Neither is RSS, usable heap size, or a fragmentation measurement.
-namespace AllocationProbe {
+namespace allocation_probe {
 
 struct Entry {
     void* pointer = nullptr;
@@ -32,8 +32,8 @@ struct Entry {
 };
 
 struct Statistics {
-    static constexpr std::size_t Capacity = 65536;
-    std::array<Entry, Capacity> entries{};
+    static constexpr std::size_t CAPACITY = 65536;
+    std::array<Entry, CAPACITY> entries{};
     std::uint64_t calls = 0;
     std::uint64_t requestedBytes = 0;
     std::uint64_t liveBytes = 0;
@@ -44,7 +44,7 @@ struct Statistics {
 
     std::size_t slot(void* pointer) const noexcept {
         return ((reinterpret_cast<std::uintptr_t>(pointer) >> 4) * 11400714819323198485ull) &
-               (Capacity - 1);
+               (CAPACITY - 1);
     }
 
     void allocated(void* pointer, std::size_t bytes) noexcept {
@@ -54,8 +54,8 @@ struct Statistics {
         liveBytes += bytes;
         peakBytes = std::max(peakBytes, liveBytes);
         auto start = slot(pointer);
-        for (std::size_t i = 0; i < Capacity; ++i) {
-            auto& entry = entries[(start + i) & (Capacity - 1)];
+        for (std::size_t i = 0; i < CAPACITY; ++i) {
+            auto& entry = entries[(start + i) & (CAPACITY - 1)];
             if (!entry.occupied) {
                 entry = {.pointer = pointer, .bytes = bytes, .occupied = true, .used = true};
                 return;
@@ -66,8 +66,8 @@ struct Statistics {
 
     void deallocated(void* pointer) noexcept {
         auto start = slot(pointer);
-        for (std::size_t i = 0; i < Capacity; ++i) {
-            auto& entry = entries[(start + i) & (Capacity - 1)];
+        for (std::size_t i = 0; i < CAPACITY; ++i) {
+            auto& entry = entries[(start + i) & (CAPACITY - 1)];
             if (!entry.used)
                 return;
             if (entry.occupied && entry.pointer == pointer) {
@@ -176,7 +176,7 @@ WRAP_DELETE(DeleteArrayAlignedNothrow, "_ZdaPvSt11align_val_tRKSt9nothrow_t",
 #undef WRAP_DELETE
 #undef ALLOCATOR_SIZE_CODE
 
-}  // namespace AllocationProbe
+}  // namespace allocation_probe
 
 namespace {
 
@@ -184,7 +184,7 @@ using Key = std::uint64_t;
 using Value = std::array<std::uint64_t, 4>;
 using Pair = std::pair<Key const, Value>;
 
-Value valueFor(Key key) {
+Value value_for(Key key) {
     return {key, key ^ 0xa5a5a5a5a5a5a5a5ull, key + 1, key * 17};
 }
 
@@ -193,7 +193,7 @@ Value valueFor(Key key) {
 // through allocator rebinding without changing the process's default resource.
 // It adds no ownership or production API, and is never used outside Backend's
 // scope. Direct std::list/map cases use polymorphic_allocator itself instead.
-thread_local std::pmr::memory_resource* fixtureResource = nullptr;
+thread_local std::pmr::memory_resource* gFixtureResource = nullptr;
 
 template <typename T>
 class FixturePoolAllocator {
@@ -204,32 +204,32 @@ public:
         using other = FixturePoolAllocator<U>;
     };
 
-    FixturePoolAllocator() noexcept : m_allocator(fixtureResource) {
-        if (!fixtureResource)
+    FixturePoolAllocator() noexcept : allocator_(gFixtureResource) {
+        if (!gFixtureResource)
             std::abort();
     }
     template <typename U>
     FixturePoolAllocator(FixturePoolAllocator<U> const& other) noexcept
-        : m_allocator(other.resource()) {}
+        : allocator_(other.resource()) {}
 
     T* allocate(std::size_t count) {
-        return m_allocator.allocate(count);
+        return allocator_.allocate(count);
     }
     void deallocate(T* pointer, std::size_t count) {
-        m_allocator.deallocate(pointer, count);
+        allocator_.deallocate(pointer, count);
     }
     std::pmr::memory_resource* resource() const noexcept {
-        return m_allocator.resource();
+        return allocator_.resource();
     }
     template <typename U>
     bool operator==(FixturePoolAllocator<U> const& other) const noexcept {
         return *resource() == *other.resource();
     }
 private:
-    std::pmr::polymorphic_allocator<T> m_allocator;
+    std::pmr::polymorphic_allocator<T> allocator_;
 };
 
-template <bool Pool>
+template <bool pool>
 struct Backend {
     explicit Backend(std::pmr::pool_options = {}) {}
 };
@@ -242,31 +242,31 @@ struct Backend<true> {
     // Existing default cases continue to use pool_options{}. Bounded payload
     // cases supply options explicitly; both retain the native upstream boundary.
     std::pmr::unsynchronized_pool_resource resource;
-    std::pmr::memory_resource* previous = std::exchange(fixtureResource, &resource);
+    std::pmr::memory_resource* previous = std::exchange(gFixtureResource, &resource);
     ~Backend() {
-        fixtureResource = previous;
+        gFixtureResource = previous;
     }
 };
 
-template <bool Pool, typename T>
+template <bool pool, typename T>
 using NodeAllocator =
-    std::conditional_t<Pool, std::pmr::polymorphic_allocator<T>, Star::BlockAllocator<T, 1024>>;
+    std::conditional_t<pool, std::pmr::polymorphic_allocator<T>, Star::BlockAllocator<T, 1024>>;
 
-template <bool Pool, typename T>
+template <bool pool, typename T>
 using CacheAllocator =
-    std::conditional_t<Pool, FixturePoolAllocator<T>, Star::BlockAllocator<T, 1024>>;
+    std::conditional_t<pool, FixturePoolAllocator<T>, Star::BlockAllocator<T, 1024>>;
 
-template <bool Pool, typename T>
-auto nodeAllocator(Backend<Pool>& backend) {
-    if constexpr (Pool)
-        return NodeAllocator<Pool, T>(&backend.resource);
+template <bool pool, typename T>
+auto node_allocator(Backend<pool>& backend) {
+    if constexpr (pool)
+        return NodeAllocator<pool, T>(&backend.resource);
     else
-        return NodeAllocator<Pool, T>();
+        return NodeAllocator<pool, T>();
 }
 
 enum class Shape { List, Map, Lru, HashLru, HashTtl, StatisticsPayload };
 
-template <Shape Workload>
+template <Shape workload>
 struct WorkloadInput {
     explicit WorkloadInput(std::size_t) {}
 };
@@ -293,9 +293,9 @@ struct RepresentativeStatEvent {
 using StatisticsValue = std::shared_ptr<RepresentativeStatEvent>;
 using StatisticsPair = std::pair<Star::String const, StatisticsValue>;
 
-template <bool Bounded>
-constexpr std::pmr::pool_options poolOptions() {
-    if constexpr (Bounded) {
+template <bool bounded>
+constexpr std::pmr::pool_options pool_options() {
+    if constexpr (bounded) {
         // Budget the actual String/shared_ptr pair plus two list links, with room
         // up to 128 bytes for node alignment/size-class rounding. Report pair sizeof
         // below rather than assuming one ABI. Populated hash bucket arrays at
@@ -328,66 +328,66 @@ private:
     }
 };
 
-std::size_t statisticsListNodeBytes() {
+std::size_t statistics_list_node_bytes() {
     StatisticsNodeProbe requests;
     std::pmr::list<StatisticsPair> node{std::pmr::polymorphic_allocator<StatisticsPair>{&requests}};
     node.emplace_back(Star::String{}, StatisticsValue{});
     return requests.nodeBytes;
 }
 
-template <bool Pool, Shape Workload>
+template <bool pool, Shape workload>
 struct Fixture;
 
-template <bool Pool>
-struct Fixture<Pool, Shape::List> {
-    std::list<Pair, NodeAllocator<Pool, Pair>> entries;
+template <bool pool>
+struct Fixture<pool, Shape::List> {
+    std::list<Pair, NodeAllocator<pool, Pair>> entries;
     std::size_t capacity;
     Key next;
 
-    Fixture(Backend<Pool>& backend, std::size_t size, WorkloadInput<Shape::List> const&)
-        : entries(nodeAllocator<Pool, Pair>(backend)),
+    Fixture(Backend<pool>& backend, std::size_t size, WorkloadInput<Shape::List> const&)
+        : entries(node_allocator<pool, Pair>(backend)),
           capacity(size),
           next(size) {
         for (Key key = 0; key < size; ++key)
-            entries.emplace_back(key, valueFor(key));
+            entries.emplace_back(key, value_for(key));
     }
     bool churn() {
         for (std::size_t i = 0; i < capacity; ++i) {
             auto key = next++ % (2 * capacity);
             benchmark::DoNotOptimize(entries.back().second);
             entries.pop_front();
-            entries.emplace_back(key, valueFor(key));
+            entries.emplace_back(key, value_for(key));
         }
         return entries.size() == capacity &&
-               entries.back().second == valueFor((next - 1) % (2 * capacity));
+               entries.back().second == value_for((next - 1) % (2 * capacity));
     }
     void clear() {
         entries.clear();
     }
 };
 
-template <bool Pool>
-struct Fixture<Pool, Shape::Map> {
-    std::map<Key, Value, std::less<Key>, NodeAllocator<Pool, Pair>> entries;
+template <bool pool>
+struct Fixture<pool, Shape::Map> {
+    std::map<Key, Value, std::less<Key>, NodeAllocator<pool, Pair>> entries;
     std::size_t capacity;
     Key next;
 
-    Fixture(Backend<Pool>& backend, std::size_t size, WorkloadInput<Shape::Map> const&)
-        : entries(std::less<Key>{}, nodeAllocator<Pool, Pair>(backend)),
+    Fixture(Backend<pool>& backend, std::size_t size, WorkloadInput<Shape::Map> const&)
+        : entries(std::less<Key>{}, node_allocator<pool, Pair>(backend)),
           capacity(size),
           next(size) {
         for (Key key = 0; key < size; ++key)
-            entries.emplace(key, valueFor(key));
+            entries.emplace(key, value_for(key));
     }
     bool churn() {
         for (std::size_t i = 0; i < capacity; ++i) {
             auto hit = entries.find((next - 1) % (2 * capacity));
-            if (hit == entries.end() || hit->second != valueFor(hit->first))
+            if (hit == entries.end() || hit->second != value_for(hit->first))
                 return false;
             benchmark::DoNotOptimize(hit->second);
             entries.erase((next - capacity) % (2 * capacity));
             auto key = next++ % (2 * capacity);
-            entries.emplace(key, valueFor(key));
+            entries.emplace(key, value_for(key));
         }
         return entries.size() == capacity;
     }
@@ -396,18 +396,18 @@ struct Fixture<Pool, Shape::Map> {
     }
 };
 
-template <bool Pool, Shape Workload>
-requires(Workload == Shape::Lru || Workload == Shape::HashLru || Workload == Shape::HashTtl)
-struct Fixture<Pool, Workload> {
-    using Allocator = CacheAllocator<Pool, Pair>;
+template <bool pool, Shape workload>
+requires(workload == Shape::Lru || workload == Shape::HashLru || workload == Shape::HashTtl)
+struct Fixture<pool, workload> {
+    using Allocator = CacheAllocator<pool, Pair>;
     using TtlAllocator = CacheAllocator<
-        Pool, std::pair<Key const, std::pair<std::chrono::time_point<std::chrono::steady_clock,
+        pool, std::pair<Key const, std::pair<std::chrono::time_point<std::chrono::steady_clock,
                                                                      std::chrono::milliseconds>,
                                              Value>>>;
     using Cache = std::conditional_t<
-        Workload == Shape::Lru, Star::LruCache<Key, Value, std::less<Key>, Allocator>,
+        workload == Shape::Lru, Star::LruCache<Key, Value, std::less<Key>, Allocator>,
         std::conditional_t<
-            Workload == Shape::HashLru,
+            workload == Shape::HashLru,
             Star::HashLruCache<Key, Value, Star::ValueHash<Key>, std::equal_to<Key>, Allocator>,
             Star::HashTtlCache<Key, Value, Star::ValueHash<Key>, std::equal_to<Key>,
                                TtlAllocator>>>;
@@ -421,21 +421,21 @@ struct Fixture<Pool, Workload> {
     Key next;
     bool valid = true;
 
-    static Cache makeCache(Star::RandomService& random, std::size_t size) {
-        if constexpr (Workload == Shape::HashTtl)
+    static Cache make_cache(Star::RandomService& random, std::size_t size) {
+        if constexpr (workload == Shape::HashTtl)
             return Cache(random, std::chrono::milliseconds(86'400'000),
                          std::chrono::milliseconds(0), size, false);
         else
             return Cache(size);
     }
 
-    Fixture(Backend<Pool>&, std::size_t size, WorkloadInput<Workload> const&)
-        : entries(makeCache(random, size)),
+    Fixture(Backend<pool>&, std::size_t size, WorkloadInput<workload> const&)
+        : entries(make_cache(random, size)),
           capacity(size),
           next(size) {
         for (Key key = 0; key < size; ++key) {
-            auto result = entries.get(key, valueFor);
-            if (!result || result->get() != valueFor(key)) {
+            auto result = entries.get(key, value_for);
+            if (!result || result->get() != value_for(key)) {
                 valid = false;
                 return;
             }
@@ -446,13 +446,13 @@ struct Fixture<Pool, Workload> {
             return false;
         for (std::size_t i = 0; i < capacity; ++i) {
             auto hitKey = (next - 1) % (2 * capacity);
-            auto hit = entries.get(hitKey, valueFor);
-            if (!hit || hit->get() != valueFor(hitKey))
+            auto hit = entries.get(hitKey, value_for);
+            if (!hit || hit->get() != value_for(hitKey))
                 return false;
             benchmark::DoNotOptimize(hit->get());
             auto key = next++ % (2 * capacity);
-            auto miss = entries.get(key, valueFor);
-            if (!miss || miss->get() != valueFor(key))
+            auto miss = entries.get(key, value_for);
+            if (!miss || miss->get() != value_for(key))
                 return false;
             benchmark::DoNotOptimize(miss->get());
         }
@@ -463,9 +463,9 @@ struct Fixture<Pool, Workload> {
     }
 };
 
-template <bool Pool>
-struct Fixture<Pool, Shape::StatisticsPayload> {
-    using Allocator = CacheAllocator<Pool, StatisticsPair>;
+template <bool pool>
+struct Fixture<pool, Shape::StatisticsPayload> {
+    using Allocator = CacheAllocator<pool, StatisticsPair>;
     Star::HashLruCache<Star::String, StatisticsValue, Star::ValueHash<Star::String>,
                        std::equal_to<Star::String>, Allocator>
         entries;
@@ -488,7 +488,7 @@ struct Fixture<Pool, Shape::StatisticsPayload> {
         });
     }
 
-    Fixture(Backend<Pool>&, std::size_t size, WorkloadInput<Shape::StatisticsPayload> const& input)
+    Fixture(Backend<pool>&, std::size_t size, WorkloadInput<Shape::StatisticsPayload> const& input)
         : entries(size),
           queries(input.queries),
           capacity(size),
@@ -546,12 +546,13 @@ struct MemoryResult {
     std::pmr::pool_options effectivePoolOptions{};
 };
 
-template <bool Pool, Shape Workload, bool Bounded = false>
-bool reportMemory(benchmark::State& state, std::size_t size, WorkloadInput<Workload> const& input) {
+template <bool pool, Shape workload, bool bounded = false>
+bool report_memory(benchmark::State& state, std::size_t size,
+                   WorkloadInput<workload> const& input) {
     std::size_t listNodeBytes = 0;
-    if constexpr (Bounded) {
-        listNodeBytes = statisticsListNodeBytes();
-        if (listNodeBytes > poolOptions<Bounded>().largest_required_pool_block) {
+    if constexpr (bounded) {
+        listNodeBytes = statistics_list_node_bytes();
+        if (listNodeBytes > pool_options<bounded>().largest_required_pool_block) {
             state.SkipWithError(
                 "Bounded pool cutoff does not cover the actual statistics list node");
             return false;
@@ -561,17 +562,17 @@ bool reportMemory(benchmark::State& state, std::size_t size, WorkloadInput<Workl
     // steady sweep. No benchmark framework calls or diagnostics run while tracked.
     // Allocate the fixed-capacity table before tracking, off the small MinGW
     // default stack. Its storage and the prebuilt query names are not measured.
-    auto probeStorage = std::make_unique<AllocationProbe::Statistics>();
+    auto probeStorage = std::make_unique<allocation_probe::Statistics>();
     auto& statistics = *probeStorage;
     MemoryResult result;
     bool valid = true;
-    AllocationProbe::active = &statistics;
+    allocation_probe::active = &statistics;
     {
-        Backend<Pool> backend{poolOptions<Bounded>()};
-        if constexpr (Bounded)
+        Backend<pool> backend{pool_options<bounded>()};
+        if constexpr (bounded)
             result.effectivePoolOptions = backend.resource.options();
         {
-            Fixture<Pool, Workload> fixture(backend, size, input);
+            Fixture<pool, workload> fixture(backend, size, input);
             result.coldCalls = statistics.calls;
             result.coldBytes = statistics.requestedBytes;
             result.coldLiveBytes = statistics.liveBytes;
@@ -589,7 +590,7 @@ bool reportMemory(benchmark::State& state, std::size_t size, WorkloadInput<Workl
         result.containerDestroyedBytes = statistics.liveBytes;
     }
     result.resourceDestroyedBytes = statistics.liveBytes;
-    AllocationProbe::active = nullptr;
+    allocation_probe::active = nullptr;
     if (!valid || statistics.overflow || result.resourceDestroyedBytes != 0 ||
         statistics.liveCalls != 0) {
         state.SkipWithError(
@@ -605,14 +606,14 @@ bool reportMemory(benchmark::State& state, std::size_t size, WorkloadInput<Workl
     state.counters["total_requested_bytes"] = static_cast<double>(statistics.requestedBytes);
     state.counters["peak_live_bytes"] = static_cast<double>(statistics.peakBytes);
     state.counters["peak_live_allocations"] = static_cast<double>(statistics.peakLiveCalls);
-    state.counters["probe_capacity"] = static_cast<double>(AllocationProbe::Statistics::Capacity);
+    state.counters["probe_capacity"] = static_cast<double>(allocation_probe::Statistics::CAPACITY);
     state.counters["populated_live_bytes"] = static_cast<double>(result.populatedBytes);
     state.counters["after_clear_live_bytes"] = static_cast<double>(result.clearBytes);
     state.counters["after_container_destroy_live_bytes"] =
         static_cast<double>(result.containerDestroyedBytes);
     state.counters["after_resource_destroy_live_bytes"] =
         static_cast<double>(result.resourceDestroyedBytes);
-    if constexpr (Bounded) {
+    if constexpr (bounded) {
         state.counters["pool_max_blocks_per_chunk"] =
             static_cast<double>(result.effectivePoolOptions.max_blocks_per_chunk);
         state.counters["pool_largest_required_block"] =
@@ -620,43 +621,43 @@ bool reportMemory(benchmark::State& state, std::size_t size, WorkloadInput<Workl
         state.counters["statistics_pair_bytes"] = static_cast<double>(sizeof(StatisticsPair));
         state.counters["statistics_list_node_bytes"] = static_cast<double>(listNodeBytes);
     }
-    if constexpr (Workload == Shape::StatisticsPayload)
+    if constexpr (workload == Shape::StatisticsPayload)
         state.counters["logical_pair_bytes"] = static_cast<double>(size * sizeof(StatisticsPair));
     else
         state.counters["logical_pair_bytes"] = static_cast<double>(size * sizeof(Pair));
     return true;
 }
 
-template <bool Pool, Shape Workload, bool Cold, bool Bounded = false>
-void BM_Allocator(benchmark::State& state) {
-    static_assert(!Bounded || (Pool && Workload == Shape::StatisticsPayload));
+template <bool pool, Shape workload, bool cold, bool bounded = false>
+void bm_allocator(benchmark::State& state) {
+    static_assert(!bounded || (pool && workload == Shape::StatisticsPayload));
     auto size = static_cast<std::size_t>(state.range(0));
-    WorkloadInput<Workload> input(size);
-    if (!reportMemory<Pool, Workload, Bounded>(state, size, input))
+    WorkloadInput<workload> input(size);
+    if (!report_memory<pool, workload, bounded>(state, size, input))
         return;
-    if constexpr (Workload == Shape::StatisticsPayload) {
-        state.SetLabel(Bounded ? "PMR chunk cap 32 / pooled cutoff 128B; "
+    if constexpr (workload == Shape::StatisticsPayload) {
+        state.SetLabel(bounded ? "PMR chunk cap 32 / pooled cutoff 128B; "
                                  "String/shared_ptr<StatEvent-shaped payload>; no Root/assets/I/O"
-                               : (Pool ? "PMR; String/shared_ptr<StatEvent-shaped payload>; no "
+                               : (pool ? "PMR; String/shared_ptr<StatEvent-shaped payload>; no "
                                          "Root/assets/I/O; prebuilt query names"
                                        : "Block; String/shared_ptr<StatEvent-shaped payload>; no "
                                          "Root/assets/I/O; prebuilt query names"));
     } else {
-        state.SetLabel(Pool ? "local unsynchronized_pool_resource; default pool_options"
+        state.SetLabel(pool ? "local unsynchronized_pool_resource; default pool_options"
                             : "live BlockAllocator; block size 1024");
     }
-    if constexpr (Cold) {
+    if constexpr (cold) {
         // Includes family/resource construction, fill and complete destruction.
         for (auto _ : state) {
             (void)_;
-            Backend<Pool> backend{poolOptions<Bounded>()};
-            Fixture<Pool, Workload> fixture(backend, size, input);
+            Backend<pool> backend{pool_options<bounded>()};
+            Fixture<pool, workload> fixture(backend, size, input);
             benchmark::DoNotOptimize(fixture);
             benchmark::ClobberMemory();
         }
     } else {
-        Backend<Pool> backend{poolOptions<Bounded>()};
-        Fixture<Pool, Workload> fixture(backend, size, input);
+        Backend<pool> backend{pool_options<bounded>()};
+        Fixture<pool, workload> fixture(backend, size, input);
         for (int i = 0; i < 4; ++i) {
             if (!fixture.churn()) {
                 state.SkipWithError("Allocator warmup failed");
@@ -682,7 +683,7 @@ void BM_Allocator(benchmark::State& state) {
 // 20,000 case matches CacheSelector's configured default; other cases expose
 // fixed family overhead and large-cache retention instead of assuming one wins.
 #define ALLOCATOR_CASE(POOL, SHAPE, COLD, NAME)                                                    \
-    BENCHMARK_TEMPLATE(BM_Allocator, POOL, Shape::SHAPE, COLD)                                     \
+    BENCHMARK_TEMPLATE(bm_allocator, POOL, Shape::SHAPE, COLD)                                     \
         ->Name(NAME)                                                                               \
         ->Arg(16)                                                                                  \
         ->Arg(256)                                                                                 \
@@ -704,32 +705,32 @@ ALLOCATOR_PAIR(HashTtl);
 
 // Match StatisticsDatabase's default capacity and nearby working-set sizes.
 // Bound this payload-heavy case separately: generic node cases still reach 64K.
-BENCHMARK_TEMPLATE(BM_Allocator, false, Shape::StatisticsPayload, true)
+BENCHMARK_TEMPLATE(bm_allocator, false, Shape::StatisticsPayload, true)
     ->Name("Allocator/StatisticsPayload/Block/Cold")
     ->Arg(128)
     ->Arg(256)
     ->Arg(512);
-BENCHMARK_TEMPLATE(BM_Allocator, true, Shape::StatisticsPayload, true)
+BENCHMARK_TEMPLATE(bm_allocator, true, Shape::StatisticsPayload, true)
     ->Name("Allocator/StatisticsPayload/Pmr/Cold")
     ->Arg(128)
     ->Arg(256)
     ->Arg(512);
-BENCHMARK_TEMPLATE(BM_Allocator, false, Shape::StatisticsPayload, false)
+BENCHMARK_TEMPLATE(bm_allocator, false, Shape::StatisticsPayload, false)
     ->Name("Allocator/StatisticsPayload/Block/Steady")
     ->Arg(128)
     ->Arg(256)
     ->Arg(512);
-BENCHMARK_TEMPLATE(BM_Allocator, true, Shape::StatisticsPayload, false)
+BENCHMARK_TEMPLATE(bm_allocator, true, Shape::StatisticsPayload, false)
     ->Name("Allocator/StatisticsPayload/Pmr/Steady")
     ->Arg(128)
     ->Arg(256)
     ->Arg(512);
-BENCHMARK_TEMPLATE(BM_Allocator, true, Shape::StatisticsPayload, true, true)
+BENCHMARK_TEMPLATE(bm_allocator, true, Shape::StatisticsPayload, true, true)
     ->Name("Allocator/StatisticsPayload/PmrBounded/Cold")
     ->Arg(128)
     ->Arg(256)
     ->Arg(512);
-BENCHMARK_TEMPLATE(BM_Allocator, true, Shape::StatisticsPayload, false, true)
+BENCHMARK_TEMPLATE(bm_allocator, true, Shape::StatisticsPayload, false, true)
     ->Name("Allocator/StatisticsPayload/PmrBounded/Steady")
     ->Arg(128)
     ->Arg(256)

@@ -48,7 +48,7 @@ struct BenchmarkSession {
     }
 };
 
-std::expected<void, StarException> requirePrivateStorage(String const& storage) {
+std::expected<void, StarException> require_private_storage(String const& storage) {
     for (std::string_view name : {"player", "universe"}) {
         auto exists = File::exists(File::relative_to(storage, name));
         if (!exists)
@@ -69,10 +69,10 @@ std::uint64_t mix(std::uint64_t hash, std::uint64_t value) {
     return hash;
 }
 
-constexpr std::uint64_t HashSeed = 14695981039346656037ULL;
+constexpr std::uint64_t HASH_SEED = 14695981039346656037ULL;
 
-std::uint64_t hashBytes(ByteArray const& bytes) {
-    auto hash = HashSeed;
+std::uint64_t hash_bytes(ByteArray const& bytes) {
+    auto hash = HASH_SEED;
     for (char byte : bytes) {
         hash ^= static_cast<unsigned char>(byte);
         hash *= 1099511628211ULL;
@@ -87,8 +87,8 @@ void label(benchmark::State& state, std::string const& definition, std::uint64_t
 
 using SmallRecord = std::tuple<std::uint64_t, std::uint32_t, bool, String>;
 
-std::expected<void, StarException> streamBatch(std::vector<SmallRecord> const& input,
-                                               std::vector<SmallRecord>& output) {
+std::expected<void, StarException> stream_batch(std::vector<SmallRecord> const& input,
+                                                std::vector<SmallRecord>& output) {
     for (std::size_t i = 0; i != input.size(); ++i) {
         auto bytes = DataStreamBuffer::serialize(input[i]);
         if (!bytes)
@@ -101,11 +101,11 @@ std::expected<void, StarException> streamBatch(std::vector<SmallRecord> const& i
     return {};
 }
 
-void streamSerializeReadback(benchmark::State& state, BenchmarkSession& session) {
+void stream_serialize_readback(benchmark::State& state, BenchmarkSession& session) {
     auto count = static_cast<std::size_t>(state.range(0));
     std::vector<SmallRecord> input;
     input.reserve(count);
-    auto checksum = HashSeed;
+    auto checksum = HASH_SEED;
     for (std::size_t i = 0; i != count; ++i) {
         input.emplace_back(i * 7919 + 17, static_cast<std::uint32_t>(i * 31), i % 2 != 0,
                            String("inventory-slot"));
@@ -114,7 +114,7 @@ void streamSerializeReadback(benchmark::State& state, BenchmarkSession& session)
         checksum = mix(checksum, i % 2);
     }
     std::vector<SmallRecord> output(count);
-    auto checked = streamBatch(input, output);
+    auto checked = stream_batch(input, output);
     if (!checked || input.empty() || output != input) {
         if (!checked)
             session.fail(state, checked.error());
@@ -126,7 +126,7 @@ void streamSerializeReadback(benchmark::State& state, BenchmarkSession& session)
           checksum);
     for (auto _ : state) {
         (void)_;
-        auto result = streamBatch(input, output);
+        auto result = stream_batch(input, output);
         benchmark::ClobberMemory();
         state.PauseTiming();
         if (!result || output != input) {
@@ -146,7 +146,7 @@ struct ItemFixture {
     std::vector<ItemDescriptor> descriptors;
 };
 
-std::expected<ItemFixture, StarException> prepareItems(Root& root) {
+std::expected<ItemFixture, StarException> prepare_items(Root& root) {
     auto database = root.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -176,8 +176,8 @@ struct BagBatch {
     std::shared_ptr<Item> incoming;
 };
 
-std::expected<BagBatch, StarException> prepareBag(Root& root, ItemFixture const& fixture,
-                                                  std::size_t slots) {
+std::expected<BagBatch, StarException> prepare_bag(Root& root, ItemFixture const& fixture,
+                                                   std::size_t slots) {
     ItemBag bag(root, slots);
     for (std::size_t i = 0; i != slots; ++i) {
         auto item = fixture.prototypes[i % 4]->clone();
@@ -195,8 +195,8 @@ std::expected<BagBatch, StarException> prepareBag(Root& root, ItemFixture const&
     return BagBatch{std::move(bag), std::move(*incoming)};
 }
 
-std::expected<std::array<std::uint64_t, 5>, StarException> bagBatch(BagBatch& batch,
-                                                                    ItemFixture const& fixture) {
+std::expected<std::array<std::uint64_t, 5>, StarException> bag_batch(BagBatch& batch,
+                                                                     ItemFixture const& fixture) {
     // These are ownership-transfer APIs in both revisions. The benchmark never
     // calls Item comparison or the query-only ItemBag pointer APIs directly.
     auto leftover = batch.bag.stack_items(std::move(batch.incoming));
@@ -209,8 +209,8 @@ std::expected<std::array<std::uint64_t, 5>, StarException> bagBatch(BagBatch& ba
     return available;
 }
 
-bool validateBag(BagBatch const& batch, std::array<std::uint64_t, 5> const& available,
-                 std::size_t slots) {
+bool validate_bag(BagBatch const& batch, std::array<std::uint64_t, 5> const& available,
+                  std::size_t slots) {
     if (batch.incoming)
         return false;
     for (std::size_t i = 0; i != available.size(); ++i) {
@@ -227,20 +227,20 @@ bool validateBag(BagBatch const& batch, std::array<std::uint64_t, 5> const& avai
     return total == slots * 8 + 1;
 }
 
-void itemStackAndMatch(benchmark::State& state, BenchmarkSession& session) {
-    auto fixture = prepareItems(session.root);
+void item_stack_and_match(benchmark::State& state, BenchmarkSession& session) {
+    auto fixture = prepare_items(session.root);
     if (!fixture) {
         session.fail(state, fixture.error());
         return;
     }
     auto slots = static_cast<std::size_t>(state.range(0));
-    auto reference = prepareBag(session.root, *fixture, slots);
+    auto reference = prepare_bag(session.root, *fixture, slots);
     if (!reference) {
         session.fail(state, reference.error());
         return;
     }
-    auto expected = bagBatch(*reference, *fixture);
-    if (!expected || !validateBag(*reference, *expected, slots)) {
+    auto expected = bag_batch(*reference, *fixture);
+    if (!expected || !validate_bag(*reference, *expected, slots)) {
         if (!expected)
             session.fail(state, expected.error());
         else
@@ -248,7 +248,7 @@ void itemStackAndMatch(benchmark::State& state, BenchmarkSession& session) {
                                 "variants plus one miss");
         return;
     }
-    auto checksum = HashSeed;
+    auto checksum = HASH_SEED;
     for (auto count : *expected)
         checksum = mix(checksum, count);
     label(state,
@@ -258,16 +258,16 @@ void itemStackAndMatch(benchmark::State& state, BenchmarkSession& session) {
         (void)_;
         state.PauseTiming();
         {
-            auto batch = prepareBag(session.root, *fixture, slots);
+            auto batch = prepare_bag(session.root, *fixture, slots);
             if (!batch) {
                 session.fail(state, batch.error());
                 break;
             }
             state.ResumeTiming();
-            auto result = bagBatch(*batch, *fixture);
+            auto result = bag_batch(*batch, *fixture);
             benchmark::ClobberMemory();
             state.PauseTiming();
-            if (!result || *result != *expected || !validateBag(*batch, *result, slots)) {
+            if (!result || *result != *expected || !validate_bag(*batch, *result, slots)) {
                 if (!result)
                     session.fail(state, result.error());
                 else
@@ -286,27 +286,27 @@ std::int16_t wave_sample(std::size_t frame, unsigned channel) {
     return static_cast<std::int16_t>(static_cast<std::int32_t>(phase) - 30000);
 }
 
-ByteArray make_wave(std::size_t frames, unsigned channels = 1, unsigned sample_rate = 22050) {
+ByteArray make_wave(std::size_t frames, unsigned channels = 1, unsigned sampleRate = 22050) {
     ByteArray bytes;
     auto text = [&](std::string_view value) { bytes.append(std::span(value).first(4)); };
     auto le = [&](std::uint32_t value, unsigned width) {
         for (unsigned i = 0; i != width; ++i)
             bytes.push_back(static_cast<char>((value >> (8 * i)) & 255));
     };
-    auto data_size = static_cast<std::uint32_t>(frames * channels * 2);
+    auto dataSize = static_cast<std::uint32_t>(frames * channels * 2);
     text("RIFF");
-    le(36 + data_size, 4);
+    le(36 + dataSize, 4);
     text("WAVE");
     text("fmt ");
     le(16, 4);
     le(1, 2);
     le(channels, 2);
-    le(sample_rate, 4);
-    le(sample_rate * channels * 2, 4);
+    le(sampleRate, 4);
+    le(sampleRate * channels * 2, 4);
     le(channels * 2, 2);
     le(16, 2);
     text("data");
-    le(data_size, 4);
+    le(dataSize, 4);
     for (std::size_t frame = 0; frame != frames; ++frame)
         for (unsigned channel = 0; channel != channels; ++channel)
             le(static_cast<std::uint16_t>(wave_sample(frame, channel)), 2);
@@ -361,7 +361,7 @@ std::expected<void, StarException> audio_batch(AudioFixture& fixture, AudioOutpu
     auto width = static_cast<std::size_t>(64) * fixture.source.channels();
     for (std::size_t i = 0; i != output.counts.size(); ++i) {
         auto position = (i * 97) % (fixture.frames - 64);
-        auto read_one = [&](Audio& audio) -> std::expected<void, StarException> {
+        auto readOne = [&](Audio& audio) -> std::expected<void, StarException> {
             auto seek = audio.seek_sample(position);
             if (!seek)
                 return std::unexpected(std::move(seek.error()));
@@ -375,10 +375,10 @@ std::expected<void, StarException> audio_batch(AudioFixture& fixture, AudioOutpu
             auto cursor = fixture.source.clone();
             if (!cursor)
                 return std::unexpected(std::move(cursor.error()));
-            if (auto read = read_one(*cursor); !read)
+            if (auto read = readOne(*cursor); !read)
                 return read;
             // The independent cursor/decoder is reclaimed inside the timed batch.
-        } else if (auto read = read_one(fixture.source); !read) {
+        } else if (auto read = readOne(fixture.source); !read) {
             return read;
         }
     }
@@ -409,7 +409,7 @@ void audio_clone_seek_read(benchmark::State& state, BenchmarkSession& session, b
             session.fail(state, "Audio fixture must produce complete, non-silent short reads");
         return;
     }
-    auto checksum = HashSeed;
+    auto checksum = HASH_SEED;
     for (auto sample : expected.samples)
         checksum = mix(checksum, static_cast<std::uint16_t>(sample));
     label(state,
@@ -439,7 +439,7 @@ void audio_clone_seek_read(benchmark::State& state, BenchmarkSession& session, b
 }
 
 std::uint64_t pcm_fingerprint(std::span<std::int16_t const> samples) {
-    auto checksum = HashSeed;
+    auto checksum = HASH_SEED;
     for (auto sample : samples)
         checksum = mix(checksum, static_cast<std::uint16_t>(sample));
     return checksum;
@@ -455,64 +455,64 @@ std::vector<std::int16_t> wave_pcm(std::size_t frames, unsigned channels) {
 
 // Eight rational-time probes per destination frame. Split whole-frame time
 // from fractional phase instead of using the implementation's chunk indices.
-std::vector<std::int16_t> resample_reference(unsigned source_channels, unsigned source_rate,
-                                             unsigned destination_channels,
-                                             unsigned destination_rate, std::size_t frames) {
-    std::vector<std::int16_t> expected(frames * destination_channels);
+std::vector<std::int16_t> resample_reference(unsigned sourceChannels, unsigned sourceRate,
+                                             unsigned destinationChannels, unsigned destinationRate,
+                                             std::size_t frames) {
+    std::vector<std::int16_t> expected(frames * destinationChannels);
     for (std::size_t frame = 0; frame != frames; ++frame) {
-        auto whole_frame = frame * source_rate / destination_rate;
-        auto phase = frame * source_rate % destination_rate;
-        for (unsigned channel = 0; channel != destination_channels; ++channel) {
-            auto source_channel = std::min(channel, source_channels - 1);
+        auto wholeFrame = frame * sourceRate / destinationRate;
+        auto phase = frame * sourceRate % destinationRate;
+        for (unsigned channel = 0; channel != destinationChannels; ++channel) {
+            auto sourceChannel = std::min(channel, sourceChannels - 1);
             std::int32_t sum = 0;
             for (unsigned tap = 0; tap != 8; ++tap) {
-                auto source_frame =
-                    whole_frame + (phase * 8 + tap * source_rate) / (destination_rate * 8);
-                sum += wave_sample(source_frame, source_channel);
+                auto sourceFrame =
+                    wholeFrame + (phase * 8 + tap * sourceRate) / (destinationRate * 8);
+                sum += wave_sample(sourceFrame, sourceChannel);
             }
-            expected[frame * destination_channels + channel] = static_cast<std::int16_t>(sum / 8);
+            expected[frame * destinationChannels + channel] = static_cast<std::int16_t>(sum / 8);
         }
     }
     return expected;
 }
 
 void audio_resample(benchmark::State& state, BenchmarkSession& session) {
-    auto source_channels = static_cast<unsigned>(state.range(0));
-    auto destination_channels = static_cast<unsigned>(state.range(1));
-    auto source_rate = static_cast<unsigned>(state.range(2));
-    auto destination_rate = static_cast<unsigned>(state.range(3));
-    constexpr std::size_t output_frames = 512;
-    constexpr std::size_t source_frames = 4096;
-    auto bytes = make_wave(source_frames, source_channels, source_rate);
-    auto fixture_checksum = hashBytes(bytes);
+    auto sourceChannels = static_cast<unsigned>(state.range(0));
+    auto destinationChannels = static_cast<unsigned>(state.range(1));
+    auto sourceRate = static_cast<unsigned>(state.range(2));
+    auto destinationRate = static_cast<unsigned>(state.range(3));
+    constexpr std::size_t OUTPUT_FRAMES = 512;
+    constexpr std::size_t SOURCE_FRAMES = 4096;
+    auto bytes = make_wave(SOURCE_FRAMES, sourceChannels, sourceRate);
+    auto fixtureChecksum = hash_bytes(bytes);
     auto source =
         Audio::create(std::make_shared<Buffer>(std::move(bytes)), "ownership-resample.wav");
     if (!source) {
         session.fail(state, source.error());
         return;
     }
-    auto total_frames = source->total_samples();
-    if (!total_frames || *total_frames != source_frames || source->channels() != source_channels ||
-        source->sample_rate() != source_rate || source->compressed()) {
-        if (!total_frames)
-            session.fail(state, total_frames.error());
+    auto totalFrames = source->total_samples();
+    if (!totalFrames || *totalFrames != SOURCE_FRAMES || source->channels() != sourceChannels ||
+        source->sample_rate() != sourceRate || source->compressed()) {
+        if (!totalFrames)
+            session.fail(state, totalFrames.error());
         else
             session.fail(state, "Resampling WAV metadata differs from the deterministic fixture");
         return;
     }
-    auto expected = resample_reference(source_channels, source_rate, destination_channels,
-                                       destination_rate, output_frames);
-    auto expected_cursor = (output_frames * source_rate + destination_rate - 1) / destination_rate;
+    auto expected = resample_reference(sourceChannels, sourceRate, destinationChannels,
+                                       destinationRate, OUTPUT_FRAMES);
+    auto expectedCursor = (OUTPUT_FRAMES * sourceRate + destinationRate - 1) / destinationRate;
     std::vector<std::int16_t> output(expected.size());
-    auto run_batch = [&]() -> std::expected<std::size_t, StarException> {
+    auto runBatch = [&]() -> std::expected<std::size_t, StarException> {
         auto reset = source->seek_sample(0);
         if (!reset)
             return std::unexpected(std::move(reset.error()));
-        return source->resample(destination_channels, destination_rate, output);
+        return source->resample(destinationChannels, destinationRate, output);
     };
     auto validate = [&](std::expected<std::size_t, StarException> const& result) {
         auto cursor = source->current_sample();
-        if (!result || !cursor || *result != expected.size() || *cursor != expected_cursor ||
+        if (!result || !cursor || *result != expected.size() || *cursor != expectedCursor ||
             output != expected) {
             if (!result)
                 session.fail(state, result.error());
@@ -525,33 +525,33 @@ void audio_resample(benchmark::State& state, BenchmarkSession& session) {
         }
         return true;
     };
-    if (!validate(run_batch()))
+    if (!validate(runBatch()))
         return;
     label(state,
           std::format("seek0 + resample 512 output frames; {}ch {}Hz -> {}ch {}Hz; "
                       "fixture={:016x}; tolerance=0 LSB",
-                      source_channels, source_rate, destination_channels, destination_rate,
-                      fixture_checksum),
+                      sourceChannels, sourceRate, destinationChannels, destinationRate,
+                      fixtureChecksum),
           pcm_fingerprint(output));
     for (auto _ : state) {
         (void)_;
-        auto result = run_batch();
+        auto result = runBatch();
         benchmark::ClobberMemory();
         state.PauseTiming();
         if (!validate(result))
             break;
         state.ResumeTiming();
     }
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(output_frames));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(OUTPUT_FRAMES));
 }
 
 std::expected<void, StarException> mix_callbacks(Mixer& mixer, std::span<std::int16_t> output) {
-    constexpr std::size_t callback_frames = 512;
-    constexpr unsigned channels = 2;
+    constexpr std::size_t CALLBACK_FRAMES = 512;
+    constexpr unsigned CHANNELS = 2;
     for (std::size_t callback = 0; callback != 8; ++callback) {
-        auto result = mixer.read(output.subspan(callback * callback_frames * channels,
-                                                callback_frames * channels),
-                                 callback_frames);
+        auto result = mixer.read(output.subspan(callback * CALLBACK_FRAMES * CHANNELS,
+                                                CALLBACK_FRAMES * CHANNELS),
+                                 CALLBACK_FRAMES);
         if (!result)
             return result;
     }
@@ -559,32 +559,32 @@ std::expected<void, StarException> mix_callbacks(Mixer& mixer, std::span<std::in
 }
 
 void audio_mix(benchmark::State& state, BenchmarkSession& session) {
-    auto voice_count = static_cast<std::size_t>(state.range(0));
-    constexpr std::size_t frames = 4096;
-    constexpr unsigned channels = 2;
-    constexpr unsigned sample_rate = 44100;
-    auto input = wave_pcm(frames, channels);
+    auto voiceCount = static_cast<std::size_t>(state.range(0));
+    constexpr std::size_t FRAMES = 4096;
+    constexpr unsigned CHANNELS = 2;
+    constexpr unsigned SAMPLE_RATE = 44100;
+    auto input = wave_pcm(FRAMES, CHANNELS);
     auto expected = input;
     for (auto& sample : expected)
         sample = static_cast<std::int16_t>(
-            std::clamp(static_cast<std::int32_t>(sample) * static_cast<std::int32_t>(voice_count),
+            std::clamp(static_cast<std::int32_t>(sample) * static_cast<std::int32_t>(voiceCount),
                        -32767, 32767));
-    Mixer mixer(session.root.logger(), sample_rate, channels);
-    constexpr auto groups = std::array{MixerGroup::Effects, MixerGroup::Music,
+    Mixer mixer(session.root.logger(), SAMPLE_RATE, CHANNELS);
+    constexpr auto GROUPS = std::array{MixerGroup::Effects, MixerGroup::Music,
                                        MixerGroup::Cinematic, MixerGroup::Instruments};
-    for (auto group : groups)
+    for (auto group : GROUPS)
         mixer.set_group_volume(group, 1.0f);
     std::vector<std::shared_ptr<AudioInstance>> voices;
-    std::vector<std::weak_ptr<AudioInstance>> weak_voices;
+    std::vector<std::weak_ptr<AudioInstance>> weakVoices;
     {
         auto source =
-            Audio::create(std::make_shared<Buffer>(make_wave(frames, channels, sample_rate)),
+            Audio::create(std::make_shared<Buffer>(make_wave(FRAMES, CHANNELS, SAMPLE_RATE)),
                           "ownership-mix.wav");
         if (!source) {
             session.fail(state, source.error());
             return;
         }
-        for (std::size_t voice_index = 0; voice_index != voice_count; ++voice_index) {
+        for (std::size_t voiceIndex = 0; voiceIndex != voiceCount; ++voiceIndex) {
             auto voice = AudioInstance::create(*source);
             if (!voice) {
                 session.fail(state, voice.error());
@@ -593,13 +593,13 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
             (*voice)->set_loops(-1);
             (*voice)->set_volume(1.0f);
             (*voice)->set_pitch_multiplier(1.0f);
-            (*voice)->set_mixer_group(groups[voice_index % groups.size()]);
+            (*voice)->set_mixer_group(GROUPS[voiceIndex % GROUPS.size()]);
             auto played = mixer.play(*voice);
             if (!played) {
                 session.fail(state, played.error());
                 return;
             }
-            weak_voices.push_back(*voice);
+            weakVoices.push_back(*voice);
             voices.push_back(std::move(*voice));
         }
         auto cursor = source->current_sample();
@@ -625,7 +625,7 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
         }
         for (auto const& voice : voices) {
             auto cursor = voice->current_time();
-            if (!cursor || *cursor != static_cast<double>(frames) / sample_rate ||
+            if (!cursor || *cursor != static_cast<double>(FRAMES) / SAMPLE_RATE ||
                 voice->finished() || voice->loops() != -1) {
                 if (!cursor)
                     session.fail(state, cursor.error());
@@ -644,7 +644,7 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
           std::format("{} looping stereo voices; 8 callbacks x 512 output frames; "
                       "gain/pitch/groups=1; fixture={:016x}; "
                       "tolerance=0 LSB",
-                      voice_count, pcm_fingerprint(input)),
+                      voiceCount, pcm_fingerprint(input)),
           pcm_fingerprint(output));
     for (auto _ : state) {
         (void)_;
@@ -655,11 +655,11 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
             break;
         state.ResumeTiming();
     }
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(frames));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(FRAMES));
     // Outside the measured range, verify stop/finished and queue reclamation.
     for (auto const& voice : voices)
         voice->stop();
-    auto stopped = mixer.read(std::span(output).first(512 * channels), 512);
+    auto stopped = mixer.read(std::span(output).first(512 * CHANNELS), 512);
     if (!stopped || !std::ranges::all_of(voices, [](std::shared_ptr<AudioInstance> const& voice) {
             return voice->finished();
         })) {
@@ -675,7 +675,7 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
         return;
     }
     voices.clear();
-    if (!std::ranges::all_of(weak_voices, [](std::weak_ptr<AudioInstance> const& voice) {
+    if (!std::ranges::all_of(weakVoices, [](std::weak_ptr<AudioInstance> const& voice) {
             return voice.expired();
         }))
         session.fail(state, "Finished voices remained owned by the mixer after update");
@@ -683,17 +683,17 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
 
 std::vector<std::int16_t> effect_reference(std::span<std::int16_t const> input, std::size_t window,
                                            bool echo) {
-    constexpr unsigned channels = 2;
-    constexpr std::size_t delay_frames = 11025;
+    constexpr unsigned CHANNELS = 2;
+    constexpr std::size_t DELAY_FRAMES = 11025;
     std::vector<std::int16_t> expected(input.size());
-    for (std::size_t frame = 0; frame != input.size() / channels; ++frame) {
-        for (unsigned channel = 0; channel != channels; ++channel) {
-            auto index = frame * channels + channel;
+    for (std::size_t frame = 0; frame != input.size() / CHANNELS; ++frame) {
+        for (unsigned channel = 0; channel != CHANNELS; ++channel) {
+            auto index = frame * CHANNELS + channel;
             if (echo) {
                 // dry=3/4, wet=1/4; feed back the quantized processed output.
-                auto delayed = frame < delay_frames
+                auto delayed = frame < DELAY_FRAMES
                                    ? 0
-                                   : expected[(frame - delay_frames) * channels + channel];
+                                   : expected[(frame - DELAY_FRAMES) * CHANNELS + channel];
                 expected[index] = static_cast<std::int16_t>(
                     (3 * static_cast<std::int32_t>(input[index]) + delayed) / 4);
             } else {
@@ -701,7 +701,7 @@ std::vector<std::int16_t> effect_reference(std::span<std::int16_t const> input, 
                 std::int64_t sum = 0;
                 for (std::size_t lag = 0; lag != window; ++lag)
                     if (lag <= frame)
-                        sum += input[(frame - lag) * channels + channel];
+                        sum += input[(frame - lag) * CHANNELS + channel];
                 expected[index] =
                     static_cast<std::int16_t>(sum / static_cast<std::int64_t>(window));
             }
@@ -716,11 +716,11 @@ std::expected<void, StarException> effect_cold_lifecycle(Mixer const& mixer,
                                                          std::size_t window, bool echo) {
     std::ranges::copy(input, output.begin());
     auto effect = echo ? mixer.echo(0.25f, 0.75f, 0.25f) : mixer.low_pass(window);
-    constexpr std::size_t block_frames = 512;
-    constexpr unsigned channels = 2;
-    for (std::size_t offset = 0; offset != output.size(); offset += block_frames * channels) {
+    constexpr std::size_t BLOCK_FRAMES = 512;
+    constexpr unsigned CHANNELS = 2;
+    for (std::size_t offset = 0; offset != output.size(); offset += BLOCK_FRAMES * CHANNELS) {
         auto result =
-            effect(output.subspan(offset, block_frames * channels), block_frames, channels);
+            effect(output.subspan(offset, BLOCK_FRAMES * CHANNELS), BLOCK_FRAMES, CHANNELS);
         if (!result)
             return result;
     }
@@ -730,8 +730,8 @@ std::expected<void, StarException> effect_cold_lifecycle(Mixer const& mixer,
 
 void audio_effect_cold_lifecycle(benchmark::State& state, BenchmarkSession& session, bool echo) {
     auto window = echo ? std::size_t{0} : static_cast<std::size_t>(state.range(0));
-    constexpr std::size_t frames = 64 * 512;
-    auto input = wave_pcm(frames, 2);
+    constexpr std::size_t FRAMES = 64 * 512;
+    auto input = wave_pcm(FRAMES, 2);
     auto expected = effect_reference(input, window, echo);
     std::vector<std::int16_t> output(input.size());
     Mixer mixer(session.root.logger(), 44100, 2);
@@ -770,7 +770,7 @@ void audio_effect_cold_lifecycle(benchmark::State& state, BenchmarkSession& sess
             break;
         state.ResumeTiming();
     }
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(frames));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(FRAMES));
 }
 
 struct CacheFixture {
@@ -778,11 +778,11 @@ struct CacheFixture {
     std::vector<AssetPath> images;
     std::vector<String> paths;
     std::vector<std::uint64_t> content;
-    std::uint64_t checksum = HashSeed;
+    std::uint64_t checksum = HASH_SEED;
 };
 
-std::expected<CacheFixture, StarException> prepareCache(BenchmarkSession& session,
-                                                        std::size_t count) {
+std::expected<CacheFixture, StarException> prepare_cache(BenchmarkSession& session,
+                                                         std::size_t count) {
     if (auto cached = session.cacheFixtures.find(count); cached != session.cacheFixtures.end())
         return *cached->second;
     auto& root = session.root;
@@ -806,7 +806,7 @@ std::expected<CacheFixture, StarException> prepareCache(BenchmarkSession& sessio
                                  (*rootAssets)->asset_sources());
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    CacheFixture fixture{std::move(*assets), {}, {}, {}, HashSeed};
+    CacheFixture fixture{std::move(*assets), {}, {}, {}, HASH_SEED};
     for (std::size_t i = 0; i != count; ++i) {
         auto path = (*files)[i];
         auto image = fixture.assets->image(AssetPath(path));
@@ -818,7 +818,7 @@ std::expected<CacheFixture, StarException> prepareCache(BenchmarkSession& sessio
         if (!*image || (*image)->empty() || !*bytes || (*bytes)->empty())
             return std::unexpected(StarException("Mixed cache PNG/bytes fixture is empty"));
         auto content =
-            mix(hashBytes(**bytes),
+            mix(hash_bytes(**bytes),
                 (static_cast<std::uint64_t>((*image)->width()) << 32) | (*image)->height());
         fixture.content.push_back(content);
         fixture.checksum = mix(fixture.checksum, content);
@@ -835,7 +835,7 @@ struct CacheHandles {
     std::vector<std::shared_ptr<ByteArray const>> bytes;
 };
 
-std::expected<void, StarException> cacheGetters(CacheFixture& fixture, CacheHandles& handles) {
+std::expected<void, StarException> cache_getters(CacheFixture& fixture, CacheHandles& handles) {
     for (std::size_t i = 0; i != fixture.paths.size(); ++i) {
         auto image = fixture.assets->image(fixture.images[i]);
         if (!image)
@@ -849,12 +849,12 @@ std::expected<void, StarException> cacheGetters(CacheFixture& fixture, CacheHand
     return {};
 }
 
-bool validateCache(CacheFixture const& fixture, CacheHandles const& handles) {
+bool validate_cache(CacheFixture const& fixture, CacheHandles const& handles) {
     for (std::size_t i = 0; i != fixture.paths.size(); ++i) {
         if (!handles.images[i] || handles.images[i]->empty() || !handles.bytes[i] ||
             handles.bytes[i]->empty())
             return false;
-        auto content = mix(hashBytes(*handles.bytes[i]),
+        auto content = mix(hash_bytes(*handles.bytes[i]),
                            (static_cast<std::uint64_t>(handles.images[i]->width()) << 32) |
                                handles.images[i]->height());
         if (content != fixture.content[i])
@@ -863,17 +863,17 @@ bool validateCache(CacheFixture const& fixture, CacheHandles const& handles) {
     return true;
 }
 
-void assetsWarmGetters(benchmark::State& state, BenchmarkSession& session) {
+void assets_warm_getters(benchmark::State& state, BenchmarkSession& session) {
     auto count = static_cast<std::size_t>(state.range(0));
-    auto fixture = prepareCache(session, count);
+    auto fixture = prepare_cache(session, count);
     if (!fixture) {
         session.fail(state, fixture.error());
         return;
     }
     CacheHandles retained{std::vector<std::shared_ptr<Image const>>(count),
                           std::vector<std::shared_ptr<ByteArray const>>(count)};
-    auto warmed = cacheGetters(*fixture, retained);
-    if (!warmed || !validateCache(*fixture, retained)) {
+    auto warmed = cache_getters(*fixture, retained);
+    if (!warmed || !validate_cache(*fixture, retained)) {
         if (!warmed)
             session.fail(state, warmed.error());
         else
@@ -886,10 +886,10 @@ void assetsWarmGetters(benchmark::State& state, BenchmarkSession& session) {
           fixture->checksum);
     for (auto _ : state) {
         (void)_;
-        auto result = cacheGetters(*fixture, output);
+        auto result = cache_getters(*fixture, output);
         benchmark::ClobberMemory();
         state.PauseTiming();
-        if (!result || !validateCache(*fixture, output)) {
+        if (!result || !validate_cache(*fixture, output)) {
             if (!result)
                 session.fail(state, result.error());
             else
@@ -901,9 +901,9 @@ void assetsWarmGetters(benchmark::State& state, BenchmarkSession& session) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count * 2));
 }
 
-void assetsMixedCleanup(benchmark::State& state, BenchmarkSession& session) {
+void assets_mixed_cleanup(benchmark::State& state, BenchmarkSession& session) {
     auto count = static_cast<std::size_t>(state.range(0));
-    auto fixture = prepareCache(session, count);
+    auto fixture = prepare_cache(session, count);
     if (!fixture) {
         session.fail(state, fixture.error());
         return;
@@ -918,10 +918,10 @@ void assetsMixedCleanup(benchmark::State& state, BenchmarkSession& session) {
             handles.bytes[i].reset();
         }
         fixture->assets->clear_cache();
-        auto loaded = cacheGetters(*fixture, handles);
+        auto loaded = cache_getters(*fixture, handles);
         if (!loaded)
             return loaded;
-        if (!validateCache(*fixture, handles))
+        if (!validate_cache(*fixture, handles))
             return std::unexpected(
                 StarException("Mixed cache setup changed real PNG/bytes content"));
         // Include a third real asset type, released before the cleanup pass.
@@ -995,7 +995,7 @@ int main(int argc, char** argv) {
             return 1;
         return 1;
     }
-    Star::BenchmarkLifetime benchmark_lifetime(argc, argv);
+    Star::BenchmarkLifetime benchmarkLifetime(argc, argv);
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
     if (!loader) {
         if (!Star::print(*stderr, "{}\n", loader.error().what()))
@@ -1009,7 +1009,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto& settings = parsed->first;
-    if (auto storage = requirePrivateStorage(settings.storageDirectory); !storage) {
+    if (auto storage = require_private_storage(settings.storageDirectory); !storage) {
         if (!Star::print(*stderr, "{}\n", storage.error().what()))
             return 1;
         return 1;
@@ -1025,14 +1025,14 @@ int main(int argc, char** argv) {
     BenchmarkSession session{**root};
     benchmark::RegisterBenchmark("Ownership/DataStreamBuffer/SerializeReadback",
                                  [&](benchmark::State& state) {
-                                     streamSerializeReadback(state, session);
+                                     stream_serialize_readback(state, session);
                                  })
         ->Arg(64)
         ->Arg(4096)
         ->UseRealTime();
     benchmark::RegisterBenchmark("Ownership/ItemBag/StackAndMatch",
                                  [&](benchmark::State& state) {
-                                     itemStackAndMatch(state, session);
+                                     item_stack_and_match(state, session);
                                  })
         ->Arg(16)
         ->Arg(512)
@@ -1080,14 +1080,14 @@ int main(int argc, char** argv) {
         ->UseRealTime();
     benchmark::RegisterBenchmark("Ownership/Assets/WarmImageBytesGetters",
                                  [&](benchmark::State& state) {
-                                     assetsWarmGetters(state, session);
+                                     assets_warm_getters(state, session);
                                  })
         ->Arg(8)
         ->Arg(128)
         ->UseRealTime();
     benchmark::RegisterBenchmark("Ownership/Assets/MixedExpiredCleanup",
                                  [&](benchmark::State& state) {
-                                     assetsMixedCleanup(state, session);
+                                     assets_mixed_cleanup(state, session);
                                  })
         ->Arg(8)
         ->Arg(128)

@@ -15,21 +15,21 @@ std::expected<void, StarException> Application::startup(StringList const&) {
 }
 
 std::expected<void, StarException>
-Application::applicationInit(std::shared_ptr<ApplicationController> appController) {
-    m_appController = std::move(appController);
+Application::application_init(std::shared_ptr<ApplicationController> appController) {
+    appController_ = std::move(appController);
     return {};
 }
 
-std::expected<void, StarException> Application::renderInit(std::shared_ptr<Renderer> renderer) {
-    m_renderer = std::move(renderer);
+std::expected<void, StarException> Application::render_init(std::shared_ptr<Renderer> renderer) {
+    renderer_ = std::move(renderer);
     return {};
 }
 
-std::expected<void, StarException> Application::windowChanged(WindowMode, Vec2U) {
+std::expected<void, StarException> Application::window_changed(WindowMode, Vec2U) {
     return {};
 }
 
-std::expected<void, StarException> Application::processInput(InputEvent const&) {
+std::expected<void, StarException> Application::process_input(InputEvent const&) {
     return {};
 }
 
@@ -37,7 +37,7 @@ std::expected<void, StarException> Application::update() {
     return {};
 }
 
-unsigned Application::framesSkipped() const {
+unsigned Application::frames_skipped() const {
     return 0;
 }
 
@@ -45,12 +45,12 @@ std::expected<void, StarException> Application::render() {
     return {};
 }
 
-std::expected<void, StarException> Application::framePresented() {
+std::expected<void, StarException> Application::frame_presented() {
     return {};
 }
 
-std::expected<void, StarException> Application::getAudioData(std::span<std::int16_t> samples,
-                                                             std::size_t) {
+std::expected<void, StarException> Application::get_audio_data(std::span<std::int16_t> samples,
+                                                               std::size_t) {
     std::ranges::fill(samples, 0);
     return {};
 }

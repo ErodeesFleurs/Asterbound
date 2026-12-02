@@ -11,15 +11,15 @@ namespace {
 struct OrderedKey {
     int key;
     int payload = 0;
-    static inline int copies = 0;
-    static inline int moves = 0;
+    static inline int gCopies = 0;
+    static inline int gMoves = 0;
 
     explicit OrderedKey(int key, int payload = 0) : key(key), payload(payload) {}
     OrderedKey(OrderedKey const& other) : key(other.key), payload(other.payload) {
-        ++copies;
+        ++gCopies;
     }
     OrderedKey(OrderedKey&& other) noexcept : key(other.key), payload(other.payload) {
-        ++moves;
+        ++gMoves;
     }
     bool operator==(OrderedKey const&) const = default;
     bool operator<(OrderedKey const& other) const {
@@ -85,69 +85,69 @@ struct CopyOnlyKey {
 };
 
 struct OrderedAllocations {
-    static inline std::map<void*, int> owners;
-    static inline int wrong_owner = 0;
+    static inline std::map<void*, int> gOwners;
+    static inline int gWrongOwner = 0;
 };
 
-template <typename T, bool CopyPropagates = false, bool MovePropagates = false>
+template <typename T, bool copyPropagates = false, bool movePropagates = false>
 struct OrderedAllocator {
     using value_type = T;
-    using propagate_on_container_copy_assignment = std::bool_constant<CopyPropagates>;
-    using propagate_on_container_move_assignment = std::bool_constant<MovePropagates>;
+    using propagate_on_container_copy_assignment = std::bool_constant<copyPropagates>;
+    using propagate_on_container_move_assignment = std::bool_constant<movePropagates>;
     using is_always_equal = std::false_type;
     template <typename U>
     struct rebind {
-        using other = OrderedAllocator<U, CopyPropagates, MovePropagates>;
+        using other = OrderedAllocator<U, copyPropagates, movePropagates>;
     };
 
     int owner = 0;
     OrderedAllocator() = default;
     explicit OrderedAllocator(int owner) : owner(owner) {}
     template <typename U>
-    OrderedAllocator(OrderedAllocator<U, CopyPropagates, MovePropagates> const& other)
+    OrderedAllocator(OrderedAllocator<U, copyPropagates, movePropagates> const& other)
         : owner(other.owner) {}
 
     T* allocate(std::size_t count) {
         auto pointer = std::allocator<T>{}.allocate(count);
-        OrderedAllocations::owners.emplace(pointer, owner);
+        OrderedAllocations::gOwners.emplace(pointer, owner);
         return pointer;
     }
     void deallocate(T* pointer, std::size_t count) {
-        auto found = OrderedAllocations::owners.find(pointer);
-        if (found == OrderedAllocations::owners.end() || found->second != owner)
-            ++OrderedAllocations::wrong_owner;
+        auto found = OrderedAllocations::gOwners.find(pointer);
+        if (found == OrderedAllocations::gOwners.end() || found->second != owner)
+            ++OrderedAllocations::gWrongOwner;
         else
-            OrderedAllocations::owners.erase(found);
+            OrderedAllocations::gOwners.erase(found);
         std::allocator<T>{}.deallocate(pointer, count);
     }
     OrderedAllocator select_on_container_copy_construction() const {
         return OrderedAllocator(owner + 100);
     }
     template <typename U>
-    bool operator==(OrderedAllocator<U, CopyPropagates, MovePropagates> const& other) const {
+    bool operator==(OrderedAllocator<U, copyPropagates, movePropagates> const& other) const {
         return owner == other.owner;
     }
 };
 
 template <typename T>
-concept OrderedFirst = requires(T&& value) { std::forward<T>(value).first(); };
+concept ordered_first = requires(T&& value) { std::forward<T>(value).first(); };
 template <typename T>
-concept OrderedLast = requires(T&& value) { std::forward<T>(value).last(); };
+concept ordered_last = requires(T&& value) { std::forward<T>(value).last(); };
 template <typename T>
-concept OrderedAt = requires(T&& value) { std::forward<T>(value).at(0); };
+concept ordered_at = requires(T&& value) { std::forward<T>(value).at(0); };
 template <typename T>
-concept OrderedView = requires(T&& value) { std::forward<T>(value).value_view(); };
+concept ordered_view = requires(T&& value) { std::forward<T>(value).value_view(); };
 template <typename T>
-concept OrderedBadRange = requires(T& value) { value.insert_range(1); };
+concept ordered_bad_range = requires(T& value) { value.insert_range(1); };
 template <typename T>
-concept OrderedBadSort = requires(T& value) { value.sort([](int) {}); };
+concept ordered_bad_sort = requires(T& value) { value.sort([](int) {}); };
 
-static_assert(OrderedFirst<OrderedSet<int>&> && OrderedFirst<OrderedSet<int> const&>);
-static_assert(!OrderedFirst<OrderedSet<int>> && !OrderedFirst<OrderedSet<int> const>);
-static_assert(!OrderedLast<OrderedSet<int>> && !OrderedLast<OrderedSet<int> const>);
-static_assert(!OrderedAt<OrderedSet<int>> && !OrderedAt<OrderedSet<int> const>);
-static_assert(!OrderedView<OrderedSet<int>> && !OrderedView<OrderedSet<int> const>);
-static_assert(!OrderedBadRange<OrderedSet<int>> && !OrderedBadSort<OrderedSet<int>>);
+static_assert(ordered_first<OrderedSet<int>&> && ordered_first<OrderedSet<int> const&>);
+static_assert(!ordered_first<OrderedSet<int>> && !ordered_first<OrderedSet<int> const>);
+static_assert(!ordered_last<OrderedSet<int>> && !ordered_last<OrderedSet<int> const>);
+static_assert(!ordered_at<OrderedSet<int>> && !ordered_at<OrderedSet<int> const>);
+static_assert(!ordered_view<OrderedSet<int>> && !ordered_view<OrderedSet<int> const>);
+static_assert(!ordered_bad_range<OrderedSet<int>> && !ordered_bad_sort<OrderedSet<int>>);
 static_assert(std::same_as<decltype(std::declval<OrderedSet<int> const&>().empty()), bool>);
 static_assert(!std::is_copy_constructible_v<OrderedSet<MoveOnlyKey>>);
 
@@ -155,61 +155,61 @@ static_assert(!std::is_copy_constructible_v<OrderedSet<MoveOnlyKey>>);
 template <typename Set>
 void check_allocator_moves() {
     using Allocator = typename Set::allocator_type;
-    int wrong_owner = OrderedAllocations::wrong_owner;
-    auto allocations = OrderedAllocations::owners.size();
+    int wrongOwner = OrderedAllocations::gWrongOwner;
+    auto allocations = OrderedAllocations::gOwners.size();
     {
         Set original(Allocator(1));
         original.emplace(3);
         original.emplace(1);
         original.emplace(2);
         auto address = std::addressof(*original.begin());
-        OrderedKey::copies = OrderedKey::moves = 0;
+        OrderedKey::gCopies = OrderedKey::gMoves = 0;
         Set moved(std::move(original));
         EXPECT_TRUE(original.empty());
         EXPECT_EQ(std::addressof(*moved.begin()), address);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 0);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 0);
         EXPECT_TRUE(moved.contains(OrderedKey(1)));
 
         Set equal(std::move(moved), Allocator(1));
         EXPECT_TRUE(moved.empty());
         EXPECT_EQ(std::addressof(*equal.begin()), address);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 0);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 0);
 
         Set destination(Allocator(1));
         destination.emplace(9);
         destination = std::move(equal);
         EXPECT_TRUE(equal.empty());
         EXPECT_EQ(std::addressof(*destination.begin()), address);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 0);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 0);
 
         Set unequal(std::move(destination), Allocator(2));
         EXPECT_TRUE(destination.empty());
         EXPECT_EQ(unequal.get_allocator().owner, 2);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 3);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 3);
         EXPECT_TRUE(unequal.contains(OrderedKey(1)));
         EXPECT_TRUE(unequal.remove(OrderedKey(1)));
         EXPECT_EQ(unequal.size(), 2u);
 
         Set assigned(Allocator(3));
         assigned.emplace(8);
-        OrderedKey::copies = OrderedKey::moves = 0;
+        OrderedKey::gCopies = OrderedKey::gMoves = 0;
         assigned = std::move(unequal);
         EXPECT_TRUE(unequal.empty());
         EXPECT_EQ(assigned.get_allocator().owner, 3);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 2);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 2);
         EXPECT_TRUE(assigned.contains(OrderedKey(3)));
         EXPECT_TRUE(assigned.remove(OrderedKey(2)));
         EXPECT_EQ(assigned.size(), 1u);
         assigned = std::move(assigned);
         EXPECT_TRUE(assigned.contains(OrderedKey(3)));
     }
-    EXPECT_EQ(OrderedAllocations::wrong_owner, wrong_owner);
-    EXPECT_EQ(OrderedAllocations::owners.size(), allocations);
+    EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
+    EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
 }
 
 template <typename Set>
@@ -246,8 +246,8 @@ TEST(OrderedSet, Insert) {
 TEST(OrderedSet, AssignClear) {
     OrderedHashSet<int> set{1, 2, 3};
     OrderedHashSet<int> copy = set;
-    auto const& aliased_set = set;
-    set = aliased_set;
+    auto const& aliasedSet = set;
+    set = aliasedSet;
     EXPECT_EQ(set.values(), List<int>({1, 2, 3}));
     set.clear();
     EXPECT_TRUE(set.empty());
@@ -341,10 +341,10 @@ TEST(OrderedSet, SnapshotCopiesDirectlyAndOutlivesOwner) {
         OrderedSet<OrderedKey> set;
         for (int key = 0; key != 32; ++key)
             set.emplace(key);
-        OrderedKey::copies = OrderedKey::moves = 0;
+        OrderedKey::gCopies = OrderedKey::gMoves = 0;
         snapshot = set.values();
-        EXPECT_EQ(OrderedKey::copies, 32);
-        EXPECT_EQ(OrderedKey::moves, 0);
+        EXPECT_EQ(OrderedKey::gCopies, 32);
+        EXPECT_EQ(OrderedKey::gMoves, 0);
     }
     ASSERT_EQ(snapshot.size(), 32u);
     EXPECT_EQ(snapshot.begin()->key, 0);
@@ -433,16 +433,16 @@ TEST(OrderedSet, AllocatorAwareMoves) {
 TEST(OrderedSet, AllocatorCopySelectionPropagationAndResults) {
     using Allocator = OrderedAllocator<OrderedKey, true, false>;
     using Set = OrderedHashSet<OrderedKey, OrderedHash, OrderedEqual, Allocator>;
-    auto allocations = OrderedAllocations::owners.size();
-    int wrong_owner = OrderedAllocations::wrong_owner;
+    auto allocations = OrderedAllocations::gOwners.size();
+    int wrongOwner = OrderedAllocations::gWrongOwner;
     {
         Set source(OrderedHash{10}, OrderedEqual{10}, Allocator(7));
         source.emplace(1);
         Set selected(source);
         EXPECT_EQ(selected.get_allocator().owner, 107);
         EXPECT_TRUE(selected.contains(OrderedKey(11)));
-        Set explicit_copy(source, Allocator(8));
-        EXPECT_EQ(explicit_copy.get_allocator().owner, 8);
+        Set explicitCopy(source, Allocator(8));
+        EXPECT_EQ(explicitCopy.get_allocator().owner, 8);
         Set assigned(Allocator(9));
         assigned.emplace(2);
         assigned = source;
@@ -453,15 +453,15 @@ TEST(OrderedSet, AllocatorCopySelectionPropagationAndResults) {
         auto difference = source.difference(Set{});
         EXPECT_EQ(difference.get_allocator().owner, 7);
     }
-    EXPECT_EQ(OrderedAllocations::wrong_owner, wrong_owner);
-    EXPECT_EQ(OrderedAllocations::owners.size(), allocations);
+    EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
+    EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
 }
 
 TEST(OrderedSet, NonpropagatingCopyRetainsDestinationAllocator) {
     using Allocator = OrderedAllocator<OrderedKey>;
     using Set = OrderedSet<OrderedKey, OrderedCompare, Allocator>;
-    auto allocations = OrderedAllocations::owners.size();
-    int wrong_owner = OrderedAllocations::wrong_owner;
+    auto allocations = OrderedAllocations::gOwners.size();
+    int wrongOwner = OrderedAllocations::gWrongOwner;
     {
         Set source(OrderedCompare{10, true}, Allocator(1));
         source.emplace(1);
@@ -478,15 +478,15 @@ TEST(OrderedSet, NonpropagatingCopyRetainsDestinationAllocator) {
         EXPECT_EQ(difference.get_allocator().owner, 1);
         EXPECT_EQ(difference.key_comp().modulus, 10);
     }
-    EXPECT_EQ(OrderedAllocations::wrong_owner, wrong_owner);
-    EXPECT_EQ(OrderedAllocations::owners.size(), allocations);
+    EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
+    EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
 }
 
 TEST(OrderedSet, UnequalAllocatorMoveOnlyKeys) {
     using Allocator = OrderedAllocator<MoveOnlyKey>;
     using Set = OrderedHashSet<MoveOnlyKey, MoveOnlyHash, MoveOnlyEqual, Allocator>;
-    auto allocations = OrderedAllocations::owners.size();
-    int wrong_owner = OrderedAllocations::wrong_owner;
+    auto allocations = OrderedAllocations::gOwners.size();
+    int wrongOwner = OrderedAllocations::gWrongOwner;
     {
         Set source(Allocator(1));
         source.emplace(1);
@@ -505,32 +505,32 @@ TEST(OrderedSet, UnequalAllocatorMoveOnlyKeys) {
         EXPECT_EQ(*first->key, 2);
         EXPECT_TRUE(assigned.contains(MoveOnlyKey(3)));
     }
-    EXPECT_EQ(OrderedAllocations::wrong_owner, wrong_owner);
-    EXPECT_EQ(OrderedAllocations::owners.size(), allocations);
+    EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
+    EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
 }
 
 TEST(OrderedSet, PropagatingMoveRetainsNodes) {
     using Allocator = OrderedAllocator<OrderedKey, false, true>;
     using Set = OrderedSet<OrderedKey, OrderedCompare, Allocator>;
-    auto allocations = OrderedAllocations::owners.size();
-    int wrong_owner = OrderedAllocations::wrong_owner;
+    auto allocations = OrderedAllocations::gOwners.size();
+    int wrongOwner = OrderedAllocations::gWrongOwner;
     {
         Set source(OrderedCompare{10, true}, Allocator(1));
         source.emplace(1);
         auto address = std::addressof(*source.begin());
         Set destination(Allocator(2));
         destination.emplace(2);
-        OrderedKey::copies = OrderedKey::moves = 0;
+        OrderedKey::gCopies = OrderedKey::gMoves = 0;
         destination = std::move(source);
         EXPECT_TRUE(source.empty());
         EXPECT_EQ(destination.get_allocator().owner, 1);
         EXPECT_EQ(std::addressof(*destination.begin()), address);
-        EXPECT_EQ(OrderedKey::copies, 0);
-        EXPECT_EQ(OrderedKey::moves, 0);
+        EXPECT_EQ(OrderedKey::gCopies, 0);
+        EXPECT_EQ(OrderedKey::gMoves, 0);
         EXPECT_TRUE(destination.contains(OrderedKey(11)));
     }
-    EXPECT_EQ(OrderedAllocations::wrong_owner, wrong_owner);
-    EXPECT_EQ(OrderedAllocations::owners.size(), allocations);
+    EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
+    EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
 }
 
 TEST(OrderedSet, MoveOnlyKeysAndCollisionExtraction) {
@@ -584,11 +584,11 @@ TEST(OrderedSet, DistinctSentinelAndSinglePassRanges) {
     OrderedHashSet<int> set(range.begin(), range.end());
     EXPECT_EQ(set.values(), List<int>({4, 3, 2, 1}));
     std::istringstream stream("7 8 7 9");
-    auto single_pass = std::ranges::istream_view<int>(stream);
-    set.insert_range(single_pass);
+    auto singlePass = std::ranges::istream_view<int>(stream);
+    set.insert_range(singlePass);
     EXPECT_EQ(set.values(), List<int>({4, 3, 2, 1, 7, 8, 9}));
-    OrderedSet<int> from_range(std::from_range, range);
-    EXPECT_EQ(from_range.values(), List<int>({4, 3, 2, 1}));
+    OrderedSet<int> fromRange(std::from_range, range);
+    EXPECT_EQ(fromRange.values(), List<int>({4, 3, 2, 1}));
 }
 
 TEST(OrderedSet, WrapperValuedKeysBorrowSlotsWithoutUnwrapping) {
@@ -603,11 +603,11 @@ TEST(OrderedSet, WrapperValuedKeysBorrowSlotsWithoutUnwrapping) {
             return a.get() == b.get();
         }
     };
-    int first_value = 1, last_value = 2;
+    int firstValue = 1, lastValue = 2;
     OrderedHashSet<Wrapped, WrappedHash, WrappedEqual> values;
-    EXPECT_TRUE(values.add(std::ref(first_value)));
-    EXPECT_TRUE(values.add(std::ref(last_value)));
-    EXPECT_TRUE(values.contains(std::ref(first_value)));
+    EXPECT_TRUE(values.add(std::ref(firstValue)));
+    EXPECT_TRUE(values.add(std::ref(lastValue)));
+    EXPECT_TRUE(values.contains(std::ref(firstValue)));
     auto first = values.first();
     auto last = values.last();
     auto indexed = values.at(1);
@@ -615,17 +615,17 @@ TEST(OrderedSet, WrapperValuedKeysBorrowSlotsWithoutUnwrapping) {
     ASSERT_TRUE(last);
     ASSERT_TRUE(indexed);
     EXPECT_EQ(std::addressof(first->get()), std::addressof(*values.begin()));
-    EXPECT_EQ(std::addressof(first->get().get()), std::addressof(first_value));
-    EXPECT_EQ(std::addressof(last->get().get()), std::addressof(last_value));
+    EXPECT_EQ(std::addressof(first->get().get()), std::addressof(firstValue));
+    EXPECT_EQ(std::addressof(last->get().get()), std::addressof(lastValue));
     EXPECT_EQ(std::addressof(indexed->get()), std::addressof(last->get()));
     auto copied = values;
     auto moved = std::move(values);
     EXPECT_EQ(std::addressof(first->get()), std::addressof(*moved.begin()));
-    copied.erase_all(std::array{std::ref(first_value)});
-    EXPECT_FALSE(copied.contains(std::ref(first_value)));
-    EXPECT_TRUE(copied.contains(std::ref(last_value)));
+    copied.erase_all(std::array{std::ref(firstValue)});
+    EXPECT_FALSE(copied.contains(std::ref(firstValue)));
+    EXPECT_TRUE(copied.contains(std::ref(lastValue)));
     auto extracted = moved.take_first();
     ASSERT_TRUE(extracted);
-    EXPECT_EQ(std::addressof(extracted->get()), std::addressof(first_value));
-    EXPECT_TRUE(moved.contains(std::ref(last_value)));
+    EXPECT_EQ(std::addressof(extracted->get()), std::addressof(firstValue));
+    EXPECT_TRUE(moved.contains(std::ref(lastValue)));
 }

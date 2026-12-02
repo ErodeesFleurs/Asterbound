@@ -116,7 +116,7 @@ std::optional<std::reference_wrapper<TileDrawer>> GuiContext::tile_drawer() cons
 }
 
 std::expected<void, StarException> GuiContext::render_init(std::shared_ptr<Renderer> renderer) {
-    auto textureGroup = renderer->createTextureGroup();
+    auto textureGroup = renderer->create_texture_group();
     if (!textureGroup)
         return std::unexpected(std::move(textureGroup.error()));
     auto textures = std::make_shared<AssetTextureGroup>(root_, *textureGroup);
@@ -179,7 +179,7 @@ std::expected<Vec2U, StarException> GuiContext::window_size() const {
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    return target->get().screenSize();
+    return target->get().screen_size();
 }
 
 std::expected<Vec2U, StarException> GuiContext::window_interface_size() const {
@@ -251,21 +251,21 @@ std::expected<void, StarException> GuiContext::set_interface_scissor_rect(RectI 
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    return target->get().setScissorRect(RectI(RectF(scissor).scaled(interface_scale())));
+    return target->get().set_scissor_rect(RectI(RectF(scissor).scaled(interface_scale())));
 }
 
 std::expected<void, StarException> GuiContext::reset_interface_scissor_rect() {
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    return target->get().setScissorRect({});
+    return target->get().set_scissor_rect({});
 }
 
 std::expected<Vec2U, StarException> GuiContext::texture_size(AssetPath const& texName) {
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto texture = textures->get().loadTexture(texName);
+    auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
     return (*texture)->size();
@@ -276,8 +276,8 @@ std::expected<void, StarException> GuiContext::draw_quad(RectF const& screenCoor
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    target->get().immediatePrimitives().emplace_back(std::in_place_type_t<RenderQuad>(),
-                                                     screenCoords, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
+                                                      screenCoords, color, 0.0f);
     return {};
 }
 
@@ -289,11 +289,11 @@ GuiContext::draw_quad(AssetPath const& texName, RectF const& screenCoords, Vec4B
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto texture = textures->get().loadTexture(texName);
+    auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediatePrimitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
-                                                     screenCoords, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
+                                                      screenCoords, color, 0.0f);
     return {};
 }
 
@@ -306,11 +306,11 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto texture = textures->get().loadTexture(texName);
+    auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediatePrimitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
-                                                     screenPos, pixelRatio, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
+                                                      screenPos, pixelRatio, color, 0.0f);
     return {};
 }
 
@@ -324,11 +324,11 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto texture = textures->get().loadTexture(texName);
+    auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
     target->get()
-        .immediatePrimitives()
+        .immediate_primitives()
         .emplace_back(std::in_place_type_t<RenderQuad>(), *texture, screenCoords.min(),
                       texCoords.min(), Vec2F(screenCoords.x_max(), screenCoords.y_min()),
                       Vec2F(texCoords.x_max(), texCoords.y_min()), screenCoords.max(),
@@ -357,9 +357,9 @@ std::expected<void, StarException> GuiContext::draw_line(Vec2F const& begin, Vec
     if (!target)
         return std::unexpected(std::move(target.error()));
     Vec2F left = vnorm(Vec2F(end) - Vec2F(begin)).rot90() * lineWidth / 2.0f;
-    target->get().immediatePrimitives().emplace_back(std::in_place_type_t<RenderQuad>(),
-                                                     begin + left, begin - left, end - left,
-                                                     end + left, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
+                                                      begin + left, begin - left, end - left,
+                                                      end + left, color, 0.0f);
     return {};
 }
 
@@ -380,9 +380,9 @@ GuiContext::draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangle
     if (!target)
         return std::unexpected(std::move(target.error()));
     for (auto const& poly : triangles)
-        target->get().immediatePrimitives().emplace_back(std::in_place_type_t<RenderTriangle>(),
-                                                         std::get<0>(poly), std::get<1>(poly),
-                                                         std::get<2>(poly), color, 0.0f);
+        target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderTriangle>(),
+                                                          std::get<0>(poly), std::get<1>(poly),
+                                                          std::get<2>(poly), color, 0.0f);
     return {};
 }
 
@@ -526,8 +526,8 @@ GuiContext::try_set_cursor(Drawable const& drawable, Vec2I const& offset, float 
     auto image = (*assets)->image(imagePath);
     if (!image)
         return std::unexpected(std::move(image.error()));
-    return application_controller()->setCursorImage(AssetPath::join(imagePath), *image, pixelRatio,
-                                                    offset);
+    return application_controller()->set_cursor_image(AssetPath::join(imagePath), *image,
+                                                      pixelRatio, offset);
 }
 
 std::expected<RectF, StarException> GuiContext::render_text(String const& s,
@@ -535,7 +535,7 @@ std::expected<RectF, StarException> GuiContext::render_text(String const& s,
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().renderText(s, position);
+    return painter->get().render_text(s, position);
 }
 
 namespace {
@@ -567,7 +567,7 @@ GuiContext::determine_text_size(String const& s, TextPositioning const& position
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().determineTextSize(s, positioning);
+    return painter->get().determine_text_size(s, positioning);
 }
 
 std::expected<RectF, StarException>
@@ -587,7 +587,7 @@ std::expected<void, StarException> GuiContext::set_font_size(unsigned size, floa
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    painter->get().setFontSize(size * pixelRatio);
+    painter->get().set_font_size(size * pixelRatio);
     return {};
 }
 
@@ -595,7 +595,7 @@ std::expected<void, StarException> GuiContext::set_font_color(Vec4B const& color
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    painter->get().setFontColor(color);
+    painter->get().set_font_color(color);
     return {};
 }
 
@@ -603,7 +603,7 @@ std::expected<void, StarException> GuiContext::set_font_mode(FontMode mode) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    painter->get().setMode(mode);
+    painter->get().set_mode(mode);
     return {};
 }
 
@@ -612,14 +612,14 @@ GuiContext::set_font_processing_directives(String const& directives) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().setProcessingDirectives(directives);
+    return painter->get().set_processing_directives(directives);
 }
 
 std::expected<void, StarException> GuiContext::set_font(String const& font) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().setFont(font);
+    return painter->get().set_font(font);
 }
 
 std::expected<void, StarException> GuiContext::set_default_font() {
@@ -631,7 +631,7 @@ GuiContext::set_text_style(TextStyle const& textStyle, float pixelRatio) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    auto style = painter->get().setTextStyle(textStyle);
+    auto style = painter->get().set_text_style(textStyle);
     if (!style)
         return std::unexpected(std::move(style.error()));
     style->get().fontSize *= pixelRatio;
@@ -647,14 +647,14 @@ std::expected<void, StarException> GuiContext::clear_text_style() {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().clearTextStyle();
+    return painter->get().clear_text_style();
 }
 
 std::expected<void, StarException> GuiContext::set_line_spacing(float lineSpacing) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    painter->get().setLineSpacing(lineSpacing);
+    painter->get().set_line_spacing(lineSpacing);
     return {};
 }
 
@@ -666,7 +666,7 @@ std::expected<int, StarException> GuiContext::string_width(String const& s) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().stringWidth(s);
+    return painter->get().string_width(s);
 }
 
 std::expected<int, StarException> GuiContext::string_interface_width(String const& s) {
@@ -683,7 +683,7 @@ std::expected<StringList, StarException> GuiContext::wrap_text(String const& s,
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    return painter->get().wrapText(s, wrapWidth);
+    return painter->get().wrap_text(s, wrapWidth);
 }
 
 std::expected<StringList, StarException>
@@ -741,30 +741,30 @@ GuiContext::play_audio(String const& audioAsset, int loops, float volume, float 
 }
 
 String GuiContext::get_clipboard() const {
-    return applicationController_->getClipboard().value_or(String{});
+    return applicationController_->get_clipboard().value_or(String{});
 }
 
 bool GuiContext::set_clipboard(String text) {
-    return applicationController_->setClipboard(std::move(text));
+    return applicationController_->set_clipboard(std::move(text));
 }
 
 bool GuiContext::set_clipboard_data(StringMap<ByteArray> data) {
-    return applicationController_->setClipboardData(std::move(data));
+    return applicationController_->set_clipboard_data(std::move(data));
 }
 
 std::expected<bool, StarException>
 GuiContext::set_clipboard_image(Image const& image,
                                 std::optional<std::reference_wrapper<ByteArray>> png,
                                 std::optional<std::reference_wrapper<String const>> path) {
-    return applicationController_->setClipboardImage(image, png, path);
+    return applicationController_->set_clipboard_image(image, png, path);
 }
 
 std::expected<bool, StarException> GuiContext::set_clipboard_file(String const& path) {
-    return applicationController_->setClipboardFile(path);
+    return applicationController_->set_clipboard_file(path);
 }
 
 float GuiContext::get_display_scale() const {
-    return applicationController_->getDisplayScale();
+    return applicationController_->get_display_scale();
 }
 
 std::expected<void, StarException> GuiContext::cleanup() {

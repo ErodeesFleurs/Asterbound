@@ -38,7 +38,7 @@ namespace Star {
 // deprecated in favor of explicit shadow color
 enum class FontMode : std::uint8_t { Normal, Shadow };
 
-inline Color const& fontModeToColor(FontMode mode) {
+inline Color const& font_mode_to_color(FontMode mode) {
     return mode == FontMode::Shadow ? Color::PALETTE_BLACK : Color::PALETTE_CLEAR;
 }
 
@@ -50,7 +50,7 @@ struct TextPositioning {
                     std::optional<unsigned> wrapWidth = {}, std::optional<unsigned> charLimit = {});
 
     [[nodiscard]] static std::expected<TextPositioning, StarException> create(Json const& v);
-    [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
     TextPositioning translated(Vec2F translation) const;
 
@@ -70,88 +70,88 @@ public:
     create(Root& root, std::shared_ptr<Renderer> renderer,
            std::shared_ptr<TextureGroup> textureGroup);
 
-    [[nodiscard]] std::expected<RectF, StarException> renderText(StringView s,
-                                                                 TextPositioning const& position);
-    [[nodiscard]] std::expected<RectF, StarException> renderLine(StringView s,
-                                                                 TextPositioning const& position);
-    [[nodiscard]] std::expected<RectF, StarException> renderGlyph(String::Char c,
+    [[nodiscard]] std::expected<RectF, StarException> render_text(StringView s,
                                                                   TextPositioning const& position);
+    [[nodiscard]] std::expected<RectF, StarException> render_line(StringView s,
+                                                                  TextPositioning const& position);
+    [[nodiscard]] std::expected<RectF, StarException> render_glyph(String::Char c,
+                                                                   TextPositioning const& position);
 
     [[nodiscard]] std::expected<RectF, StarException>
-    determineTextSize(StringView s, TextPositioning const& position);
+    determine_text_size(StringView s, TextPositioning const& position);
     [[nodiscard]] std::expected<RectF, StarException>
-    determineLineSize(StringView s, TextPositioning const& position);
+    determine_line_size(StringView s, TextPositioning const& position);
     [[nodiscard]] std::expected<RectF, StarException>
-    determineGlyphSize(String::Char c, TextPositioning const& position);
+    determine_glyph_size(String::Char c, TextPositioning const& position);
 
-    [[nodiscard]] std::expected<int, StarException> glyphWidth(String::Char c);
-    [[nodiscard]] std::expected<int, StarException> stringWidth(StringView s,
-                                                                unsigned charLimit = 0);
+    [[nodiscard]] std::expected<int, StarException> glyph_width(String::Char c);
+    [[nodiscard]] std::expected<int, StarException> string_width(StringView s,
+                                                                 unsigned charLimit = 0);
 
     using WrapTextCallback =
         std::function<std::expected<bool, StarException>(StringView, unsigned)>;
     [[nodiscard]] std::expected<bool, StarException>
-    processWrapText(StringView s, std::optional<std::reference_wrapper<unsigned>> wrapWidth,
-                    WrapTextCallback textFunc);
+    process_wrap_text(StringView s, std::optional<std::reference_wrapper<unsigned>> wrapWidth,
+                      WrapTextCallback textFunc);
 
     [[nodiscard]] std::expected<List<StringView>, StarException>
-    wrapTextViews(StringView s, std::optional<unsigned> wrapWidth);
+    wrap_text_views(StringView s, std::optional<unsigned> wrapWidth);
     [[nodiscard]] std::expected<StringList, StarException>
-    wrapText(StringView s, std::optional<unsigned> wrapWidth);
+    wrap_text(StringView s, std::optional<unsigned> wrapWidth);
 
-    unsigned fontSize() const;
-    void setFontSize(unsigned size);
-    void setLineSpacing(float lineSpacing);
-    void setMode(FontMode mode);
-    void setFontColor(Vec4B color);
-    [[nodiscard]] std::expected<void, StarException> setProcessingDirectives(StringView directives,
-                                                                             bool back = false);
-    [[nodiscard]] std::expected<void, StarException> setFont(String const& font);
+    unsigned font_size() const;
+    void set_font_size(unsigned size);
+    void set_line_spacing(float lineSpacing);
+    void set_mode(FontMode mode);
+    void set_font_color(Vec4B color);
+    [[nodiscard]] std::expected<void, StarException>
+    set_processing_directives(StringView directives, bool back = false);
+    [[nodiscard]] std::expected<void, StarException> set_font(String const& font);
     [[nodiscard]] std::expected<std::reference_wrapper<TextStyle>, StarException>
-    setTextStyle(TextStyle const& textStyle);
-    [[nodiscard]] std::expected<void, StarException> clearTextStyle();
-    [[nodiscard]] std::expected<void, StarException> reloadFonts();
+    set_text_style(TextStyle const& textStyle);
+    [[nodiscard]] std::expected<void, StarException> clear_text_style();
+    [[nodiscard]] std::expected<void, StarException> reload_fonts();
 
     void cleanup(std::int64_t textureTimeout);
-    [[nodiscard]] std::expected<void, StarException> applyCommands(StringView unsplitCommands);
+    [[nodiscard]] std::expected<void, StarException> apply_commands(StringView unsplitCommands);
 private:
     struct MeasurementFonts {
         std::shared_ptr<Font> current;
         std::shared_ptr<Font> saved;
     };
     using MeasureOnly = std::optional<std::reference_wrapper<MeasurementFonts>>;
-    [[nodiscard]] std::expected<void, StarException> refresh_fonts();
+    [[nodiscard]] std::expected<void, StarException> refresh_fonts_();
     [[nodiscard]] std::expected<void, StarException>
-    apply_measurement_commands(MeasurementFonts& fonts, std::string_view commands) const;
+    apply_measurement_commands_(MeasurementFonts& fonts, std::string_view commands) const;
     [[nodiscard]] std::expected<int, StarException>
-    string_width(StringView text, unsigned char_limit, MeasurementFonts fonts) const;
+    string_width_(StringView text, unsigned charLimit, MeasurementFonts fonts) const;
     TextPainter(Root& root, std::shared_ptr<Renderer> renderer,
                 std::shared_ptr<TextureGroup> textureGroup);
     [[nodiscard]] std::expected<RectF, StarException>
-    doRenderText(StringView s, TextPositioning const& position, bool reallyRender,
-                 std::optional<std::reference_wrapper<unsigned>> charLimit);
+    do_render_text_(StringView s, TextPositioning const& position, bool reallyRender,
+                    std::optional<std::reference_wrapper<unsigned>> charLimit);
     [[nodiscard]] std::expected<RectF, StarException>
-    doRenderLine(StringView s, TextPositioning const& position, MeasureOnly measure,
-                 std::optional<std::reference_wrapper<unsigned>> charLimit);
+    do_render_line_(StringView s, TextPositioning const& position, MeasureOnly measure,
+                    std::optional<std::reference_wrapper<unsigned>> charLimit);
     [[nodiscard]] std::expected<RectF, StarException>
-    doRenderGlyph(String::Char c, TextPositioning const& position, bool really_render,
-                  std::shared_ptr<Font> const& active);
+    do_render_glyph_(String::Char c, TextPositioning const& position, bool reallyRender,
+                     std::shared_ptr<Font> const& active);
 
-    void renderPrimitives();
+    void render_primitives_();
 
-    Root& m_root;
-    std::shared_ptr<Renderer> m_renderer;
-    List<RenderPrimitive> m_shadowPrimitives;
-    List<RenderPrimitive> m_backPrimitives;
-    List<RenderPrimitive> m_frontPrimitives;
-    FontTextureGroup m_fontTextureGroup;
+    Root& root_;
+    std::shared_ptr<Renderer> renderer_;
+    List<RenderPrimitive> shadowPrimitives_;
+    List<RenderPrimitive> backPrimitives_;
+    List<RenderPrimitive> frontPrimitives_;
+    FontTextureGroup fontTextureGroup_;
 
-    TextStyle m_defaultRenderSettings;
-    TextStyle m_renderSettings;
-    TextStyle m_savedRenderSettings;
+    TextStyle defaultRenderSettings_;
+    TextStyle renderSettings_;
+    TextStyle savedRenderSettings_;
 
-    std::shared_ptr<TrackerListener> m_reload_tracker;
-    ListenerSubscription m_reload_subscription;
+    std::shared_ptr<TrackerListener> reloadTracker_;
+    ListenerSubscription reloadSubscription_;
 };
 
 }  // namespace Star
@@ -160,7 +160,7 @@ export module star.text_painter;
 
 export namespace Star {
 using ::Star::FontMode;
-using ::Star::fontModeToColor;
+using ::Star::font_mode_to_color;
 using ::Star::TextPositioning;
 using ::Star::TextPainter;
 }  // namespace Star

@@ -98,27 +98,27 @@ TEST(BlocksAlongLine, ExactAndAdjacentInteriorCorners) {
 }
 
 TEST(BlocksAlongLine, EndpointRoundsInInputPrecision) {
-    float const just_below_half = std::nextafter(0.5f, 0.0f);
-    expect_path(Vec2F(0.5f, 0), Vec2F(just_below_half, 0), {{0, 0}, {1, 0}});
-    expect_path(Vec2D(0.5, 0), Vec2D(just_below_half, 0), {{0, 0}});
+    float const justBelowHalf = std::nextafter(0.5f, 0.0f);
+    expect_path(Vec2F(0.5f, 0), Vec2F(justBelowHalf, 0), {{0, 0}, {1, 0}});
+    expect_path(Vec2D(0.5, 0), Vec2D(justBelowHalf, 0), {{0, 0}});
 }
 
 TEST(BlocksAlongLine, IntegerLimitsAndFirstCellStop) {
-    constexpr int low = std::numeric_limits<int>::min();
-    constexpr int high = std::numeric_limits<int>::max();
-    expect_path(Vec2D(high - 1, 0), Vec2D(1.5, 0), {{high - 1, 0}, {high, 0}});
-    expect_path(Vec2D(0, low + 1), Vec2D(0, -1), {{0, low + 1}, {0, low}});
-    expect_path(Vec2D(high - 1, high - 1), Vec2D(1, 1), {{high - 1, high - 1}, {high, high}});
-    expect_path(Vec2D(low + 1, low + 1), Vec2D(-1, -1), {{low + 1, low + 1}, {low, low}});
+    constexpr int LOW = std::numeric_limits<int>::min();
+    constexpr int HIGH = std::numeric_limits<int>::max();
+    expect_path(Vec2D(HIGH - 1, 0), Vec2D(1.5, 0), {{HIGH - 1, 0}, {HIGH, 0}});
+    expect_path(Vec2D(0, LOW + 1), Vec2D(0, -1), {{0, LOW + 1}, {0, LOW}});
+    expect_path(Vec2D(HIGH - 1, HIGH - 1), Vec2D(1, 1), {{HIGH - 1, HIGH - 1}, {HIGH, HIGH}});
+    expect_path(Vec2D(LOW + 1, LOW + 1), Vec2D(-1, -1), {{LOW + 1, LOW + 1}, {LOW, LOW}});
 
     int calls = 0;
-    double const span = double(high) - low;
+    double const span = double(HIGH) - LOW;
     auto stopped =
-        for_each_block_along_line(Vec2D(low, high), Vec2D(span, -span),
+        for_each_block_along_line(Vec2D(LOW, HIGH), Vec2D(span, -span),
                                   [&](int x, int y) -> std::expected<bool, StarException> {
                                       ++calls;
-                                      EXPECT_EQ(x, low);
-                                      EXPECT_EQ(y, high);
+                                      EXPECT_EQ(x, LOW);
+                                      EXPECT_EQ(y, HIGH);
                                       return false;
                                   });
     EXPECT_EQ(stopped, false);
@@ -150,12 +150,12 @@ TEST(BlocksAlongLine, BorrowsVisitorAndReturnsItsFirstError) {
 }
 
 TEST(BlocksAlongLine, RejectsInvalidCoordinatesBeforeVisiting) {
-    constexpr double below = double(std::numeric_limits<int>::min()) - 0.25;
-    constexpr double above = double(std::numeric_limits<int>::max()) + 1;
+    constexpr double BELOW = double(std::numeric_limits<int>::min()) - 0.25;
+    constexpr double ABOVE = double(std::numeric_limits<int>::max()) + 1;
     // Materialize NaNs at compile time: runtime quiet_NaN() can be optimized away under -fno-honor-nans.
-    constexpr float nan_f = std::numeric_limits<float>::quiet_NaN();
-    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr float NAN_F = std::numeric_limits<float>::quiet_NaN();
+    constexpr double NAN = std::numeric_limits<double>::quiet_NaN();
+    constexpr double INF = std::numeric_limits<double>::infinity();
     int calls = 0;
     auto reject = [&]<finite_classifiable Scalar>(Vector<Scalar, 2> const& origin,
                                                   Vector<Scalar, 2> const& delta,
@@ -171,14 +171,14 @@ TEST(BlocksAlongLine, RejectsInvalidCoordinatesBeforeVisiting) {
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().template is<OutOfRangeException>());
     };
-    reject(Vec2D(below, 0), Vec2D(1, 0));
-    reject(Vec2D(0, above), Vec2D(0, -1));
-    reject(Vec2D(0, 0), Vec2D(0, below));
-    reject(Vec2D(0, 0), Vec2D(above, 0));
-    reject(Vec2D(nan, 0), Vec2D(1, 1));
-    reject(Vec2D(0, -inf), Vec2D(0, 0));
-    reject(Vec2D(0, 0), Vec2D(inf, 0));
-    reject(Vec2F(0, 0), Vec2F(0, nan_f));
+    reject(Vec2D(BELOW, 0), Vec2D(1, 0));
+    reject(Vec2D(0, ABOVE), Vec2D(0, -1));
+    reject(Vec2D(0, 0), Vec2D(0, BELOW));
+    reject(Vec2D(0, 0), Vec2D(ABOVE, 0));
+    reject(Vec2D(NAN, 0), Vec2D(1, 1));
+    reject(Vec2D(0, -INF), Vec2D(0, 0));
+    reject(Vec2D(0, 0), Vec2D(INF, 0));
+    reject(Vec2F(0, 0), Vec2F(0, NAN_F));
     float const largest = std::numeric_limits<float>::max();
     reject(Vec2F(largest, 0), Vec2F(largest, 0));
     EXPECT_EQ(calls, 0);

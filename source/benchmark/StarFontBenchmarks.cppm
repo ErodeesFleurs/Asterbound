@@ -24,8 +24,8 @@ import star.xx_hash;
 namespace Star {
 namespace {
 using Result = std::expected<void, StarException>;
-constexpr auto character = U'W';
-constexpr unsigned pixel_size = 24;
+constexpr auto CHARACTER = U'W';
+constexpr unsigned PIXEL_SIZE = 24;
 
 std::expected<std::shared_ptr<Font>, StarException> load_face(Root& root) {
     auto assets = root.assets();
@@ -42,10 +42,10 @@ Result cold_raster(benchmark::State& state, PerformanceBenchmarkSession& session
     auto face = load_face(session.root);
     if (!face)
         return std::unexpected(std::move(face.error()));
-    auto sized = (*face)->set_pixel_size(pixel_size);
+    auto sized = (*face)->set_pixel_size(PIXEL_SIZE);
     if (!sized)
         return sized;
-    auto first = (*face)->render(character);
+    auto first = (*face)->render(CHARACTER);
     if (!first)
         return std::unexpected(std::move(first.error()));
     auto const& [image, offset, colored] = *first;
@@ -65,17 +65,17 @@ Result cold_raster(benchmark::State& state, PerformanceBenchmarkSession& session
     if (!ink)
         return std::unexpected(StarException("No glyph coverage"));
     for (auto _ : state) {
-        auto glyph = (*face)->render(character);
+        auto glyph = (*face)->render(CHARACTER);
         if (!glyph)
             return std::unexpected(std::move(glyph.error()));
         benchmark::DoNotOptimize(*glyph);
     }
-    auto last = (*face)->render(character);
+    auto last = (*face)->render(CHARACTER);
     if (!last)
         return std::unexpected(std::move(last.error()));
-    auto const& [last_image, last_offset, last_colored] = *last;
-    if (image.size() != last_image.size() || last_colored != colored || last_offset != offset ||
-        !std::ranges::equal(image.span(), last_image.span()))
+    auto const& [lastImage, lastOffset, lastColored] = *last;
+    if (image.size() != lastImage.size() || lastColored != colored || lastOffset != offset ||
+        !std::ranges::equal(image.span(), lastImage.span()))
         return std::unexpected(StarException("Uncached glyph raster changed after timing"));
     auto bytes = image.span();
     state.SetLabel(std::format("hobo W 24px; warm face, uncached FT raster + image lifetime; {}x{} "
@@ -100,14 +100,14 @@ Result hot_texture(benchmark::State& state, PerformanceBenchmarkSession& session
     auto face = load_face(session.root);
     if (!face)
         return std::unexpected(std::move(face.error()));
-    auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
+    auto atlas = renderer->create_texture_group(TextureGroupSize::Small, TextureFiltering::Nearest);
     if (!atlas)
         return std::unexpected(std::move(atlas.error()));
     FontTextureGroup group(session.root, *atlas);
     auto configured = configure_group(group, *face);
     if (!configured)
         return configured;
-    auto first = group.glyph_texture(character, pixel_size);
+    auto first = group.glyph_texture(CHARACTER, PIXEL_SIZE);
     if (!first)
         return std::unexpected(std::move(first.error()));
     auto texture = first->get().texture;
@@ -116,12 +116,12 @@ Result hot_texture(benchmark::State& state, PerformanceBenchmarkSession& session
         return std::unexpected(
             StarException("Texture miss did not upload the expected grayscale glyph"));
     for (auto _ : state) {
-        auto hit = group.glyph_texture(character, pixel_size);
+        auto hit = group.glyph_texture(CHARACTER, PIXEL_SIZE);
         if (!hit)
             return std::unexpected(std::move(hit.error()));
         benchmark::DoNotOptimize(hit->get());
     }
-    auto last = group.glyph_texture(character, pixel_size);
+    auto last = group.glyph_texture(CHARACTER, PIXEL_SIZE);
     if (!last)
         return std::unexpected(std::move(last.error()));
     if (last->get().texture != texture || last->get().colored || last->get().offset != offset)
@@ -137,35 +137,35 @@ Result alternating_width(benchmark::State& state, PerformanceBenchmarkSession& s
     auto face = load_face(session.root);
     if (!face)
         return std::unexpected(std::move(face.error()));
-    auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
+    auto atlas = renderer->create_texture_group(TextureGroupSize::Small, TextureFiltering::Nearest);
     if (!atlas)
         return std::unexpected(std::move(atlas.error()));
     FontTextureGroup group(session.root, *atlas);
     auto configured = configure_group(group, *face);
     if (!configured)
         return configured;
-    auto small = group.glyph_width(character, 12);
+    auto small = group.glyph_width(CHARACTER, 12);
     if (!small)
         return std::unexpected(std::move(small.error()));
-    auto large = group.glyph_width(character, 36);
+    auto large = group.glyph_width(CHARACTER, 36);
     if (!large)
         return std::unexpected(std::move(large.error()));
     if (*small == 0 || *large <= *small)
         return std::unexpected(StarException("Width fixture did not distinguish the two sizes"));
-    unsigned last_small = 0, last_large = 0;
+    unsigned lastSmall = 0, lastLarge = 0;
     for (auto _ : state) {
-        auto a = group.glyph_width(character, 12);
+        auto a = group.glyph_width(CHARACTER, 12);
         if (!a)
             return std::unexpected(std::move(a.error()));
-        auto b = group.glyph_width(character, 36);
+        auto b = group.glyph_width(CHARACTER, 36);
         if (!b)
             return std::unexpected(std::move(b.error()));
-        last_small = *a;
-        last_large = *b;
-        benchmark::DoNotOptimize(last_small);
-        benchmark::DoNotOptimize(last_large);
+        lastSmall = *a;
+        lastLarge = *b;
+        benchmark::DoNotOptimize(lastSmall);
+        benchmark::DoNotOptimize(lastLarge);
     }
-    if (last_small != *small || last_large != *large)
+    if (lastSmall != *small || lastLarge != *large)
         return std::unexpected(StarException("Alternating glyph width returned stale metrics"));
     state.SetLabel(
         std::format("two hot hobo W metrics, alternating 12/36px; advances {},{}", *small, *large));
@@ -173,24 +173,24 @@ Result alternating_width(benchmark::State& state, PerformanceBenchmarkSession& s
     return {};
 }
 
-constexpr std::string_view line = "Asterbound0123456789";
+constexpr std::string_view LINE = "Asterbound0123456789";
 std::expected<Image, StarException> read_line(TextPainter& painter, VulkanRenderer& renderer,
                                               TextPositioning const& position,
                                               RectF const& expected) {
-    auto bounds = painter.renderLine(StringView(line), position);
+    auto bounds = painter.render_line(StringView(LINE), position);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-    if (*bounds != expected || renderer.immediatePrimitives().size() != line.size() * 3)
+    if (*bounds != expected || renderer.immediate_primitives().size() != LINE.size() * 3)
         return std::unexpected(
             StarException("Layered line bounds or shadow/back/front quad count changed"));
-    auto finished = renderer.finishFrame();
+    auto finished = renderer.finish_frame();
     if (!finished)
         return std::unexpected(std::move(finished.error()));
-    ImDrawData no_gui;
-    auto pixels = renderer.captureFrame(no_gui, {640, 64});
+    ImDrawData noGui;
+    auto pixels = renderer.capture_frame(noGui, {640, 64});
     if (!pixels)
         return pixels;
-    auto started = renderer.startFrame();
+    auto started = renderer.start_frame();
     if (!started)
         return std::unexpected(std::move(started.error()));
     return pixels;
@@ -198,25 +198,25 @@ std::expected<Image, StarException> read_line(TextPainter& painter, VulkanRender
 
 Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& session,
                     std::shared_ptr<VulkanRenderer> const& renderer) {
-    auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
+    auto atlas = renderer->create_texture_group(TextureGroupSize::Small, TextureFiltering::Nearest);
     if (!atlas)
         return std::unexpected(std::move(atlas.error()));
     auto painter = TextPainter::create(session.root, renderer, *atlas);
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    auto font = (*painter)->setFont("hobo");
+    auto font = (*painter)->set_font("hobo");
     if (!font)
         return font;
-    (*painter)->setFontSize(pixel_size);
-    (*painter)->setFontColor({255, 255, 255, 255});
-    auto shadow = (*painter)->applyCommands("shadow=#0000ff");
+    (*painter)->set_font_size(PIXEL_SIZE);
+    (*painter)->set_font_color({255, 255, 255, 255});
+    auto shadow = (*painter)->apply_commands("shadow=#0000ff");
     if (!shadow)
         return shadow;
-    auto back = (*painter)->setProcessingDirectives("?border=1;ff0000;ff0000", true);
+    auto back = (*painter)->set_processing_directives("?border=1;ff0000;ff0000", true);
     if (!back)
         return back;
     TextPositioning position(Vec2F(16, 16));
-    auto expected = (*painter)->determineLineSize(StringView(line), position);
+    auto expected = (*painter)->determine_line_size(StringView(LINE), position);
     if (!expected)
         return std::unexpected(std::move(expected.error()));
     auto before = read_line(**painter, *renderer, position, *expected);
@@ -236,41 +236,41 @@ Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& sessio
             StarException("Missing red outline, blue shadow or white text in readback"));
     // Time hot layout, selection and primitive assembly. Submit real draws in
     // bounded batches outside timing; periodically present to retire per-frame GPU resources.
-    constexpr unsigned batch = 8;
-    constexpr unsigned batches_per_frame = 32;
-    unsigned batches_in_frame = 0;
-    auto advance_frame = [&]() -> Result {
-        auto finished = renderer->finishFrame();
+    constexpr unsigned BATCH = 8;
+    constexpr unsigned BATCHES_PER_FRAME = 32;
+    unsigned batchesInFrame = 0;
+    auto advanceFrame = [&]() -> Result {
+        auto finished = renderer->finish_frame();
         if (!finished)
             return finished;
-        ImDrawData no_gui;
-        auto presented = renderer->present(no_gui);
+        ImDrawData noGui;
+        auto presented = renderer->present(noGui);
         if (!presented)
             return std::unexpected(std::move(presented.error()));
         if (!*presented)
             return std::unexpected(
                 StarException("Vulkan skipped presentation of the layered text benchmark frame"));
-        return renderer->startFrame();
+        return renderer->start_frame();
     };
     for (auto _ : state) {
-        for (unsigned i = 0; i < batch; ++i) {
-            auto bounds = (*painter)->renderLine(StringView(line), position);
+        for (unsigned i = 0; i < BATCH; ++i) {
+            auto bounds = (*painter)->render_line(StringView(LINE), position);
             if (!bounds)
                 return std::unexpected(std::move(bounds.error()));
             benchmark::DoNotOptimize(*bounds);
         }
         state.PauseTiming();
         auto drawn = renderer->flush();
-        if (drawn && ++batches_in_frame == batches_per_frame) {
-            drawn = advance_frame();
-            batches_in_frame = 0;
+        if (drawn && ++batchesInFrame == BATCHES_PER_FRAME) {
+            drawn = advanceFrame();
+            batchesInFrame = 0;
         }
         state.ResumeTiming();
         if (!drawn)
             return drawn;
     }
-    if (batches_in_frame != 0) {
-        auto advanced = advance_frame();
+    if (batchesInFrame != 0) {
+        auto advanced = advanceFrame();
         if (!advanced)
             return advanced;
     }
@@ -285,7 +285,7 @@ Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& sessio
                                expected->width(), expected->height(),
                                xx_hash3(std::span(reinterpret_cast<char const*>(pixels.data()),
                                                   pixels.size()))));
-    state.SetItemsProcessed(batch * state.iterations());
+    state.SetItemsProcessed(BATCH * state.iterations());
     return {};
 }
 }  // namespace

@@ -29,7 +29,7 @@ struct InjectedReferenceFailureTag {
 };
 using InjectedReferenceFailure = StarError<InjectedReferenceFailureTag, StarException>;
 
-Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
+Vec4B scalar_hsv(Vec4B pixel, ImageOperation const& operation) {
     if (pixel[3] == 0)
         return pixel;
     double r = pixel[0], g = pixel[1], b = pixel[2];
@@ -39,8 +39,8 @@ Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
         double factor = std::max(0.0, double(brightness->brightnessMultiply));
         for (unsigned channel = 0; channel != 3; ++channel) {
             if (hi * factor > 255.0) {
-                unsigned max_byte = static_cast<unsigned>(hi);
-                pixel[channel] = (510 * pixel[channel] + max_byte) / (2 * max_byte);
+                unsigned maxByte = static_cast<unsigned>(hi);
+                pixel[channel] = (510 * pixel[channel] + maxByte) / (2 * maxByte);
             } else {
                 pixel[channel] = std::round(pixel[channel] * factor);
             }
@@ -68,7 +68,7 @@ Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
     return Vec4B(channel(5), channel(3), channel(1), pixel[3]);
 }
 
-void expectPixels(Image const& actual, Image const& expected) {
+void expect_pixels(Image const& actual, Image const& expected) {
     EXPECT_EQ(actual.size(), expected.size());
     EXPECT_EQ(actual.pixel_format(), expected.pixel_format());
     if (actual.size() != expected.size() || actual.pixel_format() != expected.pixel_format())
@@ -85,9 +85,9 @@ void expectPixels(Image const& actual, Image const& expected) {
     }
 }
 
-std::expected<void, StarException> sequentialOperations(List<ImageOperation> const& operations,
-                                                        Image& image,
-                                                        ImageReferenceCallback callback = {}) {
+std::expected<void, StarException> sequential_operations(List<ImageOperation> const& operations,
+                                                         Image& image,
+                                                         ImageReferenceCallback callback = {}) {
     for (auto const& operation : operations) {
         auto processed = process_image_operation(operation, image, callback);
         if (!processed)
@@ -96,10 +96,10 @@ std::expected<void, StarException> sequentialOperations(List<ImageOperation> con
     return {};
 }
 
-void expectOptimizedOperations(List<ImageOperation> const& operations, Image const& original,
-                               ImageReferenceCallback callback = {}) {
+void expect_optimized_operations(List<ImageOperation> const& operations, Image const& original,
+                                 ImageReferenceCallback callback = {}) {
     Image expected = original;
-    auto sequential = sequentialOperations(operations, expected, callback);
+    auto sequential = sequential_operations(operations, expected, callback);
     std::vector<std::reference_wrapper<ImageOperation const>> references;
     for (auto const& operation : operations)
         references.push_back(std::cref(operation));
@@ -124,7 +124,7 @@ void expectOptimizedOperations(List<ImageOperation> const& operations, Image con
         EXPECT_EQ(optimized.error().is<InjectedReferenceFailure>(),
                   sequential.error().is<InjectedReferenceFailure>());
     }
-    expectPixels(actual, expected);
+    expect_pixels(actual, expected);
 }
 }  // namespace
 
@@ -146,10 +146,10 @@ TEST(ImageProcessingTest, HsvRepeatedColorsCollisionsAndHiddenRgb) {
                                          ImageOperation(BrightnessMultiplyImageOperation{1.37f})}) {
             Image expected = original;
             expected.for_each_pixel(
-                [&](unsigned, unsigned, Vec4B& pixel) { pixel = scalarHsv(pixel, operation); });
+                [&](unsigned, unsigned, Vec4B& pixel) { pixel = scalar_hsv(pixel, operation); });
             Image actual = original;
             ASSERT_TRUE(process_image_operation(operation, actual));
-            expectPixels(actual, expected);
+            expect_pixels(actual, expected);
             EXPECT_EQ(actual.get32(0, 0), Vec4B(91, 47, 213, 0));
         }
     }
@@ -285,14 +285,14 @@ TEST(ImageProcessingTest, ReplaceThresholdRunsTransparentKeysAndSingleStepChains
                         pixel = *replacement;
                 });
                 ASSERT_TRUE(process_image_operation(operation, image));
-                expectPixels(image, expected);
+                expect_pixels(image, expected);
             }
         }
     }
     Image image = Image::filled(Vec2U(1024, 1), transparent);
     Image expected = image;
     ASSERT_TRUE(process_image_operation(ColorReplaceImageOperation{}, image));
-    expectPixels(image, expected);
+    expect_pixels(image, expected);
 }
 
 TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
@@ -324,8 +324,8 @@ TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
                             std::uint64_t numerator =
                                 screen ? 255 - result[channel] : result[channel];
                             std::uint64_t denominator = 1;
-                            for (auto reference_wrapper : references) {
-                                auto const& reference = reference_wrapper.get();
+                            for (auto referenceWrapper : references) {
+                                auto const& reference = referenceWrapper.get();
                                 std::int64_t px = std::int64_t(x) + offset[0],
                                              py = std::int64_t(y) + offset[1];
                                 if (px < 0 || py < 0 || px >= reference.width() ||
@@ -358,7 +358,7 @@ TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
                                                 return references[calls++];
                                             }));
                 EXPECT_EQ(calls, 3u);
-                expectPixels(actual, expected);
+                expect_pixels(actual, expected);
             }
         }
     }
@@ -451,11 +451,11 @@ TEST(ImageProcessingTest, BlendErrorsPrecedeOverlapAndRetainReferenceOrder) {
     EXPECT_EQ(calls, 2u);
     EXPECT_NE(std::string_view(laterFailure.error().what()).find("later reference failure"),
               std::string_view::npos);
-    expectPixels(image, unchanged);
+    expect_pixels(image, unchanged);
     operation.blendImages.clear();
     Image before = image;
     ASSERT_TRUE(process_image_operation(operation, image));
-    expectPixels(image, before);
+    expect_pixels(image, before);
     Image invalid(1, 1, PixelFormat::RGB24);
     auto malformed =
         process_image_operation(ErrorImageOperation{ImageOperationException("invalid directive")},
@@ -509,7 +509,7 @@ TEST(ImageProcessingTest, OptimizedDeterministicColorScaleCropChainsMatchSequent
                 ScanLinesImageOperation{FadeToColorImageOperation(Vec3B(13, 71, 131), 0.3f),
                                         FadeToColorImageOperation(Vec3B(191, 37, 19), 0.6f)});
             operations.push_back(FlipImageOperation{FlipImageOperation::FlipXY});
-            expectOptimizedOperations(operations, original);
+            expect_optimized_operations(operations, original);
         }
     }
 }
@@ -525,22 +525,22 @@ TEST(ImageProcessingTest, OptimizedEmptyAndZeroScaleSchedulingKeepsSynthesizedPi
                                                 SetColorImageOperation{Vec3B(17, 91, 203)},
                                                 MultiplyImageOperation{Vec4B(255, 127, 31, 79)},
                                                 CropImageOperation{RectI(0, 0, 1, 1)}};
-                expectOptimizedOperations(operations, original);
+                expect_optimized_operations(operations, original);
             }
         }
         for (auto crop : {RectI(4, 0, 4, 3), RectI(0, 3, 4, 3), RectI(4, 3, 4, 3)}) {
             Image original = Image::filled(Vec2U(4, 3), Vec4B(91, 47, 213, 0), format);
-            expectOptimizedOperations({SetColorImageOperation{Vec3B(17, 31, 71)},
-                                       CropImageOperation{crop}},
-                                      original);
-            expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Nearest,
-                                                           Vec2F(1, 1)},
-                                       CropImageOperation{crop}},
-                                      original);
-            expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Bilinear,
-                                                           Vec2F(1, 1)},
-                                       CropImageOperation{crop}},
-                                      original);
+            expect_optimized_operations({SetColorImageOperation{Vec3B(17, 31, 71)},
+                                         CropImageOperation{crop}},
+                                        original);
+            expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Nearest,
+                                                             Vec2F(1, 1)},
+                                         CropImageOperation{crop}},
+                                        original);
+            expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Bilinear,
+                                                             Vec2F(1, 1)},
+                                         CropImageOperation{crop}},
+                                        original);
         }
     }
 }
@@ -550,34 +550,34 @@ TEST(ImageProcessingTest, OptimizedInvalidCropsAndErrorsRetainSequentialPrefixMu
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
         Image original = Image::filled(Vec2U(3, 2), Vec4B(91, 47, 213, 0), format);
         for (auto crop : {RectI(0, 0, 100, 2), RectI(4, 0, 5, 1)}) {
-            expectOptimizedOperations({SetColorImageOperation{Vec3B(17, 31, 71)},
-                                       CropImageOperation{crop},
-                                       ErrorImageOperation{
-                                           InjectedOperationFailure("later parse failure")}},
-                                      original);
-            expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Nearest,
-                                                           Vec2F(2, 2)},
-                                       SetColorImageOperation{Vec3B(17, 31, 71)},
-                                       CropImageOperation{crop}},
-                                      original);
-            expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Bilinear,
-                                                           Vec2F(2, 2)},
-                                       CropImageOperation{crop}},
-                                      original);
+            expect_optimized_operations({SetColorImageOperation{Vec3B(17, 31, 71)},
+                                         CropImageOperation{crop},
+                                         ErrorImageOperation{
+                                             InjectedOperationFailure("later parse failure")}},
+                                        original);
+            expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Nearest,
+                                                             Vec2F(2, 2)},
+                                         SetColorImageOperation{Vec3B(17, 31, 71)},
+                                         CropImageOperation{crop}},
+                                        original);
+            expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Bilinear,
+                                                             Vec2F(2, 2)},
+                                         CropImageOperation{crop}},
+                                        original);
         }
-        expectOptimizedOperations({ErrorImageOperation{
-                                       InjectedOperationFailure("first parse failure")},
-                                   SetColorImageOperation{Vec3B(17, 31, 71)}},
-                                  original);
-        expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Nearest, Vec2F(2, 2)},
-                                   SetColorImageOperation{Vec3B(17, 31, 71)},
-                                   CropImageOperation{RectI(1, 1, 4, 3)},
-                                   ErrorImageOperation{
-                                       InjectedOperationFailure("after fused prefix")}},
-                                  original);
-        expectOptimizedOperations({ScaleImageOperation{ScaleImageOperation::Bicubic, Vec2F(2, 2)},
-                                   CropImageOperation{RectI(1, 1, 4, 3)}},
-                                  original);
+        expect_optimized_operations({ErrorImageOperation{
+                                         InjectedOperationFailure("first parse failure")},
+                                     SetColorImageOperation{Vec3B(17, 31, 71)}},
+                                    original);
+        expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Nearest, Vec2F(2, 2)},
+                                     SetColorImageOperation{Vec3B(17, 31, 71)},
+                                     CropImageOperation{RectI(1, 1, 4, 3)},
+                                     ErrorImageOperation{
+                                         InjectedOperationFailure("after fused prefix")}},
+                                    original);
+        expect_optimized_operations({ScaleImageOperation{ScaleImageOperation::Bicubic, Vec2F(2, 2)},
+                                     CropImageOperation{RectI(1, 1, 4, 3)}},
+                                    original);
     }
 }
 
@@ -624,19 +624,19 @@ TEST(ImageProcessingTest, DirtyReplaceSettledSubsetConsecutiveBlendsAndResetsMat
                                             SetColorImageOperation{Vec3B(0, 0, 0)},
                                             first,
                                             settled};
-            expectOptimizedOperations(operations, original, callback);
+            expect_optimized_operations(operations, original, callback);
         }
-        expectOptimizedOperations({overlap, first, overlap, overlap}, original, callback);
-        expectOptimizedOperations({settled, outside, subset, first, subset, outside,
-                                   ColorReplaceImageOperation{}},
-                                  original, callback);
+        expect_optimized_operations({overlap, first, overlap, overlap}, original, callback);
+        expect_optimized_operations({settled, outside, subset, first, subset, outside,
+                                     ColorReplaceImageOperation{}},
+                                    original, callback);
         // A large dirty rectangle takes the bitmap/run-cache replacement path, too.
         Image wideZero = Image::filled(Vec2U(64, 32), black);
-        expectOptimizedOperations({settled, first, subset, first, subset}, original,
-                                  [&](String const&)
-                                      -> std::expected<
-                                          std::optional<std::reference_wrapper<Image const>>,
-                                          StarException> { return std::cref(wideZero); });
+        expect_optimized_operations({settled, first, subset, first, subset}, original,
+                                    [&](String const&)
+                                        -> std::expected<
+                                            std::optional<std::reference_wrapper<Image const>>,
+                                            StarException> { return std::cref(wideZero); });
     }
 }
 
@@ -700,7 +700,7 @@ TEST(ImageProcessingTest, OptimizerDoesNotResolveReferencesPastEarlierErrors) {
         };
         Image original = Image::filled(Vec2U(4, 3), Vec4B(0, 0, 0, 0), PixelFormat::BGR24);
         Image expected = original, actual = original;
-        auto sequential = sequentialOperations(operations, expected, callback(expectedCalls));
+        auto sequential = sequential_operations(operations, expected, callback(expectedCalls));
         std::vector<std::reference_wrapper<ImageOperation const>> references;
         for (auto const& operation : operations)
             references.push_back(std::cref(operation));
@@ -716,7 +716,7 @@ TEST(ImageProcessingTest, OptimizerDoesNotResolveReferencesPastEarlierErrors) {
         EXPECT_EQ(optimized.error().is<InjectedReferenceFailure>(), index == 3);
         EXPECT_EQ(expectedCalls, callsAtStop[index]);
         EXPECT_EQ(actualCalls, callsAtStop[index]);
-        expectPixels(actual, expected);
+        expect_pixels(actual, expected);
     }
 }
 
@@ -724,25 +724,25 @@ TEST(ImageProcessingTest, OptimizedMissingCallbacksAndFailedDirtyBlendKeepPromot
     ColorReplaceImageOperation replace;
     replace.colorReplaceMap[Vec4B(0, 0, 0, 255)] = Vec4B(17, 31, 71, 113);
     Image original = Image::filled(Vec2U(8, 5), Vec4B(0, 0, 0, 255), PixelFormat::RGB24);
-    expectOptimizedOperations({BlendImageOperation{BlendImageOperation::Multiply,
-                                                   {"missing"},
-                                                   Vec2I()},
-                               ErrorImageOperation{
-                                   InjectedOperationFailure("later parse failure")}},
-                              original);
-    expectOptimizedOperations({replace,
-                               BlendImageOperation{BlendImageOperation::Screen,
-                                                   {"missing"},
-                                                   Vec2I()},
-                               replace},
-                              original);
-    expectOptimizedOperations({replace,
-                               AlphaMaskImageOperation{AlphaMaskImageOperation::Additive,
-                                                       {"missing"},
-                                                       Vec2I()},
-                               replace},
-                              original);
-    expectOptimizedOperations({}, original);
+    expect_optimized_operations({BlendImageOperation{BlendImageOperation::Multiply,
+                                                     {"missing"},
+                                                     Vec2I()},
+                                 ErrorImageOperation{
+                                     InjectedOperationFailure("later parse failure")}},
+                                original);
+    expect_optimized_operations({replace,
+                                 BlendImageOperation{BlendImageOperation::Screen,
+                                                     {"missing"},
+                                                     Vec2I()},
+                                 replace},
+                                original);
+    expect_optimized_operations({replace,
+                                 AlphaMaskImageOperation{AlphaMaskImageOperation::Additive,
+                                                         {"missing"},
+                                                         Vec2I()},
+                                 replace},
+                                original);
+    expect_optimized_operations({}, original);
 }
 
 TEST(ImageProcessingTest, OptimizedScaleCropPreservesFloatFormatScalarByteSetters) {
@@ -751,14 +751,14 @@ TEST(ImageProcessingTest, OptimizedScaleCropPreservesFloatFormatScalarByteSetter
         // Nonzero raw storage must not be copied by a byte-pixel nearest fast path.
         std::fill(original.span().begin(), original.span().end(), std::uint8_t(0x3f));
         for (auto mode : {ScaleImageOperation::Nearest, ScaleImageOperation::Bilinear}) {
-            expectOptimizedOperations({ScaleImageOperation{mode, Vec2F(2, 2)},
-                                       CropImageOperation{RectI(1, 1, 4, 3)}},
-                                      original);
-            expectOptimizedOperations({ScaleImageOperation{mode, Vec2F(2, 2)},
-                                       CropImageOperation{RectI(0, 0, 20, 20)},
-                                       ErrorImageOperation{
-                                           InjectedOperationFailure("later error")}},
-                                      original);
+            expect_optimized_operations({ScaleImageOperation{mode, Vec2F(2, 2)},
+                                         CropImageOperation{RectI(1, 1, 4, 3)}},
+                                        original);
+            expect_optimized_operations({ScaleImageOperation{mode, Vec2F(2, 2)},
+                                         CropImageOperation{RectI(0, 0, 20, 20)},
+                                         ErrorImageOperation{
+                                             InjectedOperationFailure("later error")}},
+                                        original);
         }
     }
 }
@@ -777,13 +777,13 @@ TEST(ImageProcessingTest, DirtyBlendRetainsPerOperationCallbackValueSemantics) {
     BlendImageOperation blend{BlendImageOperation::Multiply, {"first", "second"}, Vec2I()};
     List<ImageOperation> operations{replace, blend, replace, blend, blend, replace};
     Image original = Image::filled(Vec2U(8, 5), Vec4B(0, 0, 0, 0));
-    ASSERT_NO_FATAL_FAILURE(expectOptimizedOperations(operations, original, callback));
+    ASSERT_NO_FATAL_FAILURE(expect_optimized_operations(operations, original, callback));
     Image expected = original;
-    ASSERT_TRUE(sequentialOperations(operations, expected, callback));
+    ASSERT_TRUE(sequential_operations(operations, expected, callback));
     auto listed = process_image_operations(operations, original, callback);
     ASSERT_TRUE(listed);
-    ASSERT_NO_FATAL_FAILURE(expectPixels(*listed, expected));
-    ASSERT_NO_FATAL_FAILURE(expectPixels(original, Image::filled(Vec2U(8, 5), Vec4B(0, 0, 0, 0))));
+    ASSERT_NO_FATAL_FAILURE(expect_pixels(*listed, expected));
+    ASSERT_NO_FATAL_FAILURE(expect_pixels(original, Image::filled(Vec2U(8, 5), Vec4B(0, 0, 0, 0))));
 }
 
 TEST(ImageProcessingTest, ListOperationsPreserveInputOnSuccessAndReferenceFailure) {
@@ -793,11 +793,11 @@ TEST(ImageProcessingTest, ListOperationsPreserveInputOnSuccessAndReferenceFailur
                                     ScaleImageOperation{ScaleImageOperation::Nearest, Vec2F(2, 2)},
                                     CropImageOperation{RectI(1, 1, 4, 3)}};
     Image expected = original;
-    ASSERT_TRUE(sequentialOperations(operations, expected));
+    ASSERT_TRUE(sequential_operations(operations, expected));
     auto listed = process_image_operations(operations, original);
     ASSERT_TRUE(listed);
-    ASSERT_NO_FATAL_FAILURE(expectPixels(*listed, expected));
-    ASSERT_NO_FATAL_FAILURE(expectPixels(original, before));
+    ASSERT_NO_FATAL_FAILURE(expect_pixels(*listed, expected));
+    ASSERT_NO_FATAL_FAILURE(expect_pixels(original, before));
 
     operations.push_back(
         BlendImageOperation{BlendImageOperation::Multiply, {"failure", "unreachable"}, Vec2I()});
@@ -808,7 +808,7 @@ TEST(ImageProcessingTest, ListOperationsPreserveInputOnSuccessAndReferenceFailur
         return std::unexpected(InjectedReferenceFailure());
     };
     expected = original;
-    auto sequential = sequentialOperations(operations, expected, callback);
+    auto sequential = sequential_operations(operations, expected, callback);
     ASSERT_FALSE(sequential);
     EXPECT_TRUE(sequential.error().is<InjectedReferenceFailure>());
     calls.clear();
@@ -816,7 +816,7 @@ TEST(ImageProcessingTest, ListOperationsPreserveInputOnSuccessAndReferenceFailur
     ASSERT_FALSE(failed);
     EXPECT_TRUE(failed.error().is<InjectedReferenceFailure>());
     EXPECT_EQ(calls, (std::vector<String>{"failure"}));
-    ASSERT_NO_FATAL_FAILURE(expectPixels(original, before));
+    ASSERT_NO_FATAL_FAILURE(expect_pixels(original, before));
 }
 
 TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryChannelByte) {
@@ -855,12 +855,12 @@ TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryCh
                     bool second = scanlines && y % 2 != 0;
                     auto target =
                         Color::rgb(second ? Vec3B(191, 37, 19) : Vec3B(13, 71, 131)).to_linear();
-                    float fade_amount = second ? 0.6f : amount;
+                    float fadeAmount = second ? 0.6f : amount;
                     for (unsigned channel = 0; channel < 3; ++channel) {
                         auto value = pixel[channel];
                         auto result = Color::rgb(Vec3B(value, value, value))
                                           .to_linear()
-                                          .mix(target, fade_amount)
+                                          .mix(target, fadeAmount)
                                           .to_srgb()
                                           .to_rgb();
                         pixel[channel] = result[channel];
@@ -868,7 +868,7 @@ TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryCh
                 });
                 Image actual = original;
                 ASSERT_TRUE(process_image_operation(moved, actual));
-                ASSERT_NO_FATAL_FAILURE(expectPixels(actual, expected));
+                ASSERT_NO_FATAL_FAILURE(expect_pixels(actual, expected));
 
                 // Two operations exercise the composed-table consumer as well.
                 List<ImageOperation> operations{moved,
@@ -880,7 +880,7 @@ TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryCh
                 });
                 auto optimized = process_image_operations(operations, original);
                 ASSERT_TRUE(optimized);
-                ASSERT_NO_FATAL_FAILURE(expectPixels(*optimized, expected));
+                ASSERT_NO_FATAL_FAILURE(expect_pixels(*optimized, expected));
             }
         }
     }

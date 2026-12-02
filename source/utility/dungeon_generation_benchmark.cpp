@@ -120,35 +120,35 @@ using namespace Star;
 
 [[nodiscard]]
 static std::expected<void, StarException> run(std::span<String const> argv) {
-    constexpr unsigned default_repetitions = 5;
-    constexpr unsigned default_report_every = 1;
-    String const default_dungeon_world = "outpost";
+    constexpr unsigned DEFAULT_REPETITIONS = 5;
+    constexpr unsigned DEFAULT_REPORT_EVERY = 1;
+    String const defaultDungeonWorld = "outpost";
 
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
     if (!loader)
         return std::unexpected(std::move(loader.error()));
-    auto& root_loader = *loader;
-    auto world_parameter =
-        root_loader.add_parameter("dungeonWorld", "dungeonWorld", OptionParser::Optional,
-                                  Star::format("dungeonWorld to test, default is {}",
-                                               default_dungeon_world));
-    if (!world_parameter)
-        return std::unexpected(std::move(world_parameter.error()));
-    auto repetitions_parameter =
-        root_loader.add_parameter("repetitions", "repetitions", OptionParser::Optional,
-                                  Star::format("number of times to generate, default {}",
-                                               default_repetitions));
-    if (!repetitions_parameter)
-        return std::unexpected(std::move(repetitions_parameter.error()));
-    auto report_parameter =
-        root_loader.add_parameter("reportevery", "report repetitions", OptionParser::Optional,
-                                  Star::format("number of repetitions before each progress report, "
-                                               "default {}",
-                                               default_report_every));
-    if (!report_parameter)
-        return std::unexpected(std::move(report_parameter.error()));
+    auto& rootLoader = *loader;
+    auto worldParameter =
+        rootLoader.add_parameter("dungeonWorld", "dungeonWorld", OptionParser::Optional,
+                                 Star::format("dungeonWorld to test, default is {}",
+                                              defaultDungeonWorld));
+    if (!worldParameter)
+        return std::unexpected(std::move(worldParameter.error()));
+    auto repetitionsParameter =
+        rootLoader.add_parameter("repetitions", "repetitions", OptionParser::Optional,
+                                 Star::format("number of times to generate, default {}",
+                                              DEFAULT_REPETITIONS));
+    if (!repetitionsParameter)
+        return std::unexpected(std::move(repetitionsParameter.error()));
+    auto reportParameter =
+        rootLoader.add_parameter("reportevery", "report repetitions", OptionParser::Optional,
+                                 Star::format("number of repetitions before each progress report, "
+                                              "default {}",
+                                              DEFAULT_REPORT_EVERY));
+    if (!reportParameter)
+        return std::unexpected(std::move(reportParameter.error()));
 
-    auto initialized = root_loader.command_init_or_die(argv);
+    auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& [root, options] = *initialized;
@@ -162,29 +162,29 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(std::move(written.error()));
 
     auto repetitions =
-        numeric_option(options, "repetitions", default_repetitions, EmptyParameterList::Reject);
+        numeric_option(options, "repetitions", DEFAULT_REPETITIONS, EmptyParameterList::Reject);
     if (!repetitions)
         return std::unexpected(std::move(repetitions.error()));
-    auto report_every =
-        numeric_option(options, "reportevery", default_report_every, EmptyParameterList::Reject);
-    if (!report_every)
-        return std::unexpected(std::move(report_every.error()));
-    auto dungeon_world = options.first_parameter("dungeonWorld");
-    auto const& dungeon_world_name = dungeon_world ? dungeon_world->get() : default_dungeon_world;
+    auto reportEvery =
+        numeric_option(options, "reportevery", DEFAULT_REPORT_EVERY, EmptyParameterList::Reject);
+    if (!reportEvery)
+        return std::unexpected(std::move(reportEvery.error()));
+    auto dungeonWorld = options.first_parameter("dungeonWorld");
+    auto const& dungeonWorldName = dungeonWorld ? dungeonWorld->get() : defaultDungeonWorld;
 
     auto start = std::chrono::steady_clock::now();
-    auto last_report = std::chrono::steady_clock::now();
+    auto lastReport = std::chrono::steady_clock::now();
     if (auto written = Star::print("testing {} generations of dungeonWorld {}\n", *repetitions,
-                                   dungeon_world_name);
+                                   dungeonWorldName);
         !written)
         return std::unexpected(std::move(written.error()));
 
     for (unsigned i = 0; i < *repetitions; ++i) {
-        if (i > 0 && i % *report_every == 0) {
-            float gps = *report_every / std::chrono::duration<double>(
-                                            std::chrono::steady_clock::now() - last_report)
-                                            .count();
-            last_report = std::chrono::steady_clock::now();
+        if (i > 0 && i % *reportEvery == 0) {
+            float gps = *reportEvery /
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - lastReport)
+                            .count();
+            lastReport = std::chrono::steady_clock::now();
             if (auto written = Star::print("[{}] {}s | Generations Per Second: {}\n", i,
                                            std::chrono::duration<double>(
                                                std::chrono::steady_clock::now() - start)
@@ -194,18 +194,16 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                 return std::unexpected(std::move(written.error()));
         }
 
-        auto world_parameters =
-            generate_floating_dungeon_world_parameters(*root, dungeon_world_name);
-        if (!world_parameters)
-            return std::unexpected(std::move(world_parameters.error()));
-        auto world_template =
-            WorldTemplate::create(*root, *world_parameters, SkyParameters(), 1234);
-        if (!world_template)
-            return std::unexpected(std::move(world_template.error()));
+        auto worldParameters = generate_floating_dungeon_world_parameters(*root, dungeonWorldName);
+        if (!worldParameters)
+            return std::unexpected(std::move(worldParameters.error()));
+        auto worldTemplate = WorldTemplate::create(*root, *worldParameters, SkyParameters(), 1234);
+        if (!worldTemplate)
+            return std::unexpected(std::move(worldTemplate.error()));
         auto storage = File::ephemeral_file(root->random());
         if (!storage)
             return std::unexpected(std::move(storage.error()));
-        auto server = WorldServer::create(*root, std::move(*world_template), *storage);
+        auto server = WorldServer::create(*root, std::move(*worldTemplate), *storage);
         if (!server)
             return std::unexpected(std::move(server.error()));
         auto closed = (*server)->close();
@@ -215,7 +213,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
 
     if (auto written =
             Star::print("Finished {} generations of dungeonWorld {} in {} seconds", *repetitions,
-                        dungeon_world_name,
+                        dungeonWorldName,
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
                             .count());
         !written)

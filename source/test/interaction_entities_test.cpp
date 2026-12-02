@@ -50,7 +50,7 @@ void expect_actor_script(InteractiveEntity& entity, ScriptedEntity& script, Enti
 }
 
 const GameTestRegistration
-    entity_scripts("InteractionEntities", "ObjectNpcAndMonsterFallbacks", [](GameTest& fixture) {
+    ENTITY_SCRIPTS("InteractionEntities", "ObjectNpcAndMonsterFallbacks", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto file = File::ephemeral_file(root.random());
         ASSERT_TRUE(file);
@@ -67,7 +67,7 @@ const GameTestRegistration
         ASSERT_TRUE(object) << object.error().what();
         ASSERT_TRUE((*object)->set_tile_position({126, 53}));
         ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
-        auto release_object = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+        auto releaseObject = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
         InteractRequest request{37, {1, 57}, 1, {0, 0}};
         expect_action(**object, request, InteractActionType::ShowPopup, "configured");
         ASSERT_TRUE((*object)->eval_script("function onInteraction() return nil end"));
@@ -85,7 +85,7 @@ const GameTestRegistration
         auto npc = (*npcs)->create_npc(std::move(*villager));
         ASSERT_TRUE(npc) << npc.error().what();
         ASSERT_TRUE((*npc)->init(**world, 2, EntityMode::Master));
-        auto release_npc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
+        auto releaseNpc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
         expect_actor_script(**npc, **npc, 2);
 
         auto monsters = root.monster_database();
@@ -96,11 +96,11 @@ const GameTestRegistration
         auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
         ASSERT_TRUE(monster) << monster.error().what();
         ASSERT_TRUE((*monster)->init(**world, 3, EntityMode::Master));
-        auto release_monster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
+        auto releaseMonster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
         expect_actor_script(**monster, **monster, 3);
     });
 
-const GameTestRegistration vehicle_seats(
+const GameTestRegistration VEHICLE_SEATS(
     "InteractionEntities", "VehicleEnabledSeatsAndAnchorOrder", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto file = File::ephemeral_file(root.random());
@@ -164,7 +164,7 @@ const GameTestRegistration vehicle_seats(
         ASSERT_TRUE(broken) << broken.error().what();
         request.targetId = 2;
         ASSERT_TRUE((*broken)->init(**world, 2, EntityMode::Master));
-        auto release_broken = make_scope_exit([&] { EXPECT_TRUE((*broken)->uninit()); });
+        auto releaseBroken = make_scope_exit([&] { EXPECT_TRUE((*broken)->uninit()); });
         auto error = (*broken)->interact(request);
         ASSERT_FALSE(error);
         EXPECT_NE(std::string_view(error.error().what()).find("missing-candidate"),
@@ -173,17 +173,17 @@ const GameTestRegistration vehicle_seats(
         expect_action(**broken, request, InteractActionType::ShowPopup);
     });
 
-const GameTestRegistration entity_disk_repair(
+const GameTestRegistration ENTITY_DISK_REPAIR(
     "InteractionEntities", "DiskRepairRestoresMonsterNpcAndVehicleState", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        auto write_asset = [&](String const& name, String const& contents) {
+        auto writeAsset = [&](String const& name, String const& contents) {
             return File::write_file(contents, File::relative_to(overlay, name));
         };
-        ASSERT_TRUE(write_asset("_metadata", R"({
+        ASSERT_TRUE(writeAsset("_metadata", R"({
     "name":"entity_disk_repair_fixture",
     "errorHandlers":{
       "monster":["/entity-disk-repair.lua"],
@@ -191,7 +191,7 @@ const GameTestRegistration entity_disk_repair(
       "vehicle":["/entity-disk-repair.lua"]
     }
   })"));
-        ASSERT_TRUE(write_asset("entity-disk-repair.lua", R"(
+        ASSERT_TRUE(writeAsset("entity-disk-repair.lua", R"(
     function error(store, message)
       assert(message:find("scriptStorage", 1, true), message)
       local state = store.state or store
@@ -199,12 +199,12 @@ const GameTestRegistration entity_disk_repair(
       return store
     end
   )"));
-        ASSERT_TRUE(write_asset("entity-disk-repair.vehicle", R"({
+        ASSERT_TRUE(writeAsset("entity-disk-repair.vehicle", R"({
     "name":"entity-disk-repair-vehicle", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
   })"));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -214,9 +214,9 @@ const GameTestRegistration entity_disk_repair(
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
 
-        auto remove_script_storage = [](Json const& state) { return state.erase("scriptStorage"); };
-        auto script_storage = [](Json const& state) { return state.get("scriptStorage"); };
-        Json restored_storage = JsonObject{{"repairMarker", "restored"}};
+        auto removeScriptStorage = [](Json const& state) { return state.erase("scriptStorage"); };
+        auto scriptStorage = [](Json const& state) { return state.get("scriptStorage"); };
+        Json restoredStorage = JsonObject{{"repairMarker", "restored"}};
 
         auto monsters = (*root)->monster_database();
         ASSERT_TRUE(monsters) << monsters.error().what();
@@ -225,15 +225,15 @@ const GameTestRegistration entity_disk_repair(
         ASSERT_TRUE(poptop) << poptop.error().what();
         auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
         ASSERT_TRUE(monster) << monster.error().what();
-        Vec2F monster_position(17.5f, 27.25f);
-        (*monster)->set_position(monster_position);
-        auto monster_store = (*monster)->disk_store().and_then(remove_script_storage);
-        ASSERT_TRUE(monster_store) << monster_store.error().what();
-        auto restored_monster = (*monsters)->disk_load_monster(*monster_store);
-        ASSERT_TRUE(restored_monster) << restored_monster.error().what();
-        EXPECT_EQ((*restored_monster)->type_name(), String("poptop"));
-        EXPECT_EQ((*restored_monster)->position(), monster_position);
-        EXPECT_EQ((*restored_monster)->disk_store().and_then(script_storage), restored_storage);
+        Vec2F monsterPosition(17.5f, 27.25f);
+        (*monster)->set_position(monsterPosition);
+        auto monsterStore = (*monster)->disk_store().and_then(removeScriptStorage);
+        ASSERT_TRUE(monsterStore) << monsterStore.error().what();
+        auto restoredMonster = (*monsters)->disk_load_monster(*monsterStore);
+        ASSERT_TRUE(restoredMonster) << restoredMonster.error().what();
+        EXPECT_EQ((*restoredMonster)->type_name(), String("poptop"));
+        EXPECT_EQ((*restoredMonster)->position(), monsterPosition);
+        EXPECT_EQ((*restoredMonster)->disk_store().and_then(scriptStorage), restoredStorage);
 
         auto npcs = (*root)->npc_database();
         ASSERT_TRUE(npcs) << npcs.error().what();
@@ -241,33 +241,33 @@ const GameTestRegistration entity_disk_repair(
         ASSERT_TRUE(villager) << villager.error().what();
         auto npc = (*npcs)->create_npc(std::move(*villager));
         ASSERT_TRUE(npc) << npc.error().what();
-        Vec2F npc_position(37.5f, 47.25f);
-        (*npc)->set_position(npc_position);
-        auto npc_store = (*npc)->disk_store().and_then(remove_script_storage);
-        ASSERT_TRUE(npc_store) << npc_store.error().what();
-        auto restored_npc = (*npcs)->disk_load_npc(*npc_store);
-        ASSERT_TRUE(restored_npc) << restored_npc.error().what();
-        EXPECT_EQ((*restored_npc)->npc_type(), String("villager"));
-        EXPECT_EQ((*restored_npc)->position(), npc_position);
-        EXPECT_EQ((*restored_npc)->disk_store().and_then(script_storage), restored_storage);
+        Vec2F npcPosition(37.5f, 47.25f);
+        (*npc)->set_position(npcPosition);
+        auto npcStore = (*npc)->disk_store().and_then(removeScriptStorage);
+        ASSERT_TRUE(npcStore) << npcStore.error().what();
+        auto restoredNpc = (*npcs)->disk_load_npc(*npcStore);
+        ASSERT_TRUE(restoredNpc) << restoredNpc.error().what();
+        EXPECT_EQ((*restoredNpc)->npc_type(), String("villager"));
+        EXPECT_EQ((*restoredNpc)->position(), npcPosition);
+        EXPECT_EQ((*restoredNpc)->disk_store().and_then(scriptStorage), restoredStorage);
 
         auto vehicles = (*root)->vehicle_database();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
         auto vehicle = (*vehicles)->create("entity-disk-repair-vehicle", JsonObject{});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
-        Vec2F vehicle_position(57.5f, 67.25f);
-        (*vehicle)->set_position(vehicle_position);
-        auto vehicle_store = (*vehicles)->disk_store(**vehicle);
-        ASSERT_TRUE(vehicle_store) << vehicle_store.error().what();
-        auto broken_state = vehicle_store->get("state").and_then(remove_script_storage);
-        ASSERT_TRUE(broken_state) << broken_state.error().what();
-        auto broken_vehicle = vehicle_store->set("state", std::move(*broken_state));
-        ASSERT_TRUE(broken_vehicle) << broken_vehicle.error().what();
-        auto restored_vehicle = (*vehicles)->disk_load(*broken_vehicle);
-        ASSERT_TRUE(restored_vehicle) << restored_vehicle.error().what();
-        EXPECT_EQ((*restored_vehicle)->name(), String("entity-disk-repair-vehicle"));
-        EXPECT_EQ((*restored_vehicle)->position(), vehicle_position);
-        EXPECT_EQ((*restored_vehicle)->disk_store().and_then(script_storage), restored_storage);
+        Vec2F vehiclePosition(57.5f, 67.25f);
+        (*vehicle)->set_position(vehiclePosition);
+        auto vehicleStore = (*vehicles)->disk_store(**vehicle);
+        ASSERT_TRUE(vehicleStore) << vehicleStore.error().what();
+        auto brokenState = vehicleStore->get("state").and_then(removeScriptStorage);
+        ASSERT_TRUE(brokenState) << brokenState.error().what();
+        auto brokenVehicle = vehicleStore->set("state", std::move(*brokenState));
+        ASSERT_TRUE(brokenVehicle) << brokenVehicle.error().what();
+        auto restoredVehicle = (*vehicles)->disk_load(*brokenVehicle);
+        ASSERT_TRUE(restoredVehicle) << restoredVehicle.error().what();
+        EXPECT_EQ((*restoredVehicle)->name(), String("entity-disk-repair-vehicle"));
+        EXPECT_EQ((*restoredVehicle)->position(), vehiclePosition);
+        EXPECT_EQ((*restoredVehicle)->disk_store().and_then(scriptStorage), restoredStorage);
     });
 
 }  // namespace

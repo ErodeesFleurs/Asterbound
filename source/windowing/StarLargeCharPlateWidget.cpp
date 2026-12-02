@@ -208,10 +208,10 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         return std::unexpected(std::move(createColor.error()));
     widget->createCharTextColor_ = Color::rgb(*createColor);
 
-    if (!HorizontalAnchorNames)
-        return std::unexpected(HorizontalAnchorNames.error());
-    if (!VerticalAnchorNames)
-        return std::unexpected(VerticalAnchorNames.error());
+    if (!HORIZONTAL_ANCHOR_NAMES)
+        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
+    if (!VERTICAL_ANCHOR_NAMES)
+        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
     auto makeLabel =
         [&](String const& childName, String text, String const& offsetKey, String const& hKey,
             String const& hDefault, String const& vKey,
@@ -226,13 +226,13 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         auto hName = config->get_string(hKey, hDefault);
         if (!hName)
             return std::unexpected(std::move(hName.error()));
-        auto h = HorizontalAnchorNames->get_left(*hName);
+        auto h = HORIZONTAL_ANCHOR_NAMES->get_left(*hName);
         if (!h)
             return std::unexpected(std::move(h.error()));
         auto vName = config->get_string(vKey, "bottom");
         if (!vName)
             return std::unexpected(std::move(vName.error()));
-        auto v = VerticalAnchorNames->get_left(*vName);
+        auto v = VERTICAL_ANCHOR_NAMES->get_left(*vName);
         if (!v)
             return std::unexpected(std::move(v.error()));
         auto label =

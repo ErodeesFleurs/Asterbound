@@ -52,7 +52,7 @@ bool checked(stagehand_result auto const& result, std::string_view operation,
 }
 
 Root::Settings isolated_settings(GameTest const& test, String const& directory) {
-    auto settings = test.rootSettings();
+    auto settings = test.root_settings();
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
     settings.logFile = {};
@@ -100,7 +100,7 @@ bool check_shutdown(Stagehand const& stagehand, int starts, int stops, EntityId 
                            "groups, and commits its storage once");
 }
 
-const GameTestRegistration stagehand_sessions(
+const GameTestRegistration STAGEHAND_SESSIONS(
     "StagehandLifecycle", "WorldSessionsAndReentrantReloadRetireBehavior", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!checked(directory, "create private Stagehand directory"))
@@ -146,12 +146,12 @@ const GameTestRegistration stagehand_sessions(
         auto first = make_server(**root);
         if (!checked(first, "open the first native world"))
             return;
-        auto close_first =
+        auto closeFirst =
             make_scope_exit([&] { checked((*first)->close(), "close the first native world"); });
         auto second = make_server(**root, {192, 128});
         if (!checked(second, "open the second native world"))
             return;
-        auto close_second =
+        auto closeSecond =
             make_scope_exit([&] { checked((*second)->close(), "close the second native world"); });
         auto stagehand =
             Stagehand::create(**root,
@@ -162,16 +162,16 @@ const GameTestRegistration stagehand_sessions(
         if (!checked(stagehand, "construct the scripted Stagehand"))
             return;
 
-        constexpr EntityId first_id = 11;
-        constexpr EntityId second_id = 21;
-        unsigned detach_calls = 0;
+        constexpr EntityId FIRST_ID = 11;
+        constexpr EntityId SECOND_ID = 21;
+        unsigned detachCalls = 0;
         auto remove = make_scope_exit([&] {
-            checked((*first)->remove_entity(first_id, false),
+            checked((*first)->remove_entity(FIRST_ID, false),
                     "release the first Stagehand membership");
-            checked((*second)->remove_entity(second_id, false),
+            checked((*second)->remove_entity(SECOND_ID, false),
                     "release the second Stagehand membership");
         });
-        if (!checked((*first)->add_entity(*stagehand, first_id), "enter the first world"))
+        if (!checked((*first)->add_entity(*stagehand, FIRST_ID), "enter the first world"))
             return;
         auto original = behavior_handle(**stagehand);
         if (!checked(original, "obtain the first Lua behavior") ||
@@ -183,32 +183,32 @@ const GameTestRegistration stagehand_sessions(
         if (!checked(reloaded, "obtain the fresh behavior after reload") ||
             !GameTest::check(original->expired() && !reloaded->expired(),
                              "reload retires only the departing behavior") ||
-            !check_shutdown(**stagehand, 2, 1, first_id, 128) ||
-            !checked((*first)->remove_entity(first_id, false), "leave the first world"))
+            !check_shutdown(**stagehand, 2, 1, FIRST_ID, 128) ||
+            !checked((*first)->remove_entity(FIRST_ID, false), "leave the first world"))
             return;
         auto detached = (*stagehand)->call_script("getBehavior", {});
         if (!checked(detached, "query the retired session") ||
             !GameTest::check(!(*stagehand)->in_world() && reloaded->expired() && !*detached,
                              "leaving retires the reloaded session") ||
-            !check_shutdown(**stagehand, 2, 2, first_id, 128))
+            !check_shutdown(**stagehand, 2, 2, FIRST_ID, 128))
             return;
 
         // A real WorldServer removal reenters Stagehand while Lua is on the stack.
         LuaCallbacks probe;
         if (!checked(probe.register_callback("detach",
                                              [&]() {
-                                                 ++detach_calls;
-                                                 return (*second)->remove_entity(second_id, false);
+                                                 ++detachCalls;
+                                                 return (*second)->remove_entity(SECOND_ID, false);
                                              }),
                      "install the native reentrant removal probe"))
             return;
         (*second)->lua_root()->add_callbacks("testStagehand", probe);
-        if (!checked((*second)->add_entity(*stagehand, second_id),
+        if (!checked((*second)->add_entity(*stagehand, SECOND_ID),
                      "enter the second world with the same Stagehand"))
             return;
-        auto next_world = behavior_handle(**stagehand);
-        if (!checked(next_world, "obtain the second world's fresh behavior") ||
-            !GameTest::check(!next_world->expired(), "entering a new world creates a behavior") ||
+        auto nextWorld = behavior_handle(**stagehand);
+        if (!checked(nextWorld, "obtain the second world's fresh behavior") ||
+            !GameTest::check(!nextWorld->expired(), "entering a new world creates a behavior") ||
             !checked((*stagehand)->eval_script("self.detachDuringReload = true"),
                      "arm removal from the next shutdown hook") ||
             !checked((*second)->lua_root()->restart(),
@@ -217,50 +217,50 @@ const GameTestRegistration stagehand_sessions(
         auto retired = (*stagehand)->call_script("getBehavior", {});
         if (!checked(retired, "reach the reentrant shutdown boundary"))
             return;
-        GameTest::check(!*retired && detach_calls == 1 && !(*stagehand)->in_world() &&
-                            !(*second)->entity(second_id) && next_world->expired(),
+        GameTest::check(!*retired && detachCalls == 1 && !(*stagehand)->in_world() &&
+                            !(*second)->entity(SECOND_ID) && nextWorld->expired(),
                         "reentrant removal finishes once and does not install a new Lua context");
-        check_shutdown(**stagehand, 3, 3, second_id, 192);
+        check_shutdown(**stagehand, 3, 3, SECOND_ID, 192);
     });
 
-const GameTestRegistration stagehand_rollback(
+const GameTestRegistration STAGEHAND_ROLLBACK(
     "StagehandLifecycle", "FailedNativeInitializationCanRetry", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!checked(directory, "create the foreign root directory"))
             return;
         auto cleanup = make_scope_exit(
             [&] { checked(File::remove_all(*directory), "remove the foreign root directory"); });
-        auto foreign_root = Root::create(isolated_settings(test, *directory));
-        if (!checked(foreign_root, "open the foreign root"))
+        auto foreignRoot = Root::create(isolated_settings(test, *directory));
+        if (!checked(foreignRoot, "open the foreign root"))
             return;
-        auto foreign = make_server(**foreign_root);
+        auto foreign = make_server(**foreignRoot);
         if (!checked(foreign, "open the foreign world"))
             return;
-        auto close_foreign =
+        auto closeForeign =
             make_scope_exit([&] { checked((*foreign)->close(), "close the foreign world"); });
         auto local = make_server(test.root());
         if (!checked(local, "open the owning root's world"))
             return;
-        auto close_local =
+        auto closeLocal =
             make_scope_exit([&] { checked((*local)->close(), "close the local world"); });
         auto stagehand = Stagehand::create(test.root(), JsonObject{{"type", "RollbackProbe"},
                                                                    {"scripts", JsonArray{}}});
         if (!checked(stagehand, "construct the rollback probe"))
             return;
-        constexpr EntityId id = 23;
+        constexpr EntityId ID = 23;
         auto release = make_scope_exit([&] {
             if ((*stagehand)->in_world())
                 checked((*stagehand)->uninit(), "detach the direct initialization probe");
         });
         // Call init directly so WorldServer::addEntity cannot perform a second rollback for us.
-        auto failed = (*stagehand)->init(**foreign, id, EntityMode::Master);
+        auto failed = (*stagehand)->init(**foreign, ID, EntityMode::Master);
         if (!GameTest::check(!failed && failed.error().is<LuaComponentException>() &&
                                  std::string_view(failed.error().what()).contains("same Root"),
                              "native setup fails after registering the Stagehand groups") ||
             !GameTest::check(!(*stagehand)->in_world() &&
                                  (*stagehand)->entity_id() == NULL_ENTITY_ID,
                              "partial initialization rolls back the world attachment") ||
-            !checked((*stagehand)->init(**local, id, EntityMode::Master),
+            !checked((*stagehand)->init(**local, ID, EntityMode::Master),
                      "retry with the owning world and same Stagehand"))
             return;
         auto callbacks = (*stagehand)
@@ -270,7 +270,7 @@ const GameTestRegistration stagehand_rollback(
                         "retry restores the native callback groups");
     });
 
-const GameTestRegistration stagehand_config(
+const GameTestRegistration STAGEHAND_CONFIG(
     "StagehandLifecycle", "ConfigurationDefaultsAndValidationOrder", [](GameTest& test) {
         struct ModeCase {
             Json config;
@@ -289,12 +289,11 @@ const GameTestRegistration stagehand_config(
                                 "omitted or null client mode defaults, explicit mode is retained");
         }
 
-        auto invalid_null_scripts =
-            Stagehand::create(test.root(), JsonObject{{"type", "ConfigProbe"},
-                                                      {"scripts", Json()},
-                                                      {"scriptDelta", -1}});
-        GameTest::check(!invalid_null_scripts && invalid_null_scripts.error().is<JsonException>() &&
-                            invalid_null_scripts.error().what().contains("scriptDelta"),
+        auto invalidNullScripts = Stagehand::create(test.root(), JsonObject{{"type", "ConfigProbe"},
+                                                                            {"scripts", Json()},
+                                                                            {"scriptDelta", -1}});
+        GameTest::check(!invalidNullScripts && invalidNullScripts.error().is<JsonException>() &&
+                            invalidNullScripts.error().what().contains("scriptDelta"),
                         "present null scripts still validate script-only fields");
 
         struct InvalidField {
@@ -322,13 +321,13 @@ const GameTestRegistration stagehand_config(
                                                   failed.error().what()));
         }
         invalid.insert_or_assign("clientEntityMode", "UnknownClientMode");
-        auto bad_mode = Stagehand::create(test.root(), invalid);
-        GameTest::check(!bad_mode && bad_mode.error().is<MapException>() &&
-                            bad_mode.error().what().contains("UnknownClientMode"),
+        auto badMode = Stagehand::create(test.root(), invalid);
+        GameTest::check(!badMode && badMode.error().is<MapException>() &&
+                            badMode.error().what().contains("UnknownClientMode"),
                         "an unrecognized client mode fails before geometry and script validation");
     });
 
-const GameTestRegistration stagehand_delta(
+const GameTestRegistration STAGEHAND_DELTA(
     "StagehandLifecycle", "ScriptPresenceAndDeltaPreserveMessageDispatch", [](GameTest& test) {
         auto world = make_server(test.root());
         if (!checked(world, "open the script cadence world"))
@@ -343,35 +342,35 @@ const GameTestRegistration stagehand_delta(
             !checked((*scriptless)->init(**world, 15, EntityMode::Master),
                      "enter the world without scripts"))
             return;
-        auto stop_scriptless = make_scope_exit(
+        auto stopScriptless = make_scope_exit(
             [&] { checked((*scriptless)->uninit(), "detach the scriptless Stagehand"); });
         auto inactive = (*scriptless)->eval_script("return true");
-        auto raw_disk = (*scriptless)->disk_store();
+        auto rawDisk = (*scriptless)->disk_store();
         auto ignored = (*scriptless)->receive_message(SERVER_CONNECTION_ID, "probe", {});
         GameTest::
-            check(inactive && !*inactive && ignored && !*ignored && raw_disk &&
-                      raw_disk->get("scriptStorage") == Json("raw value"),
+            check(inactive && !*inactive && ignored && !*ignored && rawDisk &&
+                      rawDisk->get("scriptStorage") == Json("raw value"),
                   "absent scripts create no Lua context or handlers and preserve raw storage");
 
         {
-            auto null_scripts =
+            auto nullScripts =
                 Stagehand::create(test.root(),
                                   JsonObject{{"type", "NullScriptsProbe"},
                                              {"scripts", Json()},
                                              {"scriptStorage", JsonObject{{"probe", true}}}});
-            if (!checked(null_scripts, "construct Stagehand with null scripts") ||
-                !checked((*null_scripts)->init(**world, 16, EntityMode::Master),
+            if (!checked(nullScripts, "construct Stagehand with null scripts") ||
+                !checked((*nullScripts)->init(**world, 16, EntityMode::Master),
                          "initialize the context for null scripts"))
                 return;
             auto stop = make_scope_exit(
-                [&] { checked((*null_scripts)->uninit(), "detach the null-script Stagehand"); });
-            auto initialized = (*null_scripts)->eval_script("return storage.probe");
+                [&] { checked((*nullScripts)->uninit(), "detach the null-script Stagehand"); });
+            auto initialized = (*nullScripts)->eval_script("return storage.probe");
             GameTest::check(initialized && *initialized && **initialized == LuaValue(true),
                             "null scripts still start a Lua context with the configured storage");
         }
 
-        constexpr unsigned maximum = std::numeric_limits<unsigned>::max();
-        for (Json const& value : std::array<Json, 2>{-1, std::uint64_t{maximum} + 1}) {
+        constexpr unsigned MAXIMUM = std::numeric_limits<unsigned>::max();
+        for (Json const& value : std::array<Json, 2>{-1, std::uint64_t{MAXIMUM} + 1}) {
             auto invalid = Stagehand::create(test.root(), JsonObject{{"type", "InvalidDelta"},
                                                                      {"scripts", JsonArray{}},
                                                                      {"scriptDelta", value}});
@@ -397,7 +396,7 @@ const GameTestRegistration stagehand_delta(
                      "install a deterministic producer for the real thread-message queue"))
             return;
         (*world)->lua_root()->add_callbacks("testStagehand", probe);
-        for (unsigned delta : {0u, 2u, maximum}) {
+        for (unsigned delta : {0u, 2u, MAXIMUM}) {
             auto active = Stagehand::create(test.root(), JsonObject{{"type", "CadenceProbe"},
                                                                     {"scripts", JsonArray{}},
                                                                     {"scriptDelta", delta}});
@@ -427,31 +426,31 @@ const GameTestRegistration stagehand_delta(
             if (!GameTest::check(queued && queued->finished() == false,
                                  "the worker message waits for the Stagehand tick"))
                 return;
-            constexpr float tick_dt = 0.25f;
+            constexpr float TICK_DT = 0.25f;
             for (std::uint64_t step = 0; step != 3; ++step)
-                if (!checked((*active)->update(tick_dt, step), "run one Stagehand tick"))
+                if (!checked((*active)->update(TICK_DT, step), "run one Stagehand tick"))
                     return;
-            auto response_from_tick = queued->result();
+            auto responseFromTick = queued->result();
             GameTest::
-                check(response_from_tick && *response_from_tick &&
-                          **response_from_tick == Json(JsonArray{"fixture-worker", "probe", 19}),
+                check(responseFromTick && *responseFromTick &&
+                          **responseFromTick == Json(JsonArray{"fixture-worker", "probe", 19}),
                       "the zero, normal and maximum cadences all drain queued thread messages");
             auto saved = (*active)->disk_store();
             // The native update callback receives a float; UINT_MAX rounds before scaling.
-            auto expected_dt = delta == 0
-                                   ? Json()
-                                   : Json(static_cast<double>(tick_dt * static_cast<float>(delta)));
+            auto expectedDt = delta == 0
+                                  ? Json()
+                                  : Json(static_cast<double>(TICK_DT * static_cast<float>(delta)));
             GameTest::
                 check(saved &&
                           saved->query("scriptStorage.updates") == Json(delta == 0   ? 0
                                                                         : delta == 2 ? 2
                                                                                      : 1) &&
-                          saved->query("scriptStorage.lastDt", Json()) == expected_dt,
+                          saved->query("scriptStorage.lastDt", Json()) == expectedDt,
                       "periodic update runs on the configured ticks and receives the scaled dt");
         }
     });
 
-const GameTestRegistration stagehand_stores(
+const GameTestRegistration STAGEHAND_STORES(
     "StagehandPersistence", "DiskUsesLiveStateAndClientPacketPublishesFirstNetState",
     [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
@@ -459,10 +458,10 @@ const GameTestRegistration stagehand_stores(
             return;
         auto cleanup = make_scope_exit(
             [&] { checked(File::remove_all(*directory), "remove client storage"); });
-        auto isolated_root = Root::create(isolated_settings(test, *directory));
-        if (!checked(isolated_root, "create isolated replication test root"))
+        auto isolatedRoot = Root::create(isolated_settings(test, *directory));
+        if (!checked(isolatedRoot, "create isolated replication test root"))
             return;
-        auto& root = **isolated_root;
+        auto& root = **isolatedRoot;
         struct ReplacementDiagnostics final : LogSink {
             ReplacementDiagnostics() {
                 set_level(LogLevel::Error);
@@ -481,7 +480,7 @@ const GameTestRegistration stagehand_stores(
         auto server = make_server(root);
         if (!checked(server, "open the authoritative world"))
             return;
-        auto close_server =
+        auto closeServer =
             make_scope_exit([&] { checked((*server)->close(), "close the authoritative world"); });
         auto universe = UniverseClient::create(root, {}, {}, *directory);
         if (!checked(universe, "start the headless universe client"))
@@ -489,7 +488,7 @@ const GameTestRegistration stagehand_stores(
         auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
         if (!checked(client, "open the native client world"))
             return;
-        auto close_client =
+        auto closeClient =
             make_scope_exit([&] { checked((*client)->close(), "close the client world"); });
         auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
                                               SpawnTargetPosition(Vec2F(31, 42)), true);
@@ -514,13 +513,13 @@ const GameTestRegistration stagehand_stores(
                                        {"futureProperty", unknown}};
         auto master = Stagehand::create(root, config);
         auto factory = root.entity_factory();
-        constexpr EntityId id = 16319;
+        constexpr EntityId ID = 16319;
         if (!checked(factory, "load the entity factory") ||
             !checked(master, "create Stagehand from construction config") ||
-            !checked((*server)->add_entity(*master, id), "publish the Stagehand master"))
+            !checked((*server)->add_entity(*master, ID), "publish the Stagehand master"))
             return;
         auto release = make_scope_exit(
-            [&] { checked((*server)->remove_entity(id, false), "detach the Stagehand master"); });
+            [&] { checked((*server)->remove_entity(ID, false), "detach the Stagehand master"); });
         (*master)->set_position({40.5f, 48.25f});
         (*master)->set_unique_id(String("stagehand-live"));
         if (!checked((*master)->eval_script("storage.counter = storage.counter + 4"),
@@ -546,41 +545,41 @@ const GameTestRegistration stagehand_stores(
                   "disk load immediately restores the live state and round-trips unknown fields");
 
         auto store = (*factory)->net_store_entity(*master);
-        auto first_state = (*master)->write_net_state();
+        auto firstState = (*master)->write_net_state();
         if (!checked(store, "encode the creation config") ||
-            !checked(first_state, "encode the authoritative first state"))
+            !checked(firstState, "encode the authoritative first state"))
             return;
         GameTest::check(DataStreamBuffer::deserialize<Json>(store->span()) == config,
                         "wire creation data contains the original config verbatim");
-        auto check_first_state = [&](ByteArray const& bytes, NetCompatibilityRules rules) {
-            DataStreamBuffer legacy_layout;
-            legacy_layout.set_stream_compatibility_version(rules);
-            if (checked((legacy_layout << true << 40.5f << 48.25f
-                                       << std::optional<String>("stagehand-live")),
+        auto checkFirstState = [&](ByteArray const& bytes, NetCompatibilityRules rules) {
+            DataStreamBuffer legacyLayout;
+            legacyLayout.set_stream_compatibility_version(rules);
+            if (checked((legacyLayout << true << 40.5f << 48.25f
+                                      << std::optional<String>("stagehand-live")),
                         "encode the established full-state marker, X, Y and optional ID"))
-                GameTest::check(bytes == legacy_layout.data(),
+                GameTest::check(bytes == legacyLayout.data(),
                                 "first-state wire field order and encoding are unchanged");
         };
-        check_first_state(first_state->first, {});
-        constexpr NetCompatibilityRules legacy_rules(LEGACY_VERSION);
-        auto legacy_state = (*master)->write_net_state(0, legacy_rules);
-        if (!checked(legacy_state, "encode the first state with legacy compatibility rules"))
+        checkFirstState(firstState->first, {});
+        constexpr NetCompatibilityRules LEGACY_RULES(LEGACY_VERSION);
+        auto legacyState = (*master)->write_net_state(0, LEGACY_RULES);
+        if (!checked(legacyState, "encode the first state with legacy compatibility rules"))
             return;
-        check_first_state(legacy_state->first, legacy_rules);
-        auto before_first_state = (*factory)->net_load_entity(EntityType::Stagehand, *store);
-        if (!checked(before_first_state, "decode creation config without the first state"))
+        checkFirstState(legacyState->first, LEGACY_RULES);
+        auto beforeFirstState = (*factory)->net_load_entity(EntityType::Stagehand, *store);
+        if (!checked(beforeFirstState, "decode creation config without the first state"))
             return;
         GameTest::
-            check((*before_first_state)->position() == Vec2F(24, 32) &&
-                      !(*before_first_state)->unique_id(),
+            check((*beforeFirstState)->position() == Vec2F(24, 32) &&
+                      !(*beforeFirstState)->unique_id(),
                   "wire creation does not publish the saved ID before first state is applied");
         if (!checked((*client)->handle_incoming_packets(
                          {std::make_shared<EntityCreatePacket>(EntityType::Stagehand,
                                                                std::move(*store),
-                                                               std::move(first_state->first), id)}),
+                                                               std::move(firstState->first), ID)}),
                      "publish the replica through the real client packet path"))
             return;
-        auto replica = as<Stagehand>((*client)->entity(id));
+        auto replica = as<Stagehand>((*client)->entity(ID));
         if (!GameTest::check(replica && replica->is_slave() &&
                                  replica->position() == (*master)->position() &&
                                  replica->unique_id() == (*master)->unique_id() &&
@@ -591,19 +590,19 @@ const GameTestRegistration stagehand_stores(
         auto indexed = (*client)->find_unique_entity("stagehand-live");
         if (!checked(indexed, "resolve the new ID locally without a server round trip"))
             return;
-        auto indexed_position = indexed->result();
-        GameTest::check(indexed_position && *indexed_position &&
-                            **indexed_position == replica->position(),
+        auto indexedPosition = indexed->result();
+        GameTest::check(indexedPosition && *indexedPosition &&
+                            **indexedPosition == replica->position(),
                         "first net state is installed before the client indexes the replica by "
                         "unique ID");
-        auto slave_script = replica->eval_script("return true");
-        GameTest::check(slave_script && !*slave_script,
+        auto slaveScript = replica->eval_script("return true");
+        GameTest::check(slaveScript && !*slaveScript,
                         "network slave never initializes its Lua scripts");
 
         // Tick the installed replica directly to isolate its geometry from other world entities.
         auto& logger = root.spatial_logger();
-        auto was_observed = logger.observed();
-        auto restore_logger = make_scope_exit([&] { logger.set_observed(was_observed); });
+        auto wasObserved = logger.observed();
+        auto restoreLogger = make_scope_exit([&] { logger.set_observed(wasObserved); });
         logger.get_lines("world", true);
         logger.set_observed(false);
         if (!checked(replica->update(0, 0), "tick with no spatial observer"))
@@ -618,17 +617,17 @@ const GameTestRegistration stagehand_stores(
         if (!checked(replica->update(0, 1), "tick the observed replica"))
             return;
         auto lines = logger.get_lines("world", true);
-        constexpr Vec2F bottom_left(38.5f, 47.25f), bottom_right(43.5f, 47.25f);
-        constexpr Vec2F top_left(38.5f, 52.25f), top_right(43.5f, 52.25f);
-        constexpr std::array<std::pair<Vec2F, Vec2F>, 6> expected{{{bottom_left, bottom_right},
-                                                                   {bottom_right, top_right},
-                                                                   {top_right, top_left},
-                                                                   {top_left, bottom_left},
-                                                                   {bottom_left, top_right},
-                                                                   {top_left, bottom_right}}};
+        constexpr Vec2F BOTTOM_LEFT(38.5f, 47.25f), BOTTOM_RIGHT(43.5f, 47.25f);
+        constexpr Vec2F TOP_LEFT(38.5f, 52.25f), TOP_RIGHT(43.5f, 52.25f);
+        constexpr std::array<std::pair<Vec2F, Vec2F>, 6> EXPECTED{{{BOTTOM_LEFT, BOTTOM_RIGHT},
+                                                                   {BOTTOM_RIGHT, TOP_RIGHT},
+                                                                   {TOP_RIGHT, TOP_LEFT},
+                                                                   {TOP_LEFT, BOTTOM_LEFT},
+                                                                   {BOTTOM_LEFT, TOP_RIGHT},
+                                                                   {TOP_LEFT, BOTTOM_RIGHT}}};
         GameTest::
-            check(lines.size() == expected.size() &&
-                      std::ranges::all_of(expected,
+            check(lines.size() == EXPECTED.size() &&
+                      std::ranges::all_of(EXPECTED,
                                           [&](std::pair<Vec2F, Vec2F> const& endpoints) {
                                               auto const& [a, b] = endpoints;
                                               return std::ranges::
@@ -645,36 +644,36 @@ const GameTestRegistration stagehand_stores(
                   "observed client produces exactly four translated cyan edges and both diagonals");
 
         (*master)->set_position({52, 54});
-        auto replacement_store = (*master)->net_store({});
-        auto replacement_state = (*master)->write_net_state(0, {});
-        auto unknown_mode =
+        auto replacementStore = (*master)->net_store({});
+        auto replacementState = (*master)->write_net_state(0, {});
+        auto unknownMode =
             DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "unavailable-mode"}}));
-        if (!checked(replacement_store, "serialize replacement config") ||
-            !checked(replacement_state, "serialize replacement state") ||
-            !checked(unknown_mode, "encode config with an unavailable entity mode"))
+        if (!checked(replacementStore, "serialize replacement config") ||
+            !checked(replacementState, "serialize replacement state") ||
+            !checked(unknownMode, "encode config with an unavailable entity mode"))
             return;
         auto replace = [&](ByteArray const& creation, ByteArray const& state) {
             return (*client)->handle_incoming_packets(
-                {std::make_shared<EntityCreatePacket>(EntityType::Stagehand, creation, state, id)});
+                {std::make_shared<EntityCreatePacket>(EntityType::Stagehand, creation, state, ID)});
         };
         auto unchanged = [&] {
-            return (*client)->entity(id) == replica && replica->in_world() &&
+            return (*client)->entity(ID) == replica && replica->in_world() &&
                    replica->position() == Vec2F(40.5f, 48.25f);
         };
-        if (!GameTest::check(!replace(*unknown_mode, replacement_state->first) && unchanged(),
+        if (!GameTest::check(!replace(*unknownMode, replacementState->first) && unchanged(),
                              "an unavailable creation config leaves the existing replica attached"))
             return;
-        auto partial_state = replacement_state->first;
-        if (!GameTest::check(partial_state.size() > 1, "first state contains a payload"))
+        auto partialState = replacementState->first;
+        if (!GameTest::check(partialState.size() > 1, "first state contains a payload"))
             return;
-        partial_state.resize(partial_state.size() - 1);
-        if (!GameTest::check(!replace(*replacement_store, partial_state) && unchanged(),
+        partialState.resize(partialState.size() - 1);
+        if (!GameTest::check(!replace(*replacementStore, partialState) && unchanged(),
                              "an incomplete first state leaves the existing replica attached"))
             return;
-        if (!checked(replace(*replacement_store, replacement_state->first),
+        if (!checked(replace(*replacementStore, replacementState->first),
                      "apply the complete replacement"))
             return;
-        auto successor = (*client)->entity(id);
+        auto successor = (*client)->entity(ID);
         GameTest::check(successor && successor != replica && !replica->in_world() &&
                             successor->position() == (*master)->position() &&
                             successor->unique_id() == (*master)->unique_id(),
@@ -683,7 +682,7 @@ const GameTestRegistration stagehand_stores(
                         "only the decoded replacement reaches duplicate-ID removal");
     });
 
-const GameTestRegistration stagehand_catalog(
+const GameTestRegistration STAGEHAND_CATALOG(
     "StagehandCatalog", "CaseSensitiveCatalogMergesOverridesAndReportsAssetContext",
     [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
@@ -729,8 +728,8 @@ const GameTestRegistration stagehand_catalog(
             !checked(lower, "create the lower-case type") ||
             !checked(merged, "create with actual overrides"))
             return;
-        auto default_config = (*upper)->disk_store();
-        GameTest::check(default_config && (*empty)->disk_store() == *default_config &&
+        auto defaultConfig = (*upper)->disk_store();
+        GameTest::check(defaultConfig && (*empty)->disk_store() == *defaultConfig &&
                             (*upper)->position() == Vec2F(12, 34) &&
                             (*upper)->type_name() == String("CaseProbe") &&
                             (*lower)->type_name() == String("caseprobe") &&
@@ -764,9 +763,9 @@ const GameTestRegistration stagehand_catalog(
             GameTest::check((*repaired)->position() == Vec2F(63, 74),
                             "only the merged configuration is validated for spawning");
 
-        Json const invalid_overrides = JsonObject{{"type", "caseprobe"}, {"uniqueId", false}};
-        auto rejected = (*catalog)->create_stagehand("CaseProbe", invalid_overrides);
-        auto direct = Stagehand::create(**root, invalid_overrides);
+        Json const invalidOverrides = JsonObject{{"type", "caseprobe"}, {"uniqueId", false}};
+        auto rejected = (*catalog)->create_stagehand("CaseProbe", invalidOverrides);
+        auto direct = Stagehand::create(**root, invalidOverrides);
         GameTest::check(!rejected && !direct && rejected.error().is<JsonException>() &&
                             rejected.error().what().contains("requested type 'CaseProbe'") &&
                             rejected.error().what().contains(direct.error().what()) &&
@@ -782,8 +781,8 @@ const GameTestRegistration stagehand_catalog(
         if (!checked(paths, "find catalog scan order") ||
             !GameTest::check(paths->get().size() == 3, "fixture has exactly three definitions"))
             return;
-        auto second_path = std::next(paths->get().begin())->string();
-        String second_file(second_path.utf8().substr(1));
+        auto secondPath = std::next(paths->get().begin())->string();
+        String secondFile(secondPath.utf8().substr(1));
         if (!checked(put("a.stagehand", R"({"type":"RepeatedProbe"})"),
                      "replace the first definition") ||
             !checked(put("b.stagehand", R"({"type":"RepeatedProbe"})"),
@@ -796,15 +795,15 @@ const GameTestRegistration stagehand_catalog(
         GameTest::
             check(!duplicate && duplicate.error().is<StagehandDatabaseException>() &&
                       Star::print_exception(duplicate.error(), false).contains("RepeatedProbe") &&
-                      duplicate.error().diagnostic_summary()->asset == second_path.utf8(),
+                      duplicate.error().diagnostic_summary()->asset == secondPath.utf8(),
                   "duplicate error names the type and identifies the second asset in scan order");
-        if (!checked(put(second_file, R"({"type":false})"),
+        if (!checked(put(secondFile, R"({"type":false})"),
                      "replace the duplicate with invalid data") ||
             !checked((*root)->reload(), "reload the malformed definition"))
             return;
         auto invalid = (*root)->stagehand_database();
         GameTest::check(!invalid && invalid.error().is<StagehandDatabaseException>() &&
-                            invalid.error().diagnostic_summary()->asset == second_path.utf8(),
+                            invalid.error().diagnostic_summary()->asset == secondPath.utf8(),
                         "malformed catalog type preserves source-path context");
     });
 

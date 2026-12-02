@@ -3,8 +3,9 @@ import star.item_descriptor;
 import std;
 
 namespace Star {
+// NOLINTNEXTLINE(readability-identifier-naming): GoogleTest discovers the ItemDescriptor printer by ADL under this exact name.
 void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream);
-}
+}  // namespace Star
 
 #include "gtest/gtest.h"
 import star.root;
@@ -20,9 +21,9 @@ public:
     void TearDown() override;
 private:
     friend class GameTest;
-    Root::Settings m_settings;
-    std::unique_ptr<Root> m_root;
-    bool m_ready = false;
+    Root::Settings settings_;
+    std::unique_ptr<Root> root_;
+    bool ready_ = false;
 };
 
 class GameTest : public testing::Test {
@@ -30,7 +31,7 @@ public:
     using Body = void (*)(GameTest&);
     GameTest(GameTestEnvironment& environment, Body body);
     Root& root() const;
-    Root::Settings const& rootSettings() const;
+    Root::Settings const& root_settings() const;
     static bool check(bool passed, std::string_view message,
                       std::source_location at = std::source_location::current()) {
         if (!passed)
@@ -39,8 +40,8 @@ public:
     }
 private:
     void TestBody() override;
-    GameTestEnvironment& m_environment;
-    Body m_body;
+    GameTestEnvironment& environment_;
+    Body body_;
 };
 
 // Static descriptors contain test metadata only. The executable explicitly binds
@@ -51,13 +52,13 @@ public:
                          std::source_location location = std::source_location::current());
     void bind(GameTestEnvironment& environment) const;
 private:
-    std::string_view m_suite;
-    std::string_view m_name;
-    GameTest::Body m_body;
-    std::source_location m_location;
+    std::string_view suite_;
+    std::string_view name_;
+    GameTest::Body body_;
+    std::source_location location_;
 };
 
-void registerGameTests(GameTestEnvironment& environment);
+void register_game_tests(GameTestEnvironment& environment);
 
 }  // namespace Star
 
@@ -67,5 +68,5 @@ using ::Star::PrintTo;
 using ::Star::GameTest;
 using ::Star::GameTestEnvironment;
 using ::Star::GameTestRegistration;
-using ::Star::registerGameTests;
+using ::Star::register_game_tests;
 }  // namespace Star

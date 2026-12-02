@@ -42,17 +42,17 @@ Json structure_store(Json background, Json foreground) {
                       {"flaggedBlocks", JsonObject{}}};
 }
 
-const GameTestRegistration stored_material_values(
+const GameTestRegistration STORED_MATERIAL_VALUES(
     "WorldStructureMaterialInput", "StoredFieldsCheckWidthAndPreserveLayout", [](GameTest&) {
         Json legacy = JsonObject{{"position", JsonArray{0, 0}},
                                  {"materialId", STRUCTURE_MATERIAL_ID},
                                  {"residual", false}};
-        Json explicit_defaults = JsonObject{{"position", JsonArray{0, 0}},
-                                            {"materialId", STRUCTURE_MATERIAL_ID},
-                                            {"residual", false},
-                                            {"materialColor", 0},
-                                            {"materialHue", 0},
-                                            {"modId", NO_MOD_ID}};
+        Json explicitDefaults = JsonObject{{"position", JsonArray{0, 0}},
+                                           {"materialId", STRUCTURE_MATERIAL_ID},
+                                           {"residual", false},
+                                           {"materialColor", 0},
+                                           {"materialHue", 0},
+                                           {"modId", NO_MOD_ID}};
         Json extended = JsonObject{{"position", JsonArray{1, 0}},
                                    {"materialId", 65499},
                                    {"residual", true},
@@ -63,7 +63,7 @@ const GameTestRegistration stored_material_values(
         if (!check_result(restored, "read a legacy save"))
             return;
         auto stored = restored->store();
-        check(stored && *stored == structure_store(explicit_defaults, extended),
+        check(stored && *stored == structure_store(explicitDefaults, extended),
               "legacy defaults, forward ID and byte extrema round-trip");
 
         for (std::string_view field : {"materialId", "modId", "materialColor", "materialHue"}) {
@@ -76,7 +76,7 @@ const GameTestRegistration stored_material_values(
                 check(!WorldStructure::create(structure_store(legacy, *invalid)),
                       Star::format("reject invalid stored {}", field));
             }
-            auto nullable = explicit_defaults.set(field, Json());
+            auto nullable = explicitDefaults.set(field, Json());
             if (!check(nullable.has_value(), "prepare explicit null"))
                 return;
             auto parsed = WorldStructure::create(structure_store(*nullable, extended));
@@ -85,17 +85,17 @@ const GameTestRegistration stored_material_values(
                       "required material ID rejects explicit null");
             } else if (check(parsed.has_value(), "optional fields accept explicit null")) {
                 auto canonical = parsed->store();
-                check(canonical && *canonical == structure_store(explicit_defaults, extended),
+                check(canonical && *canonical == structure_store(explicitDefaults, extended),
                       "null uses the legacy default");
             }
         }
         Json missing = JsonObject{{"position", JsonArray{0, 0}}, {"residual", false}};
-        auto no_id = WorldStructure::create(structure_store(missing, extended));
-        check(!no_id && no_id.error().is<JsonException>(),
+        auto noId = WorldStructure::create(structure_store(missing, extended));
+        check(!noId && noId.error().is<JsonException>(),
               "required material ID rejects missing field");
     });
 
-const GameTestRegistration authored_block_keys(
+const GameTestRegistration AUTHORED_BLOCK_KEYS(
     "WorldStructureMaterialInput", "BlockImageKeyChecksChannelsAndMaterialBytes",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -121,8 +121,8 @@ const GameTestRegistration authored_block_keys(
                                         File::relative_to(overlay, "blocks.png")),
                    "write block key image"))
             return;
-        auto write_structure = [&](String const& file,
-                                   Json const& key) -> std::expected<void, StarException> {
+        auto writeStructure = [&](String const& file,
+                                  Json const& key) -> std::expected<void, StarException> {
             auto text =
                 Json(JsonObject{{"blockImage", "blocks.png"}, {"blockKey", JsonArray{key}}}).repr();
             if (!text)
@@ -134,18 +134,18 @@ const GameTestRegistration authored_block_keys(
                        {"foregroundMod", "metamod:biome"}, {"foregroundMatColor", 255},
                        {"foregroundMatHue", 225},          {"backgroundBlock", true},
                        {"backgroundMatColor", Json()}};
-        std::array<Json, 3> valid_colors{JsonArray{13.0, 17, 19}, JsonArray{13, 17, 19, 255},
-                                         "#0d1113"};
-        for (std::size_t i = 0; i < valid_colors.size(); ++i) {
-            auto key = valid.set("value", valid_colors[i]);
-            if (!check(key && write_structure(Star::format("valid-{}.structure", i), *key),
+        std::array<Json, 3> validColors{JsonArray{13.0, 17, 19}, JsonArray{13, 17, 19, 255},
+                                        "#0d1113"};
+        for (std::size_t i = 0; i < validColors.size(); ++i) {
+            auto key = valid.set("value", validColors[i]);
+            if (!check(key && writeStructure(Star::format("valid-{}.structure", i), *key),
                        "write valid block key"))
                 return;
         }
-        auto base_key = valid.set("value", valid_colors[0]);
-        if (!check(base_key.has_value(), "prepare block key"))
+        auto baseKey = valid.set("value", validColors[0]);
+        if (!check(baseKey.has_value(), "prepare block key"))
             return;
-        std::array<std::pair<std::string_view, Json>, 10> invalid_values{
+        std::array<std::pair<std::string_view, Json>, 10> invalidValues{
             {{"foregroundMatColor", 256},
              {"backgroundMatColor", -1},
              {"foregroundMatHue", 0.5},
@@ -156,14 +156,14 @@ const GameTestRegistration authored_block_keys(
              {"value", JsonArray{13.5, 17, 19}},
              {"value", JsonArray{13, 17}},
              {"foregroundMat", 1}}};
-        for (std::size_t i = 0; i < invalid_values.size(); ++i) {
-            auto const& [field, value] = invalid_values[i];
-            auto key = base_key->set(field, value);
-            if (!check(key && write_structure(Star::format("invalid-{}.structure", i), *key),
+        for (std::size_t i = 0; i < invalidValues.size(); ++i) {
+            auto const& [field, value] = invalidValues[i];
+            auto key = baseKey->set(field, value);
+            if (!check(key && writeStructure(Star::format("invalid-{}.structure", i), *key),
                        "write invalid block key"))
                 return;
         }
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
         settings.includeUGC = false;
@@ -174,7 +174,7 @@ const GameTestRegistration authored_block_keys(
         auto root = Root::create(std::move(settings));
         if (!check_result(root, "create dedicated fixture root"))
             return;
-        for (std::size_t i = 0; i < valid_colors.size(); ++i) {
+        for (std::size_t i = 0; i < validColors.size(); ++i) {
             auto structure = WorldStructure::create(**root, Star::format("/valid-{}.structure", i));
             if (!check_result(structure, "load a valid structure"))
                 return;
@@ -191,14 +191,14 @@ const GameTestRegistration authored_block_keys(
                       background[0].materialColor == 0,
                   "omitted name and null variant use their legacy defaults");
         }
-        for (std::size_t i = 0; i < invalid_values.size(); ++i) {
+        for (std::size_t i = 0; i < invalidValues.size(); ++i) {
             auto invalid = WorldStructure::create(**root, Star::format("/invalid-{}.structure", i));
             check(!invalid, Star::format("reject out-of-domain block key {} (case {})",
-                                         invalid_values[i].first, i));
+                                         invalidValues[i].first, i));
         }
     });
 
-const GameTestRegistration tiled_material_settings(
+const GameTestRegistration TILED_MATERIAL_SETTINGS(
     "TilesetMaterialInput", "TiledPropertiesCheckIntegerTextAndFiniteDegrees",
     [](GameTest& fixture) {
         auto create = [&](std::string_view brush, Json settings) {

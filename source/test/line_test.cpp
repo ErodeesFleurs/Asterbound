@@ -10,8 +10,8 @@ using namespace Star;
 
 namespace {
 
-template <typename T, std::size_t N>
-concept valid_line = requires { typename Line<T, N>; };
+template <typename T, std::size_t n>
+concept valid_line = requires { typename Line<T, n>; };
 
 template <typename L>
 concept const_line_copies = requires(L const& line, typename L::VectorType const& offset) {
@@ -277,26 +277,25 @@ TEST(LineTest, OrientedEndpoints) {
 }
 
 TEST(LineTest, FiniteAndInfiniteHitFlags) {
-    struct hit_case {
+    struct HitCase {
         Line2F first;
         Line2F second;
         bool finite;
         bool infinite;
     };
-    hit_case const cases[] = {
+    HitCase const cases[] = {
         {Line2F({-5, 0}, {5, 0}), Line2F({0, -2}, {0, 8}), true, true},
         {Line2F({1, 1}, {2, 2}), Line2F({-1, 1}, {0, 0}), false, true},
         {Line2F({3, 3}, {4, 4}), Line2F({5, 6}, {7, 8}), false, false},
         {Line2F({3, 3}, {5, 5}), Line2F({4, 4}, {6, 6}), true, true},
         {Line2F({3, 3}, {4, 4}), Line2F({5, 5}, {7, 7}), false, true},
     };
-    for (auto const& test_case : cases) {
-        EXPECT_EQ(test_case.first.intersects(test_case.second), test_case.finite);
-        EXPECT_EQ(test_case.second.intersects(test_case.first), test_case.finite);
-        EXPECT_EQ(test_case.first.intersects(test_case.second, true), test_case.infinite);
-        EXPECT_EQ(test_case.second.intersects(test_case.first, true), test_case.infinite);
-        EXPECT_EQ(test_case.first.intersection(test_case.second).intersects, test_case.finite);
-        EXPECT_EQ(test_case.first.intersection(test_case.second, true).intersects,
-                  test_case.infinite);
+    for (auto const& testCase : cases) {
+        EXPECT_EQ(testCase.first.intersects(testCase.second), testCase.finite);
+        EXPECT_EQ(testCase.second.intersects(testCase.first), testCase.finite);
+        EXPECT_EQ(testCase.first.intersects(testCase.second, true), testCase.infinite);
+        EXPECT_EQ(testCase.second.intersects(testCase.first, true), testCase.infinite);
+        EXPECT_EQ(testCase.first.intersection(testCase.second).intersects, testCase.finite);
+        EXPECT_EQ(testCase.first.intersection(testCase.second, true).intersects, testCase.infinite);
     }
 }

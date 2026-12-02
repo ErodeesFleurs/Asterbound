@@ -56,7 +56,7 @@ void with_catalog_assets(GameTest& test, std::initializer_list<String> paths, Bo
         body(**assets, *directory);
 }
 
-const GameTestRegistration catalog_bounds(
+const GameTestRegistration CATALOG_BOUNDS(
     "SpawnTypeDatabase", "ResourceNumericBoundsAndConcreteCandidates", [](GameTest& test) {
         with_catalog_assets(test, {"bounds.spawntypes"},
                             [&](Assets const& assets, String const& directory) {
@@ -77,25 +77,25 @@ const GameTestRegistration catalog_bounds(
                                              std::pair{"monsterType"sv,
                                                        "[[1,\"poptop\"],[2,\"\"]]"sv}};
                                 for (auto const& [field, literal] : rejected) {
-                                    auto fixed_field =
+                                    auto fixedField =
                                         field == "monsterType" ? R"("spawnChance":1)"
                                         : field == "spawnChance"
                                             ? R"("monsterType":"poptop")"
                                             : R"("spawnChance":1,"monsterType":"poptop")";
                                     auto config =
                                         Star::format(R"([{{"name":"bounds-probe", {}, "{}":{}}}])",
-                                                     fixed_field, field, literal);
+                                                     fixedField, field, literal);
                                     if (!checked(test,
                                                  write_asset(directory, "bounds.spawntypes",
                                                              config),
                                                  "write malformed catalog entry"))
                                         return;
                                     assets.hot_reload();
-                                    auto rejected_catalog = SpawnTypeDatabase::create(assets);
+                                    auto rejectedCatalog = SpawnTypeDatabase::create(assets);
                                     auto reason =
-                                        rejected_catalog
+                                        rejectedCatalog
                                             ? std::string_view{}
-                                            : std::string_view(rejected_catalog.error().what());
+                                            : std::string_view(rejectedCatalog.error().what());
                                     test.check(reason.contains("/bounds.spawntypes") &&
                                                    reason.contains("bounds-probe") &&
                                                    reason.contains(field),
@@ -138,7 +138,7 @@ const GameTestRegistration catalog_bounds(
                             });
     });
 
-const GameTestRegistration catalog_identity(
+const GameTestRegistration CATALOG_IDENTITY(
     "SpawnTypeDatabase", "CrossFileSeedOrderAndBorrowedGeneration", [](GameTest& test) {
         with_catalog_assets(
             test, {"alpha.spawntypes", "omega.spawntypes"},
@@ -226,7 +226,7 @@ const GameTestRegistration catalog_identity(
     });
 
 const GameTestRegistration
-    area_mask("SpawnTypeDatabase", "AreaMaskLegacyCasePriorityAndUtf8", [](GameTest& test) {
+    AREA_MASK("SpawnTypeDatabase", "AreaMaskLegacyCasePriorityAndUtf8", [](GameTest& test) {
         using Area = SpawnParameters::Area;
         using Region = SpawnParameters::Region;
         using Time = SpawnParameters::Time;
@@ -246,14 +246,14 @@ const GameTestRegistration
             !checked(test, single, "honor scalar before plural") ||
             !checked(test, multiple, "defer null scalar to plural"))
             return;
-        std::array const ordered_names{std::pair{Area::Surface, std::string_view("surface")},
-                                       std::pair{Area::Ceiling, std::string_view("ceiling")},
-                                       std::pair{Area::Air, std::string_view("air")},
-                                       std::pair{Area::Liquid, std::string_view("liquid")},
-                                       std::pair{Area::Solid, std::string_view("solid")}};
-        test.check(std::ranges::equal(SpawnParameters::AREA_NAMES, ordered_names),
+        std::array const orderedNames{std::pair{Area::Surface, std::string_view("surface")},
+                                      std::pair{Area::Ceiling, std::string_view("ceiling")},
+                                      std::pair{Area::Air, std::string_view("air")},
+                                      std::pair{Area::Liquid, std::string_view("liquid")},
+                                      std::pair{Area::Solid, std::string_view("solid")}};
+        test.check(std::ranges::equal(SpawnParameters::AREA_NAMES, orderedNames),
                    "debug area name order is unchanged");
-        for (auto [area, name] : ordered_names) {
+        for (auto [area, name] : orderedNames) {
             test.check(all->areas.contains(area) && wildcard->areas.contains(area),
                        Star::format("both wildcard masks contain {}", name));
             test.check(single->areas.contains(area) == (area == Area::Surface),
@@ -265,16 +265,16 @@ const GameTestRegistration
         test.check(all->region == Region::All && all->time == Time::All &&
                        single->region == Region::Exposed && single->time == Time::Night,
                    "null wildcards and case-folded region/time values");
-        auto other_region = SpawnParameters::create(
+        auto otherRegion = SpawnParameters::create(
             JsonObject{{"area", "surface"}, {"region", "enclosed"}, {"time", "all"}});
-        auto other_time = SpawnParameters::create(
+        auto otherTime = SpawnParameters::create(
             JsonObject{{"area", "surface"}, {"region", "all"}, {"time", "day"}});
-        if (!checked(test, other_region, "parse conflicting region") ||
-            !checked(test, other_time, "parse conflicting time"))
+        if (!checked(test, otherRegion, "parse conflicting region") ||
+            !checked(test, otherTime, "parse conflicting time"))
             return;
         test.check(all->compatible(*single) && single->compatible(*all) &&
                        single->compatible(*wildcard) && !single->compatible(*multiple) &&
-                       !single->compatible(*other_region) && !single->compatible(*other_time),
+                       !single->compatible(*otherRegion) && !single->compatible(*otherTime),
                    "compatible requires shared area and matching or wildcard region and time");
         for (JsonObject fields :
              {JsonObject{}, JsonObject{{"areas", JsonArray{}}}, JsonObject{{"areas", Json{}}}}) {
@@ -299,7 +299,7 @@ const GameTestRegistration
                    "invalid UTF-8 in the priority field does not fall back to plural");
     });
 
-const GameTestRegistration biome_groups(
+const GameTestRegistration BIOME_GROUPS(
     "SpawnTypeDatabase", "BiomeGroupSelectionStorageAndAssetRepair", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!checked(test, directory, "create private biome fixture directory"))
@@ -323,7 +323,7 @@ const GameTestRegistration biome_groups(
            {"select":5,"pool":[]}
          ]}})"))
             return;
-        auto settings = test.rootSettings();
+        auto settings = test.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -341,33 +341,32 @@ const GameTestRegistration biome_groups(
                      "warm material dependencies before checking gameplay RNG"))
             return;
 
-        auto duplicate_pool =
+        auto duplicatePool =
             WeightedPool<String>::from_range(std::array<std::pair<double, String>, 4>{
                 {{4, "repeat"}, {3, "middle"}, {5, "repeat"}, {2, "end"}}});
-        auto final_pool = WeightedPool<String>::from_range(
+        auto finalPool = WeightedPool<String>::from_range(
             std::array<std::pair<double, String>, 2>{{{1, "left"}, {1, "right"}}});
-        if (!checked(test, duplicate_pool, "build reference index pool") ||
-            !checked(test, final_pool, "build reference final pool"))
+        if (!checked(test, duplicatePool, "build reference index pool") ||
+            !checked(test, finalPool, "build reference final pool"))
             return;
-        bool duplicate_indices_selected = false;
-        bool zero_advancement_observed = false;
-        constexpr std::uint64_t random_seed = 137;
-        (*root)->random().seed(random_seed);
-        auto reference_random = RandomSource(random_seed);
+        bool duplicateIndicesSelected = false;
+        bool zeroAdvancementObserved = false;
+        constexpr std::uint64_t RANDOM_SEED = 137;
+        (*root)->random().seed(RANDOM_SEED);
+        auto referenceRandom = RandomSource(RANDOM_SEED);
         for (std::uint64_t seed :
              {0ull, 1ull, 2ull, 3ull, 4ull, 10ull, 73ull, 0xffffffffffffffffull}) {
             auto biome = (*biomes)->create_biome("spawn-audit-inline", seed, 32, 1);
             if (!checked(test, biome,
                          "generate inline biome despite malformed unused common group"))
                 return;
-            auto selected_entries = duplicate_pool->select_unique(2, seed + 1);
-            auto final_entry = final_pool->select_unique(1, seed + 3);
-            duplicate_indices_selected |=
-                std::ranges::count(selected_entries, String("repeat")) == 2;
-            zero_advancement_observed |= final_entry != final_pool->select_unique(1, seed + 2);
+            auto selectedEntries = duplicatePool->select_unique(2, seed + 1);
+            auto finalEntry = finalPool->select_unique(1, seed + 3);
+            duplicateIndicesSelected |= std::ranges::count(selectedEntries, String("repeat")) == 2;
+            zeroAdvancementObserved |= finalEntry != finalPool->select_unique(1, seed + 2);
             StringSet expected;
-            expected.insert_range(selected_entries);
-            expected.insert_range(final_entry);
+            expected.insert_range(selectedEntries);
+            expected.insert_range(finalEntry);
             auto const& generated = (*biome)->spawnProfile;
             test.check(std::ranges::equal(generated.spawnTypes, expected) &&
                            !generated.spawnTypes.contains("not-selected"),
@@ -381,19 +380,18 @@ const GameTestRegistration biome_groups(
                 auto stored = (*biome)->to_json();
                 if (!checked(test, stored, "write generated biome"))
                     return;
-                auto generated_round_trip = Biome::create(**root, *stored);
-                if (!checked(test, generated_round_trip, "read generated biome store"))
+                auto generatedRoundTrip = Biome::create(**root, *stored);
+                if (!checked(test, generatedRoundTrip, "read generated biome store"))
                     return;
-                auto generated_save = generated_round_trip->to_json();
-                if (!checked(test, generated_save, "save round-tripped generated biome"))
+                auto generatedSave = generatedRoundTrip->to_json();
+                if (!checked(test, generatedSave, "save round-tripped generated biome"))
                     return;
-                auto generated_parameters =
-                    generated_save->get("spawnProfile").and_then([](Json const& profile) {
+                auto generatedParameters =
+                    generatedSave->get("spawnProfile").and_then([](Json const& profile) {
                         return profile.get("monsterParameters");
                     });
-                test.check(generated_parameters && *generated_parameters == Json(JsonObject{}) &&
-                               generated_round_trip->spawnProfile.spawnTypes ==
-                                   generated.spawnTypes,
+                test.check(generatedParameters && *generatedParameters == Json(JsonObject{}) &&
+                               generatedRoundTrip->spawnProfile.spawnTypes == generated.spawnTypes,
                            "generated object and spawn names survive biome store round-trip");
                 auto names = generated.to_json().get("spawnTypes");
                 if (!checked(test, names, "read stored spawn names"))
@@ -401,26 +399,26 @@ const GameTestRegistration biome_groups(
                 auto legacy = stored->set("spawnProfile", JsonObject{{"spawnTypes", *names}});
                 if (!checked(test, legacy, "remove monsterParameters from legacy store"))
                     return;
-                auto legacy_round_trip = Biome::create(**root, *legacy);
-                if (!checked(test, legacy_round_trip, "read old biome store"))
+                auto legacyRoundTrip = Biome::create(**root, *legacy);
+                if (!checked(test, legacyRoundTrip, "read old biome store"))
                     return;
-                auto legacy_save = legacy_round_trip->to_json();
-                if (!checked(test, legacy_save, "save old biome store"))
+                auto legacySave = legacyRoundTrip->to_json();
+                if (!checked(test, legacySave, "save old biome store"))
                     return;
-                auto saved_parameters =
-                    legacy_save->get("spawnProfile").and_then([](Json const& profile) {
+                auto savedParameters =
+                    legacySave->get("spawnProfile").and_then([](Json const& profile) {
                         return profile.get("monsterParameters");
                     });
-                test.check(saved_parameters && saved_parameters->is_null() &&
-                               legacy_round_trip->spawnProfile.monsterParameters.is_null() &&
-                               legacy_round_trip->spawnProfile.spawnTypes == generated.spawnTypes,
+                test.check(savedParameters && savedParameters->is_null() &&
+                               legacyRoundTrip->spawnProfile.monsterParameters.is_null() &&
+                               legacyRoundTrip->spawnProfile.spawnTypes == generated.spawnTypes,
                            "legacy omission retains null, not the generated empty object, and "
                            "preserves spawn names");
             }
         }
-        test.check(duplicate_indices_selected && zero_advancement_observed,
+        test.check(duplicateIndicesSelected && zeroAdvancementObserved,
                    "seed cases exercise duplicate indices and advancement through select=0");
-        test.check((*root)->random().next_u64() == reference_random.next_u64(),
+        test.check((*root)->random().next_u64() == referenceRandom.next_u64(),
                    "biome profile generation leaves the gameplay RNG untouched");
 
         auto broken = (*biomes)->create_biome("spawn-audit-common", 42, 32, 1);
@@ -428,7 +426,7 @@ const GameTestRegistration biome_groups(
         if (!test.check(reason.contains("/spawning.config"),
                         Star::format("used malformed group reports its asset: {}", reason)))
             return;
-        auto expect_common = [&](String const& name) {
+        auto expectCommon = [&](String const& name) {
             auto generated = (*biomes)->create_biome("spawn-audit-common", 42, 32, 1);
             if (!checked(test, generated, "generate named group after asset reload"))
                 return;
@@ -440,12 +438,12 @@ const GameTestRegistration biome_groups(
             !checked(test, (*root)->hot_reload(),
                      "repair common pool in existing asset generation"))
             return;
-        expect_common("repaired");
+        expectCommon("repaired");
         if (!put("spawning.config",
                  R"({"spawnGroups":{"spawn-audit-common":[[1,"replacement"]]}})") ||
             !checked(test, (*root)->hot_reload(), "replace previously cached common pool"))
             return;
-        expect_common("replacement");
+        expectCommon("replacement");
     });
 
 }  // namespace

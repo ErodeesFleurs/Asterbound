@@ -488,14 +488,14 @@ TEST(ComputedSort, IndexedProxyReferencesRetainOriginalKeyVisitOrder) {
     std::vector<bool> const original{true, false, true, false, false, true};
     for (bool stable : {false, true}) {
         SCOPED_TRACE(stable);
-        auto check = [&]<bool ReturnProxy>() {
-            SCOPED_TRACE(ReturnProxy);
+        auto check = [&]<bool returnProxy>() {
+            SCOPED_TRACE(returnProxy);
             auto values = original;
             std::vector<bool> visited;
             auto key = [&](auto value) {
                 bool bit = static_cast<bool>(value);
                 visited.push_back(bit);
-                if constexpr (ReturnProxy)
+                if constexpr (returnProxy)
                     return value;
                 else
                     return bit;
@@ -700,9 +700,9 @@ TEST(ByteOrder, RawUnalignedBoundariesAndExactAlias) {
             return std::as_writable_bytes(std::span(storage)).subspan(offset, length);
         };
         auto input = std::as_bytes(std::span(source)).subspan(1, length);
-        alignas(8) auto in_place = source;
-        reverse_bytes(region(in_place, 1));
-        EXPECT_EQ(in_place, reversed);
+        alignas(8) auto inPlace = source;
+        reverse_bytes(region(inPlace, 1));
+        EXPECT_EQ(inPlace, reversed);
         alignas(8) auto aliased = source;
         auto alias = region(aliased, 1);
         reverse_bytes_copy(alias, alias);
@@ -721,17 +721,17 @@ TEST(ByteOrder, RawUnalignedBoundariesAndExactAlias) {
                                         ? source
                                         : reversed;
             alignas(8) auto actual = source;
-            alignas(8) auto exact_alias = source;
+            alignas(8) auto exactAlias = source;
             copied.fill(0x5a);
             expected = copied;
             for (size_t i = 0; i != length; ++i)
                 expected[i + 3] = converted[i + 1];
             to_byte_order(order, region(actual, 1));
-            auto same = region(exact_alias, 1);
+            auto same = region(exactAlias, 1);
             to_byte_order(order, same, same);
             to_byte_order(order, std::as_writable_bytes(std::span(copied)).subspan(3), input);
             EXPECT_EQ(actual, converted);
-            EXPECT_EQ(exact_alias, converted);
+            EXPECT_EQ(exactAlias, converted);
             EXPECT_EQ(copied, expected);
         }
         for (size_t i = 0; i != length; ++i)

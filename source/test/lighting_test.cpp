@@ -54,7 +54,7 @@ void check_point_obstacle_snapshot_refresh() {
         ASSERT_TRUE(array.begin(20, 20));
         array.add_point_light({{4.5f, 10.5f}, value, 0, 0, 0, false});
     }
-    auto& retained_cell = reused.cell(10, 10);
+    auto& retainedCell = reused.cell(10, 10);
     reused.calculate(1, 1, 19, 19);
     auto unobstructed = Traits::max_intensity(reused.get_light(15, 10));
     ASSERT_GT(unobstructed, 0.0f);
@@ -65,7 +65,7 @@ void check_point_obstacle_snapshot_refresh() {
         }
         // Mutate through a reference obtained before the previous calculation,
         // bypassing set_obstacle. A cache updated only by setters would be stale.
-        retained_cell.obstacle = obstacle;
+        retainedCell.obstacle = obstacle;
         reference.set_obstacle(10, 10, obstacle);
         reused.calculate(1, 1, 19, 19);
         reference.calculate(1, 1, 19, 19);
@@ -98,10 +98,10 @@ void check_point_ray_orientations() {
         value = 1.0f;
     else
         value = Vec3F(1.0f, 0.8f, 0.6f);
-    for (auto [obstacle, obstacle_range] :
+    for (auto [obstacle, obstacleRange] :
          {std::pair{false, 2.0f}, std::pair{true, 2.0f}, std::pair{true, 0.25f}}) {
         CellularLightArray<Traits> array;
-        auto parameters = LightParameters::create(0, 20, 1, 20, obstacle_range, 0, false);
+        auto parameters = LightParameters::create(0, 20, 1, 20, obstacleRange, 0, false);
         ASSERT_TRUE(parameters);
         array.set_parameters(*parameters);
         ASSERT_TRUE(array.begin(24, 24));
@@ -119,13 +119,13 @@ void check_point_ray_orientations() {
                 // Circularization scales that half by the dominant direction axis.
                 float dominant =
                     std::max(std::fabs(delta[0] / distance), std::fabs(delta[1] / distance));
-                expected -= 0.5f / obstacle_range / dominant;
+                expected -= 0.5f / obstacleRange / dominant;
             }
             expected = std::max(expected, 0.0f);
             EXPECT_NEAR(Traits::max_intensity(array.get_light(target[0], target[1])), expected,
                         0.000001f)
                 << target[0] << "," << target[1] << " obstacle=" << obstacle
-                << " range=" << obstacle_range;
+                << " range=" << obstacleRange;
         }
     }
     for (bool vertical : {false, true}) {
@@ -148,7 +148,7 @@ void check_point_ray_orientations() {
     }
 }
 
-void addBoundaryLights(CellularLightingCalculator& calculator, RectI const& query) {
+void add_boundary_lights(CellularLightingCalculator& calculator, RectI const& query) {
     Vec2F origin(query.min());
     calculator.add_spread_light(origin + Vec2F{0.25f, 1.75f}, {0.8f, 0.3f, 0.1f});
     calculator.add_point_light(origin + Vec2F{-0.25f, 8.5f}, {0.1f, 0.6f, 0.9f}, 1.3f, 0.7f, 0.15f);
@@ -157,9 +157,9 @@ void addBoundaryLights(CellularLightingCalculator& calculator, RectI const& quer
                                true);
 }
 
-void gatherTileOracle(CellularLightingCalculator& calculator, ClientTileSectorArray const& tiles,
-                      MaterialDatabase const& materials, LiquidsDatabase const& liquids,
-                      Vec3F const& environment, float underground) {
+void gather_tile_oracle(CellularLightingCalculator& calculator, ClientTileSectorArray const& tiles,
+                        MaterialDatabase const& materials, LiquidsDatabase const& liquids,
+                        Vec3F const& environment, float underground) {
     auto region = calculator.calculation_region();
     for (int x = region.x_min(); x < region.x_max(); ++x) {
         for (int y = region.y_min(); y < region.y_max(); ++y) {
@@ -184,7 +184,7 @@ void gatherTileOracle(CellularLightingCalculator& calculator, ClientTileSectorAr
     }
 }
 
-void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
+void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
     auto materials = fixture.root().material_database();
     ASSERT_TRUE(materials);
     auto liquids = fixture.root().liquids_database();
@@ -209,18 +209,18 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
         }
     }
     ASSERT_TRUE(radiantMaterial);
-    std::optional<LiquidId> radiant_liquid;
-    auto liquid_names = (*liquids)->liquid_names();
-    std::ranges::sort(liquid_names);
-    for (auto const& name : liquid_names) {
+    std::optional<LiquidId> radiantLiquid;
+    auto liquidNames = (*liquids)->liquid_names();
+    std::ranges::sort(liquidNames);
+    for (auto const& name : liquidNames) {
         auto id = (*liquids)->liquid_id(name);
         ASSERT_TRUE(id);
         if ((*liquids)->radiant_light(LiquidLevel{*id, 1.0f}).max() > 0.0f) {
-            radiant_liquid = *id;
+            radiantLiquid = *id;
             break;
         }
     }
-    ASSERT_TRUE(radiant_liquid);
+    ASSERT_TRUE(radiantLiquid);
 
     ClientTileSectorArray tiles({64, 64});
     tiles.load_default_sector({0, 0});
@@ -239,7 +239,7 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
                             tile.foregroundLightTransparent = pos[0] % 13 != 0 || pos[1] % 7 == 0;
                             tile.backgroundLightTransparent = key % 5 != 0;
                             tile.liquid = key % 7 == 0
-                                              ? LiquidLevel{*radiant_liquid, (key % 5) * 0.25f}
+                                              ? LiquidLevel{*radiantLiquid, (key % 5) * 0.25f}
                                               : LiquidLevel();
                             return {};
                         }));
@@ -250,7 +250,7 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
         ASSERT_TRUE(oracle.set_parameters(*parameters));
         ASSERT_TRUE(oracle.begin(query));
         ASSERT_GE(oracle.calculation_region().width(), static_cast<int>(tiles.size()[0]));
-        gatherTileOracle(oracle, tiles, **materials, **liquids, environment, 13.0f);
+        gather_tile_oracle(oracle, tiles, **materials, **liquids, environment, 13.0f);
         Lightmap expected;
         ASSERT_TRUE(oracle.calculate(expected));
         std::vector<float> snapshot(std::from_range, expected.span());
@@ -318,8 +318,8 @@ TEST(CellularLightArray, ReshapeClearsCellsAndSourcesAndRejectsInvalidSizesAtomi
         array.add_point_light({{0.5f, 0.5f}, Vec3F::filled(10), 0, 0, 0, false});
         EXPECT_FALSE(array.begin(0, 3));
         EXPECT_FALSE(array.begin(std::numeric_limits<std::size_t>::max(), 2));
-        auto int_max = static_cast<std::size_t>(std::numeric_limits<int>::max());
-        EXPECT_FALSE(array.begin(int_max, int_max));
+        auto intMax = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        EXPECT_FALSE(array.begin(intMax, intMax));
         EXPECT_TRUE(array.get_obstacle(0, 0));
         array.calculate(0, 0, 1, 1);
         EXPECT_EQ(array.get_light(0, 0), Vec3F::filled(30));
@@ -395,8 +395,8 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     RectI query(1, 2, 4, 5);
     ASSERT_TRUE(color.begin(query));
     ASSERT_TRUE(intensity.begin({1.5f, 2.5f}));
-    auto color_region = color.calculation_region();
-    auto intensity_region = intensity.calculation_region();
+    auto colorRegion = color.calculation_region();
+    auto intensityRegion = intensity.calculation_region();
     auto reject = [&](String const& key, Json value) {
         SCOPED_TRACE(key.utf8());
         auto invalid = valid.set(key, std::move(value));
@@ -412,26 +412,26 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     reject("pointMaxAir", 0x1p31);
     reject("pointMaxObstacle", std::numeric_limits<double>::infinity());
     // Supply a runtime IEEE payload even in builds that assume finite FP operands.
-    volatile std::uint64_t nan_bits = 0x7ff8000000000001ull;
-    Json nan = std::bit_cast<double>(std::uint64_t(nan_bits));
+    volatile std::uint64_t nanBits = 0x7ff8000000000001ull;
+    Json nan = std::bit_cast<double>(std::uint64_t(nanBits));
     auto payload = nan.to_double();
     ASSERT_TRUE(payload);
-    ASSERT_EQ(std::bit_cast<std::uint64_t>(*payload), std::uint64_t(nan_bits));
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(*payload), std::uint64_t(nanBits));
     reject("pointObstacleBoost", std::move(nan));
-    auto bad_limit = valid.set("brightnessLimit", -1);
-    ASSERT_TRUE(bad_limit);
-    EXPECT_FALSE(color.set_parameters(*bad_limit));
+    auto badLimit = valid.set("brightnessLimit", -1);
+    ASSERT_TRUE(badLimit);
+    EXPECT_FALSE(color.set_parameters(*badLimit));
     ASSERT_TRUE(color.set_monochrome(true));
     ASSERT_TRUE(color.begin(query));
-    EXPECT_EQ(color.calculation_region(), color_region);
-    constexpr int lo = std::numeric_limits<int>::min(), hi = std::numeric_limits<int>::max();
-    EXPECT_FALSE(color.begin(RectI(lo, 0, lo + 1, 1)));
-    EXPECT_FALSE(color.begin(RectI(0, hi - 1, 1, hi)));
-    EXPECT_FALSE(color.begin(RectI(lo + 16, 0, hi - 16, 1)));
-    EXPECT_EQ(color.calculation_region(), color_region);
+    EXPECT_EQ(color.calculation_region(), colorRegion);
+    constexpr int LO = std::numeric_limits<int>::min(), HI = std::numeric_limits<int>::max();
+    EXPECT_FALSE(color.begin(RectI(LO, 0, LO + 1, 1)));
+    EXPECT_FALSE(color.begin(RectI(0, HI - 1, 1, HI)));
+    EXPECT_FALSE(color.begin(RectI(LO + 16, 0, HI - 16, 1)));
+    EXPECT_EQ(color.calculation_region(), colorRegion);
     EXPECT_FALSE(intensity.begin({0x1p31f, 0}));
     EXPECT_FALSE(intensity.begin({std::numeric_limits<float>::quiet_NaN(), 0}));
-    EXPECT_EQ(intensity.calculation_region(), intensity_region);
+    EXPECT_EQ(intensity.calculation_region(), intensityRegion);
 }
 
 TEST(Lightmap, BrightnessLimitPreservesRepresentableChannelsWhenRatioUnderflowsFloat) {
@@ -494,8 +494,8 @@ TEST(Lightmap, CopyMovePreservesEveryRgbComponent) {
     EXPECT_EQ(copy.size(), Vec2U());
     EXPECT_TRUE(copy.span().empty());
     EXPECT_TRUE(std::ranges::equal(moved.span(), snapshot));
-    auto& move_alias = moved;
-    moved = std::move(move_alias);
+    auto& moveAlias = moved;
+    moved = std::move(moveAlias);
     EXPECT_TRUE(std::ranges::equal(moved.span(), snapshot));
     assigned = std::move(moved);
     EXPECT_TRUE(moved.empty());
@@ -577,7 +577,7 @@ TEST(ClientLightingResult, RotatesOwnedMapsAndConsumesOnlyFreshResults) {
     EXPECT_FALSE(completed.take(displayed, position));
 }
 
-const GameTestRegistration clientLightingReusedOutput(
+const GameTestRegistration CLIENT_LIGHTING_REUSED_OUTPUT(
     "ClientLighting", "ReusedOutputMatchesFreshCalculations", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -604,7 +604,7 @@ const GameTestRegistration clientLightingReusedOutput(
                                                       Vec3F(value, value * 0.6f, value * 0.2f),
                                                       (x + y) % 3 == 0);
                         }
-                    addBoundaryLights(calculator, query);
+                    add_boundary_lights(calculator, query);
                 };
                 populate(fresh);
                 populate(reused);
@@ -619,7 +619,7 @@ const GameTestRegistration clientLightingReusedOutput(
         }
     });
 
-const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
+const GameTestRegistration CLIENT_LIGHTING_GATHER_MATCHES_TILE_SNAPSHOT(
     "ClientLighting", "GatherMatchesTileSnapshot", [](GameTest& fixture) {
         auto materials = fixture.root().material_database();
         ASSERT_TRUE(materials);
@@ -645,22 +645,22 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
             }
         }
         ASSERT_TRUE(radiantMaterial);
-        auto liquid_names = (*liquids)->liquid_names();
-        std::ranges::sort(liquid_names);
-        std::optional<LiquidId> radiant_liquid;
-        for (auto const& name : liquid_names) {
+        auto liquidNames = (*liquids)->liquid_names();
+        std::ranges::sort(liquidNames);
+        std::optional<LiquidId> radiantLiquid;
+        for (auto const& name : liquidNames) {
             auto id = (*liquids)->liquid_id(name);
             ASSERT_TRUE(id);
             if ((*liquids)->radiant_light(LiquidLevel{*id, 1.0f}).max() > 0.0f) {
-                radiant_liquid = *id;
+                radiantLiquid = *id;
                 break;
             }
         }
-        ASSERT_TRUE(radiant_liquid);
+        ASSERT_TRUE(radiantLiquid);
         std::optional<ModId> radiantMod;
-        auto mod_names = (*materials)->mod_names();
-        std::ranges::sort(mod_names);
-        for (auto const& name : mod_names) {
+        auto modNames = (*materials)->mod_names();
+        std::ranges::sort(modNames);
+        for (auto const& name : modNames) {
             auto id = (*materials)->mod_id(name);
             ASSERT_TRUE(id);
             if ((*materials)->radiant_light(EMPTY_MATERIAL_ID, *id).max() > 0.0f) {
@@ -699,7 +699,7 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
                                     pos[0] % 13 != 0 || pos[1] % 7 == 0;
                                 tile.backgroundLightTransparent = key % 5 != 0;
                                 tile.liquid = key % 7 == 0
-                                                  ? LiquidLevel{*radiant_liquid, (key % 5) * 0.25f}
+                                                  ? LiquidLevel{*radiantLiquid, (key % 5) * 0.25f}
                                                   : LiquidLevel();
                                 return {};
                             }));
@@ -716,8 +716,8 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
                     ASSERT_TRUE(oracle.set_parameters(*config));
                     ASSERT_TRUE(oracle.begin(query));
                     ASSERT_LT(oracle.calculation_region().width(), static_cast<int>(worldWidth));
-                    gatherTileOracle(oracle, tiles, **materials, **liquids, environment, 13.0f);
-                    addBoundaryLights(oracle, query);
+                    gather_tile_oracle(oracle, tiles, **materials, **liquids, environment, 13.0f);
+                    add_boundary_lights(oracle, query);
                     Lightmap expected;
                     ASSERT_TRUE(oracle.calculate(expected));
                     std::vector<float> snapshot(std::from_range, expected.span());
@@ -729,7 +729,7 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
                                                                  parallel ? workers->get() : caller,
                                                                  **materials, **liquids,
                                                                  environment, 13.0f));
-                        addBoundaryLights(actual, query);
+                        add_boundary_lights(actual, query);
                         Lightmap output;
                         ASSERT_TRUE(actual.calculate(output));
                         EXPECT_EQ(output.size(), Vec2U(query.size()));
@@ -744,7 +744,7 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
         ASSERT_TRUE(caller.finish());
     });
 
-const GameTestRegistration clientLightingBeginClearsPreviousSnapshot(
+const GameTestRegistration CLIENT_LIGHTING_BEGIN_CLEARS_PREVIOUS_SNAPSHOT(
     "ClientLighting", "BeginClearsPreviousSnapshot", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -762,7 +762,7 @@ const GameTestRegistration clientLightingBeginClearsPreviousSnapshot(
                     calculator.set_cell_index(calculator.base_index_for({x, y}), {0.3f, 0.5f, 0.7f},
                                               (x + y) % 3 == 0);
             }
-            addBoundaryLights(calculator, query);
+            add_boundary_lights(calculator, query);
             Lightmap lit;
             ASSERT_TRUE(calculator.calculate(lit));
             EXPECT_TRUE(std::ranges::any_of(lit.span(), [](float value) { return value > 0.0f; }));
@@ -775,18 +775,17 @@ const GameTestRegistration clientLightingBeginClearsPreviousSnapshot(
         }
     });
 
-const GameTestRegistration
-    clientLightingWideAcrossSeam("ClientLightingWideSnapshot", "AcrossSeam", [](GameTest& fixture) {
-        checkWideLightingSnapshot(fixture, RectI(-19, -5, 45, 47));
-    });
+const GameTestRegistration CLIENT_LIGHTING_WIDE_ACROSS_SEAM(
+    "ClientLightingWideSnapshot", "AcrossSeam",
+    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(-19, -5, 45, 47)); });
 
-const GameTestRegistration clientLightingWideNegativeOrigin(
+const GameTestRegistration CLIENT_LIGHTING_WIDE_NEGATIVE_ORIGIN(
     "ClientLightingWideSnapshot", "SeveralWrapsNegativeOrigin",
-    [](GameTest& fixture) { checkWideLightingSnapshot(fixture, RectI(-173, 11, 97, 67)); });
+    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(-173, 11, 97, 67)); });
 
-const GameTestRegistration clientLightingWidePositiveOrigin(
+const GameTestRegistration CLIENT_LIGHTING_WIDE_POSITIVE_ORIGIN(
     "ClientLightingWideSnapshot", "SeveralWrapsPositiveOrigin",
-    [](GameTest& fixture) { checkWideLightingSnapshot(fixture, RectI(139, 31, 299, 91)); });
+    [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(139, 31, 299, 91)); });
 
 namespace {
 
@@ -800,7 +799,7 @@ void check_boundary_obstacle_coverage() {
     struct Ray {
         Vec2F source;
         Vec2I target;
-        float covered_cells;  // Wu coverage before circularization.
+        float coveredCells;  // Wu coverage before circularization.
     };
     Ray const rays[]{
         {{0, 3.5f}, {2, 3}, 2.5f},
@@ -820,8 +819,8 @@ void check_boundary_obstacle_coverage() {
         {{7, 0}, {7, 2}, 2.5f},
     };
     // The shorter obstacle range saturates the ray before all samples contribute.
-    for (float obstacle_range : {16.0f, 0.25f}) {
-        auto params = LightParameters::create(0, 32, 16, 32, obstacle_range, 0, false);
+    for (float obstacleRange : {16.0f, 0.25f}) {
+        auto params = LightParameters::create(0, 32, 16, 32, obstacleRange, 0, false);
         ASSERT_TRUE(params);
         CellularLightArray<Traits> array;
         array.set_parameters(*params);
@@ -836,13 +835,13 @@ void check_boundary_obstacle_coverage() {
             array.calculate(x, y, x + 1, y + 1);
             Vec2F delta = Vec2F(x + 0.5f, y + 0.5f) - ray.source;
             float distance = delta.magnitude();
-            float major_distance = std::max(std::fabs(delta[0]), std::fabs(delta[1]));
+            float majorDistance = std::max(std::fabs(delta[0]), std::fabs(delta[1]));
             float expected = 1.0f - distance / 32.0f -
-                             ray.covered_cells / obstacle_range * distance / major_distance;
+                             ray.coveredCells / obstacleRange * distance / majorDistance;
             EXPECT_NEAR(Traits::max_intensity(array.get_light(x, y)), std::max(0.0f, expected),
                         0.000001f)
                 << "source=" << ray.source[0] << ',' << ray.source[1] << " target=" << x << ',' << y
-                << " obstacle range=" << obstacle_range;
+                << " obstacle range=" << obstacleRange;
         }
     }
 }
@@ -861,20 +860,20 @@ void check_point_center_and_beam() {
     for (bool additive : {false, true}) {
         auto params = LightParameters::create(0, 4, 4, 4, 4, 0, additive);
         ASSERT_TRUE(params);
-        for (bool as_spread : {false, true}) {
+        for (bool asSpread : {false, true}) {
             CellularLightArray<Traits> array;
             array.set_parameters(*params);
             ASSERT_TRUE(array.begin(8, 8));
             array.set_light(3, 3, ambient);
             array.set_light(2, 3, ambient);
-            array.add_point_light({{3.5f, 3.5f}, value, 0.0001f, 0, 0, as_spread});
+            array.add_point_light({{3.5f, 3.5f}, value, 0.0001f, 0, 0, asSpread});
             array.calculate(2, 3, 4, 4);
             EXPECT_EQ(array.get_light(3, 3), value + ambient);
             // One cell behind the beam. Only RGB enables this exact cutoff value.
-            float beam_drop = std::same_as<Traits, ScalarLightTraits> ? 0.0f : 0.0002f;
-            float contribution = 0.75f - (0.25f + beam_drop);
+            float beamDrop = std::same_as<Traits, ScalarLightTraits> ? 0.0f : 0.0002f;
+            float contribution = 0.75f - (0.25f + beamDrop);
             float expected =
-                additive ? 0.125f + contribution * (as_spread ? 0.15f : 1.0f) : contribution;
+                additive ? 0.125f + contribution * (asSpread ? 0.15f : 1.0f) : contribution;
             EXPECT_NEAR(Traits::max_intensity(array.get_light(2, 3)), expected, 0.000001f);
         }
     }

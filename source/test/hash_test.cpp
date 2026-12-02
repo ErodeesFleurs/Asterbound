@@ -8,7 +8,7 @@ import star.static_random;
 
 #include "gtest/gtest.h"
 
-namespace HashTestTypes {
+namespace hash_test_types {
 struct Value {
     std::size_t value;
 };
@@ -58,14 +58,14 @@ struct ThrowingByte {
 struct TraceValue {
     std::size_t value;
 };
-inline std::vector<int> trace;
-inline int next_hasher = 0;
-}  // namespace HashTestTypes
+inline std::vector<int> gTrace;
+inline int gNextHasher = 0;
+}  // namespace hash_test_types
 
 namespace std {
 template <>
-struct hash<HashTestTypes::StandardValue> {
-    constexpr std::size_t operator()(HashTestTypes::StandardValue const& value) const noexcept {
+struct hash<hash_test_types::StandardValue> {
+    constexpr std::size_t operator()(hash_test_types::StandardValue const& value) const noexcept {
         return value.value + 19;
     }
 };
@@ -73,80 +73,81 @@ struct hash<HashTestTypes::StandardValue> {
 
 namespace Star {
 template <>
-struct ValueHash<HashTestTypes::Value> {
-    constexpr std::size_t operator()(HashTestTypes::Value const& value) const noexcept {
+struct ValueHash<hash_test_types::Value> {
+    constexpr std::size_t operator()(hash_test_types::Value const& value) const noexcept {
         return value.value;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::RvalueOnly> {
+struct ValueHash<hash_test_types::RvalueOnly> {
     constexpr ValueHash() noexcept = default;
     ValueHash(ValueHash const&) = delete;
-    constexpr std::size_t operator()(HashTestTypes::RvalueOnly const& value) && noexcept {
+    constexpr std::size_t operator()(hash_test_types::RvalueOnly const& value) && noexcept {
         return value.value;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::LvalueOnly> {
-    std::size_t operator()(HashTestTypes::LvalueOnly const&) & noexcept {
+struct ValueHash<hash_test_types::LvalueOnly> {
+    std::size_t operator()(hash_test_types::LvalueOnly const&) & noexcept {
         return 1;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::Nondefault> {
+struct ValueHash<hash_test_types::Nondefault> {
     ValueHash() = delete;
-    std::size_t operator()(HashTestTypes::Nondefault const&) const noexcept {
+    std::size_t operator()(hash_test_types::Nondefault const&) const noexcept {
         return 1;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ReferenceValue&> {
-    constexpr std::size_t operator()(HashTestTypes::ReferenceValue& value) const noexcept {
+struct ValueHash<hash_test_types::ReferenceValue&> {
+    constexpr std::size_t operator()(hash_test_types::ReferenceValue& value) const noexcept {
         return value.value;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ThrowingValue> {
-    std::size_t operator()(HashTestTypes::ThrowingValue const&) const noexcept(false) {
+struct ValueHash<hash_test_types::ThrowingValue> {
+    std::size_t operator()(hash_test_types::ThrowingValue const&) const noexcept(false) {
         return 5;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ThrowingConstruction> {
+struct ValueHash<hash_test_types::ThrowingConstruction> {
     ValueHash() noexcept(false) {}
-    std::size_t operator()(HashTestTypes::ThrowingConstruction const&) const noexcept {
+    std::size_t operator()(hash_test_types::ThrowingConstruction const&) const noexcept {
         return 5;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ThrowingDestruction> {
+struct ValueHash<hash_test_types::ThrowingDestruction> {
     ~ValueHash() noexcept(false) {}
-    std::size_t operator()(HashTestTypes::ThrowingDestruction const&) const noexcept {
+    std::size_t operator()(hash_test_types::ThrowingDestruction const&) const noexcept {
         return 5;
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ConversionValue> {
-    HashTestTypes::ImplicitSize operator()(HashTestTypes::ConversionValue const&) const noexcept {
+struct ValueHash<hash_test_types::ConversionValue> {
+    hash_test_types::ImplicitSize
+    operator()(hash_test_types::ConversionValue const&) const noexcept {
         return {};
     }
 };
 template <>
-struct ValueHash<HashTestTypes::ExplicitValue> {
-    HashTestTypes::ExplicitSize operator()(HashTestTypes::ExplicitValue const&) const noexcept {
+struct ValueHash<hash_test_types::ExplicitValue> {
+    hash_test_types::ExplicitSize operator()(hash_test_types::ExplicitValue const&) const noexcept {
         return {};
     }
 };
 template <>
-struct ValueHash<HashTestTypes::TraceValue> {
-    ValueHash() : id(++HashTestTypes::next_hasher) {
-        HashTestTypes::trace.push_back(100 + id);
+struct ValueHash<hash_test_types::TraceValue> {
+    ValueHash() : id(++hash_test_types::gNextHasher) {
+        hash_test_types::gTrace.push_back(100 + id);
     }
     ~ValueHash() {
-        HashTestTypes::trace.push_back(300 + id);
+        hash_test_types::gTrace.push_back(300 + id);
     }
-    std::size_t operator()(HashTestTypes::TraceValue const& value) const {
-        HashTestTypes::trace.push_back(200 + static_cast<int>(value.value));
+    std::size_t operator()(hash_test_types::TraceValue const& value) const {
+        hash_test_types::gTrace.push_back(200 + static_cast<int>(value.value));
         return value.value;
     }
     int id;
@@ -154,7 +155,7 @@ struct ValueHash<HashTestTypes::TraceValue> {
 }  // namespace Star
 
 namespace {
-using namespace HashTestTypes;
+using namespace hash_test_types;
 
 constexpr std::size_t combined(std::size_t head, std::size_t tail) {
     Star::hash_combine(head, tail);
@@ -242,10 +243,10 @@ static_assert(Star::ValueHash<Star::String>{}(std::string_view("a\0b", 3)) ==
 TEST(HashTest, CompoundHashesKeepDistinctAssociationAndTerminalZero) {
     EXPECT_EQ(Star::hash_of(Value{1}), 1u);
     EXPECT_EQ(Star::hash_of(Value{1}, Value{2}, Value{3}), combined(1, combined(2, 3)));
-    auto tuple_hash =
+    auto tupleHash =
         Star::ValueHash<std::tuple<Value, Value, Value>>{}({Value{1}, Value{2}, Value{3}});
-    EXPECT_EQ(tuple_hash, combined(1, combined(2, combined(3, 0))));
-    EXPECT_NE(tuple_hash, Star::hash_of(Value{1}, Value{2}, Value{3}));
+    EXPECT_EQ(tupleHash, combined(1, combined(2, combined(3, 0))));
+    EXPECT_NE(tupleHash, Star::hash_of(Value{1}, Value{2}, Value{3}));
     EXPECT_EQ((Star::ValueHash<std::pair<Value, Value>>{}({Value{1}, Value{2}})), combined(1, 2));
     ReferenceValue first{8}, second{13};
     EXPECT_EQ((Star::ValueHash<std::pair<ReferenceValue&, ReferenceValue&>>{}({first, second})),
@@ -264,33 +265,33 @@ TEST(HashTest, HashResultsUseImplicitSizeConversions) {
 
 TEST(HashTest, OptionalKeepsZeroIdentityAndDoesNotHashAnEmptyPayload) {
     Star::ValueHash<std::optional<TraceValue>> hasher;
-    trace.clear();
+    gTrace.clear();
     EXPECT_EQ(hasher(std::nullopt), 0u);
-    EXPECT_TRUE(trace.empty());
+    EXPECT_TRUE(gTrace.empty());
     EXPECT_EQ(hasher(TraceValue{7}), 7u);
-    EXPECT_EQ(trace, std::vector<int>({207}));
+    EXPECT_EQ(gTrace, std::vector<int>({207}));
 }
 
 TEST(HashTest, TupleAndHashOfDestroyTemporaryHashersBeforeEvaluatingTheTail) {
     std::vector<int> const expected{101, 201, 301, 102, 202, 302, 103, 203, 303};
-    trace.clear();
-    next_hasher = 0;
-    auto tuple_result = Star::ValueHash<std::tuple<TraceValue, TraceValue, TraceValue>>{}(
+    gTrace.clear();
+    gNextHasher = 0;
+    auto tupleResult = Star::ValueHash<std::tuple<TraceValue, TraceValue, TraceValue>>{}(
         {TraceValue{1}, TraceValue{2}, TraceValue{3}});
-    EXPECT_EQ(trace, expected);
-    EXPECT_EQ(tuple_result, combined(1, combined(2, combined(3, 0))));
-    trace.clear();
-    next_hasher = 0;
-    auto variadic_result = Star::hash_of(TraceValue{1}, TraceValue{2}, TraceValue{3});
-    EXPECT_EQ(trace, expected);
-    EXPECT_EQ(variadic_result, combined(1, combined(2, 3)));
+    EXPECT_EQ(gTrace, expected);
+    EXPECT_EQ(tupleResult, combined(1, combined(2, combined(3, 0))));
+    gTrace.clear();
+    gNextHasher = 0;
+    auto variadicResult = Star::hash_of(TraceValue{1}, TraceValue{2}, TraceValue{3});
+    EXPECT_EQ(gTrace, expected);
+    EXPECT_EQ(variadicResult, combined(1, combined(2, 3)));
 }
 
 TEST(HashTest, PairHashesMembersFromLeftToRight) {
     Star::ValueHash<std::pair<TraceValue, TraceValue>> hasher;
-    trace.clear();
+    gTrace.clear();
     EXPECT_EQ(hasher({TraceValue{1}, TraceValue{2}}), combined(1, 2));
-    EXPECT_EQ(trace, std::vector<int>({201, 202}));
+    EXPECT_EQ(gTrace, std::vector<int>({201, 202}));
 }
 
 TEST(HashTest, OwningAndBorrowedByteHashesPreserveSignedCharsAndEmbeddedNulls) {
@@ -326,7 +327,7 @@ TEST(HashTest, StandardHashAndEnumInheritancePreserveResults) {
 }
 
 TEST(HashTest, StringHashCoversEveryUtf8Byte) {
-    auto hash_of = [](std::string_view str) {
+    auto hashOf = [](std::string_view str) {
         Star::XXHash64 hash(0);
         Star::hash_append(hash, Star::String(str));
         return hash.digest();
@@ -334,7 +335,7 @@ TEST(HashTest, StringHashCoversEveryUtf8Byte) {
 
     // These two share their first two bytes but differ afterwards. They used to
     // hash identically because String::size() counts codepoints, not UTF-8 bytes.
-    EXPECT_NE(hash_of("a\xC3\xA9"), hash_of("a\xC3\x83"));
+    EXPECT_NE(hashOf("a\xC3\xA9"), hashOf("a\xC3\x83"));
 }
 
 TEST(HashTest, TextSeedsDoNotCollapseToBoolean) {

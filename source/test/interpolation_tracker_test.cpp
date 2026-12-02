@@ -21,7 +21,7 @@ bool check(bool passed, std::string_view message,
     return passed;
 }
 
-const GameTestRegistration config_sources(
+const GameTestRegistration CONFIG_SOURCES(
     "InterpolationTracker", "ConfigSourcesAndDisabledCadence", [](GameTest& fixture) {
         for (Json const& config : {Json{}, Json(JsonObject{})}) {
             auto defaults = InterpolationTracker::create(fixture.root(), config);
@@ -37,9 +37,9 @@ const GameTestRegistration config_sources(
         if (!check(disabled.has_value(), "inline configuration"))
             return;
         GameTimer timer(disabled->entity_update_delta());
-        for (double local_time : {5, 9, 0}) {
-            disabled->receive_time_update(local_time + 4);
-            disabled->update(local_time);
+        for (double localTime : {5, 9, 0}) {
+            disabled->receive_time_update(localTime + 4);
+            disabled->update(localTime);
             check(!disabled->interpolation_enabled() && disabled->interpolation_lead_time() == 0 &&
                       disabled->extrapolation_hint() == 0,
                   "disabled clock has no lead or hint");
@@ -79,7 +79,7 @@ const GameTestRegistration config_sources(
     });
 
 const GameTestRegistration
-    validation("InterpolationTracker", "ConfigBoundsAndFirstError", [](GameTest&) {
+    VALIDATION("InterpolationTracker", "ConfigBoundsAndFirstError", [](GameTest&) {
         auto reject = [](std::string_view key, Json const& value) {
             auto result = InterpolationTracker::from_config(JsonObject{{String(key), value}});
             check(!result && result.error().is<JsonException>() &&
@@ -97,21 +97,21 @@ const GameTestRegistration
                                          "stepTrackFactor", "stepMaxDistance"})
                 reject(key, invalid);
         }
-        auto const max_interval = static_cast<double>(std::numeric_limits<float>::max()) * 60;
-        auto const max_hint = std::numeric_limits<unsigned>::max();
+        auto const maxInterval = static_cast<double>(std::numeric_limits<float>::max()) * 60;
+        auto const maxHint = std::numeric_limits<unsigned>::max();
         reject("entityUpdateDelta", -0.25);
         reject("entityUpdateDelta", 0x1p-200);
         reject("entityUpdateDelta",
-               std::nextafter(max_interval, std::numeric_limits<double>::max()));
+               std::nextafter(maxInterval, std::numeric_limits<double>::max()));
         reject("extrapolationHint", -1);
         reject("extrapolationHint", std::ldexp(1.0, std::numeric_limits<unsigned>::digits));
         reject("stepMaxDistance", -1);
         auto limits =
             InterpolationTracker::from_config(JsonObject{{"interpolationEnabled", true},
-                                                         {"entityUpdateDelta", max_interval},
-                                                         {"extrapolationHint", max_hint}});
+                                                         {"entityUpdateDelta", maxInterval},
+                                                         {"extrapolationHint", maxHint}});
         check(limits && limits->entity_update_delta() == std::numeric_limits<float>::max() &&
-                  limits->extrapolation_hint() == max_hint,
+                  limits->extrapolation_hint() == maxHint,
               "inclusive float and unsigned maxima");
         auto fraction = InterpolationTracker::from_config(
             JsonObject{{"interpolationEnabled", true}, {"extrapolationHint", 7.75}});
@@ -120,14 +120,14 @@ const GameTestRegistration
 
         // Compare the exact first diagnostic with that key in isolation, regardless
         // of the hash table's iteration order or which later field would also fail.
-        std::array<std::pair<String, Json>, 6> const bad_fields{{{"interpolationEnabled", 1},
-                                                                 {"entityUpdateDelta", -3},
-                                                                 {"stepLead", JsonObject{}},
-                                                                 {"extrapolationHint", -2},
-                                                                 {"stepTrackFactor", false},
-                                                                 {"stepMaxDistance", -5}}};
+        std::array<std::pair<String, Json>, 6> const badFields{{{"interpolationEnabled", 1},
+                                                                {"entityUpdateDelta", -3},
+                                                                {"stepLead", JsonObject{}},
+                                                                {"extrapolationHint", -2},
+                                                                {"stepTrackFactor", false},
+                                                                {"stepMaxDistance", -5}}};
         JsonObject combined;
-        for (auto const& [key, value] : bad_fields | std::views::reverse) {
+        for (auto const& [key, value] : badFields | std::views::reverse) {
             combined[key] = value;
             auto single = InterpolationTracker::from_config(JsonObject{{key, value}});
             auto many = InterpolationTracker::from_config(combined);
@@ -135,7 +135,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration heartbeat_sequence(
+const GameTestRegistration HEARTBEAT_SEQUENCE(
     "InterpolationTracker", "HeartbeatTickRollbackAndReplacement", [](GameTest&) {
         Json const config = JsonObject{{"interpolationEnabled", true},
                                        {"stepLead", 30},
@@ -186,24 +186,24 @@ const GameTestRegistration heartbeat_sequence(
         lead(0.5f);
 
         for (auto [factor, expected] : {std::pair{-1, 1.75f}, std::pair{2, -1.25f}}) {
-            auto signed_tracker =
+            auto signedTracker =
                 InterpolationTracker::from_config(JsonObject{{"interpolationEnabled", true},
                                                              {"stepLead", -15},
                                                              {"stepTrackFactor", factor},
                                                              {"stepMaxDistance", 240}});
-            if (!check(signed_tracker.has_value(), "signed lead and unrestricted finite factor"))
+            if (!check(signedTracker.has_value(), "signed lead and unrestricted finite factor"))
                 return;
-            signed_tracker->receive_time_update(1);
-            signed_tracker->update(0);
-            signed_tracker->receive_time_update(2);
-            signed_tracker->update(0);
-            check(signed_tracker->interpolation_lead_time() == expected,
+            signedTracker->receive_time_update(1);
+            signedTracker->update(0);
+            signedTracker->receive_time_update(2);
+            signedTracker->update(0);
+            check(signedTracker->interpolation_lead_time() == expected,
                   "track factor is not clamped");
         }
     });
 
 const GameTestRegistration
-    numeric_edges("InterpolationTracker", "AdvanceOrderAndFiniteLead", [](GameTest&) {
+    NUMERIC_EDGES("InterpolationTracker", "AdvanceOrderAndFiniteLead", [](GameTest&) {
         auto tracker = InterpolationTracker::from_config(JsonObject{{"interpolationEnabled", true},
                                                                     {"stepMaxDistance", 480},
                                                                     {"stepTrackFactor", 0.5}});
@@ -222,13 +222,13 @@ const GameTestRegistration
             JsonObject{{"interpolationEnabled", true}, {"stepTrackFactor", 0}});
         if (!check(extreme.has_value(), "zero correction"))
             return;
-        constexpr auto large = std::numeric_limits<double>::max();
-        constexpr auto limit = std::numeric_limits<float>::max();
-        extreme->receive_time_update(-large);
+        constexpr auto LARGE = std::numeric_limits<double>::max();
+        constexpr auto LIMIT = std::numeric_limits<float>::max();
+        extreme->receive_time_update(-LARGE);
         extreme->update(0);
-        for (double sample : {large, -large}) {
+        for (double sample : {LARGE, -LARGE}) {
             extreme->receive_time_update(sample);
-            check(extreme->interpolation_lead_time() == (sample > 0 ? limit : -limit),
+            check(extreme->interpolation_lead_time() == (sample > 0 ? LIMIT : -LIMIT),
                   "opposite finite heartbeat saturates lead");
             extreme->update(0);
             check(extreme->interpolation_lead_time() == 0,

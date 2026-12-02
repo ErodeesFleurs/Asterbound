@@ -13,16 +13,16 @@ public:
     virtual ~UserGeneratedContentService() = default;
 
     // Returns a list of the content the user is currently subscribed to.
-    virtual StringList subscribedContentIds() const = 0;
+    virtual StringList subscribed_content_ids() const = 0;
 
     // If the content has been downloaded successfully, returns the path to the
     // downloaded content directory on the filesystem, otherwise nothing.
     [[nodiscard]] virtual std::expected<std::optional<String>, StarException>
-    contentDownloadDirectory(String const& contentId) const = 0;
+    content_download_directory(String const& contentId) const = 0;
 
     // Starts or polls background downloads; failures retain their real diagnostic.
     [[nodiscard]] virtual std::expected<UserGeneratedContentService::UGCState, StarException>
-    triggerContentDownload() = 0;
+    trigger_content_download() = 0;
 };
 
 }  // namespace Star

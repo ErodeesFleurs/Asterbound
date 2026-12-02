@@ -86,7 +86,7 @@ struct Device {
         if (instance)
             vkDestroyInstance(instance, nullptr);
     }
-    Result<std::uint32_t> memoryType(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
+    Result<std::uint32_t> memory_type(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
         for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
             if ((mask & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags)
                 return i;
@@ -109,8 +109,8 @@ struct Buffer {
             vkFreeMemory(device->logical, memory, nullptr);
     }
 };
-Result<std::shared_ptr<Buffer>> makeBuffer(std::shared_ptr<Device> const& device, VkDeviceSize size,
-                                           VkBufferUsageFlags usage) {
+Result<std::shared_ptr<Buffer>> make_buffer(std::shared_ptr<Device> const& device,
+                                            VkDeviceSize size, VkBufferUsageFlags usage) {
     auto buffer = std::make_shared<Buffer>();
     buffer->device = device;
     buffer->size = std::max<VkDeviceSize>(size, 16);
@@ -123,8 +123,8 @@ Result<std::shared_ptr<Buffer>> makeBuffer(std::shared_ptr<Device> const& device
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(device->logical, buffer->handle, &requirements);
     auto type =
-        device->memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        device->memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (!type)
         return std::unexpected(std::move(type.error()));
     VkMemoryAllocateInfo allocation{};
@@ -172,10 +172,10 @@ struct GpuImage {
             vkFreeMemory(device->logical, memory, nullptr);
     }
 };
-Result<std::shared_ptr<GpuImage>> makeImage(std::shared_ptr<Device> const& device, Vec2U size,
-                                            VkFormat format, VkSampleCountFlagBits samples,
-                                            TextureAddressing addressing,
-                                            TextureFiltering filtering) {
+Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& device, Vec2U size,
+                                             VkFormat format, VkSampleCountFlagBits samples,
+                                             TextureAddressing addressing,
+                                             TextureFiltering filtering) {
     if (!size[0] || !size[1] || size[0] > device->properties.limits.maxImageDimension2D ||
         size[1] > device->properties.limits.maxImageDimension2D)
         return std::unexpected(
@@ -225,7 +225,7 @@ Result<std::shared_ptr<GpuImage>> makeImage(std::shared_ptr<Device> const& devic
     VkMemoryRequirements requirements;
     vkGetImageMemoryRequirements(device->logical, image->handle, &requirements);
     auto type =
-        device->memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        device->memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (!type)
         return std::unexpected(std::move(type.error()));
     VkMemoryAllocateInfo allocation{};
@@ -253,7 +253,7 @@ Result<std::shared_ptr<GpuImage>> makeImage(std::shared_ptr<Device> const& devic
     VK_REQUIRE(vkCreateSampler(device->logical, &sampler, nullptr, &image->sampler));
     return image;
 }
-Result<void> copyPixels(ImageView const& source, std::span<std::uint8_t> destination) {
+Result<void> copy_pixels(ImageView const& source, std::span<std::uint8_t> destination) {
     bool floating = source.format == PixelFormat::RGB_F || source.format == PixelFormat::RGBA_F;
     bool rgb = source.format == PixelFormat::RGB24 || source.format == PixelFormat::BGR24 ||
                source.format == PixelFormat::RGB_F;
@@ -284,29 +284,29 @@ Result<void> copyPixels(ImageView const& source, std::span<std::uint8_t> destina
     }
     return {};
 }
-Result<Upload> packPixels(ImageView const& source, Vec2U offset = Vec2U(0, 0)) {
+Result<Upload> pack_pixels(ImageView const& source, Vec2U offset = Vec2U(0, 0)) {
     auto count = std::size_t(source.size[0]) * source.size[1];
     auto stride =
         source.format == PixelFormat::RGB_F || source.format == PixelFormat::RGBA_F ? 16u : 4u;
     if (count > std::numeric_limits<std::size_t>::max() / stride)
         return std::unexpected(RendererException("Vulkan texture byte count overflow"));
     Upload upload{offset, source.size, std::vector<std::uint8_t>(count * stride)};
-    RENDER_REQUIRE(copyPixels(source, upload.bytes));
+    RENDER_REQUIRE(copy_pixels(source, upload.bytes));
     return upload;
 }
-Result<std::shared_ptr<GpuImage>> imageFromPixels(std::shared_ptr<Device> const& device,
-                                                  ImageView const& pixels,
-                                                  TextureAddressing addressing,
-                                                  TextureFiltering filtering) {
+Result<std::shared_ptr<GpuImage>> image_from_pixels(std::shared_ptr<Device> const& device,
+                                                    ImageView const& pixels,
+                                                    TextureAddressing addressing,
+                                                    TextureFiltering filtering) {
     Vec2U size = pixels.empty() ? Vec2U(1, 1) : pixels.size;
     auto format = pixels.format == PixelFormat::RGB_F || pixels.format == PixelFormat::RGBA_F
                       ? VK_FORMAT_R32G32B32A32_SFLOAT
                       : VK_FORMAT_R8G8B8A8_UNORM;
-    auto image = makeImage(device, size, format, VK_SAMPLE_COUNT_1_BIT, addressing, filtering);
+    auto image = make_image(device, size, format, VK_SAMPLE_COUNT_1_BIT, addressing, filtering);
     if (!image)
         return std::unexpected(std::move(image.error()));
     if (!pixels.empty()) {
-        auto upload = packPixels(pixels);
+        auto upload = pack_pixels(pixels);
         if (!upload)
             return std::unexpected(std::move(upload.error()));
         (*image)->pending.push_back(std::move(*upload));
@@ -353,20 +353,20 @@ struct Atlas final : TextureAtlasSet<std::shared_ptr<GpuImage>> {
     }
     std::shared_ptr<Device> device;
     TextureFiltering filter;
-    Result<std::shared_ptr<GpuImage>> createAtlasTexture(Vec2U const& size,
-                                                         PixelFormat format) override {
+    Result<std::shared_ptr<GpuImage>> create_atlas_texture(Vec2U const& size,
+                                                           PixelFormat format) override {
         auto gpuFormat = format == PixelFormat::RGB_F || format == PixelFormat::RGBA_F
                              ? VK_FORMAT_R32G32B32A32_SFLOAT
                              : VK_FORMAT_R8G8B8A8_UNORM;
-        return makeImage(device, size, gpuFormat, VK_SAMPLE_COUNT_1_BIT, TextureAddressing::Clamp,
-                         filter);
+        return make_image(device, size, gpuFormat, VK_SAMPLE_COUNT_1_BIT, TextureAddressing::Clamp,
+                          filter);
     }
     // The atlas container erases its owning handle after this callback. The
     // image's destructor releases Vulkan storage once GPU frame pins retire.
-    void destroyAtlasTexture(std::shared_ptr<GpuImage> const&) override {}
-    Result<void> copyAtlasPixels(std::shared_ptr<GpuImage> const& image, Vec2U const& offset,
-                                 Image const& pixels) override {
-        auto upload = packPixels(ImageView(pixels), offset);
+    void destroy_atlas_texture(std::shared_ptr<GpuImage> const&) override {}
+    Result<void> copy_atlas_pixels(std::shared_ptr<GpuImage> const& image, Vec2U const& offset,
+                                   Image const& pixels) override {
+        auto upload = pack_pixels(ImageView(pixels), offset);
         if (!upload)
             return std::unexpected(std::move(upload.error()));
         image->pending.push_back(std::move(*upload));
@@ -382,7 +382,7 @@ VkTexture::~VkTexture() {
         auto uploadOffset = offset - Vec2U(1, 1);
         std::erase_if(image->pending,
                       [&](Upload const& upload) { return upload.offset == uploadOffset; });
-        auto freed = atlas->freeTexture(allocation);
+        auto freed = atlas->free_texture(allocation);
         if (!freed)
             EmergencyLog::error("Vulkan atlas release: {}", freed.error().what());
     }
@@ -395,20 +395,20 @@ struct VkTextureGroup final : TextureGroup {
     Result<TexturePtr> create(Image const& pixels) override {
         auto texture = make_ref<VkTexture>();
         texture->dimensions = pixels.size();
-        auto size = atlas->atlasTextureSize();
+        auto size = atlas->atlas_texture_size();
         if (pixels.empty() || pixels.width() + 2 > size[0] || pixels.height() + 2 > size[1]) {
-            auto image = imageFromPixels(atlas->device, ImageView(pixels), TextureAddressing::Clamp,
-                                         filtering());
+            auto image = image_from_pixels(atlas->device, ImageView(pixels),
+                                           TextureAddressing::Clamp, filtering());
             if (!image)
                 return std::unexpected(std::move(image.error()));
             texture->image = std::move(*image);
         } else {
-            auto allocation = atlas->addTexture(pixels);
+            auto allocation = atlas->add_texture(pixels);
             if (!allocation)
                 return std::unexpected(std::move(allocation.error()));
-            (*allocation)->setLocked(true);
-            texture->image = (*allocation)->atlasTexture();
-            texture->offset = (*allocation)->atlasTextureCoordinates().min();
+            (*allocation)->set_locked(true);
+            texture->image = (*allocation)->atlas_texture();
+            texture->offset = (*allocation)->atlas_texture_coordinates().min();
             texture->atlas = atlas;
             texture->allocation = std::move(*allocation);
         }
@@ -548,14 +548,14 @@ struct VkRenderBuffer final : RenderBuffer {
                                           return shape.vertexes[i];
                                       });
                     } else {
-                        constexpr bool quad = std::same_as<T, RenderQuad>;
-                        return append(quad ? 1 : 0, quad ? 4 : 3, shape.texture,
+                        constexpr bool QUAD = std::same_as<T, RenderQuad>;
+                        return append(QUAD ? 1 : 0, QUAD ? 4 : 3, shape.texture,
                                       [&](std::size_t i) -> RenderVertex const& {
                                           if (!i)
                                               return shape.a;
                                           if (i == 1)
                                               return shape.b;
-                                          if constexpr (quad)
+                                          if constexpr (QUAD)
                                               if (i == 3)
                                                   return shape.d;
                                           return shape.c;
@@ -719,9 +719,9 @@ struct Frame {
             }
         }
         auto buffer =
-            makeBuffer(device, std::max<VkDeviceSize>(4 * 1024 * 1024, bytes),
-                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            make_buffer(device, std::max<VkDeviceSize>(4 * 1024 * 1024, bytes),
+                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         if (!buffer)
             return std::unexpected(std::move(buffer.error()));
         ring.push_back({*buffer, bytes});
@@ -757,7 +757,7 @@ struct Frame {
         }
     }
 };
-constexpr std::string_view BasicVertex = R"GLSL(#version 450
+constexpr std::string_view BASIC_VERTEX = R"GLSL(#version 450
 layout(location=0) in vec2 vertexPosition;
 layout(location=1) in vec2 vertexTextureCoordinate;
 layout(location=2) in vec4 vertexColor;
@@ -775,7 +775,7 @@ void main() {
  fragmentTextureIndex=i; fragmentColor=starVertexColor(vertexColor);
 }
 )GLSL";
-constexpr std::string_view BasicFragment = R"GLSL(#version 450
+constexpr std::string_view BASIC_FRAGMENT = R"GLSL(#version 450
 layout(location=0) in vec2 fragmentTextureCoordinate;
 layout(location=1) flat in int fragmentTextureIndex;
 layout(location=2) in vec4 fragmentColor;
@@ -786,18 +786,18 @@ void main() {
  outColor=c*fragmentColor;
 }
 )GLSL";
-constexpr std::string_view CopyFragment = R"GLSL(#version 450
+constexpr std::string_view COPY_FRAGMENT = R"GLSL(#version 450
 layout(location=0) in vec2 fragmentTextureCoordinate;
 layout(location=0) out vec4 outColor;
 void main() { outColor=texture(texture0,fragmentTextureCoordinate); }
 )GLSL";
-constexpr std::string_view SrgbDecode = R"GLSL(
+constexpr std::string_view SRGB_DECODE = R"GLSL(
 vec3 starSrgbToLinear(vec3 c) {
   precise vec3 base = fma(c, vec3(1.0 / 1.055), vec3(0.055 / 1.055));
   return mix(c / 12.92, pow(base, vec3(2.4)), greaterThan(c, vec3(0.04045)));
 }
 )GLSL";
-constexpr std::string_view GuiHdrVertex = R"GLSL(#version 450
+constexpr std::string_view GUI_HDR_VERTEX = R"GLSL(#version 450
 layout(location=0) in vec2 aPos;
 layout(location=1) in vec2 aUV;
 layout(location=2) in vec4 aColor;
@@ -810,7 +810,7 @@ void main() {
  gl_Position=vec4(pos,0,1);
 }
 )GLSL";
-constexpr std::string_view GuiHdrFragment = R"GLSL(#version 450
+constexpr std::string_view GUI_HDR_FRAGMENT = R"GLSL(#version 450
 layout(location=0) out vec4 fColor;
 layout(set=0,binding=0) uniform texture2D _Texture;
 layout(set=1,binding=0) uniform sampler _Sampler;
@@ -821,13 +821,13 @@ void main() {
 }
 )GLSL";
 Result<VkShaderModule>
-compileShader(std::shared_ptr<Device> const&, String const&, String const&, std::string_view,
-              shaderc_shader_kind,
-              std::optional<std::reference_wrapper<std::vector<std::uint32_t>>> = {});
-thread_local VkResult guiResult = VK_SUCCESS;
-void checkGuiResult(VkResult result) {
-    if (result < 0 && guiResult == VK_SUCCESS)
-        guiResult = result;
+compile_shader(std::shared_ptr<Device> const&, String const&, String const&, std::string_view,
+               shaderc_shader_kind,
+               std::optional<std::reference_wrapper<std::vector<std::uint32_t>>> = {});
+thread_local VkResult gGuiResult = VK_SUCCESS;
+void check_gui_result(VkResult result) {
+    if (result < 0 && gGuiResult == VK_SUCCESS)
+        gGuiResult = result;
 }
 }  // namespace
 
@@ -876,20 +876,20 @@ struct VulkanRenderer::State {
     State(Logger& log, SDL_Window& win, bool sync) : logger(log), window(win), vsync(sync) {}
     ~State();
     Result<void> initialize();
-    Result<void> recreateSwapchain();
-    void updateHdrMetadata();
-    Result<std::map<String, Framebuffer>> createTargets(Json const&);
-    void installTargets(Json const&, std::map<String, Framebuffer>);
-    Result<void> rebuildTargets(Json const&);
-    Result<Target> makeTarget(Vec2U, VkFormat, VkSampleCountFlagBits, TextureAddressing,
-                              TextureFiltering, bool alpha = true);
-    Result<void> initializeGui(VkFormat = VK_FORMAT_UNDEFINED, bool hdrOutput = false);
-    Result<void> loadEffect(String const&, Json const&, StringMap<String> const&);
+    Result<void> recreate_swapchain();
+    void update_hdr_metadata();
+    Result<std::map<String, Framebuffer>> create_targets(Json const&);
+    void install_targets(Json const&, std::map<String, Framebuffer>);
+    Result<void> rebuild_targets(Json const&);
+    Result<Target> make_target(Vec2U, VkFormat, VkSampleCountFlagBits, TextureAddressing,
+                               TextureFiltering, bool alpha = true);
+    Result<void> initialize_gui(VkFormat = VK_FORMAT_UNDEFINED, bool hdrOutput = false);
+    Result<void> load_effect(String const&, Json const&, StringMap<String> const&);
     Result<void> upload(std::shared_ptr<GpuImage> const&);
-    Result<void> replacePixels(std::shared_ptr<GpuImage> const&, ImageView const&);
+    Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&);
     void barrier(GpuImage&, VkImageLayout);
-    void endRendering();
-    Result<void> beginRendering(Target const&, bool alpha);
+    void end_rendering();
+    Result<void> begin_rendering(Target const&, bool alpha);
     Result<void> clear(Target const&, bool alpha);
     Result<void> blit(Target const&, Target const&, bool flip = false);
     Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
@@ -897,7 +897,7 @@ struct VulkanRenderer::State {
     Result<VkPipeline> pipeline(Effect&, PipelineKey);
     Result<std::reference_wrapper<Target>> target();
     Result<void> flush(Mat3F const& = Mat3F::identity());
-    Result<void> chooseEffect(String const&);
+    Result<void> choose_effect(String const&);
 };
 
 struct VulkanRenderer::FrameCapture {
@@ -1083,10 +1083,10 @@ Result<void> VulkanRenderer::State::initialize() {
     }
     auto texture = make_ref<VkTexture>();
     texture->dimensions = Vec2U(1, 1);
-    auto image = imageFromPixels(device,
-                                 ImageView(Image::filled({1, 1}, Vec4B(255, 255, 255, 255),
-                                                         PixelFormat::RGBA32)),
-                                 TextureAddressing::Clamp, TextureFiltering::Nearest);
+    auto image = image_from_pixels(device,
+                                   ImageView(Image::filled({1, 1}, Vec4B(255, 255, 255, 255),
+                                                           PixelFormat::RGBA32)),
+                                   TextureAddressing::Clamp, TextureFiltering::Nearest);
     if (!image)
         return std::unexpected(std::move(image.error()));
     texture->image = std::move(*image);
@@ -1094,27 +1094,27 @@ Result<void> VulkanRenderer::State::initialize() {
     immediate.device = device;
     immediate.white = white;
     RENDER_REQUIRE(
-        loadEffect("internal", JsonObject(),
-                   {{"vertex", String(BasicVertex)}, {"fragment", String(BasicFragment)}}));
+        load_effect("internal", JsonObject(),
+                    {{"vertex", String(BASIC_VERTEX)}, {"fragment", String(BASIC_FRAGMENT)}}));
     RENDER_REQUIRE(
-        loadEffect("internalCopy", JsonObject(),
-                   {{"vertex", String(BasicVertex)}, {"fragment", String(CopyFragment)}}));
-    RENDER_REQUIRE(loadEffect("internalOutput", JsonObject(),
-                              {{"vertex", String(BasicVertex)},
-                               {"fragment", String(VulkanShaders::OutputFragment)}}));
+        load_effect("internalCopy", JsonObject(),
+                    {{"vertex", String(BASIC_VERTEX)}, {"fragment", String(COPY_FRAGMENT)}}));
+    RENDER_REQUIRE(load_effect("internalOutput", JsonObject(),
+                               {{"vertex", String(BASIC_VERTEX)},
+                                {"fragment", String(vulkan_shaders::OUTPUT_FRAGMENT)}}));
     currentEffect = "internal";
     int width = 0, height = 0;
     if (!SDL_GetWindowSizeInPixels(&window, &width, &height))
         return std::unexpected(
             RendererException::format("SDL Vulkan drawable size: {}", SDL_GetError()));
     size = Vec2U(std::max(width, 0), std::max(height, 0));
-    return recreateSwapchain();
+    return recreate_swapchain();
 }
 
-Result<Target> VulkanRenderer::State::makeTarget(Vec2U dimensions, VkFormat format,
-                                                 VkSampleCountFlagBits sampleCount,
-                                                 TextureAddressing addressing,
-                                                 TextureFiltering filtering, bool alpha) {
+Result<Target> VulkanRenderer::State::make_target(Vec2U dimensions, VkFormat format,
+                                                  VkSampleCountFlagBits sampleCount,
+                                                  TextureAddressing addressing,
+                                                  TextureFiltering filtering, bool alpha) {
     if (dimensions[0] > device->properties.limits.maxViewportDimensions[0] ||
         dimensions[1] > device->properties.limits.maxViewportDimensions[1])
         return std::unexpected(
@@ -1126,13 +1126,13 @@ Result<Target> VulkanRenderer::State::makeTarget(Vec2U dimensions, VkFormat form
             SurfaceFormatUnavailable::
                 format("Vulkan framebuffer format {} does not support alpha blending",
                        static_cast<int>(format)));
-    auto color = makeImage(device, dimensions, format, sampleCount, addressing, filtering);
+    auto color = make_image(device, dimensions, format, sampleCount, addressing, filtering);
     if (!color)
         return std::unexpected(std::move(color.error()));
     Target target{*color, *color};
     if (sampleCount != VK_SAMPLE_COUNT_1_BIT) {
         auto resolve =
-            makeImage(device, dimensions, format, VK_SAMPLE_COUNT_1_BIT, addressing, filtering);
+            make_image(device, dimensions, format, VK_SAMPLE_COUNT_1_BIT, addressing, filtering);
         if (!resolve)
             return std::unexpected(std::move(resolve.error()));
         target.resolve = std::move(*resolve);
@@ -1152,7 +1152,7 @@ Result<Target> VulkanRenderer::State::makeTarget(Vec2U dimensions, VkFormat form
     return target;
 }
 
-Result<void> VulkanRenderer::State::recreateSwapchain() {
+Result<void> VulkanRenderer::State::recreate_swapchain() {
     if (active)
         return std::unexpected(
             RendererException("Cannot recreate Vulkan swapchain inside a frame"));
@@ -1241,25 +1241,26 @@ Result<void> VulkanRenderer::State::recreateSwapchain() {
         }
     auto dimensions = Vec2U(newExtent.width, newExtent.height);
     auto screenTarget =
-        makeTarget(dimensions, hdrOutput ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
-                   VK_SAMPLE_COUNT_1_BIT, TextureAddressing::Clamp, TextureFiltering::Nearest);
+        make_target(dimensions,
+                    hdrOutput ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
+                    VK_SAMPLE_COUNT_1_BIT, TextureAddressing::Clamp, TextureFiltering::Nearest);
     if (!screenTarget)
         return std::unexpected(std::move(screenTarget.error()));
     Target compositionTarget, encodedTarget;
     if (hdrOutput) {
         auto composition =
-            makeTarget(dimensions, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT,
-                       TextureAddressing::Clamp, TextureFiltering::Nearest);
+            make_target(dimensions, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT,
+                        TextureAddressing::Clamp, TextureFiltering::Nearest);
         if (!composition)
             return std::unexpected(std::move(composition.error()));
         compositionTarget = std::move(*composition);
-        auto encoded = makeTarget(dimensions, chosen->format, VK_SAMPLE_COUNT_1_BIT,
-                                  TextureAddressing::Clamp, TextureFiltering::Nearest);
+        auto encoded = make_target(dimensions, chosen->format, VK_SAMPLE_COUNT_1_BIT,
+                                   TextureAddressing::Clamp, TextureFiltering::Nearest);
         if (!encoded)
             return std::unexpected(std::move(encoded.error()));
         encodedTarget = std::move(*encoded);
     }
-    auto targets = createTargets(config);
+    auto targets = create_targets(config);
     if (!targets)
         return std::unexpected(std::move(targets.error()));
     if (outputSettings.mode != RenderOutputMode::Legacy) {
@@ -1336,13 +1337,13 @@ Result<void> VulkanRenderer::State::recreateSwapchain() {
         auto oldFormat = guiFormat;
         ImGui_ImplVulkan_Shutdown();
         gui = false;
-        auto initialized = initializeGui(newGuiFormat, hdrOutput);
+        auto initialized = initialize_gui(newGuiFormat, hdrOutput);
         if (!initialized) {
             if (gui) {
                 ImGui_ImplVulkan_Shutdown();
                 gui = false;
             }
-            auto restored = initializeGui(oldFormat, oldFormat == VK_FORMAT_R16G16B16A16_SFLOAT);
+            auto restored = initialize_gui(oldFormat, oldFormat == VK_FORMAT_R16G16B16A16_SFLOAT);
             if (!restored)
                 return std::unexpected(
                     RendererException::
@@ -1361,13 +1362,13 @@ Result<void> VulkanRenderer::State::recreateSwapchain() {
     screen = std::move(*screenTarget);
     guiComposition = std::move(compositionTarget);
     encodedOutput = std::move(encodedTarget);
-    installTargets(config, std::move(*targets));
+    install_targets(config, std::move(*targets));
     dirtySwapchain = false;
-    updateHdrMetadata();
+    update_hdr_metadata();
     return {};
 }
 
-void VulkanRenderer::State::updateHdrMetadata() {
+void VulkanRenderer::State::update_hdr_metadata() {
     if (outputSettings.mode == RenderOutputMode::Hdr10 && device->hdrMetadata) {
         auto setMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
             vkGetDeviceProcAddr(device->logical, "vkSetHdrMetadataEXT"));
@@ -1389,7 +1390,7 @@ void VulkanRenderer::State::updateHdrMetadata() {
     }
 }
 
-Result<void> VulkanRenderer::State::initializeGui(VkFormat format, bool hdrOutput) {
+Result<void> VulkanRenderer::State::initialize_gui(VkFormat format, bool hdrOutput) {
     if (gui)
         return {};
     if (format == VK_FORMAT_UNDEFINED) {
@@ -1399,14 +1400,14 @@ Result<void> VulkanRenderer::State::initializeGui(VkFormat format, bool hdrOutpu
     if (format == VK_FORMAT_UNDEFINED)
         format = VK_FORMAT_B8G8R8A8_UNORM;
     if (hdrOutput && guiHdrShader.empty()) {
-        auto shader = compileShader(device, "internalImGuiHdr", String(GuiHdrFragment), SrgbDecode,
-                                    shaderc_fragment_shader, std::ref(guiHdrShader));
+        auto shader = compile_shader(device, "internalImGuiHdr", String(GUI_HDR_FRAGMENT),
+                                     SRGB_DECODE, shaderc_fragment_shader, std::ref(guiHdrShader));
         if (!shader)
             return std::unexpected(std::move(shader.error()));
         vkDestroyShaderModule(device->logical, *shader, nullptr);
         auto vertex =
-            compileShader(device, "internalImGuiHdrVertex", String(GuiHdrVertex), SrgbDecode,
-                          shaderc_vertex_shader, std::ref(guiHdrVertexShader));
+            compile_shader(device, "internalImGuiHdrVertex", String(GUI_HDR_VERTEX), SRGB_DECODE,
+                           shaderc_vertex_shader, std::ref(guiHdrVertexShader));
         if (!vertex) {
             guiHdrShader.clear();
             return std::unexpected(std::move(vertex.error()));
@@ -1440,18 +1441,18 @@ Result<void> VulkanRenderer::State::initializeGui(VkFormat format, bool hdrOutpu
         info.CustomShaderVertCreateInfo.pCode = guiHdrVertexShader.data();
     }
     info.MinAllocationSize = 1024 * 1024;
-    guiResult = VK_SUCCESS;
-    info.CheckVkResultFn = checkGuiResult;
+    gGuiResult = VK_SUCCESS;
+    info.CheckVkResultFn = check_gui_result;
     if (!ImGui_ImplVulkan_Init(&info))
         return std::unexpected(RendererException("Could not initialize ImGui Vulkan renderer"));
     gui = true;
-    if (guiResult != VK_SUCCESS)
-        return vkError("ImGui initialization", guiResult);
+    if (gGuiResult != VK_SUCCESS)
+        return vkError("ImGui initialization", gGuiResult);
     return {};
 }
 
 namespace {
-bool shaderIdentifier(String const& name) {
+bool shader_identifier(String const& name) {
     std::string_view text = name.utf8();
     if (text.empty() || !(text[0] == '_' || (text[0] >= 'A' && text[0] <= 'Z') ||
                           (text[0] >= 'a' && text[0] <= 'z')))
@@ -1461,7 +1462,7 @@ bool shaderIdentifier(String const& name) {
                (c >= '0' && c <= '9');
     });
 }
-Result<RenderEffectParameter> parseParameter(String const& type, Json const& value) {
+Result<RenderEffectParameter> parse_parameter(String const& type, Json const& value) {
     if (type == "bool") {
         auto parsed = value.to_bool();
         if (!parsed)
@@ -1500,9 +1501,9 @@ Result<RenderEffectParameter> parseParameter(String const& type, Json const& val
         RendererException::format("Unknown Vulkan effect parameter type '{}'", type));
 }
 Result<VkShaderModule>
-compileShader(std::shared_ptr<Device> const& device, String const& name, String const& source,
-              std::string_view declarations, shaderc_shader_kind kind,
-              std::optional<std::reference_wrapper<std::vector<std::uint32_t>>> retainedWords) {
+compile_shader(std::shared_ptr<Device> const& device, String const& name, String const& source,
+               std::string_view declarations, shaderc_shader_kind kind,
+               std::optional<std::reference_wrapper<std::vector<std::uint32_t>>> retainedWords) {
     std::string_view text = source.utf8();
     auto lineEnd = text.find('\n');
     if (!text.starts_with("#version 450") || lineEnd == std::string_view::npos)
@@ -1601,8 +1602,8 @@ compileShader(std::shared_ptr<Device> const& device, String const& name, String 
     auto name = (expression);                                                                      \
     if (!name)                                                                                     \
     return std::unexpected(std::move(name.error()))
-Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& definition,
-                                               StringMap<String> const& shaders) {
+Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& definition,
+                                                StringMap<String> const& shaders) {
     auto vertexSource = shaders.find_ref("vertex"), fragmentSource = shaders.find_ref("fragment");
     if (!vertexSource || !fragmentSource)
         return std::unexpected(
@@ -1649,7 +1650,7 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
         JSON_REQUIRE(uniform, value.get_string("uniform"));
         JSON_REQUIRE(type, value.get_string("type"));
         JSON_REQUIRE(scriptable, value.get_bool("scriptable", false));
-        if (!shaderIdentifier(*uniform) || !uniformNames.insert(*uniform).second)
+        if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
                 RendererException::format("Invalid or duplicate Vulkan uniform '{}'", *uniform));
         parameter.uniform = *uniform;
@@ -1675,7 +1676,7 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
         effect->uniformSize += 16;
         JSON_REQUIRE(defaultValue, value.get("default", {}));
         if (!defaultValue->is_null()) {
-            auto parsed = parseParameter(*type, *defaultValue);
+            auto parsed = parse_parameter(*type, *defaultValue);
             if (!parsed)
                 return std::unexpected(std::move(parsed.error()));
             parameter.value = std::move(*parsed);
@@ -1691,9 +1692,9 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
         JSON_REQUIRE(sizeUniform, value.opt_string("textureSizeUniform"));
         JSON_REQUIRE(addressingName, value.get_string("textureAddressing", "clamp"));
         JSON_REQUIRE(filteringName, value.get_string("textureFiltering", "nearest"));
-        JSON_REQUIRE(addressing, enum_value<TextureAddressingNames>(*addressingName));
-        JSON_REQUIRE(filtering, enum_value<TextureFilteringNames>(*filteringName));
-        if (!shaderIdentifier(*uniform) || !uniformNames.insert(*uniform).second)
+        JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
+        JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
+        if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
                 RendererException::format("Invalid or duplicate Vulkan texture uniform '{}'",
                                           *uniform));
@@ -1702,7 +1703,7 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
         texture.addressing = *addressing;
         texture.filtering = *filtering;
         if (*sizeUniform) {
-            if (!shaderIdentifier(**sizeUniform) || !uniformNames.insert(**sizeUniform).second)
+            if (!shader_identifier(**sizeUniform) || !uniformNames.insert(**sizeUniform).second)
                 return std::unexpected(
                     RendererException::
                         format("Invalid or duplicate Vulkan texture size uniform '{}'",
@@ -1719,7 +1720,7 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
         format("layout(offset={}) vec4 starColorState;\nlayout(offset={}) vec4 starOutput;\n}};\n",
                effect->uniformSize, effect->uniformSize + 16);
     effect->uniformSize += 32;
-    declarations += SrgbDecode;
+    declarations += SRGB_DECODE;
     declarations += R"GLSL(
 vec3 starLinearToSrgb(vec3 c) {
   precise vec3 high = fma(vec3(1.055), pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)), vec3(-0.055));
@@ -1744,13 +1745,13 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
                 RendererException::
                     format("Vulkan effect '{}' framebuffer input '{}' has no effectTextures entry",
                            name, texture));
-    auto vertex = compileShader(device, name + ".vertex", vertexSource->get(), declarations,
-                                shaderc_vertex_shader);
+    auto vertex = compile_shader(device, name + ".vertex", vertexSource->get(), declarations,
+                                 shaderc_vertex_shader);
     if (!vertex)
         return std::unexpected(std::move(vertex.error()));
     effect->vertex = *vertex;
-    auto fragment = compileShader(device, name + ".fragment", fragmentSource->get(), declarations,
-                                  shaderc_fragment_shader);
+    auto fragment = compile_shader(device, name + ".fragment", fragmentSource->get(), declarations,
+                                   shaderc_fragment_shader);
     if (!fragment)
         return std::unexpected(std::move(fragment.error()));
     effect->fragment = *fragment;
@@ -1772,14 +1773,15 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     layout.pSetLayouts = &effect->descriptors;
     VK_REQUIRE(vkCreatePipelineLayout(device->logical, &layout, nullptr, &effect->layout));
     RENDER_REQUIRE(flush());
-    endRendering();
+    end_rendering();
     effects[name] = std::move(effect);
     currentEffect = name;
     output = effects[name]->output;
     return {};
 }
 
-Result<std::map<String, Framebuffer>> VulkanRenderer::State::createTargets(Json const& definition) {
+Result<std::map<String, Framebuffer>>
+VulkanRenderer::State::create_targets(Json const& definition) {
     JSON_REQUIRE(definitions, definition.get_object("frameBuffers", {}));
     std::map<String, Framebuffer> replacements;
     for (auto const& [name, value] : *definitions) {
@@ -1831,13 +1833,13 @@ Result<std::map<String, Framebuffer>> VulkanRenderer::State::createTargets(Json 
             static_cast<VkSampleCountFlagBits>(std::max<std::uint64_t>(*sampleCount, 1));
         JSON_REQUIRE(addressingName, value.get_string("textureAddressing", "clamp"));
         JSON_REQUIRE(filteringName, value.get_string("textureFiltering", "nearest"));
-        JSON_REQUIRE(addressing, enum_value<TextureAddressingNames>(*addressingName));
-        JSON_REQUIRE(filtering, enum_value<TextureFilteringNames>(*filteringName));
+        JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(*addressingName));
+        JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
         for (unsigned i = 0; i < (framebuffer.doubleBuffered ? 2u : 1u); ++i) {
             auto target =
-                makeTarget(dimensions,
-                           floating ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
-                           sampleBits, *addressing, *filtering, framebuffer.alpha);
+                make_target(dimensions,
+                            floating ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
+                            sampleBits, *addressing, *filtering, framebuffer.alpha);
             if (!target)
                 return std::unexpected(std::move(target.error()));
             framebuffer.targets[i] = std::move(*target);
@@ -1847,9 +1849,9 @@ Result<std::map<String, Framebuffer>> VulkanRenderer::State::createTargets(Json 
     return replacements;
 }
 
-void VulkanRenderer::State::installTargets(Json const& definition,
-                                           std::map<String, Framebuffer> replacements) {
-    endRendering();
+void VulkanRenderer::State::install_targets(Json const& definition,
+                                            std::map<String, Framebuffer> replacements) {
+    end_rendering();
     framebuffers = std::move(replacements);
     // Inputs hold concrete image generations; refresh them on the next effect
     // selection instead of retaining resized framebuffer generations forever.
@@ -1861,15 +1863,15 @@ void VulkanRenderer::State::installTargets(Json const& definition,
     output.reset();
 }
 
-Result<void> VulkanRenderer::State::rebuildTargets(Json const& definition) {
-    auto replacements = createTargets(definition);
+Result<void> VulkanRenderer::State::rebuild_targets(Json const& definition) {
+    auto replacements = create_targets(definition);
     if (!replacements)
         return std::unexpected(std::move(replacements.error()));
-    installTargets(definition, std::move(*replacements));
+    install_targets(definition, std::move(*replacements));
     return {};
 }
 
-void VulkanRenderer::State::endRendering() {
+void VulkanRenderer::State::end_rendering() {
     if (rendering) {
         vkCmdEndRendering(active->get().command);
         rendering = false;
@@ -1877,7 +1879,7 @@ void VulkanRenderer::State::endRendering() {
 }
 
 void VulkanRenderer::State::barrier(GpuImage& image, VkImageLayout layout) {
-    endRendering();
+    end_rendering();
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcAccessMask = image.layout == VK_IMAGE_LAYOUT_UNDEFINED
@@ -1922,8 +1924,8 @@ Result<void> VulkanRenderer::State::upload(std::shared_ptr<GpuImage> const& imag
     return {};
 }
 
-Result<void> VulkanRenderer::State::replacePixels(std::shared_ptr<GpuImage> const& image,
-                                                  ImageView const& pixels) {
+Result<void> VulkanRenderer::State::replace_pixels(std::shared_ptr<GpuImage> const& image,
+                                                   ImageView const& pixels) {
     auto stride = image->format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16u : 4u;
     auto bytes = std::size_t(image->size[0]) * image->size[1] * stride;
     if (!active) {
@@ -1931,7 +1933,7 @@ Result<void> VulkanRenderer::State::replacePixels(std::shared_ptr<GpuImage> cons
         if (pixels.empty())
             replacement = {Vec2U(0, 0), image->size, std::vector<std::uint8_t>(bytes, 0)};
         else {
-            auto packed = packPixels(pixels);
+            auto packed = pack_pixels(pixels);
             if (!packed)
                 return std::unexpected(std::move(packed.error()));
             replacement = std::move(*packed);
@@ -1949,7 +1951,7 @@ Result<void> VulkanRenderer::State::replacePixels(std::shared_ptr<GpuImage> cons
     if (pixels.empty())
         std::ranges::fill(storage, 0);
     else
-        RENDER_REQUIRE(copyPixels(pixels, storage));
+        RENDER_REQUIRE(copy_pixels(pixels, storage));
     image->pending.clear();
     barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy copy{};
@@ -2013,7 +2015,7 @@ Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
     return {};
 }
 
-Result<void> VulkanRenderer::State::beginRendering(Target const& target, bool alpha) {
+Result<void> VulkanRenderer::State::begin_rendering(Target const& target, bool alpha) {
     if (target.color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
         RENDER_REQUIRE(clear(target, alpha));
     barrier(*target.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -2145,7 +2147,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     auto bytes = std::span(geometry->vertices).size_bytes();
     if (retained) {
         if (!geometry->buffer || geometry->buffer->size < bytes) {
-            auto buffer = makeBuffer(device, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+            auto buffer = make_buffer(device, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             if (!buffer)
                 return std::unexpected(std::move(buffer.error()));
             geometry->buffer = std::move(*buffer);
@@ -2273,7 +2275,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             writes.push_back(write);
         }
         vkUpdateDescriptorSets(device->logical, writes.size(), writes.data(), 0, nullptr);
-        RENDER_REQUIRE(beginRendering(target, alpha));
+        RENDER_REQUIRE(begin_rendering(target, alpha));
         VkViewport viewport{0, 0, float(target.color->size[0]), float(target.color->size[1]), 0, 1};
         vkCmdSetViewport(frame.command, 0, 1, &viewport);
         VkRect2D clip{{0, 0}, {target.color->size[0], target.color->size[1]}};
@@ -2333,7 +2335,7 @@ Result<void> VulkanRenderer::State::blit(Target const& source, Target const& des
     struct Restore {
         State& state;
         ~Restore() {
-            state.endRendering();
+            state.end_rendering();
             state.copyTarget.reset();
             state.copying = false;
         }
@@ -2359,7 +2361,7 @@ Result<void> VulkanRenderer::State::transform(Target const& source, Target const
     return blit(source, destination, flip);
 }
 
-Result<void> VulkanRenderer::State::chooseEffect(String const& name) {
+Result<void> VulkanRenderer::State::choose_effect(String const& name) {
     auto effect = effects.at(name);
     std::optional<std::reference_wrapper<Framebuffer>> destination;
     if (effect->output) {
@@ -2380,14 +2382,14 @@ Result<void> VulkanRenderer::State::chooseEffect(String const& name) {
             RendererException::format("Vulkan blit framebuffer '{}' does not exist",
                                       *effect->blit));
     RENDER_REQUIRE(flush());
-    endRendering();
+    end_rendering();
     if (destination && effect->pingPong) {
         auto& framebuffer = destination->get();
         if (!framebuffer.doubleBuffered) {
             auto const& existing = framebuffer.targets[framebuffer.current];
-            auto alternate = makeTarget(existing.color->size, existing.color->format,
-                                        existing.color->samples, existing.color->addressing,
-                                        existing.color->filtering, framebuffer.alpha);
+            auto alternate = make_target(existing.color->size, existing.color->format,
+                                         existing.color->samples, existing.color->addressing,
+                                         existing.color->filtering, framebuffer.alpha);
             if (!alternate)
                 return std::unexpected(std::move(alternate.error()));
             framebuffer.targets[1 - framebuffer.current] = std::move(*alternate);
@@ -2434,7 +2436,7 @@ Result<void> VulkanRenderer::State::chooseEffect(String const& name) {
     return {};
 }
 
-VulkanRenderer::VulkanRenderer(std::unique_ptr<State> state) : m_state(std::move(state)) {}
+VulkanRenderer::VulkanRenderer(std::unique_ptr<State> state) : state_(std::move(state)) {}
 VulkanRenderer::~VulkanRenderer() = default;
 
 Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, SDL_Window& window,
@@ -2445,55 +2447,55 @@ Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, S
         return std::unexpected(std::move(initialized.error()));
     return std::shared_ptr<VulkanRenderer>(new VulkanRenderer(std::move(state)));
 }
-Vec2U VulkanRenderer::screenSize() const {
-    return m_state->size;
+Vec2U VulkanRenderer::screen_size() const {
+    return state_->size;
 }
-Result<void> VulkanRenderer::initializeGui() {
-    return m_state->initializeGui();
+Result<void> VulkanRenderer::initialize_gui() {
+    return state_->initialize_gui();
 }
-void VulkanRenderer::newGuiFrame() {
-    if (m_state->gui)
+void VulkanRenderer::new_gui_frame() {
+    if (state_->gui)
         ImGui_ImplVulkan_NewFrame();
 }
-void VulkanRenderer::shutdownGui() {
-    if (!m_state->gui)
+void VulkanRenderer::shutdown_gui() {
+    if (!state_->gui)
         return;
-    vkDeviceWaitIdle(m_state->device->logical);
+    vkDeviceWaitIdle(state_->device->logical);
     ImGui_ImplVulkan_Shutdown();
-    m_state->gui = false;
+    state_->gui = false;
 }
-Result<void> VulkanRenderer::setVSyncEnabled(bool enabled) {
-    if (m_state->vsync == enabled)
+Result<void> VulkanRenderer::set_v_sync_enabled(bool enabled) {
+    if (state_->vsync == enabled)
         return {};
     if (!enabled) {
         std::uint32_t count = 0;
-        VK_REQUIRE(vkGetPhysicalDeviceSurfacePresentModesKHR(m_state->device->physical,
-                                                             m_state->device->surface, &count,
+        VK_REQUIRE(vkGetPhysicalDeviceSurfacePresentModesKHR(state_->device->physical,
+                                                             state_->device->surface, &count,
                                                              nullptr));
         std::vector<VkPresentModeKHR> modes(count);
-        VK_REQUIRE(vkGetPhysicalDeviceSurfacePresentModesKHR(m_state->device->physical,
-                                                             m_state->device->surface, &count,
+        VK_REQUIRE(vkGetPhysicalDeviceSurfacePresentModesKHR(state_->device->physical,
+                                                             state_->device->surface, &count,
                                                              modes.data()));
         if (std::ranges::find(modes, VK_PRESENT_MODE_IMMEDIATE_KHR) == modes.end() &&
             std::ranges::find(modes, VK_PRESENT_MODE_MAILBOX_KHR) == modes.end())
             return std::unexpected(RendererException(
                 "Vulkan surface cannot disable VSync: no immediate or mailbox presentation mode"));
     }
-    m_state->vsync = enabled;
-    m_state->dirtySwapchain = true;
+    state_->vsync = enabled;
+    state_->dirtySwapchain = true;
     return {};
 }
-Result<void> VulkanRenderer::loadConfig(Json const& config) {
-    RENDER_REQUIRE(m_state->flush());
-    return m_state->rebuildTargets(config);
+Result<void> VulkanRenderer::load_config(Json const& config) {
+    RENDER_REQUIRE(state_->flush());
+    return state_->rebuild_targets(config);
 }
-Result<void> VulkanRenderer::loadEffectConfig(String const& name, Json const& config,
-                                              StringMap<String> const& shaders) {
-    return m_state->loadEffect(name, config, shaders);
+Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& config,
+                                                StringMap<String> const& shaders) {
+    return state_->load_effect(name, config, shaders);
 }
-Result<void> VulkanRenderer::setEffectParameter(String const& name,
-                                                RenderEffectParameter const& value) {
-    auto effect = m_state->effects.at(m_state->currentEffect);
+Result<void> VulkanRenderer::set_effect_parameter(String const& name,
+                                                  RenderEffectParameter const& value) {
+    auto effect = state_->effects.at(state_->currentEffect);
     auto found = effect->parameters.find(name);
     if (found == effect->parameters.end() || found->second.scriptable)
         return {};
@@ -2503,15 +2505,15 @@ Result<void> VulkanRenderer::setEffectParameter(String const& name,
                 format("VulkanRenderer::setEffectParameter '{}' parameter type mismatch", name));
     if (found->second.value && *found->second.value == value)
         return {};
-    RENDER_REQUIRE(m_state->flush());
+    RENDER_REQUIRE(state_->flush());
     found->second.value = value;
     return {};
 }
-Result<void> VulkanRenderer::setEffectScriptableParameter(String const& effectName,
-                                                          String const& name,
-                                                          RenderEffectParameter const& value) {
-    auto effect = m_state->effects.find(effectName);
-    if (effect == m_state->effects.end())
+Result<void> VulkanRenderer::set_effect_scriptable_parameter(String const& effectName,
+                                                             String const& name,
+                                                             RenderEffectParameter const& value) {
+    auto effect = state_->effects.find(effectName);
+    if (effect == state_->effects.end())
         return {};
     auto found = effect->second->parameters.find(name);
     if (found == effect->second->parameters.end() || !found->second.scriptable)
@@ -2535,26 +2537,26 @@ Result<void> VulkanRenderer::setEffectScriptableParameter(String const& effectNa
                        name));
     // Preserve ordering even when the selected effect is changed via Lua between
     // buffered immediate commands. Wrong types above never mutate/flush state.
-    RENDER_REQUIRE(m_state->flush());
+    RENDER_REQUIRE(state_->flush());
     found->second.value = std::move(converted);
     return {};
 }
 std::optional<RenderEffectParameter>
-VulkanRenderer::getEffectScriptableParameter(String const& effectName, String const& name) {
-    auto effect = m_state->effects.find(effectName);
-    if (effect == m_state->effects.end())
+VulkanRenderer::get_effect_scriptable_parameter(String const& effectName, String const& name) {
+    auto effect = state_->effects.find(effectName);
+    if (effect == state_->effects.end())
         return {};
     auto found = effect->second->parameters.find(name);
     if (found == effect->second->parameters.end() || !found->second.scriptable)
         return {};
     return found->second.value;
 }
-Result<void> VulkanRenderer::setEffectTexture(String const& name, ImageView const& pixels) {
-    auto effect = m_state->effects.at(m_state->currentEffect);
+Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView const& pixels) {
+    auto effect = state_->effects.at(state_->currentEffect);
     auto found = effect->textures.find(name);
     if (found == effect->textures.end())
         return {};
-    RENDER_REQUIRE(m_state->flush());
+    RENDER_REQUIRE(state_->flush());
     auto& texture = found->second;
     Vec2U dimensions = pixels.empty() ? Vec2U(1, 1) : pixels.size;
     auto format = pixels.format == PixelFormat::RGB_F || pixels.format == PixelFormat::RGBA_F
@@ -2577,40 +2579,40 @@ Result<void> VulkanRenderer::setEffectTexture(String const& name, ImageView cons
         }
     }
     if (!selected) {
-        auto image = makeImage(m_state->device, dimensions, format, VK_SAMPLE_COUNT_1_BIT,
-                               texture.addressing, texture.filtering);
+        auto image = make_image(state_->device, dimensions, format, VK_SAMPLE_COUNT_1_BIT,
+                                texture.addressing, texture.filtering);
         if (!image)
             return std::unexpected(std::move(image.error()));
         selected = std::move(*image);
     }
-    RENDER_REQUIRE(m_state->replacePixels(selected, pixels));
+    RENDER_REQUIRE(state_->replace_pixels(selected, pixels));
     if (texture.image != selected && matches(texture.image))
         texture.reusable.push_back(std::move(texture.image));
     texture.image = std::move(selected);
     return {};
 }
-Result<bool> VulkanRenderer::switchEffectConfig(String const& name) {
-    RENDER_REQUIRE(m_state->flush());
-    auto effect = m_state->effects.find(name);
-    if (effect == m_state->effects.end())
+Result<bool> VulkanRenderer::switch_effect_config(String const& name) {
+    RENDER_REQUIRE(state_->flush());
+    auto effect = state_->effects.find(name);
+    if (effect == state_->effects.end())
         return false;
-    if (m_state->currentEffect != name || effect->second->pingPong)
-        RENDER_REQUIRE(m_state->chooseEffect(name));
+    if (state_->currentEffect != name || effect->second->pingPong)
+        RENDER_REQUIRE(state_->choose_effect(name));
     return true;
 }
-Result<void> VulkanRenderer::setScissorRect(std::optional<RectI> const& rect) {
-    if (rect != m_state->scissor) {
-        RENDER_REQUIRE(m_state->flush());
-        m_state->scissor = rect;
+Result<void> VulkanRenderer::set_scissor_rect(std::optional<RectI> const& rect) {
+    if (rect != state_->scissor) {
+        RENDER_REQUIRE(state_->flush());
+        state_->scissor = rect;
     }
     return {};
 }
-std::optional<RectI> VulkanRenderer::scissorRect() const {
-    return m_state->scissor;
+std::optional<RectI> VulkanRenderer::scissor_rect() const {
+    return state_->scissor;
 }
-Result<TexturePtr> VulkanRenderer::createTexture(Image const& pixels, TextureAddressing addressing,
-                                                 TextureFiltering filtering) {
-    auto image = imageFromPixels(m_state->device, ImageView(pixels), addressing, filtering);
+Result<TexturePtr> VulkanRenderer::create_texture(Image const& pixels, TextureAddressing addressing,
+                                                  TextureFiltering filtering) {
+    auto image = image_from_pixels(state_->device, ImageView(pixels), addressing, filtering);
     if (!image)
         return std::unexpected(std::move(image.error()));
     auto texture = make_ref<VkTexture>();
@@ -2618,46 +2620,46 @@ Result<TexturePtr> VulkanRenderer::createTexture(Image const& pixels, TextureAdd
     texture->image = std::move(*image);
     return TexturePtr(std::move(texture));
 }
-void VulkanRenderer::setSizeLimitEnabled(bool enabled) {
-    m_state->sizeLimit = enabled;
+void VulkanRenderer::set_size_limit_enabled(bool enabled) {
+    state_->sizeLimit = enabled;
 }
-void VulkanRenderer::setMultiTexturingEnabled(bool enabled) {
-    m_state->multi = enabled;
-    m_state->immediate.multi = enabled;
+void VulkanRenderer::set_multi_texturing_enabled(bool enabled) {
+    state_->multi = enabled;
+    state_->immediate.multi = enabled;
 }
-Result<void> VulkanRenderer::setMultiSampling(unsigned samples) {
-    if (m_state->samples == samples)
+Result<void> VulkanRenderer::set_multi_sampling(unsigned samples) {
+    if (state_->samples == samples)
         return {};
     if (samples > 64 || (samples && (samples & (samples - 1))))
         return std::unexpected(
             RendererException("Vulkan multisampling must be zero or a power of two up to 64"));
     if (samples > 1 &&
-        (!m_state->device->sampleShading ||
-         !(m_state->device->properties.limits.framebufferColorSampleCounts & samples)))
+        (!state_->device->sampleShading ||
+         !(state_->device->properties.limits.framebufferColorSampleCounts & samples)))
         return std::unexpected(
             RendererException::
                 format("Vulkan device does not support {} samples with per-sample shading",
                        samples));
-    RENDER_REQUIRE(m_state->flush());
-    auto previous = std::exchange(m_state->samples, samples);
-    auto result = m_state->rebuildTargets(m_state->config);
+    RENDER_REQUIRE(state_->flush());
+    auto previous = std::exchange(state_->samples, samples);
+    auto result = state_->rebuild_targets(state_->config);
     if (!result)
-        m_state->samples = previous;
+        state_->samples = previous;
     return result;
 }
-Result<void> VulkanRenderer::setMainHDR(bool enabled) {
-    if (m_state->hdr == enabled)
+Result<void> VulkanRenderer::set_main_hdr(bool enabled) {
+    if (state_->hdr == enabled)
         return {};
-    RENDER_REQUIRE(m_state->flush());
-    auto previous = std::exchange(m_state->hdr, enabled);
-    auto result = m_state->rebuildTargets(m_state->config);
+    RENDER_REQUIRE(state_->flush());
+    auto previous = std::exchange(state_->hdr, enabled);
+    auto result = state_->rebuild_targets(state_->config);
     if (!result)
-        m_state->hdr = previous;
+        state_->hdr = previous;
     return result;
 }
-Result<void> VulkanRenderer::setOutputSettings(RenderOutputSettings const& settings) {
-    RENDER_REQUIRE(validateRenderOutputSettings(settings));
-    auto& state = *m_state;
+Result<void> VulkanRenderer::set_output_settings(RenderOutputSettings const& settings) {
+    RENDER_REQUIRE(validate_render_output_settings(settings));
+    auto& state = *state_;
     if (settings == state.outputSettings)
         return {};
     if (state.active || state.frameOpen)
@@ -2668,12 +2670,12 @@ Result<void> VulkanRenderer::setOutputSettings(RenderOutputSettings const& setti
     auto previous = std::exchange(state.outputSettings, settings);
     if (previous.mode == settings.mode) {
         if (previous.peakNits != settings.peakNits)
-            state.updateHdrMetadata();
+            state.update_hdr_metadata();
         return {};
     }
     bool hadSwapchain = state.swapchain != VK_NULL_HANDLE;
     bool hadGui = state.gui;
-    auto result = state.recreateSwapchain();
+    auto result = state.recreate_swapchain();
     if (!result) {
         state.outputSettings = previous;
         // A failure before retirement leaves the old output intact. Afterwards,
@@ -2681,9 +2683,9 @@ Result<void> VulkanRenderer::setOutputSettings(RenderOutputSettings const& setti
         bool allocationFailed = result.error().is<VulkanAllocationFailure>();
         bool unavailable = result.error().is<SurfaceFormatUnavailable>() || allocationFailed;
         if (hadSwapchain && (!state.swapchain || (unavailable && state.dirtySwapchain))) {
-            auto restored = state.recreateSwapchain();
+            auto restored = state.recreate_swapchain();
             if (restored && hadGui && !state.gui)
-                restored = state.initializeGui();
+                restored = state.initialize_gui();
             if (!restored)
                 return std::unexpected(
                     RendererException::format("Vulkan output change failed: {}; restoring the "
@@ -2700,9 +2702,9 @@ Result<void> VulkanRenderer::setOutputSettings(RenderOutputSettings const& setti
     return result;
 }
 Result<std::shared_ptr<TextureGroup>>
-VulkanRenderer::createTextureGroup(TextureGroupSize size, TextureFiltering filtering) {
-    auto maximum = m_state->device->properties.limits.maxImageDimension2D;
-    if (size == TextureGroupSize::Large && (m_state->sizeLimit || maximum < 4096))
+VulkanRenderer::create_texture_group(TextureGroupSize size, TextureFiltering filtering) {
+    auto maximum = state_->device->properties.limits.maxImageDimension2D;
+    if (size == TextureGroupSize::Large && (state_->sizeLimit || maximum < 4096))
         size = TextureGroupSize::Medium;
     auto cells = size == TextureGroupSize::Large    ? 256u
                  : size == TextureGroupSize::Medium ? 128u
@@ -2712,59 +2714,59 @@ VulkanRenderer::createTextureGroup(TextureGroupSize size, TextureFiltering filte
         return std::unexpected(
             RendererException("Vulkan device cannot allocate texture atlas cells"));
     auto group = std::make_shared<VkTextureGroup>();
-    group->atlas = std::make_shared<Atlas>(m_state->device, cells, filtering);
+    group->atlas = std::make_shared<Atlas>(state_->device, cells, filtering);
     return std::shared_ptr<TextureGroup>(std::move(group));
 }
-Result<std::shared_ptr<RenderBuffer>> VulkanRenderer::createRenderBuffer() {
+Result<std::shared_ptr<RenderBuffer>> VulkanRenderer::create_render_buffer() {
     auto buffer = std::make_shared<VkRenderBuffer>();
-    buffer->device = m_state->device;
-    buffer->white = m_state->white;
-    buffer->multi = m_state->multi;
+    buffer->device = state_->device;
+    buffer->white = state_->white;
+    buffer->multi = state_->multi;
     return std::shared_ptr<RenderBuffer>(std::move(buffer));
 }
-List<RenderPrimitive>& VulkanRenderer::immediatePrimitives() {
-    return m_state->primitives;
+List<RenderPrimitive>& VulkanRenderer::immediate_primitives() {
+    return state_->primitives;
 }
 void VulkanRenderer::render(RenderPrimitive primitive) {
-    m_state->primitives.push_back(std::move(primitive));
+    state_->primitives.push_back(std::move(primitive));
 }
-Result<void> VulkanRenderer::appendImmediate(DetachedRenderGeometry const& geometry) {
-    RENDER_REQUIRE(m_state->immediate.append(m_state->primitives));
-    m_state->primitives.clear();
-    return m_state->immediate.append(geometry);
+Result<void> VulkanRenderer::append_immediate(DetachedRenderGeometry const& geometry) {
+    RENDER_REQUIRE(state_->immediate.append(state_->primitives));
+    state_->primitives.clear();
+    return state_->immediate.append(geometry);
 }
-Result<void> VulkanRenderer::setRenderBuffer(std::shared_ptr<RenderBuffer> const& input,
-                                             DetachedRenderGeometry const& geometry) {
+Result<void> VulkanRenderer::set_render_buffer(std::shared_ptr<RenderBuffer> const& input,
+                                               DetachedRenderGeometry const& geometry) {
     if (!input)
         return std::unexpected(RendererException("Cannot set a null Vulkan render buffer"));
     auto buffer = as_ref<VkRenderBuffer>(*input);
-    if (!buffer || buffer->get().device != m_state->device)
+    if (!buffer || buffer->get().device != state_->device)
         return std::unexpected(RendererException("Render buffer belongs to another renderer"));
     return buffer->get().replace(geometry);
 }
-Result<void> VulkanRenderer::renderBuffer(std::shared_ptr<RenderBuffer> const& input,
-                                          Mat3F const& transform) {
+Result<void> VulkanRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& input,
+                                           Mat3F const& transform) {
     if (!input)
         return std::unexpected(RendererException("Cannot draw a null Vulkan render buffer"));
     auto buffer = as_ref<VkRenderBuffer>(*input);
-    if (!buffer || buffer->get().device != m_state->device)
+    if (!buffer || buffer->get().device != state_->device)
         return std::unexpected(RendererException("Render buffer belongs to another renderer"));
-    RENDER_REQUIRE(m_state->flush());
-    return m_state->draw(buffer->get().geometry, transform, true);
+    RENDER_REQUIRE(state_->flush());
+    return state_->draw(buffer->get().geometry, transform, true);
 }
 Result<void> VulkanRenderer::flush(Mat3F const& transform) {
-    return m_state->flush(transform);
+    return state_->flush(transform);
 }
-Result<void> VulkanRenderer::setScreenSize(Vec2U size) {
-    if (size == m_state->size)
+Result<void> VulkanRenderer::set_screen_size(Vec2U size) {
+    if (size == state_->size)
         return {};
-    RENDER_REQUIRE(m_state->flush());
-    m_state->size = size;
-    m_state->dirtySwapchain = true;
+    RENDER_REQUIRE(state_->flush());
+    state_->size = size;
+    state_->dirtySwapchain = true;
     return {};
 }
-Result<void> VulkanRenderer::startFrame() {
-    auto& state = *m_state;
+Result<void> VulkanRenderer::start_frame() {
+    auto& state = *state_;
     if (state.frameOpen)
         return std::unexpected(RendererException("Vulkan frame already started"));
     state.frameOpen = true;
@@ -2774,7 +2776,7 @@ Result<void> VulkanRenderer::startFrame() {
         (SDL_GetWindowFlags(&state.window) & SDL_WINDOW_MINIMIZED))
         return {};
     if (state.dirtySwapchain)
-        RENDER_REQUIRE(state.recreateSwapchain());
+        RENDER_REQUIRE(state.recreate_swapchain());
     if (!state.swapchain || !state.extent.width || !state.extent.height)
         return {};
     auto& frame = *state.frames[state.frameIndex];
@@ -2803,17 +2805,17 @@ Result<void> VulkanRenderer::startFrame() {
     }
     return {};
 }
-Result<void> VulkanRenderer::finishFrame() {
-    RENDER_REQUIRE(m_state->flush());
-    m_state->endRendering();
+Result<void> VulkanRenderer::finish_frame() {
+    RENDER_REQUIRE(state_->flush());
+    state_->end_rendering();
     return {};
 }
 Result<bool> VulkanRenderer::present(ImDrawData& drawData) {
-    return present(drawData, std::nullopt);
+    return present_(drawData, std::nullopt);
 }
 
-Result<Image> VulkanRenderer::captureFrame(ImDrawData& drawData, Vec2U size) {
-    auto& state = *m_state;
+Result<Image> VulkanRenderer::capture_frame(ImDrawData& drawData, Vec2U size) {
+    auto& state = *state_;
     if (!state.frameOpen)
         return std::unexpected(RendererException("Vulkan capture without a started frame"));
     if (!state.active) {
@@ -2832,13 +2834,13 @@ Result<Image> VulkanRenderer::captureFrame(ImDrawData& drawData, Vec2U size) {
     auto bytes = Image::size_bytes(size, PixelFormat::RGBA32);
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
-    auto buffer = makeBuffer(state.device, *bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    auto buffer = make_buffer(state.device, *bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     if (!buffer)
         return std::unexpected(std::move(buffer.error()));
 
     auto& frame = state.active->get();
     FrameCapture capture{size, std::move(*buffer)};
-    auto presented = present(drawData, std::cref(capture));
+    auto presented = present_(drawData, std::cref(capture));
     if (!presented)
         return std::unexpected(std::move(presented.error()));
     if (!*presented)
@@ -2851,16 +2853,16 @@ Result<Image> VulkanRenderer::captureFrame(ImDrawData& drawData, Vec2U size) {
 }
 
 Result<bool>
-VulkanRenderer::present(ImDrawData& drawData,
-                        std::optional<std::reference_wrapper<FrameCapture const>> capture) {
-    auto& state = *m_state;
+VulkanRenderer::present_(ImDrawData& drawData,
+                         std::optional<std::reference_wrapper<FrameCapture const>> capture) {
+    auto& state = *state_;
     if (!state.frameOpen)
         return std::unexpected(RendererException("Vulkan present without a started frame"));
     state.frameOpen = false;
     if (!state.active)
         return false;
     auto& frame = state.active->get();
-    state.endRendering();
+    state.end_rendering();
     bool hdrOutput = state.outputSettings.mode == RenderOutputMode::Hdr10;
     if (hdrOutput) {
         // Flip the game's bottom-left image exactly once before top-left ImGui.
@@ -2868,9 +2870,9 @@ VulkanRenderer::present(ImDrawData& drawData,
         RENDER_REQUIRE(
             state.transform(state.screen, state.guiComposition, Vec4F(0, 0, 0, 0), true));
         if (state.gui) {
-            RENDER_REQUIRE(state.beginRendering(state.guiComposition, true));
+            RENDER_REQUIRE(state.begin_rendering(state.guiComposition, true));
             ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
-            state.endRendering();
+            state.end_rendering();
         }
         // PQ is deliberately last: alpha blending into PQ would be incorrect.
         RENDER_REQUIRE(state.transform(state.guiComposition, state.encodedOutput,
@@ -2946,8 +2948,8 @@ VulkanRenderer::present(ImDrawData& drawData,
         ImGui_ImplVulkan_RenderDrawData(&drawData, frame.command);
         vkCmdEndRendering(frame.command);
     }
-    if (guiResult != VK_SUCCESS)
-        return vkError("ImGui rendering", guiResult);
+    if (gGuiResult != VK_SUCCESS)
+        return vkError("ImGui rendering", gGuiResult);
     swapBarrier(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
     VK_REQUIRE(vkEndCommandBuffer(frame.command));
     VK_REQUIRE(vkResetFences(state.device->logical, 1, &frame.fence));

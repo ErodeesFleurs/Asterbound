@@ -51,13 +51,13 @@ struct UniverseServerPersistenceTestAccess {
         return server.clients_.value(id);
     }
     static auto create_ship(UniverseServer& server, WorldId const& id) {
-        std::lock_guard main_lock(server.mainLock_);
-        std::shared_lock clients_lock(server.clientsLock_);
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
         return server.create_world_(id);
     }
     static auto get_world(UniverseServer& server, WorldId const& id) {
-        std::lock_guard main_lock(server.mainLock_);
-        std::shared_lock clients_lock(server.clientsLock_);
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
         return server.get_world_(id);
     }
     static auto retire_worlds(UniverseServer& server) {
@@ -94,14 +94,14 @@ struct LocalContextPeer {
 
 std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer& server,
                                                                   Uuid const& uuid) {
-    auto [server_socket, client_socket] = LocalPacketSocket::open_pair();
-    UniverseConnection wire(std::move(client_socket));
+    auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
+    UniverseConnection wire(std::move(clientSocket));
     auto accepted =
-        std::async(std::launch::async, [&server, socket = std::move(server_socket)]() mutable {
+        std::async(std::launch::async, [&server, socket = std::move(serverSocket)]() mutable {
             return UniverseServerPersistenceTestAccess::accept(server, UniverseConnection(
                                                                            std::move(socket)));
         });
-    auto close_failed_peer = make_scope_exit([&] {
+    auto closeFailedPeer = make_scope_exit([&] {
         if (accepted.valid())
             wire.close();
     });
@@ -144,7 +144,7 @@ std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer
 }
 
 const GameTestRegistration
-    online_map("UniverseMap", "OnlineReloadRollbackAndServerPartition", [](GameTest& fixture) {
+    ONLINE_MAP("UniverseMap", "OnlineReloadRollbackAndServerPartition", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto universe = TestUniverse::create(root, {100, 100});
         if (!fixture.check(bool(universe),
@@ -157,18 +157,18 @@ const GameTestRegistration
         auto session = client->client_context();
         auto system = client->system_world_client();
         auto storage = client->player_storage();
-        auto original_id = player->uuid();
-        if (!fixture.check(original_id && session && system, "player has a connected system world"))
+        auto originalId = player->uuid();
+        if (!fixture.check(originalId && session && system, "player has a connected system world"))
             return;
-        auto server_id = session->server_uuid();
-        Uuid second_id(root.random());
+        auto serverId = session->server_uuid();
+        Uuid secondId(root.random());
         CelestialCoordinate const first(Vec3I(121, -45, 9)), second(Vec3I(122, -45, 9)),
             restored(Vec3I(123, -45, 9));
         auto visit = [&](CelestialCoordinate const& location) {
             auto started =
                 std::make_shared<SystemWorldStartPacket>(location.location(), List<ByteArray>{},
                                                          List<ByteArray>{},
-                                                         std::pair{*original_id,
+                                                         std::pair{*originalId,
                                                                    SystemLocation{Vec2F{0, 0}}});
             auto handled = system->handle_incoming_packet(std::move(started));
             return fixture.check(handled && *handled,
@@ -177,20 +177,20 @@ const GameTestRegistration
         auto original = player->disk_store();
         if (!fixture.check(bool(original), "save original player template") || !visit(first))
             return;
-        auto other = original->set("uuid", second_id.hex()).and_then([](Json const& save) {
+        auto other = original->set("uuid", secondId.hex()).and_then([](Json const& save) {
             return save.set("universeMap", JsonObject{});
         });
         if (!fixture.check(bool(other), "prepare second character"))
             return;
-        auto switched = client->reload_player(*other, second_id);
-        if (!fixture.check(switched && *switched && player->uuid() == second_id,
+        auto switched = client->reload_player(*other, secondId);
+        if (!fixture.check(switched && *switched && player->uuid() == secondId,
                            switched ? "switch to second character" : switched.error().what()) ||
             !visit(second))
             return;
         // Fail after the incoming map section has been decoded, forcing the real restore path.
         auto broken = original->set("codexes", false);
-        if (!fixture.check(broken && !client->reload_player(*broken, *original_id) &&
-                               player->uuid() == second_id,
+        if (!fixture.check(broken && !client->reload_player(*broken, *originalId) &&
+                               player->uuid() == secondId,
                            "late failure restores the second player") ||
             !visit(restored))
             return;
@@ -198,39 +198,39 @@ const GameTestRegistration
                            "persist exploration after rollback"))
             return;
         auto directory = File::relative_to((*universe)->storage_directory(), "player");
-        auto load_map = [&](Uuid const& id) {
+        auto loadMap = [&](Uuid const& id) {
             auto file =
                 VersionedJson::read_file(File::relative_to(directory, id.hex() + ".player"));
             return std::move(file)
                 .and_then([](VersionedJson const& save) { return save.content.get("universeMap"); })
                 .and_then(PlayerUniverseMap::create);
         };
-        auto first_map = load_map(*original_id);
-        auto second_map = load_map(second_id);
-        if (!fixture.check(bool(first_map),
-                           first_map ? "decode first saved map" : first_map.error().what()) ||
-            !fixture.check(bool(second_map),
-                           second_map ? "decode second saved map" : second_map.error().what()))
+        auto firstMap = loadMap(*originalId);
+        auto secondMap = loadMap(secondId);
+        if (!fixture.check(bool(firstMap),
+                           firstMap ? "decode first saved map" : firstMap.error().what()) ||
+            !fixture.check(bool(secondMap),
+                           secondMap ? "decode second saved map" : secondMap.error().what()))
             return;
-        first_map->set_server_uuid(server_id);
-        second_map->set_server_uuid(server_id);
+        firstMap->set_server_uuid(serverId);
+        secondMap->set_server_uuid(serverId);
         if (!fixture
-                 .check(first_map->is_mapped(first) == true &&
-                            first_map->is_mapped(second) == false &&
-                            first_map->is_mapped(restored) == false &&
-                            second_map->is_mapped(second) == true &&
-                            second_map->is_mapped(restored) == true,
+                 .check(firstMap->is_mapped(first) == true &&
+                            firstMap->is_mapped(second) == false &&
+                            firstMap->is_mapped(restored) == false &&
+                            secondMap->is_mapped(second) == true &&
+                            secondMap->is_mapped(restored) == true,
                         "post-switch and post-rollback system packets persist only to their owner"))
             return;
 
         if (!fixture.check(bool(client->disconnect()) && !player->universe_map()->is_mapped(second),
                            "disconnect leaves no active server for non-null coordinates"))
             return;
-        auto other_session =
-            ClientContext::create(root.logger(), Uuid(root.random()), second_id, 1, {});
-        if (!fixture.check(bool(other_session), "create a distinct server session"))
+        auto otherSession =
+            ClientContext::create(root.logger(), Uuid(root.random()), secondId, 1, {});
+        if (!fixture.check(bool(otherSession), "create a distinct server session"))
             return;
-        player->set_client_context(*other_session);
+        player->set_client_context(*otherSession);
         if (!fixture.check(player->universe_map()->is_mapped(second) == false,
                            "a different server starts unexplored"))
             return;
@@ -241,7 +241,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    persisted_state("ContextSession", "LateLoadErrorLeavesAllPersistedFieldsUnchanged",
+    PERSISTED_STATE("ContextSession", "LateLoadErrorLeavesAllPersistedFieldsUnchanged",
                     [](GameTest& fixture) {
                         auto created = create_context(fixture);
                         ASSERT_TRUE(created) << created.error().what();
@@ -274,7 +274,7 @@ const GameTestRegistration
                         EXPECT_EQ(*restored, *updated);
                     });
 
-const GameTestRegistration stale_context_storage(
+const GameTestRegistration STALE_CONTEXT_STORAGE(
     "ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto directory = File::temporary_directory(fixture.root().random());
@@ -296,24 +296,22 @@ const GameTestRegistration stale_context_storage(
         });
         auto& server = **universe;
         Uuid uuid(fixture.root().random());
-        auto old_peer = connect_local_peer(server, uuid);
-        if (!fixture.check(bool(old_peer),
-                           old_peer ? "connect old session" : old_peer.error().what()))
+        auto oldPeer = connect_local_peer(server, uuid);
+        if (!fixture.check(bool(oldPeer), oldPeer ? "connect old session" : oldPeer.error().what()))
             return;
         // Local login grants administrator permission but leaves the active flag off.
-        auto granted = server.set_admin(old_peer->id, true);
+        auto granted = server.set_admin(oldPeer->id, true);
         if (!fixture.check(bool(granted),
                            granted ? "enable admin on the old session" : granted.error().what()))
             return;
-        auto candidate = Access::context(server, old_peer->id);
+        auto candidate = Access::context(server, oldPeer->id);
         if (!fixture.check(candidate && candidate->is_admin(),
                            "capture the old administrator session"))
             return;
-        WorldId ship_id = ClientShipWorldId(uuid);
-        auto old_ship = Access::create_ship(server, ship_id);
-        if (!fixture.check(old_ship && *old_ship, old_ship
-                                                      ? "create the old session's real ship world"
-                                                      : old_ship.error().what()) ||
+        WorldId shipId = ClientShipWorldId(uuid);
+        auto oldShip = Access::create_ship(server, shipId);
+        if (!fixture.check(oldShip && *oldShip, oldShip ? "create the old session's real ship world"
+                                                        : oldShip.error().what()) ||
             !fixture.check(!candidate->ship_chunks().empty(),
                            "capture the old session's ship chunks"))
             return;
@@ -328,25 +326,25 @@ const GameTestRegistration stale_context_storage(
         if (!fixture.check(current && current != candidate && current->can_become_admin(),
                            "the same UUID has a new context with local takeover permission"))
             return;
-        fixture.check(!Access::context(server, old_peer->id), "the old registration is removed");
-        auto routed_world = Access::get_world(server, ship_id);
-        fixture.check(routed_world && !*routed_world, routed_world
-                                                          ? "the stopped world is no longer routed"
-                                                          : routed_world.error().what());
-        auto retired_worlds = Access::retire_worlds(server);
-        if (!fixture.check(bool(retired_worlds), retired_worlds ? "retire the stopped world"
-                                                                : retired_worlds.error().what()))
+        fixture.check(!Access::context(server, oldPeer->id), "the old registration is removed");
+        auto routedWorld = Access::get_world(server, shipId);
+        fixture.check(routedWorld && !*routedWorld, routedWorld
+                                                        ? "the stopped world is no longer routed"
+                                                        : routedWorld.error().what());
+        auto retiredWorlds = Access::retire_worlds(server);
+        if (!fixture.check(bool(retiredWorlds), retiredWorlds ? "retire the stopped world"
+                                                              : retiredWorlds.error().what()))
             return;
         fixture.check(current->ship_chunks().empty(),
                       "idle retirement does not publish old chunks to the replacement");
 
         auto filename = File::relative_to(*directory, uuid.hex() + ".clientcontext");
-        auto old_final = VersionedJson::read_file(filename);
-        if (!fixture.check(bool(old_final),
-                           old_final ? "read the old final save" : old_final.error().what()))
+        auto oldFinal = VersionedJson::read_file(filename);
+        if (!fixture.check(bool(oldFinal),
+                           oldFinal ? "read the old final save" : oldFinal.error().what()))
             return;
-        auto old_admin = old_final->content.get_bool("isAdmin");
-        fixture.check(old_admin && *old_admin, "the old final save records administrator state");
+        auto oldAdmin = oldFinal->content.get_bool("isAdmin");
+        fixture.check(oldAdmin && *oldAdmin, "the old final save records administrator state");
         auto changed = server.set_admin(replacement->id, false);
         if (!fixture.check(bool(changed), changed ? "change the replacement's admin state"
                                                   : changed.error().what()))
@@ -362,16 +360,16 @@ const GameTestRegistration stale_context_storage(
         auto saved = VersionedJson::read_file(filename);
         if (!fixture.check(bool(saved), saved ? "read the replacement save" : saved.error().what()))
             return;
-        auto current_admin = saved->content.get_bool("isAdmin");
-        fixture.check(current_admin && !*current_admin,
+        auto currentAdmin = saved->content.get_bool("isAdmin");
+        fixture.check(currentAdmin && !*currentAdmin,
                       "the stale candidate does not overwrite the replacement save");
-        auto old_revive = old_final->content.get("reviveWarp");
-        auto current_revive = saved->content.get("reviveWarp");
-        fixture.check(old_revive && current_revive && *old_revive == *current_revive,
+        auto oldRevive = oldFinal->content.get("reviveWarp");
+        auto currentRevive = saved->content.get("reviveWarp");
+        fixture.check(oldRevive && currentRevive && *oldRevive == *currentRevive,
                       "the replacement loaded the previous session's final revive position");
     });
 
-const GameTestRegistration retired_context_retry(
+const GameTestRegistration RETIRED_CONTEXT_RETRY(
     "ContextSession", "FailedContextWriteKeepsRetiredSessionForRetry", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto directory = File::temporary_directory(fixture.root().random());
@@ -441,7 +439,7 @@ const GameTestRegistration retired_context_retry(
                                : expected.error().what());
     });
 
-const GameTestRegistration sub_world_handles(
+const GameTestRegistration SUB_WORLD_HANDLES(
     "ContextSession", "NullAndClearEraseOnlyTheSelectedSubWorld", [](GameTest& fixture) {
         auto created = create_context(fixture);
         ASSERT_TRUE(created) << created.error().what();
@@ -470,7 +468,7 @@ const GameTestRegistration sub_world_handles(
         EXPECT_TRUE((*thread)->close());
     });
 
-const GameTestRegistration unanimated_character_warp(
+const GameTestRegistration UNANIMATED_CHARACTER_WARP(
     "CharacterSession", "UnanimatedWarpRejectsStaleCharacterRequests", [](GameTest& fixture) {
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();

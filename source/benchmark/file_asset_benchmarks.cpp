@@ -20,23 +20,23 @@ std::expected<Star::StreamOffset, Star::StarException> asset_length(Star::AssetS
     return source.file_size(path);
 }
 
-using BenchmarkFixtures::AssetKind;
-using BenchmarkFixtures::deterministic_bytes;
+using benchmark_fixtures::AssetKind;
+using benchmark_fixtures::deterministic_bytes;
 
 void asset_lengths(benchmark::State& state, AssetKind kind) {
     auto count = static_cast<std::size_t>(state.range(0));
-    BenchmarkFixtures::
+    benchmark_fixtures::
         with_asset_provider(state, kind, count, "file-benchmark",
                             "Asset provider indexed an incorrect number of deterministic files",
                             [&](auto const& source, auto const& paths, auto const& payloads) {
                                 std::vector<Star::StreamOffset> lengths(count);
-                                Star::StreamOffset expected_total = 0;
+                                Star::StreamOffset expectedTotal = 0;
                                 for (auto const& payload : payloads)
-                                    expected_total +=
+                                    expectedTotal +=
                                         static_cast<Star::StreamOffset>(payload.size());
                                 // Confirm consumer-visible bytes and metadata before sampling. Neither file
                                 // creation, packing, scanning nor these reads are part of the length query.
-                                Star::StreamOffset verified_total = 0;
+                                Star::StreamOffset verifiedTotal = 0;
                                 for (std::size_t i = 0; i != count; ++i) {
                                     auto bytes = source->read(paths[i]);
                                     auto length = asset_length(*source, paths[i]);
@@ -52,9 +52,9 @@ void asset_lengths(benchmark::State& state, AssetKind kind) {
                                                             "bytes or metadata length");
                                         return;
                                     }
-                                    verified_total += *length;
+                                    verifiedTotal += *length;
                                 }
-                                if (verified_total != expected_total) {
+                                if (verifiedTotal != expectedTotal) {
                                     state.SkipWithError(
                                         "Asset provider returned an incorrect total length");
                                     return;
@@ -76,22 +76,22 @@ void asset_lengths(benchmark::State& state, AssetKind kind) {
                                     benchmark::ClobberMemory();
                                     state.PauseTiming();
                                     Star::StreamOffset total = 0;
-                                    char const* validation_error = nullptr;
+                                    char const* validationError = nullptr;
                                     for (std::size_t i = 0; i != count; ++i) {
                                         if (lengths[i] !=
                                             static_cast<Star::StreamOffset>(payloads[i].size())) {
-                                            validation_error = "Timed asset length query returned "
-                                                               "an incorrect length";
+                                            validationError = "Timed asset length query returned "
+                                                              "an incorrect length";
                                             break;
                                         }
                                         total += lengths[i];
                                     }
-                                    if (!validation_error && total != expected_total)
-                                        validation_error =
+                                    if (!validationError && total != expectedTotal)
+                                        validationError =
                                             "Timed asset length batch returned an incorrect total";
                                     state.ResumeTiming();
-                                    if (validation_error) {
-                                        state.SkipWithError(validation_error);
+                                    if (validationError) {
+                                        state.SkipWithError(validationError);
                                         break;
                                     }
                                 }
@@ -103,29 +103,29 @@ void asset_lengths(benchmark::State& state, AssetKind kind) {
                             });
 }
 
-constexpr std::size_t btree_key_count = 64;
-constexpr std::size_t btree_seed_count = btree_key_count / 2;
-constexpr std::size_t btree_block_size = 4096;
-constexpr std::size_t btree_seed_value_size = 12288;
+constexpr std::size_t BTREE_KEY_COUNT = 64;
+constexpr std::size_t BTREE_SEED_COUNT = BTREE_KEY_COUNT / 2;
+constexpr std::size_t BTREE_BLOCK_SIZE = 4096;
+constexpr std::size_t BTREE_SEED_VALUE_SIZE = 12288;
 
 struct BTreeFixture {
     Star::Logger logger;
     Star::String path;
     std::shared_ptr<Star::File> device;
     std::unique_ptr<Star::BTreeDatabase> database;
-    Star::ByteArray seed_file;
-    std::array<Star::ByteArray, btree_key_count> keys;
-    std::array<Star::ByteArray, btree_key_count> seed_values;
-    std::array<Star::ByteArray, btree_key_count> inserted_values;
-    std::array<Star::ByteArray, btree_key_count> overwritten_values;
-    std::array<bool, btree_key_count * 2> overwrite_results{};
+    Star::ByteArray seedFile;
+    std::array<Star::ByteArray, BTREE_KEY_COUNT> keys;
+    std::array<Star::ByteArray, BTREE_KEY_COUNT> seedValues;
+    std::array<Star::ByteArray, BTREE_KEY_COUNT> insertedValues;
+    std::array<Star::ByteArray, BTREE_KEY_COUNT> overwrittenValues;
+    std::array<bool, BTREE_KEY_COUNT * 2> overwriteResults{};
 
     std::expected<void, Star::StarException> open_database() {
         device = std::make_shared<Star::File>(path);
         database = std::make_unique<Star::BTreeDatabase>(logger, "FileBenchmark", 4);
         if (auto result = database->set_auto_commit(false); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = database->set_block_size(btree_block_size); !result)
+        if (auto result = database->set_block_size(BTREE_BLOCK_SIZE); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = database->set_io_device(device); !result)
             return std::unexpected(std::move(result.error()));
@@ -147,21 +147,21 @@ struct BTreeFixture {
         return {};
     }
 
-    std::expected<void, Star::StarException> initialize(Star::String file_path,
-                                                        std::size_t value_size) {
-        path = std::move(file_path);
-        for (std::size_t i = 0; i != btree_key_count; ++i) {
+    std::expected<void, Star::StarException> initialize(Star::String filePath,
+                                                        std::size_t valueSize) {
+        path = std::move(filePath);
+        for (std::size_t i = 0; i != BTREE_KEY_COUNT; ++i) {
             keys[i] = Star::ByteArray(4, '\0');
             for (unsigned byte = 0; byte != 4; ++byte)
                 keys[i][byte] = static_cast<char>((i >> ((3 - byte) * 8)) & 255);
-            seed_values[i] = deterministic_bytes(btree_seed_value_size, i, 0);
-            inserted_values[i] = deterministic_bytes(value_size, i, 1);
-            overwritten_values[i] = deterministic_bytes(value_size, i, 2);
+            seedValues[i] = deterministic_bytes(BTREE_SEED_VALUE_SIZE, i, 0);
+            insertedValues[i] = deterministic_bytes(valueSize, i, 1);
+            overwrittenValues[i] = deterministic_bytes(valueSize, i, 2);
         }
         if (auto result = open_database(); !result)
             return result;
-        for (std::size_t i = 0; i != btree_seed_count; ++i) {
-            auto inserted = database->insert(keys[i], seed_values[i]);
+        for (std::size_t i = 0; i != BTREE_SEED_COUNT; ++i) {
+            auto inserted = database->insert(keys[i], seedValues[i]);
             if (!inserted)
                 return std::unexpected(std::move(inserted.error()));
             if (*inserted)
@@ -177,14 +177,14 @@ struct BTreeFixture {
         auto bytes = Star::File::read_file(path);
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        seed_file = std::move(*bytes);
+        seedFile = std::move(*bytes);
         return reset();
     }
 
     std::expected<void, Star::StarException> reset() {
         if (auto result = close_database(); !result)
             return result;
-        if (auto result = Star::File::write_file(seed_file, path); !result)
+        if (auto result = Star::File::write_file(seedFile, path); !result)
             return result;
         if (auto result = open_database(); !result)
             return result;
@@ -200,25 +200,25 @@ struct BTreeFixture {
     }
 
     std::expected<void, Star::StarException> stage_batch() {
-        for (std::size_t i = 0; i != btree_key_count; ++i) {
-            auto result = database->insert(keys[i], inserted_values[i]);
+        for (std::size_t i = 0; i != BTREE_KEY_COUNT; ++i) {
+            auto result = database->insert(keys[i], insertedValues[i]);
             if (!result)
                 return std::unexpected(std::move(result.error()));
-            overwrite_results[i] = *result;
+            overwriteResults[i] = *result;
         }
-        for (std::size_t i = 0; i != btree_key_count; ++i) {
-            auto result = database->insert(keys[i], overwritten_values[i]);
+        for (std::size_t i = 0; i != BTREE_KEY_COUNT; ++i) {
+            auto result = database->insert(keys[i], overwrittenValues[i]);
             if (!result)
                 return std::unexpected(std::move(result.error()));
-            overwrite_results[btree_key_count + i] = *result;
+            overwriteResults[BTREE_KEY_COUNT + i] = *result;
         }
         return {};
     }
 
     std::expected<void, Star::StarException> verify_overwrite_results() const {
-        for (std::size_t i = 0; i != btree_key_count; ++i) {
-            if (overwrite_results[i] != (i < btree_seed_count) ||
-                !overwrite_results[btree_key_count + i])
+        for (std::size_t i = 0; i != BTREE_KEY_COUNT; ++i) {
+            if (overwriteResults[i] != (i < BTREE_SEED_COUNT) ||
+                !overwriteResults[BTREE_KEY_COUNT + i])
                 return std::unexpected(Star::StarException(
                     "BTree insert/overwrite status did not match the fixed dataset"));
         }
@@ -229,18 +229,18 @@ struct BTreeFixture {
         auto count = database->record_count();
         if (!count)
             return std::unexpected(std::move(count.error()));
-        if (*count != (staged ? btree_key_count : btree_seed_count))
+        if (*count != (staged ? BTREE_KEY_COUNT : BTREE_SEED_COUNT))
             return std::unexpected(
                 Star::StarException("BTree record count did not match the fixed dataset"));
-        for (std::size_t i = 0; i != btree_key_count; ++i) {
+        for (std::size_t i = 0; i != BTREE_KEY_COUNT; ++i) {
             auto found = database->find(keys[i]);
             if (!found)
                 return std::unexpected(std::move(found.error()));
-            bool expected_present = staged || i < btree_seed_count;
-            if (found->has_value() != expected_present)
+            bool expectedPresent = staged || i < BTREE_SEED_COUNT;
+            if (found->has_value() != expectedPresent)
                 return std::unexpected(Star::StarException(
                     "BTree key presence did not survive stage/rollback/commit/reopen"));
-            if (expected_present && **found != (staged ? overwritten_values[i] : seed_values[i]))
+            if (expectedPresent && **found != (staged ? overwrittenValues[i] : seedValues[i]))
                 return std::unexpected(Star::StarException(
                     "BTree value bytes did not survive stage/rollback/commit/reopen"));
         }
@@ -281,13 +281,13 @@ struct BTreeFixture {
 enum class BTreeOperation { commit, rollback, concurrent_lookup };
 
 void concurrent_lookup(benchmark::State& state, BTreeFixture& fixture) {
-    constexpr unsigned sweeps = 8;
+    constexpr unsigned SWEEPS = 8;
     auto lookup = [&](std::size_t offset) {
-        for (unsigned pass = 0; pass < sweeps; ++pass) {
-            for (std::size_t i = 0; i < btree_key_count; ++i) {
-                auto index = (i + offset) % btree_key_count;
+        for (unsigned pass = 0; pass < SWEEPS; ++pass) {
+            for (std::size_t i = 0; i < BTREE_KEY_COUNT; ++i) {
+                auto index = (i + offset) % BTREE_KEY_COUNT;
                 auto found = fixture.database->contains(fixture.keys[index]);
-                if (!found || *found != (index < btree_seed_count))
+                if (!found || *found != (index < BTREE_SEED_COUNT))
                     return false;
             }
         }
@@ -299,28 +299,28 @@ void concurrent_lookup(benchmark::State& state, BTreeFixture& fixture) {
     }
     std::barrier rendezvous(2);
     bool stop = false;
-    bool worker_ok = true;
+    bool workerOk = true;
     std::jthread reader([&] {
         for (;;) {
             rendezvous.arrive_and_wait();
             if (stop)
                 return;
-            worker_ok = lookup(btree_seed_count);
+            workerOk = lookup(BTREE_SEED_COUNT);
             rendezvous.arrive_and_wait();
         }
     });
     for (auto _ : state) {
         rendezvous.arrive_and_wait();
-        auto caller_ok = lookup(0);
+        auto callerOk = lookup(0);
         rendezvous.arrive_and_wait();
-        if (!caller_ok || !worker_ok) {
+        if (!callerOk || !workerOk) {
             state.SkipWithError("Concurrent B-tree lookup returned wrong membership");
             break;
         }
     }
     stop = true;
     rendezvous.arrive_and_wait();
-    state.SetItemsProcessed(state.iterations() * 2 * sweeps * btree_key_count);
+    state.SetItemsProcessed(state.iterations() * 2 * SWEEPS * BTREE_KEY_COUNT);
 }
 
 void btree_transactions(benchmark::State& state, BTreeOperation operation) {
@@ -396,7 +396,7 @@ void btree_transactions(benchmark::State& state, BTreeOperation operation) {
     }
     if (auto result = fixture.close_database(); !result)
         state.SkipWithError(result.error().what());
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(btree_key_count * 2));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(BTREE_KEY_COUNT * 2));
     state.SetLabel(
         commit
             ? "128 mutations: 32 insert + 96 overwrite; real commit/sync timed; 4096-byte blocks; "

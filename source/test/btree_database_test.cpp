@@ -53,18 +53,18 @@ struct FailingCloseBuffer : Buffer {
 struct ReadBudgetFile : File {
     using File::File;
 
-    std::size_t block_size = 256;
-    unsigned full_block_reads = 0;
-    std::optional<unsigned> remaining_full_reads;
+    std::size_t blockSize = 256;
+    unsigned fullBlockReads = 0;
+    std::optional<unsigned> remainingFullReads;
 
     [[nodiscard]] std::expected<std::size_t, StarException>
     read_absolute(StreamOffset position, std::span<char> data) override {
-        if (position >= 512 && data.size() == block_size) {
-            ++full_block_reads;
-            if (remaining_full_reads) {
-                if (*remaining_full_reads == 0)
+        if (position >= 512 && data.size() == blockSize) {
+            ++fullBlockReads;
+            if (remainingFullReads) {
+                if (*remainingFullReads == 0)
                     return std::unexpected(IOException("Unexpected old block payload read"));
-                --*remaining_full_reads;
+                --*remainingFullReads;
             }
         }
         return File::read_absolute(position, data);
@@ -77,24 +77,24 @@ struct CommitFaultFile : File {
     using File::File;
 
     unsigned phase = 0;
-    unsigned fault_phase = 0;
-    bool write_fault = false;
-    bool short_root_write = false;
+    unsigned faultPhase = 0;
+    bool writeFault = false;
+    bool shortRootWrite = false;
     bool armed = false;
 
-    void arm(unsigned target_phase, bool fail_write, bool partial_root) {
+    void arm(unsigned targetPhase, bool failWrite, bool partialRoot) {
         phase = 0;
-        fault_phase = target_phase;
-        write_fault = fail_write;
-        short_root_write = partial_root;
+        faultPhase = targetPhase;
+        writeFault = failWrite;
+        shortRootWrite = partialRoot;
         armed = true;
     }
 
     [[nodiscard]] std::expected<std::size_t, StarException>
     write(std::span<char const> data) override {
-        if (armed && write_fault && phase == fault_phase) {
+        if (armed && writeFault && phase == faultPhase) {
             armed = false;
-            if (short_root_write)
+            if (shortRootWrite)
                 return File::write(data.first(std::min<std::size_t>(8, data.size() / 2)));
             return std::unexpected(IOException("Injected commit write failure"));
         }
@@ -103,7 +103,7 @@ struct CommitFaultFile : File {
 
     [[nodiscard]] std::expected<std::size_t, StarException>
     write_absolute(StreamOffset position, std::span<char const> data) override {
-        if (armed && write_fault && phase == fault_phase) {
+        if (armed && writeFault && phase == faultPhase) {
             armed = false;
             return std::unexpected(IOException("Injected commit block write failure"));
         }
@@ -111,7 +111,7 @@ struct CommitFaultFile : File {
     }
 
     [[nodiscard]] std::expected<void, StarException> sync() override {
-        if (armed && !write_fault && phase == fault_phase) {
+        if (armed && !writeFault && phase == faultPhase) {
             armed = false;
             return std::unexpected(IOException("Injected commit barrier failure"));
         }
@@ -122,9 +122,9 @@ struct CommitFaultFile : File {
     }
 };
 
-std::size_t const RandFactor = 0xd5a2f037;
-std::size_t const MaxSize = 400;
-std::uint32_t const MaxKey = 100000;
+std::size_t const RAND_FACTOR = 0xd5a2f037;
+std::size_t const MAX_SIZE = 400;
+std::uint32_t const MAX_KEY = 100000;
 
 ByteArray key_bytes(std::uint32_t k) {
     auto bytes = std::bit_cast<std::array<char, sizeof(k)>>(to_big_endian(k));
@@ -133,7 +133,7 @@ ByteArray key_bytes(std::uint32_t k) {
 
 ByteArray make_block(std::uint32_t k) {
     // Make sure not empty, because we test for existence with empty()
-    std::size_t size = (RandFactor * k) % (MaxSize - 1) + 1;
+    std::size_t size = (RAND_FACTOR * k) % (MAX_SIZE - 1) + 1;
     std::uint8_t val = (std::uint8_t)(k % 256);
 
     ByteArray b(size, 0);
@@ -223,7 +223,7 @@ void check_block_counts(BTreeDatabase& db) {
 }
 
 void test_btree_database(std::size_t testCount, std::size_t writeRepeat, std::size_t randCount,
-                         std::size_t rollbackCount, std::size_t block_size) {
+                         std::size_t rollbackCount, std::size_t blockSize) {
     auto randomResult = RandomService::create();
     ASSERT_TRUE(randomResult);
     auto& random = **randomResult;
@@ -238,7 +238,7 @@ void test_btree_database(std::size_t testCount, std::size_t writeRepeat, std::si
     ASSERT_TRUE(db.set_auto_commit(false));
 
     while (keySet.size() < testCount) {
-        auto key = random.uniform_uint(0, MaxKey);
+        auto key = random.uniform_uint(0, MAX_KEY);
         ASSERT_TRUE(key);
         keySet.add(*key);
     }
@@ -250,7 +250,7 @@ void test_btree_database(std::size_t testCount, std::size_t writeRepeat, std::si
     }
 
     db.set_index_cache_size(0);
-    ASSERT_TRUE(db.set_block_size(block_size));
+    ASSERT_TRUE(db.set_block_size(blockSize));
     ASSERT_TRUE(db.set_io_device(tmpFile));
     ASSERT_TRUE(db.open());
 
@@ -258,9 +258,9 @@ void test_btree_database(std::size_t testCount, std::size_t writeRepeat, std::si
     random.shuffle(keys);
     insert_all(random, db, keys);
 
-    auto record_count = db.record_count();
-    ASSERT_TRUE(record_count) << record_count.error().what();
-    EXPECT_EQ(*record_count, testCount);
+    auto recordCount = db.record_count();
+    ASSERT_TRUE(recordCount) << recordCount.error().what();
+    EXPECT_EQ(*recordCount, testCount);
 
     random.shuffle(keys);
     check_all(db, keys);
@@ -303,7 +303,7 @@ void test_btree_database(std::size_t testCount, std::size_t writeRepeat, std::si
     ASSERT_TRUE(db.close());
 
     // Set the wrong value, should be set to correct value in open()
-    ASSERT_TRUE(db.set_block_size(block_size + 512));
+    ASSERT_TRUE(db.set_block_size(blockSize + 512));
 
     ASSERT_TRUE(db.open());
 
@@ -422,7 +422,7 @@ TEST(BTreeDatabaseTest, Threading) {
                            });
         ASSERT_TRUE(deleter) << deleter.error().what();
 
-        auto cache_setter =
+        auto cacheSetter =
             Thread::invoke("databaseTestCacheSetter",
                            [&db]() -> std::expected<void, StarException> {
                                for (unsigned i = 0; i < 10000; ++i) {
@@ -431,15 +431,15 @@ TEST(BTreeDatabaseTest, Threading) {
                                }
                                return {};
                            });
-        ASSERT_TRUE(cache_setter) << cache_setter.error().what();
+        ASSERT_TRUE(cacheSetter) << cacheSetter.error().what();
 
         auto writerFinished = writer->finish();
         EXPECT_TRUE(writerFinished) << writerFinished.error().what();
         auto deleterFinished = deleter->finish();
         EXPECT_TRUE(deleterFinished) << deleterFinished.error().what();
         ASSERT_TRUE(writerFinished && deleterFinished);
-        auto cache_setter_finished = cache_setter->finish();
-        ASSERT_TRUE(cache_setter_finished) << cache_setter_finished.error().what();
+        auto cacheSetterFinished = cacheSetter->finish();
+        ASSERT_TRUE(cacheSetterFinished) << cacheSetterFinished.error().what();
 
         ASSERT_TRUE(db.close(false));
         ASSERT_TRUE(tmpFile->open(IOMode::Read));
@@ -475,43 +475,43 @@ TEST(BTreeDatabaseTest, Threading) {
 }
 
 TEST(BTreeDatabaseTest, FullBlockReplacementDoesNotReadDiscardedPayload) {
-    auto random_result = RandomService::create();
-    ASSERT_TRUE(random_result);
-    auto temporary_result = File::temporary_file(**random_result);
-    ASSERT_TRUE(temporary_result);
-    auto temporary = std::move(*temporary_result);
+    auto randomResult = RandomService::create();
+    ASSERT_TRUE(randomResult);
+    auto temporaryResult = File::temporary_file(**randomResult);
+    ASSERT_TRUE(temporaryResult);
+    auto temporary = std::move(*temporaryResult);
     auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
     auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
     Logger logger;
     BTreeDatabase db(logger, "TestDB", 4);
     ASSERT_TRUE(db.set_auto_commit(false));
-    ASSERT_TRUE(db.set_block_size(device->block_size));
+    ASSERT_TRUE(db.set_block_size(device->blockSize));
     ASSERT_TRUE(db.set_io_device(device));
 
     // Creating the empty root fully replaces its newly allocated block.
-    device->remaining_full_reads = 0;
+    device->remainingFullReads = 0;
     auto opened = db.open();
     ASSERT_TRUE(opened) << opened.error().what();
-    EXPECT_EQ(device->full_block_reads, 0u);
+    EXPECT_EQ(device->fullBlockReads, 0u);
 
     // Loading the committed leaf is necessary. Reading its old payload again
     // merely to stage its complete replacement is not.
-    device->remaining_full_reads = 1;
+    device->remainingFullReads = 1;
     auto inserted = db.insert(key_bytes(1), ByteArray(20, 'a'));
     ASSERT_TRUE(inserted) << inserted.error().what();
-    EXPECT_EQ(device->full_block_reads, 1u);
+    EXPECT_EQ(device->fullBlockReads, 1u);
 
     // Both the next leaf load and its replacement use the staged overlay.
-    device->remaining_full_reads = 0;
+    device->remainingFullReads = 0;
     inserted = db.insert(key_bytes(2), ByteArray(30, 'b'));
     ASSERT_TRUE(inserted) << inserted.error().what();
     inserted = db.insert(key_bytes(1), ByteArray(40, 'c'));
     ASSERT_TRUE(inserted) << inserted.error().what();
-    EXPECT_EQ(device->full_block_reads, 1u);
+    EXPECT_EQ(device->fullBlockReads, 1u);
     ASSERT_TRUE(db.commit());
     ASSERT_TRUE(db.close());
 
-    device->remaining_full_reads.reset();
+    device->remainingFullReads.reset();
     ASSERT_TRUE(db.open());
     auto first = db.find(key_bytes(1));
     ASSERT_TRUE(first) << first.error().what();
@@ -525,82 +525,82 @@ TEST(BTreeDatabaseTest, FullBlockReplacementDoesNotReadDiscardedPayload) {
 }
 
 TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
-    auto random_result = RandomService::create();
-    ASSERT_TRUE(random_result);
-    auto temporary_result = File::temporary_file(**random_result);
-    ASSERT_TRUE(temporary_result);
-    auto temporary = std::move(*temporary_result);
+    auto randomResult = RandomService::create();
+    ASSERT_TRUE(randomResult);
+    auto temporaryResult = File::temporary_file(**randomResult);
+    ASSERT_TRUE(temporaryResult);
+    auto temporary = std::move(*temporaryResult);
     auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
     auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
     Logger logger;
     BTreeDatabase db(logger, "TestDB", 4);
     ASSERT_TRUE(db.set_auto_commit(false));
-    ASSERT_TRUE(db.set_block_size(device->block_size));
+    ASSERT_TRUE(db.set_block_size(device->blockSize));
     ASSERT_TRUE(db.set_io_device(device));
     ASSERT_TRUE(db.open());
-    ByteArray large_value(3 * device->block_size, 'x');
-    ByteArray small_value(20, 's');
-    ByteArray other_value(30, 'o');
-    ASSERT_TRUE(db.insert(key_bytes(1), large_value));
+    ByteArray largeValue(3 * device->blockSize, 'x');
+    ByteArray smallValue(20, 's');
+    ByteArray otherValue(30, 'o');
+    ASSERT_TRUE(db.insert(key_bytes(1), largeValue));
     ASSERT_TRUE(db.commit());
 
-    ASSERT_TRUE(db.insert(key_bytes(1), small_value));
-    ASSERT_TRUE(db.insert(key_bytes(2), other_value));
+    ASSERT_TRUE(db.insert(key_bytes(1), smallValue));
+    ASSERT_TRUE(db.insert(key_bytes(2), otherValue));
     ASSERT_TRUE(db.rollback());
     auto original = db.find(key_bytes(1));
     ASSERT_TRUE(original) << original.error().what();
     ASSERT_TRUE(*original);
-    EXPECT_EQ(**original, large_value);
+    EXPECT_EQ(**original, largeValue);
     auto absent = db.find(key_bytes(2));
     ASSERT_TRUE(absent) << absent.error().what();
     EXPECT_FALSE(*absent);
 
-    auto file_size = temporary->size();
-    ASSERT_TRUE(file_size) << file_size.error().what();
-    auto before = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
+    auto fileSize = temporary->size();
+    ASSERT_TRUE(fileSize) << fileSize.error().what();
+    auto before = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*fileSize));
     ASSERT_TRUE(before) << before.error().what();
-    ASSERT_TRUE(db.insert(key_bytes(1), small_value));
-    ASSERT_TRUE(db.insert(key_bytes(2), other_value));
+    ASSERT_TRUE(db.insert(key_bytes(1), smallValue));
+    ASSERT_TRUE(db.insert(key_bytes(2), otherValue));
 
     // Shrinking the leaf frees tail blocks. Staging the whole free-index block
     // acquires the old payload once and preserves every untouched padding byte.
-    device->full_block_reads = 0;
-    device->remaining_full_reads = 1;
+    device->fullBlockReads = 0;
+    device->remainingFullReads = 1;
     auto committed = db.commit();
     ASSERT_TRUE(committed) << committed.error().what();
-    EXPECT_EQ(device->full_block_reads, 1u);
-    device->remaining_full_reads.reset();
-    auto after = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
+    EXPECT_EQ(device->fullBlockReads, 1u);
+    device->remainingFullReads.reset();
+    auto after = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*fileSize));
     ASSERT_TRUE(after) << after.error().what();
-    unsigned free_index_blocks = 0;
-    for (std::size_t offset = 512; offset < after->size(); offset += device->block_size) {
-        auto block = after->span().subspan(offset, device->block_size);
+    unsigned freeIndexBlocks = 0;
+    for (std::size_t offset = 512; offset < after->size(); offset += device->blockSize) {
+        auto block = after->span().subspan(offset, device->blockSize);
         if (block[0] != 'F' || block[1] != 'F')
             continue;
-        ++free_index_blocks;
+        ++freeIndexBlocks;
         DataStreamExternalBuffer fields(block.subspan(6));
         auto count = fields.read<std::uint32_t>();
         ASSERT_TRUE(count) << count.error().what();
-        auto untouched_offset = 10 + sizeof(std::uint32_t) * *count;
-        ASSERT_LT(untouched_offset, device->block_size);
-        auto untouched = block.subspan(untouched_offset);
+        auto untouchedOffset = 10 + sizeof(std::uint32_t) * *count;
+        ASSERT_LT(untouchedOffset, device->blockSize);
+        auto untouched = block.subspan(untouchedOffset);
         EXPECT_TRUE(std::ranges::contains(untouched, 'x'));
         EXPECT_EQ(ByteArray(untouched),
-                  ByteArray(before->span().subspan(offset + untouched_offset,
-                                                   device->block_size - untouched_offset)));
+                  ByteArray(before->span().subspan(offset + untouchedOffset,
+                                                   device->blockSize - untouchedOffset)));
     }
-    EXPECT_EQ(free_index_blocks, 1u);
+    EXPECT_EQ(freeIndexBlocks, 1u);
 
     ASSERT_TRUE(db.close());
     ASSERT_TRUE(db.open());
     auto first = db.find(key_bytes(1));
     ASSERT_TRUE(first) << first.error().what();
     ASSERT_TRUE(*first);
-    EXPECT_EQ(**first, small_value);
+    EXPECT_EQ(**first, smallValue);
     auto second = db.find(key_bytes(2));
     ASSERT_TRUE(second) << second.error().what();
     ASSERT_TRUE(*second);
-    EXPECT_EQ(**second, other_value);
+    EXPECT_EQ(**second, otherValue);
     check_block_counts(db);
     EXPECT_TRUE(db.close());
 }
@@ -608,49 +608,49 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
 TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRollback) {
     auto random = RandomService::create();
     ASSERT_TRUE(random);
-    for (unsigned successful_reads : {0u, 1u, 2u}) {
+    for (unsigned successfulReads : {0u, 1u, 2u}) {
         for (bool retry : {false, true}) {
             SCOPED_TRACE(::testing::Message()
-                         << "prior FF blocks=" << successful_reads << " retry=" << retry);
+                         << "prior FF blocks=" << successfulReads << " retry=" << retry);
             auto file = File::temporary_file(**random);
             ASSERT_TRUE(file);
             auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*file)->remove()); });
             auto device = std::make_shared<ReadBudgetFile>((*file)->file_name());
-            device->block_size = 64;
+            device->blockSize = 64;
             Logger logger;
             BTreeDatabase db(logger, "TestDB", 4);
             ASSERT_TRUE(db.set_auto_commit(false));
-            ASSERT_TRUE(db.set_block_size(device->block_size));
+            ASSERT_TRUE(db.set_block_size(device->blockSize));
             ASSERT_TRUE(db.set_io_device(device));
             ASSERT_TRUE(db.open());
 
             auto key = key_bytes(1);
-            ByteArray large(20 * device->block_size, 'x');
+            ByteArray large(20 * device->blockSize, 'x');
             ByteArray small(8, 's');
             ASSERT_TRUE(db.insert(key, large));
             ASSERT_TRUE(db.commit());
             auto total = db.total_block_count();
             ASSERT_TRUE(total);
-            auto old_free = db.free_block_count();
-            ASSERT_TRUE(old_free);
-            ASSERT_EQ(*old_free, 0u);
+            auto oldFree = db.free_block_count();
+            ASSERT_TRUE(oldFree);
+            ASSERT_EQ(*oldFree, 0u);
 
             // The root is a single leaf both before and after shrinking. Its
             // released tails require several new FF heads; no existing head is read.
             ASSERT_TRUE(db.insert(key, small));
-            auto pending_free = db.free_block_count();
-            ASSERT_TRUE(pending_free);
-            ASSERT_EQ(*pending_free, *total - 1);
-            device->full_block_reads = 0;
-            device->remaining_full_reads = successful_reads;
+            auto pendingFree = db.free_block_count();
+            ASSERT_TRUE(pendingFree);
+            ASSERT_EQ(*pendingFree, *total - 1);
+            device->fullBlockReads = 0;
+            device->remainingFullReads = successfulReads;
             auto failed = db.commit();
             ASSERT_FALSE(failed);
             EXPECT_TRUE(failed.error().is<IOException>());
-            EXPECT_EQ(device->full_block_reads, successful_reads + 1);
-            device->remaining_full_reads.reset();
-            auto after_failure = db.free_block_count();
-            ASSERT_TRUE(after_failure) << after_failure.error().what();
-            EXPECT_EQ(*after_failure, *pending_free);
+            EXPECT_EQ(device->fullBlockReads, successfulReads + 1);
+            device->remainingFullReads.reset();
+            auto afterFailure = db.free_block_count();
+            ASSERT_TRUE(afterFailure) << afterFailure.error().what();
+            EXPECT_EQ(*afterFailure, *pendingFree);
             auto pending = db.find(key);
             ASSERT_TRUE(pending && *pending);
             EXPECT_EQ(**pending, small);
@@ -661,9 +661,9 @@ TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRoll
             auto recovered = db.find(key);
             ASSERT_TRUE(recovered && *recovered);
             EXPECT_EQ(**recovered, retry ? small : large);
-            auto recovered_free = db.free_block_count();
-            ASSERT_TRUE(recovered_free) << recovered_free.error().what();
-            EXPECT_EQ(*recovered_free, retry ? *pending_free : *old_free);
+            auto recoveredFree = db.free_block_count();
+            ASSERT_TRUE(recoveredFree) << recoveredFree.error().what();
+            EXPECT_EQ(*recoveredFree, retry ? *pendingFree : *oldFree);
             check_block_counts(db);
 
             // Consume the entire chain. Missing or repeated entries must not grow
@@ -679,12 +679,12 @@ TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRoll
             auto reused = db.find(key);
             ASSERT_TRUE(reused && *reused);
             EXPECT_EQ(**reused, large);
-            auto final_total = db.total_block_count();
-            ASSERT_TRUE(final_total);
-            EXPECT_EQ(*final_total, *total);
-            auto final_free = db.free_block_count();
-            ASSERT_TRUE(final_free);
-            EXPECT_EQ(*final_free, 0u);
+            auto finalTotal = db.total_block_count();
+            ASSERT_TRUE(finalTotal);
+            EXPECT_EQ(*finalTotal, *total);
+            auto finalFree = db.free_block_count();
+            ASSERT_TRUE(finalFree);
+            EXPECT_EQ(*finalFree, 0u);
             ASSERT_TRUE(db.close(true));
         }
     }
@@ -694,7 +694,7 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
     struct Fault {
         unsigned phase;
         bool write;
-        bool partial_root;
+        bool partialRoot;
     };
     std::array const faults{Fault{0, true, false},  Fault{0, false, false}, Fault{1, true, true},
                             Fault{1, false, false}, Fault{2, true, false},  Fault{2, false, false}};
@@ -703,12 +703,12 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
         for (bool retry : {false, true}) {
             SCOPED_TRACE(::testing::Message()
                          << "phase=" << fault.phase << " write=" << fault.write
-                         << " partial=" << fault.partial_root << " retry=" << retry);
-            auto random_result = RandomService::create();
-            ASSERT_TRUE(random_result);
-            auto temporary_result = File::temporary_file(**random_result);
-            ASSERT_TRUE(temporary_result);
-            auto temporary = std::move(*temporary_result);
+                         << " partial=" << fault.partialRoot << " retry=" << retry);
+            auto randomResult = RandomService::create();
+            ASSERT_TRUE(randomResult);
+            auto temporaryResult = File::temporary_file(**randomResult);
+            ASSERT_TRUE(temporaryResult);
+            auto temporary = std::move(*temporaryResult);
             auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
             auto device = std::make_shared<CommitFaultFile>(temporary->file_name());
             Logger logger;
@@ -734,7 +734,7 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
             ASSERT_TRUE(before) << before.error().what();
             ASSERT_TRUE(db.insert(key_bytes(0), changed));
             ASSERT_TRUE(db.insert(key_bytes(2), added));
-            device->arm(fault.phase, fault.write, fault.partial_root);
+            device->arm(fault.phase, fault.write, fault.partialRoot);
             auto committed = db.commit();
             ASSERT_FALSE(committed);
             EXPECT_TRUE(committed.error().is<IOException>());
@@ -744,21 +744,21 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
             ASSERT_TRUE(pending) << pending.error().what();
             ASSERT_TRUE(*pending);
             EXPECT_EQ(**pending, changed);
-            auto pending_added = db.find(key_bytes(2));
-            ASSERT_TRUE(pending_added) << pending_added.error().what();
-            ASSERT_TRUE(*pending_added);
-            EXPECT_EQ(**pending_added, added);
+            auto pendingAdded = db.find(key_bytes(2));
+            ASSERT_TRUE(pendingAdded) << pendingAdded.error().what();
+            ASSERT_TRUE(*pendingAdded);
+            EXPECT_EQ(**pendingAdded, added);
 
-            auto failed_header = temporary->read_bytes_absolute(0, 512);
-            ASSERT_TRUE(failed_header) << failed_header.error().what();
-            bool selector_was_written = fault.phase == 2 && !fault.write;
-            EXPECT_EQ((*failed_header)[32] != (*before)[32], selector_was_written);
-            EXPECT_EQ(ByteArray(failed_header->span().first(32)),
+            auto failedHeader = temporary->read_bytes_absolute(0, 512);
+            ASSERT_TRUE(failedHeader) << failedHeader.error().what();
+            bool selectorWasWritten = fault.phase == 2 && !fault.write;
+            EXPECT_EQ((*failedHeader)[32] != (*before)[32], selectorWasWritten);
+            EXPECT_EQ(ByteArray(failedHeader->span().first(32)),
                       ByteArray(before->span().first(32)));
-            EXPECT_EQ(ByteArray(failed_header->span().subspan(67)), ByteArray(padding));
-            auto old_root_offset = (*before)[32] ? 50u : 33u;
-            EXPECT_EQ(ByteArray(failed_header->span().subspan(old_root_offset, 17)),
-                      ByteArray(before->span().subspan(old_root_offset, 17)));
+            EXPECT_EQ(ByteArray(failedHeader->span().subspan(67)), ByteArray(padding));
+            auto oldRootOffset = (*before)[32] ? 50u : 33u;
+            EXPECT_EQ(ByteArray(failedHeader->span().subspan(oldRootOffset, 17)),
+                      ByteArray(before->span().subspan(oldRootOffset, 17)));
 
             if (retry) {
                 ASSERT_TRUE(db.commit());
@@ -776,16 +776,16 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
                 EXPECT_EQ(**recovered, changed);
             else
                 EXPECT_TRUE(**recovered == original || **recovered == changed);
-            auto recovered_added = db.find(key_bytes(2));
-            ASSERT_TRUE(recovered_added) << recovered_added.error().what();
+            auto recoveredAdded = db.find(key_bytes(2));
+            ASSERT_TRUE(recoveredAdded) << recoveredAdded.error().what();
             if (retry)
-                ASSERT_TRUE(*recovered_added);
-            if (*recovered_added)
-                EXPECT_EQ(**recovered_added, added);
-            auto recovered_retained = db.find(key_bytes(1));
-            ASSERT_TRUE(recovered_retained) << recovered_retained.error().what();
-            ASSERT_TRUE(*recovered_retained);
-            EXPECT_EQ(**recovered_retained, retained);
+                ASSERT_TRUE(*recoveredAdded);
+            if (*recoveredAdded)
+                EXPECT_EQ(**recoveredAdded, added);
+            auto recoveredRetained = db.find(key_bytes(1));
+            ASSERT_TRUE(recoveredRetained) << recoveredRetained.error().what();
+            ASSERT_TRUE(*recoveredRetained);
+            EXPECT_EQ(**recoveredRetained, retained);
             check_block_counts(db);
             ASSERT_TRUE(db.insert(key_bytes(3), make_block(3)));
             ASSERT_TRUE(db.close());
@@ -794,9 +794,9 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
             ASSERT_TRUE(subsequent) << subsequent.error().what();
             ASSERT_TRUE(*subsequent);
             EXPECT_EQ(**subsequent, make_block(3));
-            auto final_padding = temporary->read_bytes_absolute(67, padding.size());
-            ASSERT_TRUE(final_padding) << final_padding.error().what();
-            EXPECT_EQ(*final_padding, ByteArray(padding));
+            auto finalPadding = temporary->read_bytes_absolute(67, padding.size());
+            ASSERT_TRUE(finalPadding) << finalPadding.error().what();
+            EXPECT_EQ(*finalPadding, ByteArray(padding));
             EXPECT_TRUE(db.close());
         }
     }
@@ -840,9 +840,9 @@ TEST(BTreeDatabaseTest, FailedCommitIsReportedWithoutDestructorRetry) {
     if (*uncertain)
         EXPECT_EQ(**uncertain, make_block(1));
     auto recoveredCount = *uncertain ? 2u : 1u;
-    auto record_count = recovered.record_count();
-    ASSERT_TRUE(record_count) << record_count.error().what();
-    EXPECT_EQ(*record_count, recoveredCount);
+    auto recordCount = recovered.record_count();
+    ASSERT_TRUE(recordCount) << recordCount.error().what();
+    EXPECT_EQ(*recordCount, recoveredCount);
     check_block_counts(recovered);
 
     ASSERT_TRUE(recovered.insert(key_bytes(2), make_block(2)));
@@ -895,18 +895,18 @@ TEST(BTreeDatabaseTest, FailedDeviceCloseIsConsumedOnce) {
 }
 
 TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
-    auto random_result = RandomService::create();
-    ASSERT_TRUE(random_result);
-    auto temporary_result = File::temporary_file(**random_result);
-    ASSERT_TRUE(temporary_result);
-    auto temporary = std::move(*temporary_result);
+    auto randomResult = RandomService::create();
+    ASSERT_TRUE(randomResult);
+    auto temporaryResult = File::temporary_file(**randomResult);
+    ASSERT_TRUE(temporaryResult);
+    auto temporary = std::move(*temporaryResult);
     auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
     auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
-    device->block_size = 64;
+    device->blockSize = 64;
     Logger logger;
     BTreeDatabase db(logger, "TestDB", 4);
     ASSERT_TRUE(db.set_auto_commit(false));
-    ASSERT_TRUE(db.set_block_size(device->block_size));
+    ASSERT_TRUE(db.set_block_size(device->blockSize));
     ASSERT_TRUE(db.set_io_device(device));
     db.set_index_cache_size(0);
     EXPECT_EQ(db.index_cache_size(), 1u);
@@ -920,21 +920,21 @@ TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
 
     // The last written path cannot remain entirely cached at capacity one.
     // Count real disk reads, not private cache state or implementation hooks.
-    device->full_block_reads = 0;
+    device->fullBlockReads = 0;
     auto found = db.find(key_bytes(511));
     ASSERT_TRUE(found) << found.error().what();
     ASSERT_TRUE(*found);
     EXPECT_EQ(**found, ByteArray(8, 'v'));
-    auto bounded_reads = device->full_block_reads;
+    auto boundedReads = device->fullBlockReads;
 
     db.set_index_cache_size(4096);
     ASSERT_TRUE(db.find(key_bytes(511)));
-    device->full_block_reads = 0;
+    device->fullBlockReads = 0;
     found = db.find(key_bytes(511));
     ASSERT_TRUE(found) << found.error().what();
     ASSERT_TRUE(*found);
     // Leaf overflow blocks are deliberately unchanged by the cache policy.
-    EXPECT_LT(device->full_block_reads, bounded_reads);
+    EXPECT_LT(device->fullBlockReads, boundedReads);
     ASSERT_TRUE(db.close());
     ASSERT_TRUE(db.open());
     found = db.find(key_bytes(511));
@@ -972,10 +972,10 @@ TEST(BTreeDatabaseTest, BorrowedVisitorsEmptyValuesAndRangeErase) {
             return {};
         }));
     EXPECT_EQ(visited, expected);
-    auto empty_value = db.find(key_bytes(0));
-    ASSERT_TRUE(empty_value) << empty_value.error().what();
-    ASSERT_TRUE(*empty_value);
-    EXPECT_TRUE((**empty_value).empty());
+    auto emptyValue = db.find(key_bytes(0));
+    ASSERT_TRUE(emptyValue) << emptyValue.error().what();
+    ASSERT_TRUE(*emptyValue);
+    EXPECT_TRUE((**emptyValue).empty());
 
     unsigned calls = 0;
     auto fail = [&](ByteArray const&, ByteArray const&) -> std::expected<void, StarException> {
@@ -1018,9 +1018,9 @@ TEST(BTreeDatabaseTest, BorrowedVisitorsEmptyValuesAndRangeErase) {
     auto restored = db.find(key_bytes(8), key_bytes(40));
     ASSERT_TRUE(restored) << restored.error().what();
     EXPECT_EQ(restored->size(), 32u);
-    auto all_erased = db.erase(key_bytes(0), key_bytes(48));
-    ASSERT_TRUE(all_erased) << all_erased.error().what();
-    EXPECT_EQ(all_erased->size(), 48u);
+    auto allErased = db.erase(key_bytes(0), key_bytes(48));
+    ASSERT_TRUE(allErased) << allErased.error().what();
+    EXPECT_EQ(allErased->size(), 48u);
     auto records = db.record_count();
     ASSERT_TRUE(records) << records.error().what();
     EXPECT_EQ(*records, 0u);
@@ -1068,8 +1068,8 @@ TEST(BTreeDatabaseTest, RangeEraseRetainsPerKeyCommitFailures) {
 }
 
 TEST(BTreeDatabaseTest, UnshiftableLeafMutationsSurviveRollbackAndReopen) {
-    for (bool large_on_left : {false, true}) {
-        SCOPED_TRACE(large_on_left);
+    for (bool largeOnLeft : {false, true}) {
+        SCOPED_TRACE(largeOnLeft);
         Logger logger;
         auto device = std::make_shared<Buffer>();
         BTreeDatabase db(logger, "TestDB", 4);
@@ -1078,8 +1078,8 @@ TEST(BTreeDatabaseTest, UnshiftableLeafMutationsSurviveRollbackAndReopen) {
         ASSERT_TRUE(db.set_io_device(device));
         ASSERT_TRUE(db.open());
 
-        ByteArray first(large_on_left ? 170 : 12, 'a');
-        ByteArray last(large_on_left ? 12 : 170, 'c');
+        ByteArray first(largeOnLeft ? 170 : 12, 'a');
+        ByteArray last(largeOnLeft ? 12 : 170, 'c');
         ByteArray middle(52, 'b');
         ASSERT_TRUE(db.insert(key_bytes(1), first));
         ASSERT_TRUE(db.insert(key_bytes(2), middle));
@@ -1093,7 +1093,7 @@ TEST(BTreeDatabaseTest, UnshiftableLeafMutationsSurviveRollbackAndReopen) {
         // full, but its sibling's only record is too large to move or merge.
         List<std::pair<ByteArray, ByteArray>> survivors = {{key_bytes(1), first},
                                                            {key_bytes(3), last}};
-        auto erase_middle = [&] {
+        auto eraseMiddle = [&] {
             auto erased = db.erase(key_bytes(2));
             ASSERT_TRUE(erased) << erased.error().what();
             ASSERT_TRUE(*erased);
@@ -1101,14 +1101,14 @@ TEST(BTreeDatabaseTest, UnshiftableLeafMutationsSurviveRollbackAndReopen) {
             ASSERT_TRUE(remaining) << remaining.error().what();
             EXPECT_EQ(*remaining, survivors);
         };
-        erase_middle();
+        eraseMiddle();
         ASSERT_TRUE(db.rollback());
         auto restored = db.find(key_bytes(2));
         ASSERT_TRUE(restored);
         ASSERT_TRUE(*restored);
         EXPECT_EQ(**restored, middle);
 
-        erase_middle();
+        eraseMiddle();
         ASSERT_TRUE(db.commit());
         ASSERT_TRUE(db.close());
         ASSERT_TRUE(db.open());

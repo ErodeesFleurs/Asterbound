@@ -87,22 +87,22 @@ import star.object_database;
 import star.algorithm;
 using namespace Star;
 
-String const InboundNode = "/tilesets/inboundnode.png";
-String const OutboundNode = "/tilesets/outboundnode.png";
-Vec3B const SourceLiquidBorderColor(0x80, 0x80, 0x00);
+String const INBOUND_NODE = "/tilesets/inboundnode.png";
+String const OUTBOUND_NODE = "/tilesets/outboundnode.png";
+Vec3B const SOURCE_LIQUID_BORDER_COLOR(0x80, 0x80, 0x00);
 
 [[nodiscard]]
-std::expected<void, StarException> scanMaterials(Root& root, TilesetUpdater& updater) {
-    auto materials_result = root.material_database();
-    if (!materials_result)
-        return std::unexpected(std::move(materials_result.error()));
-    auto const& materials = **materials_result;
-    auto assets_result = root.assets();
-    if (!assets_result)
-        return std::unexpected(std::move(assets_result.error()));
-    auto const& assets = **assets_result;
-    for (auto const& material_name : materials.material_names()) {
-        auto id = materials.material_id(material_name);
+std::expected<void, StarException> scan_materials(Root& root, TilesetUpdater& updater) {
+    auto materialsResult = root.material_database();
+    if (!materialsResult)
+        return std::unexpected(std::move(materialsResult.error()));
+    auto const& materials = **materialsResult;
+    auto assetsResult = root.assets();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto const& assets = **assetsResult;
+    for (auto const& materialName : materials.material_names()) {
+        auto id = materials.material_id(materialName);
         if (!id)
             return std::unexpected(std::move(id.error()));
         auto asset = materials.material_asset(*id);
@@ -113,34 +113,34 @@ std::expected<void, StarException> scanMaterials(Root& root, TilesetUpdater& upd
         auto source = assets.asset_source((*asset)->get().path);
         if (!source)
             return std::unexpected(std::move(source.error()));
-        auto render_profile = materials.material_render_profile(*id);
-        if (!render_profile)
+        auto renderProfile = materials.material_render_profile(*id);
+        if (!renderProfile)
             continue;
         auto tileset = materials.material_category(*id);
         if (!tileset)
             return std::unexpected(std::move(tileset.error()));
-        auto const& profile = render_profile->get();
-        auto image_path = profile.piece_image(profile.representativePiece, 0);
-        if (!image_path)
-            return std::unexpected(std::move(image_path.error()));
-        auto image = assets.image(*image_path);
+        auto const& profile = renderProfile->get();
+        auto imagePath = profile.piece_image(profile.representativePiece, 0);
+        if (!imagePath)
+            return std::unexpected(std::move(imagePath.error()));
+        auto image = assets.image(*imagePath);
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto short_description = materials.material_short_description(*id);
-        if (!short_description)
-            return std::unexpected(std::move(short_description.error()));
+        auto shortDescription = materials.material_short_description(*id);
+        if (!shortDescription)
+            return std::unexpected(std::move(shortDescription.error()));
         auto description = materials.material_description(*id);
         if (!description)
             return std::unexpected(std::move(description.error()));
-        Json properties = JsonObject{{"material", material_name},
-                                     {"//name", material_name},
-                                     {"//shortdescription", *short_description},
+        Json properties = JsonObject{{"material", materialName},
+                                     {"//name", materialName},
+                                     {"//shortdescription", *shortDescription},
                                      {"//description", *description}};
         auto category = tileset->to_lower();
         if (!category)
             return std::unexpected(std::move(category.error()));
-        updater.defineTile(std::make_shared<Tile>(
-            Tile{*source, "materials", *category, material_name, *image, properties}));
+        updater.define_tile(std::make_shared<Tile>(
+            Tile{*source, "materials", *category, materialName, *image, properties}));
     }
     return {};
 }
@@ -152,7 +152,7 @@ std::expected<void, StarException> scanMaterials(Root& root, TilesetUpdater& upd
 // image that we export.
 // We're going to ignore the fact that some objects have imagePositions that
 // aren't even aligned _to pixels_ (e.g. giftsmallmonsterbox).
-Vec2U objectPositionPadding(Vec2I imagePosition) {
+Vec2U object_position_padding(Vec2I imagePosition) {
     int pixelsX = imagePosition.x();
     int pixelsY = imagePosition.y();
 
@@ -163,8 +163,8 @@ Vec2U objectPositionPadding(Vec2I imagePosition) {
 }
 
 [[nodiscard]]
-std::expected<StringSet, StarException> categorizeObject(Root& root, String const& objectName,
-                                                         Vec2U imageSize) {
+std::expected<StringSet, StarException> categorize_object(Root& root, String const& objectName,
+                                                          Vec2U imageSize) {
     if (imageSize[0] >= 256 || imageSize[1] >= 256)
         return StringSet{"huge-objects"};
     auto assets = root.assets();
@@ -211,8 +211,8 @@ std::expected<StringSet, StarException> categorizeObject(Root& root, String cons
 
 [[nodiscard]]
 std::expected<void, StarException>
-drawNodes(Assets const& assets, std::shared_ptr<::Star::Image> const& image, Vec2I imagePosition,
-          JsonArray nodes, String nodeImagePath) {
+draw_nodes(Assets const& assets, std::shared_ptr<::Star::Image> const& image, Vec2I imagePosition,
+           JsonArray nodes, String nodeImagePath) {
     auto nodeImage = assets.image(nodeImagePath);
     if (!nodeImage)
         return std::unexpected(std::move(nodeImage.error()));
@@ -231,9 +231,9 @@ drawNodes(Assets const& assets, std::shared_ptr<::Star::Image> const& image, Vec
 
 [[nodiscard]]
 std::expected<void, StarException>
-defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objectName,
-                        List<std::shared_ptr<::Star::ObjectOrientation>> const& orientations,
-                        int orientationIndex) {
+define_object_orientation(Root& root, TilesetUpdater& updater, String const& objectName,
+                          List<std::shared_ptr<::Star::ObjectOrientation>> const& orientations,
+                          int orientationIndex) {
     auto assetsResult = root.assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -261,7 +261,7 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
         height = std::max(height, image->height());
     }
 
-    Vec2U imagePadding = objectPositionPadding(imagePosition);
+    Vec2U imagePadding = object_position_padding(imagePosition);
     imagePosition -= Vec2I(imagePadding);
 
     // Padding is added to the right hand side as well as the left so that
@@ -284,14 +284,14 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
     auto inputNodes = (*objectConfig)->config.get_array("inputNodes", {});
     if (!inputNodes)
         return std::unexpected(std::move(inputNodes.error()));
-    auto inputsDrawn = drawNodes(*assets, combinedImage, imagePosition, *inputNodes, InboundNode);
+    auto inputsDrawn = draw_nodes(*assets, combinedImage, imagePosition, *inputNodes, INBOUND_NODE);
     if (!inputsDrawn)
         return std::unexpected(std::move(inputsDrawn.error()));
     auto outputNodes = (*objectConfig)->config.get_array("outputNodes", {});
     if (!outputNodes)
         return std::unexpected(std::move(outputNodes.error()));
     auto outputsDrawn =
-        drawNodes(*assets, combinedImage, imagePosition, *outputNodes, OutboundNode);
+        draw_nodes(*assets, combinedImage, imagePosition, *outputNodes, OUTBOUND_NODE);
     if (!outputsDrawn)
         return std::unexpected(std::move(outputsDrawn.error()));
     auto example = objects->create_object(objectName);
@@ -318,7 +318,7 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
         properties["tilesetDirection"] = String(*directionName);
     }
 
-    auto tilesets = categorizeObject(root, objectName, imageSize);
+    auto tilesets = categorize_object(root, objectName, imageSize);
     if (!tilesets)
         return std::unexpected(std::move(tilesets.error()));
 
@@ -335,13 +335,13 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
     for (String const& tileset : *tilesets) {
         std::shared_ptr<::Star::Tile> tile = std::make_shared<Tile>(
             Tile{*source, "objects", tileset, tileName, combinedImage, properties});
-        updater.defineTile(tile);
+        updater.define_tile(tile);
     }
     return {};
 }
 
 [[nodiscard]]
-std::expected<void, StarException> scanObjects(Root& root, TilesetUpdater& updater) {
+std::expected<void, StarException> scan_objects(Root& root, TilesetUpdater& updater) {
     auto objects = root.object_database();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
@@ -358,13 +358,13 @@ std::expected<void, StarException> scanObjects(Root& root, TilesetUpdater& updat
             continue;
         }
         auto const& orientation = (**orientations)[0];
-        auto first = defineObjectOrientation(root, updater, objectName, **orientations, 0);
+        auto first = define_object_orientation(root, updater, objectName, **orientations, 0);
         if (!first)
             return std::unexpected(std::move(first.error()));
         for (unsigned i = 1; i < (*orientations)->size(); ++i) {
             if (i >= 2 || orientation->imagePosition != (**orientations)[i]->imagePosition) {
                 auto exported =
-                    defineObjectOrientation(root, updater, objectName, **orientations, i);
+                    define_object_orientation(root, updater, objectName, **orientations, i);
                 if (!exported)
                     return std::unexpected(std::move(exported.error()));
             }
@@ -374,7 +374,7 @@ std::expected<void, StarException> scanObjects(Root& root, TilesetUpdater& updat
 }
 
 [[nodiscard]]
-std::expected<void, StarException> scanLiquids(Root& root, TilesetUpdater& updater) {
+std::expected<void, StarException> scan_liquids(Root& root, TilesetUpdater& updater) {
     auto liquids = root.liquids_database();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
@@ -385,30 +385,30 @@ std::expected<void, StarException> scanLiquids(Root& root, TilesetUpdater& updat
     for (auto const& liquid : (*liquids)->all_liquid_settings()) {
         auto image = std::make_shared<Image>(imageSize, PixelFormat::RGBA32);
         image->fill(liquid.liquidColor);
-        auto asset_source = (*assets)->asset_source(liquid.path);
-        if (!asset_source)
-            return std::unexpected(std::move(asset_source.error()));
+        auto assetSource = (*assets)->asset_source(liquid.path);
+        if (!assetSource)
+            return std::unexpected(std::move(assetSource.error()));
         JsonObject properties{{"liquid", liquid.name}, {"//name", liquid.name}};
-        updater.defineTile(std::make_shared<Tile>(
-            Tile{*asset_source, "liquids", "liquids", liquid.name, image, properties}));
+        updater.define_tile(std::make_shared<Tile>(
+            Tile{*assetSource, "liquids", "liquids", liquid.name, image, properties}));
         auto sourceImage = std::make_shared<Image>(imageSize, PixelFormat::RGBA32);
         auto copied = sourceImage->copy_into(Vec2U(), *image);
         if (!copied)
             return std::unexpected(std::move(copied.error()));
         auto horizontal =
-            sourceImage->fill_rect(Vec2U(), Vec2U(image->width(), 1), SourceLiquidBorderColor);
+            sourceImage->fill_rect(Vec2U(), Vec2U(image->width(), 1), SOURCE_LIQUID_BORDER_COLOR);
         if (!horizontal)
             return std::unexpected(std::move(horizontal.error()));
         auto vertical =
-            sourceImage->fill_rect(Vec2U(), Vec2U(1, image->height()), SourceLiquidBorderColor);
+            sourceImage->fill_rect(Vec2U(), Vec2U(1, image->height()), SOURCE_LIQUID_BORDER_COLOR);
         if (!vertical)
             return std::unexpected(std::move(vertical.error()));
-        String source_name = liquid.name + "_source";
+        String sourceName = liquid.name + "_source";
         properties["source"] = "true";
-        properties["//name"] = source_name;
+        properties["//name"] = sourceName;
         properties["//shortdescription"] = "Endless " + liquid.name;
-        updater.defineTile(std::make_shared<Tile>(
-            Tile{*asset_source, "liquids", "liquids", source_name, sourceImage, properties}));
+        updater.define_tile(std::make_shared<Tile>(
+            Tile{*assetSource, "liquids", "liquids", sourceName, sourceImage, properties}));
     }
     return {};
 }
@@ -425,11 +425,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto run = [&]() -> std::expected<int, StarException> {
-        auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
-        if (!root_loader)
-            return std::unexpected(std::move(root_loader.error()));
-        root_loader->set_summary("Updates Tiled JSON tilesets in unpacked assets directories");
-        auto initialized = root_loader->command_init_or_die(native_arguments(argc, argv));
+        auto rootLoader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
+        if (!rootLoader)
+            return std::unexpected(std::move(rootLoader.error()));
+        rootLoader->set_summary("Updates Tiled JSON tilesets in unpacked assets directories");
+        auto initialized = rootLoader->command_init_or_die(native_arguments(argc, argv));
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto& root = initialized->first;
@@ -441,20 +441,20 @@ int main(int argc, char** argv) {
             auto logged = root->logger().info("Assets source: \"{}\"", source);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
-            auto defined = updater.defineAssetSource(source);
+            auto defined = updater.define_asset_source(source);
             if (!defined)
                 return std::unexpected(std::move(defined.error()));
         }
-        auto materials = scanMaterials(*root, updater);
+        auto materials = scan_materials(*root, updater);
         if (!materials)
             return std::unexpected(std::move(materials.error()));
-        auto objects = scanObjects(*root, updater);
+        auto objects = scan_objects(*root, updater);
         if (!objects)
             return std::unexpected(std::move(objects.error()));
-        auto liquids = scanLiquids(*root, updater);
+        auto liquids = scan_liquids(*root, updater);
         if (!liquids)
             return std::unexpected(std::move(liquids.error()));
-        auto exported = updater.exportTilesets();
+        auto exported = updater.export_tilesets();
         if (!exported)
             return std::unexpected(std::move(exported.error()));
         return 0;

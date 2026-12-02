@@ -29,8 +29,8 @@ struct DiagnosticPayload {
     return {};
 }
 
-template <typename T, std::size_t N>
-void expectVariantWire(T const& value, std::array<unsigned char, N> const& expected) {
+template <typename T, std::size_t n>
+void expect_variant_wire(T const& value, std::array<unsigned char, n> const& expected) {
     DataStreamBuffer stream;
     auto written = stream << value;
     ASSERT_TRUE(written);
@@ -211,9 +211,9 @@ TEST(EitherOperations, DuplicateSidesDistinguishBorrowsAndCopies) {
     EXPECT_EQ(copy, std::optional{12});
     EXPECT_FALSE(value.maybe_right());
     EXPECT_FALSE(value.maybe_right_ref());
-    auto wrong_right = value.right();
-    ASSERT_FALSE(wrong_right);
-    EXPECT_TRUE(wrong_right.error().is<EitherException>());
+    auto wrongRight = value.right();
+    ASSERT_FALSE(wrongRight);
+    EXPECT_TRUE(wrongRight.error().is<EitherException>());
 
     value.set_right(value.left_ref());
     ASSERT_TRUE(value.is_right());
@@ -222,9 +222,9 @@ TEST(EitherOperations, DuplicateSidesDistinguishBorrowsAndCopies) {
     EXPECT_EQ(readonly.right()->get(), 34);
     EXPECT_EQ(readonly.maybe_right_ref()->get(), 34);
     EXPECT_FALSE(readonly.maybe_left_ref());
-    auto wrong_left = readonly.left();
-    ASSERT_FALSE(wrong_left);
-    EXPECT_TRUE(wrong_left.error().is<EitherException>());
+    auto wrongLeft = readonly.left();
+    ASSERT_FALSE(wrongLeft);
+    EXPECT_TRUE(wrongLeft.error().is<EitherException>());
 }
 
 TEST(EitherSerialization, DuplicatePayloadsUseHistoricalSideBytes) {
@@ -280,19 +280,19 @@ TEST(EitherSerialization, TruncatedReadsDoNotPublishPartialPayloads) {
 
 TEST(VariantSerialization, DiscriminantAndPayloadBytes) {
     using Value = std::variant<std::uint16_t, std::uint32_t>;
-    expectVariantWire(Value(std::in_place_index<0>, 0x1234),
-                      std::array<unsigned char, 3>{0x00, 0x12, 0x34});
-    expectVariantWire(Value(std::in_place_index<1>, 0x89abcdefu),
-                      std::array<unsigned char, 5>{0x01, 0x89, 0xab, 0xcd, 0xef});
+    expect_variant_wire(Value(std::in_place_index<0>, 0x1234),
+                        std::array<unsigned char, 3>{0x00, 0x12, 0x34});
+    expect_variant_wire(Value(std::in_place_index<1>, 0x89abcdefu),
+                        std::array<unsigned char, 5>{0x01, 0x89, 0xab, 0xcd, 0xef});
 }
 
 TEST(VariantSerialization, MonostateAndDuplicateAlternativeBytes) {
     using Value = std::variant<std::monostate, std::uint16_t, std::uint16_t>;
-    expectVariantWire(Value{}, std::array<unsigned char, 1>{0x00});
-    expectVariantWire(Value(std::in_place_index<1>, 0x1234),
-                      std::array<unsigned char, 3>{0x01, 0x12, 0x34});
-    expectVariantWire(Value(std::in_place_index<2>, 0x1234),
-                      std::array<unsigned char, 3>{0x02, 0x12, 0x34});
+    expect_variant_wire(Value{}, std::array<unsigned char, 1>{0x00});
+    expect_variant_wire(Value(std::in_place_index<1>, 0x1234),
+                        std::array<unsigned char, 3>{0x01, 0x12, 0x34});
+    expect_variant_wire(Value(std::in_place_index<2>, 0x1234),
+                        std::array<unsigned char, 3>{0x02, 0x12, 0x34});
 }
 
 TEST(VariantSerialization, DynamicGroupResetHasNoPayload) {

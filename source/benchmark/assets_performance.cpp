@@ -51,7 +51,7 @@ struct AssetWorkerBenchmarkAccess {
             return std::unexpected(
                 StarException("Asset worker stopped before benchmark completion"));
         lock.unlock();
-        std::lock_guard lua_lock(assets.luaMutex_);
+        std::lock_guard luaLock(assets.luaMutex_);
         return assets.luaEngine_->memory_usage();
     }
 
@@ -67,8 +67,8 @@ struct AssetWorkerBenchmarkAccess {
 
 namespace {
 
-void assetWorkers(benchmark::State& state, PerformanceBenchmarkSession& session,
-                  bool mixed = false) {
+void asset_workers(benchmark::State& state, PerformanceBenchmarkSession& session,
+                   bool mixed = false) {
     auto directory = File::temporary_directory(session.root.random());
     if (!directory) {
         session.fail(state, directory.error());
@@ -181,7 +181,7 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
     auto directory = File::temporary_directory(session.root.random());
     if (!directory)
         return session.fail(state, directory.error());
-    auto remove_fixture = make_scope_exit([&] {
+    auto removeFixture = make_scope_exit([&] {
         if (auto result = File::remove_all(*directory); !result)
             session.fail(state, result.error());
     });
@@ -190,9 +190,9 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
     };
     if (auto preload = store("preload.config", "[]"); !preload)
         return session.fail(state, preload.error());
-    auto in_flight = static_cast<std::size_t>(state.range(0));
+    auto inFlight = static_cast<std::size_t>(state.range(0));
     StringList patched, plain;
-    for (std::size_t i = 0; i != in_flight; ++i) {
+    for (std::size_t i = 0; i != inFlight; ++i) {
         auto name = String(Star::format("patched{}.json", i));
         if (auto written = store(name, "{}"); !written)
             return session.fail(state, written.error());
@@ -218,16 +218,16 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
         if (!assets)
             return session.fail(state, assets.error());
         std::vector<std::future<std::expected<Json, StarException>>> readers;
-        readers.reserve(in_flight);
-        auto lua_lock = AssetWorkerBenchmarkAccess::hold_lua(**assets);
-        if (in_flight == 0)
-            lua_lock.unlock();
+        readers.reserve(inFlight);
+        auto luaLock = AssetWorkerBenchmarkAccess::hold_lua(**assets);
+        if (inFlight == 0)
+            luaLock.unlock();
         for (auto const& path : patched)
             readers.push_back(
                 std::async(std::launch::async, [&assets, &path] { return (*assets)->json(path); }));
         // A synchronous load entering Working does not signal the completion CV.
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (AssetWorkerBenchmarkAccess::queued_count(**assets) != in_flight) {
+        while (AssetWorkerBenchmarkAccess::queued_count(**assets) != inFlight) {
             if (std::chrono::steady_clock::now() >= deadline)
                 return session.fail(state, "Synchronous loads did not all enter the queue");
             std::this_thread::yield();
@@ -236,12 +236,12 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
         for (auto const& path : plain) {
             if (auto queued = (*assets)->queue_jsons(StringList{path}); !queued)
                 return session.fail(state, queued.error());
-            if (!AssetWorkerBenchmarkAccess::await_queue_size(**assets, in_flight))
+            if (!AssetWorkerBenchmarkAccess::await_queue_size(**assets, inFlight))
                 return session.fail(state, "Idle worker did not complete a queued plain JSON");
         }
         state.PauseTiming();
-        if (lua_lock.owns_lock())
-            lua_lock.unlock();
+        if (luaLock.owns_lock())
+            luaLock.unlock();
         for (auto& reader : readers) {
             auto result = reader.get();
             if (!result)
@@ -268,25 +268,25 @@ void narrow_catalog_scan(benchmark::State& state, PerformanceBenchmarkSession& s
     auto indexed = (*assets)->scan_extension(suffix);
     if (!indexed)
         return session.fail(state, indexed.error());
-    std::size_t expected_count = 0;
+    std::size_t expectedCount = 0;
     for (auto const& key : indexed->get()) {
         auto matches = key.string().starts_with(prefix, String::CaseInsensitive);
         if (!matches)
             return session.fail(state, matches.error());
-        expected_count += *matches;
+        expectedCount += *matches;
     }
-    if (expected_count == 0 || expected_count == indexed->get().size())
+    if (expectedCount == 0 || expectedCount == indexed->get().size())
         return session.fail(state, "Expected a nonempty narrow prefix of the PNG catalog");
     for (auto _ : state) {
         auto matches = (*assets)->scan(prefix, suffix);
         if (!matches)
             return session.fail(state, matches.error());
-        if (matches->size() != expected_count)
+        if (matches->size() != expectedCount)
             return session.fail(state, "Narrow scan dropped or added paths");
         benchmark::DoNotOptimize(*matches);
     }
     state.counters["indexed"] = static_cast<double>(indexed->get().size());
-    state.counters["matched"] = static_cast<double>(expected_count);
+    state.counters["matched"] = static_cast<double>(expectedCount);
 }
 
 enum class CatalogWork { QueueList, QueueSet, SharedFrames, ReferenceCleanup };
@@ -295,7 +295,7 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
     auto directory = File::temporary_directory(session.root.random());
     if (!directory)
         return session.fail(state, directory.error());
-    auto remove_fixture = make_scope_exit([&] {
+    auto removeFixture = make_scope_exit([&] {
         if (auto result = File::remove_all(*directory); !result)
             session.fail(state, result.error());
     });
@@ -397,7 +397,7 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
 }  // namespace
 
 std::expected<void, StarException>
-registerAssetsPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
+register_assets_performance_benchmarks(PerformanceBenchmarkSession& session) {
     benchmark::RegisterBenchmark("Assets/IdleWorkerDispatch",
                                  [&](benchmark::State& state) {
                                      idle_worker_dispatch(state, session);
@@ -421,14 +421,14 @@ registerAssetsPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
             ->UseRealTime();
     }
     benchmark::RegisterBenchmark("Assets/QueuedLuaPatchesAndReclaim",
-                                 [&](benchmark::State& state) { assetWorkers(state, session); })
+                                 [&](benchmark::State& state) { asset_workers(state, session); })
         ->Args({64, 1})
         ->Args({256, 1})
         ->Args({256, 4})
         ->UseRealTime();
     benchmark::RegisterBenchmark("Assets/MixedQueuedJsonPatchesAndReclaim",
                                  [&](benchmark::State& state) {
-                                     assetWorkers(state, session, true);
+                                     asset_workers(state, session, true);
                                  })
         ->Args({256, 1})
         ->Args({256, 2})

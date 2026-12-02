@@ -98,21 +98,21 @@ TEST(JsonTest, ArrayRefBorrowsWithoutSharingOwnership) {
     ASSERT_TRUE(borrowed);
     EXPECT_TRUE(source.unique());
     EXPECT_EQ(borrowed->get(), (JsonArray{1, Json()}));
-    Json const wrong_type = JsonObject{};
-    expect_json_error(wrong_type.array_ref(), "Improper conversion to JsonArray from object");
+    Json const wrongType = JsonObject{};
+    expect_json_error(wrongType.array_ref(), "Improper conversion to JsonArray from object");
 }
 
 TEST(JsonTest, StringAndObjectRefsBorrowWithoutSharingOwnership) {
     Json const text = "café";
     Json const record = JsonObject{{"key", Json()}};
-    auto text_ref = text.string_ref();
-    auto record_ref = record.object_ref();
-    ASSERT_TRUE(text_ref);
-    ASSERT_TRUE(record_ref);
+    auto textRef = text.string_ref();
+    auto recordRef = record.object_ref();
+    ASSERT_TRUE(textRef);
+    ASSERT_TRUE(recordRef);
     EXPECT_TRUE(text.unique());
     EXPECT_TRUE(record.unique());
-    EXPECT_EQ(text_ref->get(), "café");
-    EXPECT_EQ(record_ref->get(), (JsonObject{{"key", Json()}}));
+    EXPECT_EQ(textRef->get(), "café");
+    EXPECT_EQ(recordRef->get(), (JsonObject{{"key", Json()}}));
     expect_json_error(record.string_ref(), "Cannot convert from object to string");
     expect_json_error(text.object_ref(), "Improper conversion to JsonObject from string");
 }
@@ -157,12 +157,12 @@ TEST(JsonTest, VectorAndPolygonBorrowsPreserveConversionOrder) {
 
 TEST(JsonTest, RectanglesDecodeBothShapesWithExistingErrors) {
     Json const flat = JsonArray{1, 2, 3, 4};
-    auto from_flat = json_to_recti(flat);
-    auto from_endpoints = json_to_recti(JsonArray{JsonArray{1, 2}, JsonArray{3, 4}});
-    ASSERT_TRUE(from_flat);
-    ASSERT_TRUE(from_endpoints);
-    EXPECT_EQ(json_from_recti(*from_flat), flat);
-    EXPECT_EQ(json_from_recti(*from_endpoints), flat);
+    auto fromFlat = json_to_recti(flat);
+    auto fromEndpoints = json_to_recti(JsonArray{JsonArray{1, 2}, JsonArray{3, 4}});
+    ASSERT_TRUE(fromFlat);
+    ASSERT_TRUE(fromEndpoints);
+    EXPECT_EQ(json_from_recti(*fromFlat), flat);
+    EXPECT_EQ(json_from_recti(*fromEndpoints), flat);
     EXPECT_TRUE(json_to_rectu(JsonArray{-1.5, 2, 3, 4}));
     expect_json_error(json_to_recti(JsonObject{}), "Json not an array in jsonToRectI");
     expect_json_error(json_to_recti(JsonArray{1, 2, 3}),
@@ -281,7 +281,7 @@ TEST(JsonTest, WeightedChoicePreservesNumericPayloadsAndDrawOrder) {
 
 TEST(JsonTest, OptionalNullSkipsConvertersAndFalseRemainsPresent) {
     int calls = 0;
-    auto from_json = [&calls](Json const& value) {
+    auto fromJson = [&calls](Json const& value) {
         ++calls;
         return value.to_bool();
     };
@@ -294,22 +294,22 @@ TEST(JsonTest, OptionalNullSkipsConvertersAndFalseRemainsPresent) {
     ASSERT_TRUE(*present);
     EXPECT_FALSE(**present);
     EXPECT_EQ(calls, 1);
-    auto invalid = json_to_optional<bool>(Json("not a bool"), from_json);
+    auto invalid = json_to_optional<bool>(Json("not a bool"), fromJson);
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<JsonException>());
     EXPECT_EQ(calls, 2);
 
-    auto to_json = [&calls](bool value) {
+    auto toJson = [&calls](bool value) {
         ++calls;
         return Json(value);
     };
-    auto absent_json = json_from_optional(std::optional<bool>{}, to_json);
-    ASSERT_TRUE(absent_json);
-    EXPECT_TRUE(absent_json->is_null());
+    auto absentJson = json_from_optional(std::optional<bool>{}, toJson);
+    ASSERT_TRUE(absentJson);
+    EXPECT_TRUE(absentJson->is_null());
     EXPECT_EQ(calls, 2);
-    auto false_json = json_from_optional(std::optional<bool>{false}, to_json);
-    ASSERT_TRUE(false_json);
-    EXPECT_EQ(*false_json, Json(false));
+    auto falseJson = json_from_optional(std::optional<bool>{false}, toJson);
+    ASSERT_TRUE(falseJson);
+    EXPECT_EQ(*falseJson, Json(false));
     EXPECT_EQ(calls, 3);
 }
 
@@ -318,17 +318,17 @@ TEST(JsonTest, OptionalConvertersPreserveErrorsWithoutFlatteningOtherValues) {
     auto empty = json_to_optional<bool>(Json(), reader);
     ASSERT_TRUE(empty);
     EXPECT_FALSE(*empty);
-    auto missing_reader = json_to_optional<bool>(Json(false), reader);
-    ASSERT_FALSE(missing_reader);
-    EXPECT_TRUE(missing_reader.error().is<JsonException>());
+    auto missingReader = json_to_optional<bool>(Json(false), reader);
+    ASSERT_FALSE(missingReader);
+    EXPECT_TRUE(missingReader.error().is<JsonException>());
 
     std::function<std::expected<Json, StarException>(bool)> writer;
-    auto absent_json = json_from_optional(std::optional<bool>{}, writer);
-    ASSERT_TRUE(absent_json);
-    EXPECT_TRUE(absent_json->is_null());
-    auto missing_writer = json_from_optional(std::optional<bool>{false}, writer);
-    ASSERT_FALSE(missing_writer);
-    EXPECT_TRUE(missing_writer.error().is<JsonException>());
+    auto absentJson = json_from_optional(std::optional<bool>{}, writer);
+    ASSERT_TRUE(absentJson);
+    EXPECT_TRUE(absentJson->is_null());
+    auto missingWriter = json_from_optional(std::optional<bool>{false}, writer);
+    ASSERT_FALSE(missingWriter);
+    EXPECT_TRUE(missingWriter.error().is<JsonException>());
 
     auto rejected =
         json_to_optional<bool>(Json(false), [](Json const&) -> std::expected<bool, StarException> {
@@ -336,20 +336,20 @@ TEST(JsonTest, OptionalConvertersPreserveErrorsWithoutFlatteningOtherValues) {
         });
     ASSERT_FALSE(rejected);
     EXPECT_TRUE(rejected.error().is<OutOfRangeException>());
-    auto rejected_json =
+    auto rejectedJson =
         json_from_optional(std::optional<bool>{false},
                            [](bool) -> std::expected<Json, StarException> {
                                return std::unexpected(OutOfRangeException("Rejected conversion"));
                            });
-    ASSERT_FALSE(rejected_json);
-    EXPECT_TRUE(rejected_json.error().is<OutOfRangeException>());
+    ASSERT_FALSE(rejectedJson);
+    EXPECT_TRUE(rejectedJson.error().is<OutOfRangeException>());
 
-    auto derived_error =
+    auto derivedError =
         json_to_optional<bool>(Json(false), [](Json const&) -> std::expected<bool, JsonException> {
             return std::unexpected(JsonException("Rejected conversion"));
         });
-    ASSERT_FALSE(derived_error);
-    EXPECT_TRUE(derived_error.error().is<JsonException>());
+    ASSERT_FALSE(derivedError);
+    EXPECT_TRUE(derivedError.error().is<JsonException>());
 
     auto ordinary = json_to_optional<JsonValueWithError>(Json(false), [](Json const&) {
         return JsonValueWithError{17};
@@ -872,24 +872,24 @@ TEST(JsonTest, NumericStreamPreservesKindsAndSignedZero) {
 
 TEST(JsonTest, StreamCallbacksCanReplaceSourceWithoutInvalidatingPayload) {
     struct ResettingBuilder : JsonBuilderStream {
-        explicit ResettingBuilder(Json& source) : m_source(source) {}
+        explicit ResettingBuilder(Json& source) : source_(source) {}
 
         std::expected<void, StarException> begin_array() override {
-            m_source = Json();
+            source_ = Json();
             return JsonBuilderStream::begin_array();
         }
 
         std::expected<void, StarException> begin_object() override {
-            m_source = Json();
+            source_ = Json();
             return JsonBuilderStream::begin_object();
         }
 
         std::expected<void, StarException> put_string_utf8(std::string_view text) override {
-            m_source = Json();
+            source_ = Json();
             return JsonBuilderStream::put_string_utf8(text);
         }
     private:
-        Json& m_source;
+        Json& source_;
     };
 
     for (std::string_view input : {R"({"nested":[7,"café"]})", R"([{"nested":"café"}])",
@@ -1099,13 +1099,13 @@ TEST(JsonTest, CheckedTextPreservesEscapesNumbersAndFailurePrefix) {
     ASSERT_TRUE(written);
     EXPECT_EQ(output.view(), std::string("prefix:") + expected->utf8());
 
-    TextBuffer invalid_output;
-    invalid_output.append("prefix:");
+    TextBuffer invalidOutput;
+    invalidOutput.append("prefix:");
     auto invalid =
-        write_text(invalid_output, Json(JsonArray{1, String(std::string_view("bad\xff", 4)), 2}));
+        write_text(invalidOutput, Json(JsonArray{1, String(std::string_view("bad\xff", 4)), 2}));
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<UnicodeException>());
-    EXPECT_EQ(invalid_output.view(), "prefix:[1,");
+    EXPECT_EQ(invalidOutput.view(), "prefix:[1,");
 }
 
 TEST(JsonTest, Utf8WhitespaceValidatesBeforeOutputAndPreservesBytes) {

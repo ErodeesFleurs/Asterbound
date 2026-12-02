@@ -12,9 +12,9 @@ import star.lru_cache;
 
 namespace {
 
-template <std::size_t capture_words, bool producer, bool single_worker>
+template <std::size_t captureWords, bool producer, bool singleWorker>
 bool run_batch(benchmark::State& state, Star::WorkerPool& pool,
-               std::array<std::uint64_t, capture_words> const& payload,
+               std::array<std::uint64_t, captureWords> const& payload,
                std::vector<std::uint64_t>& outputs,
                std::vector<std::conditional_t<producer, Star::WorkerPoolPromise<std::uint64_t>,
                                               Star::WorkerPoolHandle>>& completions,
@@ -47,7 +47,7 @@ bool run_batch(benchmark::State& state, Star::WorkerPool& pool,
         }
         return true;
     };
-    if constexpr (!single_worker) {
+    if constexpr (!singleWorker) {
         if (!finish())
             return false;
     }
@@ -72,15 +72,15 @@ bool run_batch(benchmark::State& state, Star::WorkerPool& pool,
         }
         benchmark::DoNotOptimize(outputs[i]);
     }
-    if constexpr (single_worker)
+    if constexpr (singleWorker)
         return finish();
     return true;
 }
 
-template <std::size_t capture_words, bool producer, bool single_worker>
+template <std::size_t captureWords, bool producer, bool singleWorker>
 void worker_submission(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    std::array<std::uint64_t, capture_words> payload;
+    std::array<std::uint64_t, captureWords> payload;
     std::iota(payload.begin(), payload.end(), std::uint64_t{1});
     auto expected = std::accumulate(payload.begin(), payload.end(), std::uint64_t{0});
     std::vector<std::uint64_t> outputs(count);
@@ -91,9 +91,9 @@ void worker_submission(benchmark::State& state) {
 
     // Semantic preflight, fixture storage and native thread initialization are
     // outside the measured interval. Use exactly the measured submission path.
-    auto make_pool = [&]() -> std::unique_ptr<Star::WorkerPool> {
+    auto makePool = [&]() -> std::unique_ptr<Star::WorkerPool> {
         auto pool = std::make_unique<Star::WorkerPool>("worker-benchmark");
-        if constexpr (single_worker) {
+        if constexpr (singleWorker) {
             auto started = pool->start(1);
             if (!started) {
                 state.SkipWithError(started.error().what());
@@ -102,10 +102,10 @@ void worker_submission(benchmark::State& state) {
         }
         return pool;
     };
-    auto preflight = make_pool();
+    auto preflight = makePool();
     if (!preflight ||
-        !run_batch<capture_words, producer, single_worker>(state, *preflight, payload, outputs,
-                                                           completions, expected))
+        !run_batch<captureWords, producer, singleWorker>(state, *preflight, payload, outputs,
+                                                         completions, expected))
         return;
     preflight.reset();
     completions.clear();
@@ -113,13 +113,13 @@ void worker_submission(benchmark::State& state) {
         state.PauseTiming();
         completions.clear();
         std::fill(outputs.begin(), outputs.end(), 0);
-        auto pool = make_pool();
+        auto pool = makePool();
         state.ResumeTiming();
         if (!pool)
             break;
         bool success =
-            run_batch<capture_words, producer, single_worker>(state, *pool, payload, outputs,
-                                                              completions, expected);
+            run_batch<captureWords, producer, singleWorker>(state, *pool, payload, outputs,
+                                                            completions, expected);
         state.PauseTiming();
         pool.reset();
         state.ResumeTiming();
@@ -217,14 +217,14 @@ BENCHMARK(worker_active_finish)->Arg(256)->UseRealTime();
 
 enum class PollState { pending, success, failure };
 
-template <bool producer, PollState poll_state>
+template <bool producer, PollState pollState>
 void worker_poll(benchmark::State& state) {
     // No worker can complete a pending job. For terminal states finish it once,
     // outside the timer, then measure repeated observations of the same job.
     Star::WorkerPool pool("poll-benchmark");
     using Result = std::conditional_t<producer, int, void>;
     auto task = []() -> std::expected<Result, Star::StarException> {
-        if constexpr (poll_state == PollState::failure)
+        if constexpr (pollState == PollState::failure)
             return std::unexpected(Star::StarException("poll benchmark failure"));
         else
             return {};
@@ -235,7 +235,7 @@ void worker_poll(benchmark::State& state) {
         else
             return pool.add_work(task);
     }();
-    if constexpr (poll_state != PollState::pending) {
+    if constexpr (pollState != PollState::pending) {
         auto finished = pool.finish();
         if (!finished) {
             state.SkipWithError(finished.error().what());
@@ -243,12 +243,12 @@ void worker_poll(benchmark::State& state) {
         }
     }
     auto check = completion.poll();
-    if constexpr (poll_state == PollState::failure) {
+    if constexpr (pollState == PollState::failure) {
         if (check || !std::string_view(check.error().what()).contains("poll benchmark failure")) {
             state.SkipWithError("Poll did not return the job's failure");
             return;
         }
-    } else if (!check || *check != (poll_state == PollState::success)) {
+    } else if (!check || *check != (pollState == PollState::success)) {
         state.SkipWithError("Poll did not return the expected readiness");
         return;
     }
@@ -421,12 +421,12 @@ void thread_rw_contention(benchmark::State& state) {
 }
 
 struct IndexCacheFixture {
-    static constexpr unsigned key_count = 16;
+    static constexpr unsigned KEY_COUNT = 16;
     Star::SpinLock lock;
-    Star::LruCache<unsigned, std::shared_ptr<unsigned const>> cache{key_count};
+    Star::LruCache<unsigned, std::shared_ptr<unsigned const>> cache{KEY_COUNT};
 
     IndexCacheFixture() {
-        for (unsigned key = 0; key < key_count; ++key)
+        for (unsigned key = 0; key < KEY_COUNT; ++key)
             cache.insert_or_assign(key, std::make_shared<unsigned const>(key + 1));
     }
 
@@ -441,37 +441,37 @@ struct IndexCacheFixture {
 
 void thread_spin_index_cache(benchmark::State& state) {
     static IndexCacheFixture fixture;
-    constexpr auto count = IndexCacheFixture::key_count;
+    constexpr auto COUNT = IndexCacheFixture::KEY_COUNT;
     auto offset = static_cast<unsigned>(state.thread_index());
     std::uint64_t sum = 0;
     for (auto _ : state) {
-        for (unsigned i = 0; i < count; ++i) {
-            auto value = fixture.load((i + offset) % count);
+        for (unsigned i = 0; i < COUNT; ++i) {
+            auto value = fixture.load((i + offset) % COUNT);
             if (value)
                 sum += *value;
         }
     }
-    if (sum != static_cast<std::uint64_t>(state.iterations()) * (count * (count + 1) / 2))
+    if (sum != static_cast<std::uint64_t>(state.iterations()) * (COUNT * (COUNT + 1) / 2))
         state.SkipWithError("Incorrect BTree hot-index checksum");
-    state.SetItemsProcessed(state.iterations() * count);
+    state.SetItemsProcessed(state.iterations() * COUNT);
 }
 
-constexpr int sleep_samples = 101;
+constexpr int SLEEP_SAMPLES = 101;
 
 void thread_sleep_precise(benchmark::State& state) {
     using namespace std::chrono;
     auto requested = milliseconds(state.range(0));
-    std::array<double, sleep_samples> overshoot_us;
+    std::array<double, SLEEP_SAMPLES> overshootUs;
     std::size_t samples = 0;
     for (auto _ : state) {
         auto begin = steady_clock::now();
         Star::Thread::sleep_precise(static_cast<unsigned>(requested.count()));
-        overshoot_us[samples++] =
+        overshootUs[samples++] =
             duration<double, std::micro>(steady_clock::now() - begin - requested).count();
     }
     // The json cpu_time field is caller-thread CPU per sleep (unit: us).
     // Preserve negative errors: the old millisecond-rounded deadline can wake early.
-    auto measured = std::span(overshoot_us).first(samples);
+    auto measured = std::span(overshootUs).first(samples);
     std::ranges::sort(measured);
     auto percentile = [&](std::size_t p) { return measured[(p * samples + 99) / 100 - 1]; };
     state.counters["overshoot_p50_us"] = percentile(50);
@@ -489,7 +489,7 @@ BENCHMARK(thread_spin_index_cache)->Threads(1)->Threads(4)->UseRealTime();
 BENCHMARK(thread_sleep_precise)
     ->Arg(1)
     ->Arg(16)
-    ->Iterations(sleep_samples)
+    ->Iterations(SLEEP_SAMPLES)
     ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 

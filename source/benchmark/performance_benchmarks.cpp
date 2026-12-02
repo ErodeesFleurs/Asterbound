@@ -14,7 +14,7 @@ import star.string;
 
 namespace {
 
-std::expected<void, Star::StarException> requirePrivateStorage(Star::String const& storage) {
+std::expected<void, Star::StarException> require_private_storage(Star::String const& storage) {
     for (std::string_view name : {"player", "universe"}) {
         auto exists = Star::File::exists(Star::File::relative_to(storage, name));
         if (!exists)
@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
             return 1;
         return 1;
     }
-    Star::BenchmarkLifetime benchmark_lifetime(argc, argv);
+    Star::BenchmarkLifetime benchmarkLifetime(argc, argv);
     auto loader = Star::RootLoader::create({{}, {}, {}, Star::LogLevel::Error, true, {}});
     if (!loader) {
         if (!Star::print(*stderr, "{}\n", loader.error().what()))
@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto& settings = parsed->first;
-    if (auto privateStorage = requirePrivateStorage(settings.storageDirectory); !privateStorage) {
+    if (auto privateStorage = require_private_storage(settings.storageDirectory); !privateStorage) {
         if (!Star::print(*stderr, "{}\n", privateStorage.error().what()))
             return 1;
         return 1;
@@ -64,11 +64,11 @@ int main(int argc, char** argv) {
     }
     Star::PerformanceBenchmarkSession session{**root};
     auto registered =
-        Star::registerCollisionPerformanceBenchmarks(session)
-            .and_then([&] { return Star::registerLightingPerformanceBenchmarks(session); })
-            .and_then([&] { return Star::registerNetworkPerformanceBenchmarks(session); })
+        Star::register_collision_performance_benchmarks(session)
+            .and_then([&] { return Star::register_lighting_performance_benchmarks(session); })
+            .and_then([&] { return Star::register_network_performance_benchmarks(session); })
             .and_then([&] { return Star::register_liquid_performance_benchmarks(session); })
-            .and_then([&] { return Star::registerAssetsPerformanceBenchmarks(session); });
+            .and_then([&] { return Star::register_assets_performance_benchmarks(session); });
     if (!registered) {
         if (!Star::print(*stderr, "{}\n", registered.error().what()))
             return 1;

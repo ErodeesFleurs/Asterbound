@@ -80,11 +80,12 @@ their required spellings. Prefer declaration-specific naming suppressions to
 new global exceptions. For example, the public `hasher` aliases preserve the
 unordered-container interface, while `ZSTD_CCtx` and `ZSTD_DCtx` match zstd's C API.
 
-The native naming migration covers `source/core`, `source/base`, `source/game`,
-`source/frontend`, and `source/windowing`. Rename interface methods together
-with their overrides, including test doubles. For example, native widgets handle
-input via `Widget::send_event`; Lua callback names and widget IDs retain their
-asset spellings.
+The naming conventions apply throughout first-party `source/`, including platform
+backends, optional tools, tests and benchmarks. Keep entry points, SDK callbacks,
+Qt signals consumed by name, and externally selected test and benchmark names stable.
+Rename native interfaces together with all overrides, including test doubles.
+For example, native widgets handle input via `Widget::send_event`; Lua callback
+names and widget IDs retain their asset spellings.
 Check aggregate designators, dependent template uses, and friend fixtures.
 For example, `Assets::Settings::workerPoolSize` is native data;
 `VersioningDatabase::load_versioned_json` backs the unchanged Lua name `root.loadVersionedJson`.

@@ -19,9 +19,13 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef struct ZSTD_CCtx_s ZSTD_CCtx;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef ZSTD_DCtx ZSTD_DStream;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef ZSTD_CCtx ZSTD_CStream;
 import star.zstd_compression;
 import star.net_compatibility;
@@ -140,7 +144,7 @@ import star.server_rcon;
 
 using namespace Star;
 
-Json const AdditionalDefaultConfiguration =
+Json const ADDITIONAL_DEFAULT_CONFIGURATION =
     JsonObject{{"configurationVersion", JsonObject{{"server", 4}}},
                {"runQueryServer", false},
                {"queryServerPort", 21025},
@@ -154,21 +158,21 @@ Json const AdditionalDefaultConfiguration =
                {"serverOverrideAssetsDigest", Json()}};
 
 static std::expected<void, StarException> run_server(std::span<String const> argv,
-                                                     bool& diagnostic_reported) {
+                                                     bool& diagnosticReported) {
 #if defined STAR_SYSTEM_WINDOWS
     unsigned long exceptionStackSize = 131072;
     SetThreadStackGuarantee(&exceptionStackSize);
 #endif
-    auto root_loader = RootLoader::create({{},
-                                           AdditionalDefaultConfiguration,
-                                           String("starbound_server.log"),
-                                           LogLevel::Info,
-                                           false,
-                                           String("starbound_server.config")});
-    if (!root_loader)
-        return std::unexpected(std::move(root_loader.error()));
-    root_loader->set_version_name("Server");
-    auto initialized = root_loader->command_init_or_die(argv);
+    auto rootLoader = RootLoader::create({{},
+                                          ADDITIONAL_DEFAULT_CONFIGURATION,
+                                          String("starbound_server.log"),
+                                          LogLevel::Info,
+                                          false,
+                                          String("starbound_server.config")});
+    if (!rootLoader)
+        return std::unexpected(std::move(rootLoader.error()));
+    rootLoader->set_version_name("Server");
+    auto initialized = rootLoader->command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto root = std::move(initialized->first);
@@ -177,17 +181,17 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
 
-        auto signal_handler = SignalHandler::create();
-        if (!signal_handler)
-            return std::unexpected(std::move(signal_handler.error()));
+        auto signalHandler = SignalHandler::create();
+        if (!signalHandler)
+            return std::unexpected(std::move(signalHandler.error()));
 
         auto configuration = root->configuration();
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
         {
-            auto version_logged = root->logger().info("{}", root_loader->version_string());
-            if (!version_logged)
-                return std::unexpected(std::move(version_logged.error()));
+            auto versionLogged = root->logger().info("{}", rootLoader->version_string());
+            if (!versionLogged)
+                return std::unexpected(std::move(versionLogged.error()));
             auto rateSetting = (*configuration)->get("updateRate");
             if (!rateSetting)
                 return std::unexpected(std::move(rateSetting.error()));
@@ -228,15 +232,15 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             std::unique_ptr<ServerQueryThread> queryServer;
             std::unique_ptr<ServerRconThread> rconServer;
             auto session = [&]() -> std::expected<void, StarException> {
-                auto bind_address = [&configuration](String const& bind_key, String const& port_key)
+                auto bindAddress = [&configuration](String const& bindKey, String const& portKey)
                     -> std::expected<HostAddressWithPort, StarException> {
-                    auto bind = (*configuration)->get(bind_key);
+                    auto bind = (*configuration)->get(bindKey);
                     if (!bind)
                         return std::unexpected(std::move(bind.error()));
                     auto host = bind->to_string();
                     if (!host)
                         return std::unexpected(std::move(host.error()));
-                    auto port = (*configuration)->get(port_key);
+                    auto port = (*configuration)->get(portKey);
                     if (!port)
                         return std::unexpected(std::move(port.error()));
                     auto number = port->to_int();
@@ -245,7 +249,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     if (!std::in_range<std::uint16_t>(*number))
                         return std::unexpected(
                             NetworkException::format("{} must be a port between 0 and 65535",
-                                                     port_key));
+                                                     portKey));
                     return HostAddressWithPort::lookup(*host, static_cast<std::uint16_t>(*number));
                 };
 
@@ -256,7 +260,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                 if (!queryEnabled)
                     return std::unexpected(std::move(queryEnabled.error()));
                 if (*queryEnabled) {
-                    auto address = bind_address("queryServerBind", "queryServerPort");
+                    auto address = bindAddress("queryServerBind", "queryServerPort");
                     if (!address)
                         return std::unexpected(std::move(address.error()));
                     auto query = ServerQueryThread::create(*server, *address);
@@ -275,7 +279,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                 if (!rconEnabled)
                     return std::unexpected(std::move(rconEnabled.error()));
                 if (*rconEnabled) {
-                    auto address = bind_address("rconServerBind", "rconServerPort");
+                    auto address = bindAddress("rconServerBind", "rconServerPort");
                     if (!address)
                         return std::unexpected(std::move(address.error()));
                     auto rcon = ServerRconThread::create(*server, *address);
@@ -288,7 +292,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                 }
 
                 while (server->is_running()) {
-                    if (signal_handler->interrupted()) {
+                    if (signalHandler->interrupted()) {
                         auto interruptLogged = root->logger().info("Interrupt caught!");
                         if (!interruptLogged)
                             return std::unexpected(std::move(interruptLogged.error()));
@@ -346,28 +350,27 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             EmergencyLog::error("Fatal server error logging failed: {}",
                                 Star::exception_report(logged.error()));
         }
-        diagnostic_reported = true;
+        diagnosticReported = true;
     }
     return result;
 }
 
 int main(int argc, char** argv) {
     auto nativeRuntime = NativeRuntime::create();
-    bool diagnostic_reported = false;
+    bool diagnosticReported = false;
     auto result =
         nativeRuntime
-            ? run_server(native_arguments(argc, argv), diagnostic_reported)
+            ? run_server(native_arguments(argc, argv), diagnosticReported)
             : std::expected<void, StarException>(std::unexpected(std::move(nativeRuntime.error())));
     if (!result) {
         auto text = Star::exception_summary(result.error());
         EmergencyLog::error("Fatal server error: {}",
-                            diagnostic_reported ? text : Star::exception_report(result.error()));
+                            diagnosticReported ? text : Star::exception_report(result.error()));
 #if defined STAR_SYSTEM_WINDOWS
-        auto wide_text = String(std::move(text)).to_wstring();
+        auto wideText = String(std::move(text)).to_wstring();
         MessageBoxW(nullptr,
-                    wide_text
-                        ? wide_text->c_str()
-                        : L"Server startup failed; diagnostic conversion failed. See the log.",
+                    wideText ? wideText->c_str()
+                             : L"Server startup failed; diagnostic conversion failed. See the log.",
                     L"Asterbound server error", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
 #endif
         return 1;

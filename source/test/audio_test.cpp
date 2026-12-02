@@ -13,29 +13,29 @@ using namespace Star;
 
 namespace {
 std::expected<Audio, StarException> make_audio(std::span<std::int16_t const> samples,
-                                               unsigned channels = 1, unsigned sample_rate = 8) {
+                                               unsigned channels = 1, unsigned sampleRate = 8) {
     ByteArray bytes;
-    auto append_text = [&](std::string_view text) { bytes.append(std::span(text)); };
-    auto append_le = [&](std::uint32_t value, unsigned width) {
+    auto appendText = [&](std::string_view text) { bytes.append(std::span(text)); };
+    auto appendLe = [&](std::uint32_t value, unsigned width) {
         for (unsigned i = 0; i != width; ++i)
             bytes.push_back(static_cast<char>(value >> (8 * i)));
     };
-    auto data_size = static_cast<std::uint32_t>(samples.size_bytes());
-    bytes.reserve(44 + data_size);
-    append_text("RIFF");
-    append_le(36 + data_size, 4);
-    append_text("WAVEfmt ");
-    append_le(16, 4);
-    append_le(1, 2);
-    append_le(channels, 2);
-    append_le(sample_rate, 4);
-    append_le(sample_rate * channels * 2, 4);
-    append_le(channels * 2, 2);
-    append_le(16, 2);
-    append_text("data");
-    append_le(data_size, 4);
+    auto dataSize = static_cast<std::uint32_t>(samples.size_bytes());
+    bytes.reserve(44 + dataSize);
+    appendText("RIFF");
+    appendLe(36 + dataSize, 4);
+    appendText("WAVEfmt ");
+    appendLe(16, 4);
+    appendLe(1, 2);
+    appendLe(channels, 2);
+    appendLe(sampleRate, 4);
+    appendLe(sampleRate * channels * 2, 4);
+    appendLe(channels * 2, 2);
+    appendLe(16, 2);
+    appendText("data");
+    appendLe(dataSize, 4);
     for (auto sample : samples)
-        append_le(std::bit_cast<std::uint16_t>(sample), 2);
+        appendLe(std::bit_cast<std::uint16_t>(sample), 2);
     return Audio::create(std::make_shared<Buffer>(std::move(bytes)), "audio-regression.wav");
 }
 }  // namespace
@@ -189,64 +189,63 @@ TEST(MixerTest, BatchedPositionAttenuationControlsEachChannel) {
     logger.remove_stdout_sink();
     Mixer mixer(logger, 8, 2);
     ASSERT_TRUE(mixer.play(*instance));
-    ASSERT_TRUE(
-        mixer.update(0,
-                     [](Vec2F position, float range_multiplier,
-                        std::span<float> attenuation) -> std::expected<void, StarException> {
-                         EXPECT_FLOAT_EQ(position[0], 3);
-                         EXPECT_FLOAT_EQ(position[1], 4);
-                         EXPECT_FLOAT_EQ(range_multiplier, 2);
-                         if (attenuation.size() != 2)
-                             return std::unexpected(
-                                 AudioException("Unexpected attenuation channel count"));
-                         attenuation[0] = 0;
-                         attenuation[1] = 0.5f;
-                         return {};
-                     }));
+    ASSERT_TRUE(mixer.update(0,
+                             [](Vec2F position, float rangeMultiplier, std::span<float> attenuation)
+                                 -> std::expected<void, StarException> {
+                                 EXPECT_FLOAT_EQ(position[0], 3);
+                                 EXPECT_FLOAT_EQ(position[1], 4);
+                                 EXPECT_FLOAT_EQ(rangeMultiplier, 2);
+                                 if (attenuation.size() != 2)
+                                     return std::unexpected(
+                                         AudioException("Unexpected attenuation channel count"));
+                                 attenuation[0] = 0;
+                                 attenuation[1] = 0.5f;
+                                 return {};
+                             }));
     std::array<std::int16_t, 4> output{};
     ASSERT_TRUE(mixer.read(output, 2));
     EXPECT_EQ(output, (std::array<std::int16_t, 4>{1000, 500, 1000, 500}));
 }
 
 TEST(MixerTest, FiltersPreserveHistoryAcrossBlockBoundaries) {
-    constexpr unsigned channels = 2;
-    constexpr std::size_t frames = 24;
-    constexpr std::size_t window = 5;
-    std::array<std::int16_t, frames * channels> input{};
+    constexpr unsigned CHANNELS = 2;
+    constexpr std::size_t FRAMES = 24;
+    constexpr std::size_t WINDOW = 5;
+    std::array<std::int16_t, FRAMES * CHANNELS> input{};
     for (std::size_t i = 0; i != input.size(); ++i)
         input[i] = static_cast<std::int16_t>(static_cast<int>((i * 7919) % 20001) - 10000);
     Logger logger;
     logger.remove_stdout_sink();
-    Mixer mixer(logger, 12, channels);
+    Mixer mixer(logger, 12, CHANNELS);
     for (bool echo : {false, true}) {
         auto whole = input;
         auto split = input;
         auto expected = input;
         if (echo) {
-            for (std::size_t frame = 0; frame != frames; ++frame)
-                for (unsigned channel = 0; channel != channels; ++channel) {
-                    auto index = frame * channels + channel;
+            for (std::size_t frame = 0; frame != FRAMES; ++frame)
+                for (unsigned channel = 0; channel != CHANNELS; ++channel) {
+                    auto index = frame * CHANNELS + channel;
                     expected[index] = static_cast<std::int16_t>(
                         input[index] * 0.5f +
-                        (frame < 3 ? 0.0f : expected[(frame - 3) * channels + channel] * 0.25f));
+                        (frame < 3 ? 0.0f : expected[(frame - 3) * CHANNELS + channel] * 0.25f));
                 }
         } else {
-            for (std::size_t frame = 0; frame != frames; ++frame)
-                for (unsigned channel = 0; channel != channels; ++channel) {
+            for (std::size_t frame = 0; frame != FRAMES; ++frame)
+                for (unsigned channel = 0; channel != CHANNELS; ++channel) {
                     std::int64_t sum = 0;
-                    for (std::size_t back = 0; back != window && back <= frame; ++back)
-                        sum += input[(frame - back) * channels + channel];
-                    expected[frame * channels + channel] =
-                        static_cast<std::int16_t>(sum / static_cast<std::int64_t>(window));
+                    for (std::size_t back = 0; back != WINDOW && back <= frame; ++back)
+                        sum += input[(frame - back) * CHANNELS + channel];
+                    expected[frame * CHANNELS + channel] =
+                        static_cast<std::int16_t>(sum / static_cast<std::int64_t>(WINDOW));
                 }
         }
-        auto full_filter = echo ? mixer.echo(0.25f, 0.5f, 0.25f) : mixer.low_pass(window);
-        auto split_filter = echo ? mixer.echo(0.25f, 0.5f, 0.25f) : mixer.low_pass(window);
-        ASSERT_TRUE(full_filter(whole, frames, channels));
+        auto fullFilter = echo ? mixer.echo(0.25f, 0.5f, 0.25f) : mixer.low_pass(WINDOW);
+        auto splitFilter = echo ? mixer.echo(0.25f, 0.5f, 0.25f) : mixer.low_pass(WINDOW);
+        ASSERT_TRUE(fullFilter(whole, FRAMES, CHANNELS));
         std::size_t offset = 0;
         for (auto count : {1u, 7u, 3u, 13u}) {
-            ASSERT_TRUE(split_filter(std::span(split).subspan(offset * channels, count * channels),
-                                     count, channels));
+            ASSERT_TRUE(splitFilter(std::span(split).subspan(offset * CHANNELS, count * CHANNELS),
+                                    count, CHANNELS));
             offset += count;
         }
         EXPECT_EQ(whole, split);

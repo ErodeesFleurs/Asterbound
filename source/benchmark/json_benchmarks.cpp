@@ -59,16 +59,16 @@ struct Fixture {
 
 enum class ParseKind { Numbers, Unicode, Comments };
 
-template <ParseKind Kind>
-Fixture parseFixture(std::size_t count) {
+template <ParseKind kind>
+Fixture parse_fixture(std::size_t count) {
     std::string text = "[";
     JsonArray expected;
     expected.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         if (i)
             text += ',';
-        if constexpr (Kind == ParseKind::Numbers) {
-            constexpr std::array<std::string_view, 6> spelling{"0",    "-17",
+        if constexpr (kind == ParseKind::Numbers) {
+            constexpr std::array<std::string_view, 6> SPELLING{"0",    "-17",
                                                                "1.25", "6.25e2",
                                                                "-0.0", "9223372036854775807"};
             std::array<Json, 6> values{Json(0),
@@ -77,15 +77,15 @@ Fixture parseFixture(std::size_t count) {
                                        Json(625.0),
                                        Json(-0.0),
                                        Json(static_cast<std::int64_t>(9223372036854775807ll))};
-            text += spelling[i % spelling.size()];
+            text += SPELLING[i % SPELLING.size()];
             expected.push_back(values[i % values.size()]);
-        } else if constexpr (Kind == ParseKind::Unicode) {
-            constexpr std::array<std::string_view, 3> spelling{"\"日本語🌟\"",
+        } else if constexpr (kind == ParseKind::Unicode) {
+            constexpr std::array<std::string_view, 3> SPELLING{"\"日本語🌟\"",
                                                                "\"caf\\u00e9\\n\\t\\\"\\\\\"",
                                                                "\"\\ud83d\\ude80\""};
             std::array<Json, 3> values{Json(String("日本語🌟")), Json(String("café\n\t\"\\")),
                                        Json(String("🚀"))};
-            text += spelling[i % spelling.size()];
+            text += SPELLING[i % SPELLING.size()];
             expected.push_back(values[i % values.size()]);
         } else {
             text += " /* config 注釈 */ " + std::to_string(i) + " // setting\n";
@@ -96,16 +96,16 @@ Fixture parseFixture(std::size_t count) {
     return {String(std::move(text)), Json(std::move(expected))};
 }
 
-template <ParseKind Kind>
-void BM_ParseDestroy(benchmark::State& state) {
-    auto fixture = parseFixture<Kind>(static_cast<std::size_t>(state.range(0)));
+template <ParseKind kind>
+void bm_parse_destroy(benchmark::State& state) {
+    auto fixture = parse_fixture<kind>(static_cast<std::size_t>(state.range(0)));
     auto validation = Json::parse(fixture.text);
     if (!checked(state, validation) ||
         !require(state, *validation == fixture.expected,
                  "parse semantic output differs from independent values"))
         return;
     // Numeric conversion equality alone would miss a lost floating-point tag.
-    if constexpr (Kind == ParseKind::Numbers) {
+    if constexpr (kind == ParseKind::Numbers) {
         auto values = validation->array_ptr();
         if (!checked(state, values))
             return;
@@ -116,24 +116,24 @@ void BM_ParseDestroy(benchmark::State& state) {
                 return;
         }
     }
-    constexpr std::size_t Batch = 64;
-    label(state, fixture.text, Batch);
+    constexpr std::size_t BATCH = 64;
+    label(state, fixture.text, BATCH);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i < Batch; ++i) {
+        for (std::size_t i = 0; i < BATCH; ++i) {
             auto result = Json::parse(fixture.text);
             if (!checked(state, result))
                 return;
             benchmark::DoNotOptimize(*result);
         }
     }
-    state.SetItemsProcessed(state.iterations() * Batch);
-    state.SetBytesProcessed(state.iterations() * Batch * fixture.text.utf8_size());
+    state.SetItemsProcessed(state.iterations() * BATCH);
+    state.SetBytesProcessed(state.iterations() * BATCH * fixture.text.utf8_size());
 }
 
 // Padded keys make independently generated compact object text lexically sorted.
 // Noncanonical spelling and comments are only used by the preservation fixture.
-Fixture flatFixture(bool object, std::size_t count, bool preserve) {
+Fixture flat_fixture(bool object, std::size_t count, bool preserve) {
     std::string text = object ? "{" : "[";
     JsonArray array;
     JsonObject entries;
@@ -147,8 +147,8 @@ Fixture flatFixture(bool object, std::size_t count, bool preserve) {
             text += '"' + key + (preserve ? "\" : " : "\":");
         Json value;
         if (preserve) {
-            constexpr std::array<std::string_view, 3> spellings{"-0", "1.00", "6.25e2"};
-            text += spellings[i % 3];
+            constexpr std::array<std::string_view, 3> SPELLINGS{"-0", "1.00", "6.25e2"};
+            text += SPELLINGS[i % 3];
             value = i % 3 == 0 ? Json(0) : i % 3 == 1 ? Json(1.0) : Json(625.0);
         } else {
             text += std::to_string(i);
@@ -163,8 +163,8 @@ Fixture flatFixture(bool object, std::size_t count, bool preserve) {
     return {String(std::move(text)), object ? Json(std::move(entries)) : Json(std::move(array))};
 }
 
-bool validateFormatted(benchmark::State& state, FormattedJson const& value, Fixture const& fixture,
-                       bool preserved) {
+bool validate_formatted(benchmark::State& state, FormattedJson const& value, Fixture const& fixture,
+                        bool preserved) {
     if (!require(state, value.to_json() == fixture.expected,
                  "formatted semantic output differs from independent values"))
         return false;
@@ -185,19 +185,19 @@ bool validateFormatted(benchmark::State& state, FormattedJson const& value, Fixt
                    "formatted create/serialize produced unexpected values");
 }
 
-template <bool Object, bool Create>
-void BM_FormattedBuildSerializeDestroy(benchmark::State& state) {
-    auto fixture = flatFixture(Object, static_cast<std::size_t>(state.range(0)), !Create);
+template <bool object, bool create>
+void bm_formatted_build_serialize_destroy(benchmark::State& state) {
+    auto fixture = flat_fixture(object, static_cast<std::size_t>(state.range(0)), !create);
     auto snapshot = fixture.expected;
     auto validation =
-        Create ? FormattedJson::create(fixture.expected) : FormattedJson::parse(fixture.text);
-    if (!checked(state, validation) || !validateFormatted(state, *validation, fixture, !Create))
+        create ? FormattedJson::create(fixture.expected) : FormattedJson::parse(fixture.text);
+    if (!checked(state, validation) || !validate_formatted(state, *validation, fixture, !create))
         return;
     label(state, fixture.text, 1);
     for (auto _ : state) {
         (void)_;
         auto result =
-            Create ? FormattedJson::create(fixture.expected) : FormattedJson::parse(fixture.text);
+            create ? FormattedJson::create(fixture.expected) : FormattedJson::parse(fixture.text);
         if (!checked(state, result))
             return;
         auto output = result->repr();
@@ -210,11 +210,11 @@ void BM_FormattedBuildSerializeDestroy(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
 }
 
-template <bool Object>
-void BM_FormattedSerializeDestroy(benchmark::State& state) {
-    auto fixture = flatFixture(Object, 1024, true);
+template <bool object>
+void bm_formatted_serialize_destroy(benchmark::State& state) {
+    auto fixture = flat_fixture(object, 1024, true);
     auto formatted = FormattedJson::parse(fixture.text);
-    if (!checked(state, formatted) || !validateFormatted(state, *formatted, fixture, true))
+    if (!checked(state, formatted) || !validate_formatted(state, *formatted, fixture, true))
         return;
     label(state, fixture.text, 16);
     for (auto _ : state) {
@@ -229,7 +229,7 @@ void BM_FormattedSerializeDestroy(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 16);
 }
 
-Json pathDocument(std::size_t depth, std::size_t width, int value) {
+Json path_document(std::size_t depth, std::size_t width, int value) {
     Json document = JsonObject{{"value", value}, {"keep", 11}};
     for (std::size_t level = 0; level < depth; ++level) {
         JsonObject object;
@@ -242,12 +242,12 @@ Json pathDocument(std::size_t depth, std::size_t width, int value) {
     return document;
 }
 
-void BM_PathSetSerializeDestroy(benchmark::State& state) {
+void bm_path_set_serialize_destroy(benchmark::State& state) {
     auto depth = static_cast<std::size_t>(state.range(0));
     auto width = static_cast<std::size_t>(state.range(1));
-    auto base = pathDocument(depth, width, 7);
+    auto base = path_document(depth, width, 7);
     auto oldSnapshot = base;
-    auto expected = pathDocument(depth, width, 99);
+    auto expected = path_document(depth, width, 99);
     std::string path;
     for (std::size_t i = 0; i < depth; ++i)
         path += "/next";
@@ -287,7 +287,7 @@ void BM_PathSetSerializeDestroy(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 16);
 }
 
-Json searchDocument(std::size_t count, bool changed) {
+Json search_document(std::size_t count, bool changed) {
     JsonArray rows;
     rows.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -300,16 +300,16 @@ Json searchDocument(std::size_t count, bool changed) {
     return JsonObject{{"rows", std::move(rows)}, {"untouched", "snapshot"}};
 }
 
-template <bool Hit>
-void BM_PatchSearchMergeSerializeDestroy(benchmark::State& state) {
+template <bool hit>
+void bm_patch_search_merge_serialize_destroy(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    auto base = searchDocument(count, false);
+    auto base = search_document(count, false);
     auto oldSnapshot = base;
-    auto expected = searchDocument(count, Hit);
+    auto expected = search_document(count, hit);
     JsonArray patch{
         JsonObject{{"op", "merge"},
                    {"path", "/rows"},
-                   {"search", JsonObject{{"id", Json(Hit ? count - 1 : count + 1)}}},
+                   {"search", JsonObject{{"id", Json(hit ? count - 1 : count + 1)}}},
                    {"value", JsonObject{{"config", JsonObject{{"enabled", true}, {"level", 9}}}}}}};
     auto oldOutput = base.repr(0, true);
     auto expectedOutput = expected.repr(0, true);
@@ -344,7 +344,7 @@ void BM_PatchSearchMergeSerializeDestroy(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 8);
 }
 
-void BM_PatchSequenceSerializeDestroy(benchmark::State& state) {
+void bm_patch_sequence_serialize_destroy(benchmark::State& state) {
     Json base = JsonObject{{"rows", JsonArray{10, 20, 30}}, {"meta", JsonObject{{"name", "old"}}}};
     auto oldSnapshot = base;
     Json expected =
@@ -405,7 +405,7 @@ void label_result(benchmark::State& state, String const& input, String const& ex
 }
 
 void bm_object_write_text_destroy(benchmark::State& state) {
-    auto fixture = flatFixture(true, static_cast<std::size_t>(state.range(0)), false);
+    auto fixture = flat_fixture(true, static_cast<std::size_t>(state.range(0)), false);
     auto object = fixture.expected.to_object();
     if (!checked(state, object))
         return;
@@ -434,11 +434,11 @@ void bm_object_write_text_destroy(benchmark::State& state) {
     if (!require(state, validation.view() == expected,
                  "direct object writer bytes differ from map traversal"))
         return;
-    constexpr std::size_t batch = 64;
-    label_result(state, fixture.text, String(expected), batch);
+    constexpr std::size_t BATCH = 64;
+    label_result(state, fixture.text, String(expected), BATCH);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t index = 0; index < batch; ++index) {
+        for (std::size_t index = 0; index < BATCH; ++index) {
             Star::TextBuffer output;
             auto result = Star::write_text(output, *object);
             if (!checked(state, result))
@@ -447,114 +447,114 @@ void bm_object_write_text_destroy(benchmark::State& state) {
         }
     }
     require(state, *object == snapshot, "direct object writer changed its input map");
-    state.SetItemsProcessed(state.iterations() * batch);
+    state.SetItemsProcessed(state.iterations() * BATCH);
 }
 
 enum class ArrayEdit { Append, Insert, Erase };
 
-template <ArrayEdit Edit>
+template <ArrayEdit edit>
 std::expected<Json, Star::StarException> edit_array(Json const& base, Json const& replacement,
                                                     std::size_t index) {
-    if constexpr (Edit == ArrayEdit::Append)
+    if constexpr (edit == ArrayEdit::Append)
         return base.append(replacement);
-    else if constexpr (Edit == ArrayEdit::Insert)
+    else if constexpr (edit == ArrayEdit::Insert)
         return base.insert(index, replacement);
     else
         return base.erase(index);
 }
 
-template <ArrayEdit Edit>
+template <ArrayEdit edit>
 void bm_array_edit_destroy(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    auto fixture = flatFixture(false, count, false);
+    auto fixture = flat_fixture(false, count, false);
     auto snapshot = fixture.expected;
-    auto edit_index = count / 2;
+    auto editIndex = count / 2;
     Json replacement = JsonObject{{"inserted", JsonArray{Json(), "日本語", 91}}};
-    JsonArray expected_values;
+    JsonArray expectedValues;
     for (std::size_t index = 0; index < count; ++index) {
-        if constexpr (Edit == ArrayEdit::Insert) {
-            if (index == edit_index)
-                expected_values.push_back(replacement);
+        if constexpr (edit == ArrayEdit::Insert) {
+            if (index == editIndex)
+                expectedValues.push_back(replacement);
         }
-        if (Edit != ArrayEdit::Erase || index != edit_index)
-            expected_values.push_back(Json(index));
+        if (edit != ArrayEdit::Erase || index != editIndex)
+            expectedValues.push_back(Json(index));
     }
-    if constexpr (Edit == ArrayEdit::Append)
-        expected_values.push_back(replacement);
-    Json expected(std::move(expected_values));
+    if constexpr (edit == ArrayEdit::Append)
+        expectedValues.push_back(replacement);
+    Json expected(std::move(expectedValues));
     // Text oracle is independent of both the edit and the expected DOM renderer.
-    std::string expected_text = "[";
-    auto append_expected = [&](std::string_view value) {
-        if (expected_text.size() != 1)
-            expected_text += ',';
-        expected_text += value;
+    std::string expectedText = "[";
+    auto appendExpected = [&](std::string_view value) {
+        if (expectedText.size() != 1)
+            expectedText += ',';
+        expectedText += value;
     };
-    constexpr std::string_view replacement_text = "{\"inserted\":[null,\"日本語\",91]}";
+    constexpr std::string_view REPLACEMENT_TEXT = "{\"inserted\":[null,\"日本語\",91]}";
     for (std::size_t index = 0; index < count; ++index) {
-        if (Edit == ArrayEdit::Insert && index == edit_index)
-            append_expected(replacement_text);
-        if (Edit != ArrayEdit::Erase || index != edit_index)
-            append_expected(std::to_string(index));
+        if (edit == ArrayEdit::Insert && index == editIndex)
+            appendExpected(REPLACEMENT_TEXT);
+        if (edit != ArrayEdit::Erase || index != editIndex)
+            appendExpected(std::to_string(index));
     }
-    if constexpr (Edit == ArrayEdit::Append)
-        append_expected(replacement_text);
-    expected_text += ']';
-    auto validation = edit_array<Edit>(fixture.expected, replacement, edit_index);
+    if constexpr (edit == ArrayEdit::Append)
+        appendExpected(REPLACEMENT_TEXT);
+    expectedText += ']';
+    auto validation = edit_array<edit>(fixture.expected, replacement, editIndex);
     if (!checked(state, validation) ||
         !require(state, *validation == expected,
                  "array edit differs from independent complete values"))
         return;
     auto output = validation->repr(0, true);
-    auto old_output = snapshot.repr(0, true);
-    if (!checked(state, output) || !checked(state, old_output) ||
-        !require(state, *output == String(expected_text) && *old_output == fixture.text,
+    auto oldOutput = snapshot.repr(0, true);
+    if (!checked(state, output) || !checked(state, oldOutput) ||
+        !require(state, *output == String(expectedText) && *oldOutput == fixture.text,
                  "array edit bytes or old snapshot differ"))
         return;
-    constexpr std::size_t batch = 64;
-    label_result(state, fixture.text, String(expected_text), batch);
+    constexpr std::size_t BATCH = 64;
+    label_result(state, fixture.text, String(expectedText), BATCH);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t index = 0; index < batch; ++index) {
-            auto result = edit_array<Edit>(fixture.expected, replacement, edit_index);
+        for (std::size_t index = 0; index < BATCH; ++index) {
+            auto result = edit_array<edit>(fixture.expected, replacement, editIndex);
             if (!checked(state, result))
                 return;
             benchmark::DoNotOptimize(*result);
         }
     }
-    auto base_output = fixture.expected.repr(0, true);
-    auto snapshot_output = snapshot.repr(0, true);
-    if (!checked(state, base_output) || !checked(state, snapshot_output))
+    auto baseOutput = fixture.expected.repr(0, true);
+    auto snapshotOutput = snapshot.repr(0, true);
+    if (!checked(state, baseOutput) || !checked(state, snapshotOutput))
         return;
-    require(state, *base_output == fixture.text && *snapshot_output == fixture.text,
+    require(state, *baseOutput == fixture.text && *snapshotOutput == fixture.text,
             "array edit mutated its immutable source or retained snapshot");
-    state.SetItemsProcessed(state.iterations() * batch);
+    state.SetItemsProcessed(state.iterations() * BATCH);
 }
 
 enum class FormattedEdit { ArrayInsert, ArrayErase, ObjectInsert, ObjectEraseDuplicate };
 
-constexpr std::size_t formatted_count = 128;
-constexpr std::size_t formatted_tail = 32;
-constexpr std::string_view edit_whitespace = " \t/* adjacent 注釈 */\n ";
+constexpr std::size_t FORMATTED_COUNT = 128;
+constexpr std::size_t FORMATTED_TAIL = 32;
+constexpr std::string_view EDIT_WHITESPACE = " \t/* adjacent 注釈 */\n ";
 
 // Parsing coalesces a whitespace run into one token. Erasing final entries
 // retains each preceding pre-comma token, producing 33 genuinely adjacent
 // comment/whitespace tokens through public immutable production operations.
-template <bool Object>
+template <bool useObject>
 Fixture formatted_edit_fixture(std::size_t count, std::size_t tail, bool insert, bool erase) {
-    std::string text = Object ? "{" : "[";
+    std::string text = useObject ? "{" : "[";
     JsonArray array;
     JsonObject object;
-    auto append_entry = [&](std::string const& key, std::string_view spelling, Json value) {
+    auto appendEntry = [&](std::string const& key, std::string_view spelling, Json value) {
         if (text.size() != 1) {
-            text += edit_whitespace;
+            text += EDIT_WHITESPACE;
             text += ',';
         }
-        text += edit_whitespace;
-        if constexpr (Object) {
+        text += EDIT_WHITESPACE;
+        if constexpr (useObject) {
             text += '"' + key + '"';
-            text += edit_whitespace;
+            text += EDIT_WHITESPACE;
             text += ':';
-            text += edit_whitespace;
+            text += EDIT_WHITESPACE;
             object[String(key)] = value;
         } else {
             array.push_back(value);
@@ -562,51 +562,51 @@ Fixture formatted_edit_fixture(std::size_t count, std::size_t tail, bool insert,
         text += spelling;
     };
     if (insert)
-        append_entry("new", "-0.0", Json(-0.0));
+        appendEntry("new", "-0.0", Json(-0.0));
     for (std::size_t index = 0; index < count; ++index) {
-        bool duplicate = Object && (index == 0 || index == formatted_count / 2);
-        if (erase && index == (Object ? formatted_count / 2 : 0))
+        bool duplicate = useObject && (index == 0 || index == FORMATTED_COUNT / 2);
+        if (erase && index == (useObject ? FORMATTED_COUNT / 2 : 0))
             continue;
         auto key = duplicate ? std::string("duplicate") : std::format("k{:06}", index);
-        append_entry(key, std::to_string(index), Json(index));
+        appendEntry(key, std::to_string(index), Json(index));
     }
     for (std::size_t index = 0; index <= tail; ++index)
-        text += edit_whitespace;
-    text += Object ? '}' : ']';
-    return {String(std::move(text)), Object ? Json(std::move(object)) : Json(std::move(array))};
+        text += EDIT_WHITESPACE;
+    text += useObject ? '}' : ']';
+    return {String(std::move(text)), useObject ? Json(std::move(object)) : Json(std::move(array))};
 }
 
-template <FormattedEdit Edit>
+template <FormattedEdit edit>
 std::expected<FormattedJson, Star::StarException> edit_formatted(FormattedJson const& base,
                                                                  FormattedJson const& replacement) {
-    if constexpr (Edit == FormattedEdit::ArrayInsert)
+    if constexpr (edit == FormattedEdit::ArrayInsert)
         return base.insert(0, replacement);
-    else if constexpr (Edit == FormattedEdit::ArrayErase)
+    else if constexpr (edit == FormattedEdit::ArrayErase)
         return base.erase(0);
-    else if constexpr (Edit == FormattedEdit::ObjectInsert)
+    else if constexpr (edit == FormattedEdit::ObjectInsert)
         return base.prepend("new", replacement);
     else
         return base.erase("duplicate");
 }
 
-template <FormattedEdit Edit, bool Serialize>
+template <FormattedEdit edit, bool serialize>
 void bm_formatted_edit_destroy(benchmark::State& state) {
-    constexpr bool object =
-        Edit == FormattedEdit::ObjectInsert || Edit == FormattedEdit::ObjectEraseDuplicate;
-    constexpr bool insert =
-        Edit == FormattedEdit::ArrayInsert || Edit == FormattedEdit::ObjectInsert;
-    auto seed_fixture =
-        formatted_edit_fixture<object>(formatted_count + formatted_tail, 0, false, false);
-    auto fixture = formatted_edit_fixture<object>(formatted_count, formatted_tail, false, false);
+    constexpr bool OBJECT =
+        edit == FormattedEdit::ObjectInsert || edit == FormattedEdit::ObjectEraseDuplicate;
+    constexpr bool INSERT =
+        edit == FormattedEdit::ArrayInsert || edit == FormattedEdit::ObjectInsert;
+    auto seedFixture =
+        formatted_edit_fixture<OBJECT>(FORMATTED_COUNT + FORMATTED_TAIL, 0, false, false);
+    auto fixture = formatted_edit_fixture<OBJECT>(FORMATTED_COUNT, FORMATTED_TAIL, false, false);
     auto expected =
-        formatted_edit_fixture<object>(formatted_count, formatted_tail, insert, !insert);
-    auto base = FormattedJson::parse(seed_fixture.text);
+        formatted_edit_fixture<OBJECT>(FORMATTED_COUNT, FORMATTED_TAIL, INSERT, !INSERT);
+    auto base = FormattedJson::parse(seedFixture.text);
     auto replacement = FormattedJson::parse("-0.0");
     if (!checked(state, base) || !checked(state, replacement))
         return;
-    for (std::size_t index = formatted_count + formatted_tail; index > formatted_count; --index) {
+    for (std::size_t index = FORMATTED_COUNT + FORMATTED_TAIL; index > FORMATTED_COUNT; --index) {
         auto trimmed = [&]() {
-            if constexpr (object)
+            if constexpr (OBJECT)
                 return base->erase(String(std::format("k{:06}", index - 1)));
             else
                 return base->erase(index - 1);
@@ -621,24 +621,24 @@ void bm_formatted_edit_destroy(benchmark::State& state) {
         adjacent = std::holds_alternative<Star::WhitespaceElement>(token) ? adjacent + 1 : 0;
         longest = std::max(longest, adjacent);
     }
-    if (!require(state, longest >= formatted_tail + 1,
+    if (!require(state, longest >= FORMATTED_TAIL + 1,
                  "formatted fixture lacks adjacent whitespace tokens") ||
-        !validateFormatted(state, *base, fixture, true))
+        !validate_formatted(state, *base, fixture, true))
         return;
     auto snapshot = *base;
-    auto validation = edit_formatted<Edit>(*base, *replacement);
-    if (!checked(state, validation) || !validateFormatted(state, *validation, expected, true) ||
-        !validateFormatted(state, snapshot, fixture, true))
+    auto validation = edit_formatted<edit>(*base, *replacement);
+    if (!checked(state, validation) || !validate_formatted(state, *validation, expected, true) ||
+        !validate_formatted(state, snapshot, fixture, true))
         return;
-    constexpr std::size_t batch = 16;
-    label_result(state, fixture.text, expected.text, batch);
+    constexpr std::size_t BATCH = 16;
+    label_result(state, fixture.text, expected.text, BATCH);
     for (auto _ : state) {
         (void)_;
-        for (std::size_t index = 0; index < batch; ++index) {
-            auto result = edit_formatted<Edit>(*base, *replacement);
+        for (std::size_t index = 0; index < BATCH; ++index) {
+            auto result = edit_formatted<edit>(*base, *replacement);
             if (!checked(state, result))
                 return;
-            if constexpr (Serialize) {
+            if constexpr (serialize) {
                 auto output = result->repr();
                 if (!checked(state, output))
                     return;
@@ -648,74 +648,74 @@ void bm_formatted_edit_destroy(benchmark::State& state) {
             }
         }
     }
-    if (!validateFormatted(state, *base, fixture, true) ||
-        !validateFormatted(state, snapshot, fixture, true))
+    if (!validate_formatted(state, *base, fixture, true) ||
+        !validate_formatted(state, snapshot, fixture, true))
         return;
-    state.SetItemsProcessed(state.iterations() * batch);
+    state.SetItemsProcessed(state.iterations() * BATCH);
 }
 
-BENCHMARK_TEMPLATE(BM_ParseDestroy, ParseKind::Numbers)
+BENCHMARK_TEMPLATE(bm_parse_destroy, ParseKind::Numbers)
     ->Name("Json/Parse/AsciiNumbersDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_ParseDestroy, ParseKind::Unicode)
+BENCHMARK_TEMPLATE(bm_parse_destroy, ParseKind::Unicode)
     ->Name("Json/Parse/UnicodeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_ParseDestroy, ParseKind::Comments)
+BENCHMARK_TEMPLATE(bm_parse_destroy, ParseKind::Comments)
     ->Name("Json/Parse/CommentHeavyDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedBuildSerializeDestroy, false, false)
+BENCHMARK_TEMPLATE(bm_formatted_build_serialize_destroy, false, false)
     ->Name("Json/Formatted/FlatArrayParseSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Arg(4096)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedBuildSerializeDestroy, true, false)
+BENCHMARK_TEMPLATE(bm_formatted_build_serialize_destroy, true, false)
     ->Name("Json/Formatted/FlatObjectParseSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Arg(4096)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedBuildSerializeDestroy, false, true)
+BENCHMARK_TEMPLATE(bm_formatted_build_serialize_destroy, false, true)
     ->Name("Json/Formatted/FlatArrayCreateSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Arg(4096)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedBuildSerializeDestroy, true, true)
+BENCHMARK_TEMPLATE(bm_formatted_build_serialize_destroy, true, true)
     ->Name("Json/Formatted/FlatObjectCreateSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Arg(4096)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedSerializeDestroy, false)
+BENCHMARK_TEMPLATE(bm_formatted_serialize_destroy, false)
     ->Name("Json/Formatted/ArraySerializeDestroy/1024")
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_FormattedSerializeDestroy, true)
+BENCHMARK_TEMPLATE(bm_formatted_serialize_destroy, true)
     ->Name("Json/Formatted/ObjectSerializeDestroy/1024")
     ->Iterations(1);
-BENCHMARK(BM_PathSetSerializeDestroy)
+BENCHMARK(bm_path_set_serialize_destroy)
     ->Name("Json/Path/SetSerializeDestroy")
     ->Args({4, 8})
     ->Args({16, 4})
     ->Args({4, 128})
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_PatchSearchMergeSerializeDestroy, true)
+BENCHMARK_TEMPLATE(bm_patch_search_merge_serialize_destroy, true)
     ->Name("Json/Patch/SearchMergeLastHitSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Iterations(1);
-BENCHMARK_TEMPLATE(BM_PatchSearchMergeSerializeDestroy, false)
+BENCHMARK_TEMPLATE(bm_patch_search_merge_serialize_destroy, false)
     ->Name("Json/Patch/SearchMergeMissSerializeDestroy")
     ->Arg(128)
     ->Arg(1024)
     ->Iterations(1);
-BENCHMARK(BM_PatchSequenceSerializeDestroy)
+BENCHMARK(bm_patch_sequence_serialize_destroy)
     ->Name("Json/Patch/SequenceSerializeDestroy")
     ->Iterations(1);
 BENCHMARK(bm_object_write_text_destroy)

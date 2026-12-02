@@ -126,7 +126,7 @@ struct CommandSlot {
             namedValues.emplace_back();
         return namedValues[command.payload];
     }
-    EffectImage& effectImage(Command& command) {
+    EffectImage& effect_image(Command& command) {
         command.payload = effectImageCount++;
         if (command.payload == effectImages.size())
             effectImages.emplace_back();
@@ -155,8 +155,8 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
                                    MainThreadDispatcher& main)
         : dispatcher(main),
           backend(std::move(renderer)),
-          screen(backend->screenSize()),
-          scissor(backend->scissorRect()) {
+          screen(backend->screen_size()),
+          scissor(backend->scissor_rect()) {
         knownEffects["internal"] = true;
     }
 
@@ -209,7 +209,7 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
     }
     std::expected<void, StarException> capture(List<RenderPrimitive> const& source,
                                                Command& command);
-    std::expected<void, StarException> captureImmediate() {
+    std::expected<void, StarException> capture_immediate() {
         if (immediate.empty())
             return {};
         auto& command = writing().append(Operation::Immediate);
@@ -227,12 +227,12 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         auto ready = status();
         if (!ready)
             return std::unexpected(std::move(ready.error()));
-        auto captured = captureImmediate();
+        auto captured = capture_immediate();
         if (!captured)
             return std::unexpected(std::move(captured.error()));
         return std::ref(writing().append(operation));
     }
-    static void copyImage(Image& destination, ImageView source) {
+    static void copy_image(Image& destination, ImageView source) {
         if (destination.size() != source.size || destination.pixel_format() != source.format)
             destination.reset(source.size, source.format);
         std::copy_n(source.data.begin(), destination.span().size(), destination.span().begin());
@@ -241,8 +241,8 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
                                                      TextureAddressing addressing,
                                                      TextureFiltering filtering,
                                                      ResourceId group = 0);
-    std::expected<void, StarException> setBuffer(ResourceId resource,
-                                                 List<RenderPrimitive> const& primitives) {
+    std::expected<void, StarException> set_buffer(ResourceId resource,
+                                                  List<RenderPrimitive> const& primitives) {
         auto command = append(Operation::BufferSet);
         if (!command)
             return std::unexpected(std::move(command.error()));
@@ -266,14 +266,14 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         return result;
     }
     std::expected<void, StarException> barrier() {
-        auto captured = captureImmediate();
+        auto captured = capture_immediate();
         if (!captured)
             return captured;
         return dispatcher.invoke([this] { return synchronize(); });
     }
     template <typename Function>
     auto query(Function&& function) {
-        auto captured = captureImmediate();
+        auto captured = capture_immediate();
         if (!captured)
             fail(std::move(captured.error()));
         // function is a synchronous stack-owned request with owned string values.
@@ -355,7 +355,7 @@ struct ProxyBuffer final : RenderBuffer {
     std::expected<void, StarException> set(List<RenderPrimitive>& primitives) override {
         // The public buffer setter borrows this list. Record an owned detached
         // version on every mutation, in call order.
-        return state->setBuffer(resource, primitives);
+        return state->set_buffer(resource, primitives);
     }
     std::shared_ptr<ThreadedRendererState> state;
     ResourceId resource;
@@ -435,8 +435,8 @@ ThreadedRendererState::texture(Image const& image, TextureAddressing addressing,
         make_ref<ProxyTexture>(shared_from_this(), resource, image.size(), addressing, filtering));
 }
 
-static DetachedRenderGeometry geometryView(ThreadedRendererState const& state,
-                                           CommandSlot const& slot, Command const& command) {
+static DetachedRenderGeometry geometry_view(ThreadedRendererState const& state,
+                                            CommandSlot const& slot, Command const& command) {
     return {std::span(slot.primitives).subspan(command.first, command.count), slot.vertices,
             state.textures};
 }
@@ -455,54 +455,55 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
         auto result = [&]() -> std::expected<void, StarException> {
             switch (command.operation) {
                 case Operation::Begin:
-                    return backend->startFrame();
+                    return backend->start_frame();
                 case Operation::End:
-                    return backend->finishFrame();
+                    return backend->finish_frame();
                 case Operation::Resize:
-                    return backend->setScreenSize(command.size);
+                    return backend->set_screen_size(command.size);
                 case Operation::Config:
-                    return backend->loadConfig(slot.configs[command.payload]);
+                    return backend->load_config(slot.configs[command.payload]);
                 case Operation::EffectConfig:
                     {
                         auto const& payload = slot.shaderConfigs[command.payload];
-                        return backend->loadEffectConfig(payload.name, payload.config,
-                                                         payload.shaders);
+                        return backend->load_effect_config(payload.name, payload.config,
+                                                           payload.shaders);
                     }
                 case Operation::Parameter:
                     {
                         auto const& payload = slot.namedValues[command.payload];
-                        return backend->setEffectParameter(payload.name, payload.parameter);
+                        return backend->set_effect_parameter(payload.name, payload.parameter);
                     }
                 case Operation::Scriptable:
                     {
                         auto const& payload = slot.namedValues[command.payload];
-                        return backend->setEffectScriptableParameter(payload.effect, payload.name,
-                                                                     payload.parameter);
+                        return backend->set_effect_scriptable_parameter(payload.effect,
+                                                                        payload.name,
+                                                                        payload.parameter);
                     }
                 case Operation::EffectTexture:
                     {
                         auto const& payload = slot.effectImages[command.payload];
-                        return backend->setEffectTexture(payload.name,
-                                                         ImageView(payload.pixels.image));
+                        return backend->set_effect_texture(payload.name,
+                                                           ImageView(payload.pixels.image));
                     }
                 case Operation::Switch:
                     {
                         auto switched =
-                            backend->switchEffectConfig(slot.namedValues[command.payload].name);
+                            backend->switch_effect_config(slot.namedValues[command.payload].name);
                         if (!switched)
                             return std::unexpected(std::move(switched.error()));
                         return {};
                     }
                 case Operation::Scissor:
-                    return backend->setScissorRect(command.rect);
+                    return backend->set_scissor_rect(command.rect);
                 case Operation::Texture:
                 case Operation::GroupTexture:
                     {
                         auto created = [&]() -> std::expected<TexturePtr, StarException> {
                             if (command.operation == Operation::Texture)
                                 return backend
-                                    ->createTexture(slot.creationImages[command.payload].image,
-                                                    command.addressing, command.filtering);
+                                    ->create_texture(slot.creationImages[command.payload].image,
+                                                     command.addressing, command.filtering);
                             auto group = groups.find(command.parent);
                             if (group == groups.end())
                                 return std::unexpected(
@@ -518,7 +519,7 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                 case Operation::Group:
                     {
                         auto created =
-                            backend->createTextureGroup(command.groupSize, command.filtering);
+                            backend->create_texture_group(command.groupSize, command.filtering);
                         if (!created)
                             return std::unexpected(std::move(created.error()));
                         groups.emplace(command.id, std::move(*created));
@@ -526,7 +527,7 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                     }
                 case Operation::Buffer:
                     {
-                        auto created = backend->createRenderBuffer();
+                        auto created = backend->create_render_buffer();
                         if (!created)
                             return std::unexpected(std::move(created.error()));
                         buffers.emplace(command.id, std::move(*created));
@@ -535,14 +536,14 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                 case Operation::BufferSet:
                 case Operation::Immediate:
                     {
-                        auto geometry = geometryView(*this, slot, command);
+                        auto geometry = geometry_view(*this, slot, command);
                         if (command.operation == Operation::Immediate)
-                            return backend->appendImmediate(geometry);
+                            return backend->append_immediate(geometry);
                         auto buffer = buffers.find(command.id);
                         if (buffer == buffers.end())
                             return std::unexpected(
                                 RendererException("Missing detached render buffer"));
-                        return backend->setRenderBuffer(buffer->second, geometry);
+                        return backend->set_render_buffer(buffer->second, geometry);
                     }
                 case Operation::DrawBuffer:
                     {
@@ -550,22 +551,22 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                         if (buffer == buffers.end())
                             return std::unexpected(
                                 RendererException("Missing detached render buffer"));
-                        return backend->renderBuffer(buffer->second, command.transform);
+                        return backend->render_buffer(buffer->second, command.transform);
                     }
                 case Operation::Flush:
                     return backend->flush(command.transform);
                 case Operation::SizeLimit:
-                    backend->setSizeLimitEnabled(command.flag);
+                    backend->set_size_limit_enabled(command.flag);
                     return {};
                 case Operation::MultiTexture:
-                    backend->setMultiTexturingEnabled(command.flag);
+                    backend->set_multi_texturing_enabled(command.flag);
                     return {};
                 case Operation::MultiSampling:
-                    return backend->setMultiSampling(command.number);
+                    return backend->set_multi_sampling(command.number);
                 case Operation::HDR:
-                    return backend->setMainHDR(command.flag);
+                    return backend->set_main_hdr(command.flag);
                 case Operation::OutputSettings:
-                    return backend->setOutputSettings(slot.outputSettings[command.payload]);
+                    return backend->set_output_settings(slot.outputSettings[command.payload]);
                 case Operation::DeleteTexture:
                     textures.erase(command.id);
                     return {};
@@ -592,53 +593,53 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
 
 ThreadedRenderer::ThreadedRenderer(std::shared_ptr<NativeRenderer> backend,
                                    MainThreadDispatcher& dispatcher)
-    : m_state(std::make_shared<ThreadedRendererState>(std::move(backend), dispatcher)) {}
+    : state_(std::make_shared<ThreadedRendererState>(std::move(backend), dispatcher)) {}
 ThreadedRenderer::~ThreadedRenderer() = default;
-Vec2U ThreadedRenderer::screenSize() const {
-    return m_state->screen;
+Vec2U ThreadedRenderer::screen_size() const {
+    return state_->screen;
 }
-std::optional<RectI> ThreadedRenderer::scissorRect() const {
-    return m_state->scissor;
+std::optional<RectI> ThreadedRenderer::scissor_rect() const {
+    return state_->scissor;
 }
-List<RenderPrimitive>& ThreadedRenderer::immediatePrimitives() {
-    return m_state->immediate;
+List<RenderPrimitive>& ThreadedRenderer::immediate_primitives() {
+    return state_->immediate;
 }
 void ThreadedRenderer::render(RenderPrimitive primitive) {
-    m_state->immediate.push_back(std::move(primitive));
+    state_->immediate.push_back(std::move(primitive));
 }
 
-std::expected<void, StarException> ThreadedRenderer::startFrame() {
-    if (m_state->preparing || m_state->outstanding)
+std::expected<void, StarException> ThreadedRenderer::start_frame() {
+    if (state_->preparing || state_->outstanding)
         return std::unexpected(RendererException("A renderer frame is already in flight"));
-    auto command = m_state->append(Operation::Begin);
+    auto command = state_->append(Operation::Begin);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    m_state->preparing = true;
+    state_->preparing = true;
     return {};
 }
-std::expected<void, StarException> ThreadedRenderer::finishFrame() {
-    if (!m_state->preparing || m_state->outstanding)
+std::expected<void, StarException> ThreadedRenderer::finish_frame() {
+    if (!state_->preparing || state_->outstanding)
         return std::unexpected(RendererException("No renderer frame is being prepared"));
-    auto command = m_state->append(Operation::End);
+    auto command = state_->append(Operation::End);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& slot = m_state->writing();
-    slot.generation = m_state->nextGeneration++;
-    m_state->outstanding = FrameTicket{slot.generation, m_state->producer};
+    auto& slot = state_->writing();
+    slot.generation = state_->nextGeneration++;
+    state_->outstanding = FrameTicket{slot.generation, state_->producer};
     slot.status.store(SlotStatus::Sealed, std::memory_order_release);
-    m_state->producer ^= 1;
-    m_state->preparing = false;
+    state_->producer ^= 1;
+    state_->preparing = false;
     return {};
 }
-ThreadedRenderer::FrameTicket ThreadedRenderer::frameTicket() const {
-    return m_state->outstanding.value_or(FrameTicket{});
+ThreadedRenderer::FrameTicket ThreadedRenderer::frame_ticket() const {
+    return state_->outstanding.value_or(FrameTicket{});
 }
-std::expected<void, StarException> ThreadedRenderer::consumeFrame(FrameTicket ticket) {
-    if (!m_state->dispatcher.isMainThread())
+std::expected<void, StarException> ThreadedRenderer::consume_frame(FrameTicket ticket) {
+    if (!state_->dispatcher.is_main_thread())
         return std::unexpected(RendererException("Renderer consumption requires the main thread"));
-    if (ticket.slot >= m_state->slots.size())
+    if (ticket.slot >= state_->slots.size())
         return std::unexpected(RendererException("Invalid renderer frame ticket"));
-    auto& slot = m_state->slots[ticket.slot];
+    auto& slot = state_->slots[ticket.slot];
     auto expected = SlotStatus::Sealed;
     if (!slot.status.compare_exchange_strong(expected, SlotStatus::Consuming,
                                              std::memory_order_acq_rel))
@@ -647,227 +648,227 @@ std::expected<void, StarException> ThreadedRenderer::consumeFrame(FrameTicket ti
         slot.status.store(SlotStatus::Sealed, std::memory_order_release);
         return std::unexpected(RendererException("Stale renderer frame ticket"));
     }
-    auto result = m_state->execute(slot);
+    auto result = state_->execute(slot);
     slot.status.store(SlotStatus::Consumed, std::memory_order_release);
     return result;
 }
 std::expected<void, StarException> ThreadedRenderer::retire(FrameTicket ticket) {
-    if (!m_state->outstanding || *m_state->outstanding != ticket)
+    if (!state_->outstanding || *state_->outstanding != ticket)
         return std::unexpected(
             RendererException("Retiring a renderer frame that is not in flight"));
-    auto& slot = m_state->slots[ticket.slot];
+    auto& slot = state_->slots[ticket.slot];
     if (slot.status.load(std::memory_order_acquire) != SlotStatus::Consumed)
         return std::unexpected(RendererException("Retiring a renderer frame before consumption"));
     slot.reset();
     slot.status.store(SlotStatus::Available, std::memory_order_release);
-    m_state->outstanding.reset();
-    return m_state->status();
+    state_->outstanding.reset();
+    return state_->status();
 }
 std::expected<void, StarException> ThreadedRenderer::drain() {
-    if (!m_state->active.load(std::memory_order_acquire)) {
+    if (!state_->active.load(std::memory_order_acquire)) {
         // Main has already destroyed every native owner. Remaining
         // Application/frontend handles can only retire CPU-side storage.
-        m_state->immediate.clear();
-        m_state->writing().reset();
+        state_->immediate.clear();
+        state_->writing().reset();
         return {};
     }
     // Complete update-time commands or an abandoned preparation without
     // publishing/presenting a synthetic frame. finishFrame also releases the
     // backend immediate buffer's atlas locks after its final flush.
-    auto captured = m_state->captureImmediate();
+    auto captured = state_->capture_immediate();
     if (!captured) {
-        m_state->fail(std::move(captured.error()));
-        m_state->immediate.clear();
+        state_->fail(std::move(captured.error()));
+        state_->immediate.clear();
     }
-    m_state->writing().append(Operation::End);
-    m_state->preparing = false;
-    return m_state->barrier();
+    state_->writing().append(Operation::End);
+    state_->preparing = false;
+    return state_->barrier();
 }
-std::expected<void, StarException> ThreadedRenderer::releaseResources() {
-    if (!m_state->dispatcher.isMainThread())
+std::expected<void, StarException> ThreadedRenderer::release_resources() {
+    if (!state_->dispatcher.is_main_thread())
         return std::unexpected(RendererException("Renderer release requires the main thread"));
-    auto result = m_state->status();
-    m_state->active.store(false, std::memory_order_release);
-    m_state->buffers.clear();
-    m_state->textures.clear();
-    m_state->groups.clear();
-    m_state->backend.reset();
+    auto result = state_->status();
+    state_->active.store(false, std::memory_order_release);
+    state_->buffers.clear();
+    state_->textures.clear();
+    state_->groups.clear();
+    state_->backend.reset();
     return result;
 }
 
-std::expected<void, StarException> ThreadedRenderer::setScreenSize(Vec2U size) {
-    auto command = m_state->append(Operation::Resize);
+std::expected<void, StarException> ThreadedRenderer::set_screen_size(Vec2U size) {
+    auto command = state_->append(Operation::Resize);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().size = size;
-    m_state->screen = size;
+    state_->screen = size;
     return {};
 }
-std::expected<void, StarException> ThreadedRenderer::loadConfig(Json const& config) {
-    auto command = m_state->append(Operation::Config);
+std::expected<void, StarException> ThreadedRenderer::load_config(Json const& config) {
+    auto command = state_->append(Operation::Config);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    command->get().payload = m_state->writing().configs.size();
-    m_state->writing().configs.push_back(config);
+    command->get().payload = state_->writing().configs.size();
+    state_->writing().configs.push_back(config);
     command->get().synchronous = true;
-    auto result = m_state->barrier();
+    auto result = state_->barrier();
     // Config reload is an ordered, quiescent boundary for stale effect-upload
     // caches. Do not shrink streaming storage during ordinary frames.
     if (result)
-        for (auto& slot : m_state->slots)
+        for (auto& slot : state_->slots)
             slot.effectImages.clear();
     return result;
 }
 std::expected<void, StarException>
-ThreadedRenderer::loadEffectConfig(String const& name, Json const& config,
-                                   StringMap<String> const& shaders) {
-    auto command = m_state->append(Operation::EffectConfig);
+ThreadedRenderer::load_effect_config(String const& name, Json const& config,
+                                     StringMap<String> const& shaders) {
+    auto command = state_->append(Operation::EffectConfig);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& payloads = m_state->writing().shaderConfigs;
+    auto& payloads = state_->writing().shaderConfigs;
     command->get().payload = payloads.size();
     payloads.push_back(ShaderConfig{name, config, shaders});
     command->get().synchronous = true;
-    auto result = m_state->barrier();
+    auto result = state_->barrier();
     if (result)
-        m_state->knownEffects[name] = true;
+        state_->knownEffects[name] = true;
     return result;
 }
 std::expected<void, StarException>
-ThreadedRenderer::setEffectParameter(String const& name, RenderEffectParameter const& value) {
-    auto command = m_state->append(Operation::Parameter);
+ThreadedRenderer::set_effect_parameter(String const& name, RenderEffectParameter const& value) {
+    auto command = state_->append(Operation::Parameter);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& payload = m_state->writing().named(command->get());
+    auto& payload = state_->writing().named(command->get());
     payload.name = name;
     payload.parameter = value;
     return {};
 }
 std::expected<void, StarException>
-ThreadedRenderer::setEffectScriptableParameter(String const& effect, String const& name,
-                                               RenderEffectParameter const& value) {
-    auto command = m_state->append(Operation::Scriptable);
+ThreadedRenderer::set_effect_scriptable_parameter(String const& effect, String const& name,
+                                                  RenderEffectParameter const& value) {
+    auto command = state_->append(Operation::Scriptable);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& payload = m_state->writing().named(command->get());
+    auto& payload = state_->writing().named(command->get());
     payload.effect = effect;
     payload.name = name;
     payload.parameter = value;
     // Lua pcall must see authored type errors here, not as a later frame failure.
     command->get().synchronous = true;
-    return m_state->barrier();
+    return state_->barrier();
 }
 std::optional<RenderEffectParameter>
-ThreadedRenderer::getEffectScriptableParameter(String const& effect, String const& name) {
-    return m_state->query([effect = String(effect), name = String(name)](NativeRenderer& backend) {
-        return backend.getEffectScriptableParameter(effect, name);
+ThreadedRenderer::get_effect_scriptable_parameter(String const& effect, String const& name) {
+    return state_->query([effect = String(effect), name = String(name)](NativeRenderer& backend) {
+        return backend.get_effect_scriptable_parameter(effect, name);
     });
 }
-std::expected<void, StarException> ThreadedRenderer::setEffectTexture(String const& name,
-                                                                      ImageView const& image) {
-    auto command = m_state->append(Operation::EffectTexture);
+std::expected<void, StarException> ThreadedRenderer::set_effect_texture(String const& name,
+                                                                        ImageView const& image) {
+    auto command = state_->append(Operation::EffectTexture);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& payload = m_state->writing().effectImage(command->get());
+    auto& payload = state_->writing().effect_image(command->get());
     payload.name = name;
-    ThreadedRendererState::copyImage(payload.pixels.image, image);
+    ThreadedRendererState::copy_image(payload.pixels.image, image);
     return {};
 }
-std::expected<bool, StarException> ThreadedRenderer::switchEffectConfig(String const& name) {
-    auto command = m_state->append(Operation::Switch);
+std::expected<bool, StarException> ThreadedRenderer::switch_effect_config(String const& name) {
+    auto command = state_->append(Operation::Switch);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    m_state->writing().named(command->get()).name = name;
-    return m_state->knownEffects.find(name) != m_state->knownEffects.end();
+    state_->writing().named(command->get()).name = name;
+    return state_->knownEffects.find(name) != state_->knownEffects.end();
 }
 std::expected<void, StarException>
-ThreadedRenderer::setScissorRect(std::optional<RectI> const& rect) {
-    if (rect == m_state->scissor)
-        return m_state->status();
-    auto command = m_state->append(Operation::Scissor);
+ThreadedRenderer::set_scissor_rect(std::optional<RectI> const& rect) {
+    if (rect == state_->scissor)
+        return state_->status();
+    auto command = state_->append(Operation::Scissor);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().rect = rect;
-    m_state->scissor = rect;
+    state_->scissor = rect;
     return {};
 }
 std::expected<TexturePtr, StarException>
-ThreadedRenderer::createTexture(Image const& image, TextureAddressing addressing,
-                                TextureFiltering filtering) {
-    return m_state->texture(image, addressing, filtering);
+ThreadedRenderer::create_texture(Image const& image, TextureAddressing addressing,
+                                 TextureFiltering filtering) {
+    return state_->texture(image, addressing, filtering);
 }
-void ThreadedRenderer::setSizeLimitEnabled(bool enabled) {
-    auto command = m_state->append(Operation::SizeLimit);
+void ThreadedRenderer::set_size_limit_enabled(bool enabled) {
+    auto command = state_->append(Operation::SizeLimit);
     if (!command) {
-        m_state->fail(std::move(command.error()));
+        state_->fail(std::move(command.error()));
         return;
     }
     command->get().flag = enabled;
 }
-void ThreadedRenderer::setMultiTexturingEnabled(bool enabled) {
-    auto command = m_state->append(Operation::MultiTexture);
+void ThreadedRenderer::set_multi_texturing_enabled(bool enabled) {
+    auto command = state_->append(Operation::MultiTexture);
     if (!command) {
-        m_state->fail(std::move(command.error()));
+        state_->fail(std::move(command.error()));
         return;
     }
     command->get().flag = enabled;
 }
-std::expected<void, StarException> ThreadedRenderer::setMultiSampling(unsigned samples) {
-    auto command = m_state->append(Operation::MultiSampling);
+std::expected<void, StarException> ThreadedRenderer::set_multi_sampling(unsigned samples) {
+    auto command = state_->append(Operation::MultiSampling);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().number = samples;
     command->get().synchronous = true;
-    return m_state->barrier();
+    return state_->barrier();
 }
-std::expected<void, StarException> ThreadedRenderer::setMainHDR(bool enabled) {
-    auto command = m_state->append(Operation::HDR);
+std::expected<void, StarException> ThreadedRenderer::set_main_hdr(bool enabled) {
+    auto command = state_->append(Operation::HDR);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().flag = enabled;
     command->get().synchronous = true;
-    return m_state->barrier();
+    return state_->barrier();
 }
 std::expected<void, StarException>
-ThreadedRenderer::setOutputSettings(RenderOutputSettings const& settings) {
-    auto command = m_state->append(Operation::OutputSettings);
+ThreadedRenderer::set_output_settings(RenderOutputSettings const& settings) {
+    auto command = state_->append(Operation::OutputSettings);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    auto& values = m_state->writing().outputSettings;
+    auto& values = state_->writing().outputSettings;
     command->get().payload = values.size();
     values.push_back(settings);
     command->get().synchronous = true;
-    return m_state->barrier();
+    return state_->barrier();
 }
 std::expected<std::shared_ptr<TextureGroup>, StarException>
-ThreadedRenderer::createTextureGroup(TextureGroupSize size, TextureFiltering filtering) {
-    auto command = m_state->append(Operation::Group);
+ThreadedRenderer::create_texture_group(TextureGroupSize size, TextureFiltering filtering) {
+    auto command = state_->append(Operation::Group);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    ResourceId resource = m_state->nextResource++;
+    ResourceId resource = state_->nextResource++;
     command->get().id = resource;
     command->get().groupSize = size;
     command->get().filtering = filtering;
-    return std::shared_ptr<TextureGroup>(
-        std::make_shared<ProxyGroup>(m_state, resource, filtering));
+    return std::shared_ptr<TextureGroup>(std::make_shared<ProxyGroup>(state_, resource, filtering));
 }
-std::expected<std::shared_ptr<RenderBuffer>, StarException> ThreadedRenderer::createRenderBuffer() {
-    auto command = m_state->append(Operation::Buffer);
+std::expected<std::shared_ptr<RenderBuffer>, StarException>
+ThreadedRenderer::create_render_buffer() {
+    auto command = state_->append(Operation::Buffer);
     if (!command)
         return std::unexpected(std::move(command.error()));
-    ResourceId resource = m_state->nextResource++;
+    ResourceId resource = state_->nextResource++;
     command->get().id = resource;
-    return std::shared_ptr<RenderBuffer>(std::make_shared<ProxyBuffer>(m_state, resource));
+    return std::shared_ptr<RenderBuffer>(std::make_shared<ProxyBuffer>(state_, resource));
 }
 std::expected<void, StarException>
-ThreadedRenderer::renderBuffer(std::shared_ptr<RenderBuffer> const& buffer,
-                               Mat3F const& transform) {
+ThreadedRenderer::render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
+                                Mat3F const& transform) {
     if (!buffer)
         return std::unexpected(RendererException("Cannot render a null render buffer"));
     auto proxy = as_ref<ProxyBuffer>(*buffer);
-    if (!proxy || proxy->get().state != m_state)
+    if (!proxy || proxy->get().state != state_)
         return std::unexpected(RendererException("Render buffer belongs to another renderer"));
-    auto command = m_state->append(Operation::DrawBuffer);
+    auto command = state_->append(Operation::DrawBuffer);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().id = proxy->get().resource;
@@ -875,7 +876,7 @@ ThreadedRenderer::renderBuffer(std::shared_ptr<RenderBuffer> const& buffer,
     return {};
 }
 std::expected<void, StarException> ThreadedRenderer::flush(Mat3F const& transform) {
-    auto command = m_state->append(Operation::Flush);
+    auto command = state_->append(Operation::Flush);
     if (!command)
         return std::unexpected(std::move(command.error()));
     command->get().transform = transform;

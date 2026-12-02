@@ -5,7 +5,7 @@ import star.static_random;
 
 #include "gtest/gtest.h"
 
-namespace HashAppendCustom {
+namespace hash_append_custom {
 
 struct IntConvertible {
     operator int() const {
@@ -100,7 +100,7 @@ struct SelectionOnlyContainer {
     }
 };
 
-}  // namespace HashAppendCustom
+}  // namespace hash_append_custom
 
 namespace {
 
@@ -133,16 +133,16 @@ constexpr bool append_domain() {
            Star::hash_appendable<Hasher, char> && Star::hash_appendable<Hasher, signed char> &&
            Star::hash_appendable<Hasher, unsigned char> && Star::hash_appendable<Hasher, short> &&
            Star::hash_appendable<Hasher, unsigned short> &&
-           Star::hash_appendable<Hasher, HashAppendCustom::PromotedEnum> &&
-           Star::hash_appendable<Hasher, HashAppendCustom::IntConvertible> &&
+           Star::hash_appendable<Hasher, hash_append_custom::PromotedEnum> &&
+           Star::hash_appendable<Hasher, hash_append_custom::IntConvertible> &&
            Star::hash_appendable<Hasher, std::string> &&
            Star::hash_appendable<Hasher, std::string_view> &&
            Star::hash_appendable<Hasher, Star::String> && Star::hash_appendable<Hasher, char[4]> &&
-           Star::hash_appendable<Hasher, HashAppendCustom::VoidValue> &&
-           Star::hash_appendable<Hasher, HashAppendCustom::DeferredValue> &&
+           Star::hash_appendable<Hasher, hash_append_custom::VoidValue> &&
+           Star::hash_appendable<Hasher, hash_append_custom::DeferredValue> &&
            !Star::hash_appendable<Hasher const, int> &&
-           !Star::hash_appendable<Hasher, HashAppendCustom::Unsupported> &&
-           !Star::hash_appendable<Hasher, HashAppendCustom::ScopedEnum> &&
+           !Star::hash_appendable<Hasher, hash_append_custom::Unsupported> &&
+           !Star::hash_appendable<Hasher, hash_append_custom::ScopedEnum> &&
            !Star::hash_appendable<Hasher, int*> && !Star::hash_appendable<Hasher, std::nullptr_t> &&
            !Star::hash_appendable<Hasher, long double>;
 }
@@ -155,17 +155,17 @@ static_assert(!Star::hash_appendable<Star::XXHash32, char const*>);
 static_assert(!Star::hash_appendable<Star::XXHash64, char const*>);
 static_assert(Star::hash_appendable<Star::XXHash3, char const*>);
 static_assert(Star::hash_appendable<Star::XXHash3, char*>);
-static_assert(static_hash32_input<HashAppendCustom::Only32>);
-static_assert(!static_hash64_input<HashAppendCustom::Only32>);
-static_assert(!static_hash32_input<HashAppendCustom::Unsupported>);
-static_assert(!static_hash64_input<HashAppendCustom::Unsupported>);
+static_assert(static_hash32_input<hash_append_custom::Only32>);
+static_assert(!static_hash64_input<hash_append_custom::Only32>);
+static_assert(!static_hash32_input<hash_append_custom::Unsupported>);
+static_assert(!static_hash64_input<hash_append_custom::Unsupported>);
 static_assert(random_reference_container<std::vector<int>>);
 static_assert(random_reference_container<std::vector<int> const>);
 static_assert(random_reference_container<std::list<int>>);
 static_assert(!random_reference_container<std::vector<bool>>);
 static_assert(!random_reference_container<int>);
-static_assert(random_reference_container<HashAppendCustom::SelectionOnlyContainer>);
-static_assert(!std::input_iterator<HashAppendCustom::SelectionOnlyContainer::Iterator>);
+static_assert(random_reference_container<hash_append_custom::SelectionOnlyContainer>);
+static_assert(!std::input_iterator<hash_append_custom::SelectionOnlyContainer::Iterator>);
 static_assert(random_value_container<std::vector<int>>);
 static_assert(random_value_container<std::vector<bool>>);
 static_assert(!random_value_container<std::vector<std::unique_ptr<int>>>);
@@ -209,10 +209,12 @@ void check_primitive_bytes() {
     expect_bytes<Hasher>(static_cast<signed char>(-7), std::string_view("\xF9\xFF\xFF\xFF", 4));
     expect_bytes<Hasher>(static_cast<unsigned char>(0xA5), std::string_view("\xA5\0\0\0", 4));
     expect_bytes<Hasher>(static_cast<short>(-7), std::string_view("\xF9\xFF\xFF\xFF", 4));
-    expect_bytes<Hasher>(HashAppendCustom::PromotedValue, std::string_view("\xF9\xFF\xFF\xFF", 4));
-    expect_bytes<Hasher>(HashAppendCustom::IntConvertible{},
+    expect_bytes<Hasher>(hash_append_custom::PromotedValue,
                          std::string_view("\xF9\xFF\xFF\xFF", 4));
-    expect_bytes<Hasher>(HashAppendCustom::VoidValue{-7}, std::string_view("\xF9\xFF\xFF\xFF", 4));
+    expect_bytes<Hasher>(hash_append_custom::IntConvertible{},
+                         std::string_view("\xF9\xFF\xFF\xFF", 4));
+    expect_bytes<Hasher>(hash_append_custom::VoidValue{-7},
+                         std::string_view("\xF9\xFF\xFF\xFF", 4));
 }
 
 template <typename Hasher>
@@ -256,7 +258,7 @@ void check_fragmentation() {
 }
 
 // Input sequence and known answers from upstream's v0.8.3 xsum_sanity_check.c.
-constexpr auto xxhash_sanity_bytes = [] {
+constexpr auto XXHASH_SANITY_BYTES = [] {
     std::array<char, 2367> bytes{};
     std::uint64_t generator = 2654435761u;
     for (auto& byte : bytes) {
@@ -300,19 +302,19 @@ TEST(HashAppendTest, StreamingFragmentationPreservesDigest) {
 }
 
 TEST(HashAppendTest, Xxh32AndXxh64MatchUpstreamKnownAnswers) {
-    constexpr std::uint32_t seed = 2654435761u;
-    constexpr std::span<char const> empty{};
-    EXPECT_EQ(Star::xx_hash32(empty), 0x02CC5D05u);
-    EXPECT_EQ(Star::xx_hash64(empty), 0xEF46DB3751D8E999ull);
+    constexpr std::uint32_t SEED = 2654435761u;
+    constexpr std::span<char const> EMPTY{};
+    EXPECT_EQ(Star::xx_hash32(EMPTY), 0x02CC5D05u);
+    EXPECT_EQ(Star::xx_hash64(EMPTY), 0xEF46DB3751D8E999ull);
 
-    auto bytes = std::span<char const>(xxhash_sanity_bytes).first(222);
+    auto bytes = std::span<char const>(XXHASH_SANITY_BYTES).first(222);
     EXPECT_EQ(Star::xx_hash32(bytes), 0x5BD11DBDu);
     EXPECT_EQ(Star::xx_hash64(bytes), 0xB641AE8CB691C174ull);
-    EXPECT_EQ(Star::xx_hash32(bytes, seed), 0x58803C5Fu);
-    EXPECT_EQ(Star::xx_hash64(bytes, seed), 0x20CB8AB7AE10C14Aull);
+    EXPECT_EQ(Star::xx_hash32(bytes, SEED), 0x58803C5Fu);
+    EXPECT_EQ(Star::xx_hash64(bytes, SEED), 0x20CB8AB7AE10C14Aull);
 
-    Star::XXHash32 stream32(seed);
-    Star::XXHash64 stream64(seed);
+    Star::XXHash32 stream32(SEED);
+    Star::XXHash64 stream64(SEED);
     for (auto chunk : {bytes.first(17), bytes.subspan(17, 16), bytes.subspan(33)}) {
         stream32.push(chunk);
         stream64.push(chunk);
@@ -328,7 +330,7 @@ TEST(HashAppendTest, Xxh3AndXxh128MatchUpstreamKnownAnswers) {
         std::uint64_t low128;
         std::uint64_t high128;
     };
-    constexpr KnownAnswer vectors[] = {
+    constexpr KnownAnswer VECTORS[] = {
         {0, 0x2D06800538D394C2ull, 0x6001C324468D497Full, 0x99AA06D3014798D8ull},
         {1, 0xC44BDFF4074EECDBull, 0xC44BDFF4074EECDBull, 0xA6CD5E9392000F6Aull},
         {48, 0x397DA259ECBA1F11ull, 0xF942219AED80F67Bull, 0xA002AC4E5478227Eull},
@@ -336,9 +338,9 @@ TEST(HashAppendTest, Xxh3AndXxh128MatchUpstreamKnownAnswers) {
         {2048, 0xDD59E2C3A5F038E0ull, 0xDD59E2C3A5F038E0ull, 0xF736557FD47073A5ull},
         {2367, 0xCB37AEB9E5D361EDull, 0xCB37AEB9E5D361EDull, 0xE89C0F6FF369B427ull},
     };
-    for (auto const& vector : vectors) {
+    for (auto const& vector : VECTORS) {
         SCOPED_TRACE(vector.size);
-        auto bytes = vector.size ? std::span<char const>(xxhash_sanity_bytes).first(vector.size)
+        auto bytes = vector.size ? std::span<char const>(XXHASH_SANITY_BYTES).first(vector.size)
                                  : std::span<char const>{};
         EXPECT_EQ(Star::xx_hash3(bytes), vector.hash64);
         auto hash128 = Star::xx_hash3_128(bytes);
@@ -346,9 +348,9 @@ TEST(HashAppendTest, Xxh3AndXxh128MatchUpstreamKnownAnswers) {
         EXPECT_EQ(hash128.high64, vector.high128);
 
         Star::XXHash3 stream;
-        constexpr std::size_t chunk_size = 73;
-        for (std::size_t offset = 0; offset < bytes.size(); offset += chunk_size)
-            stream.push(bytes.subspan(offset, std::min(chunk_size, bytes.size() - offset)));
+        constexpr std::size_t CHUNK_SIZE = 73;
+        for (std::size_t offset = 0; offset < bytes.size(); offset += CHUNK_SIZE)
+            stream.push(bytes.subspan(offset, std::min(CHUNK_SIZE, bytes.size() - offset)));
         EXPECT_EQ(stream.digest(), vector.hash64);
     }
 }
@@ -388,9 +390,9 @@ TEST(HashAppendTest, TextAndBooleanSeedsKeepGoldens) {
 
 TEST(HashAppendTest, AdlReturnTemporariesCompleteBeforeNextAppend) {
     std::vector<int> events;
-    auto first = HashAppendCustom::DeferredValue{1, &events};
-    auto second = HashAppendCustom::DeferredValue{2, &events};
-    auto third = HashAppendCustom::DeferredValue{3, &events};
+    auto first = hash_append_custom::DeferredValue{1, &events};
+    auto second = hash_append_custom::DeferredValue{2, &events};
+    auto third = hash_append_custom::DeferredValue{3, &events};
     EXPECT_EQ(Star::static_random_hash32(first, second, third),
               Star::static_random_hash32(1, 101, 2, 102, 3, 103));
     EXPECT_EQ(events, (std::vector<int>{1, -1, 2, -2, 3, -3}));
@@ -398,9 +400,9 @@ TEST(HashAppendTest, AdlReturnTemporariesCompleteBeforeNextAppend) {
     EXPECT_EQ(Star::static_random_hash64(first, second, third),
               Star::static_random_hash64(1, 101, 2, 102, 3, 103));
     EXPECT_EQ(events, (std::vector<int>{1, -1, 2, -2, 3, -3}));
-    EXPECT_EQ(Star::static_random_hash32(HashAppendCustom::VoidValue{7}),
+    EXPECT_EQ(Star::static_random_hash32(hash_append_custom::VoidValue{7}),
               Star::static_random_hash32(7));
-    EXPECT_EQ(Star::static_random_hash64(HashAppendCustom::VoidValue{7}),
+    EXPECT_EQ(Star::static_random_hash64(hash_append_custom::VoidValue{7}),
               Star::static_random_hash64(7));
 }
 
@@ -415,10 +417,10 @@ TEST(HashAppendTest, ContainerSelectionPreservesBorrowAndEmptyValuePolicy) {
     auto constSelected = Star::static_random_from(constValues, "selection");
     ASSERT_TRUE(constSelected);
     EXPECT_EQ(&constSelected->get(), &values[*index]);
-    auto selected_value = Star::static_random_value_from(values, "selection");
-    ASSERT_TRUE(selected_value);
-    EXPECT_EQ(*selected_value, values[*index]);
-    HashAppendCustom::SelectionOnlyContainer selectionOnly;
+    auto selectedValue = Star::static_random_value_from(values, "selection");
+    ASSERT_TRUE(selectedValue);
+    EXPECT_EQ(*selectedValue, values[*index]);
+    hash_append_custom::SelectionOnlyContainer selectionOnly;
     auto minimallySelected = Star::static_random_from(selectionOnly, "selection");
     ASSERT_TRUE(minimallySelected);
     EXPECT_EQ(&minimallySelected->get(), &selectionOnly.values[*index]);
@@ -487,14 +489,14 @@ TEST(HashAppendTest, NonExactInputsKeepStreamingOverloadAndAdlPolicy) {
     expect_static_stream_parity(std::string_view(bounded), 7);
     expect_static_stream_parity(Star::String(bounded), 7);
     expect_static_stream_parity(static_cast<short>(-7), static_cast<unsigned char>(0xA5),
-                                HashAppendCustom::PromotedValue,
-                                HashAppendCustom::IntConvertible{});
-    expect_static_stream_parity(11, HashAppendCustom::VoidValue{7}, "label", 17ull);
+                                hash_append_custom::PromotedValue,
+                                hash_append_custom::IntConvertible{});
+    expect_static_stream_parity(11, hash_append_custom::VoidValue{7}, "label", 17ull);
 }
 
 TEST(HashAppendTest, InvalidRandomBoundsRejectBeforeUserHashing) {
     std::vector<int> events;
-    HashAppendCustom::DeferredValue value{7, &events};
+    hash_append_custom::DeferredValue value{7, &events};
     EXPECT_FALSE(Star::static_random_i32_range(1, -1, value));
     EXPECT_FALSE(Star::static_random_u32_range(1, 0, value));
     auto nan = std::bit_cast<float>(0x7fc00001u);

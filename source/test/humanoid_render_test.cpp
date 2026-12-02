@@ -147,8 +147,7 @@ struct PlayerWorldContext {
             EXPECT_TRUE(world->close());
     }
 
-    std::expected<void, StarException> init(Root& root,
-                                            std::optional<Vec2F> indexed_position = {}) {
+    std::expected<void, StarException> init(Root& root, std::optional<Vec2F> indexedPosition = {}) {
         auto opened = File::ephemeral_file(root.random());
         if (!opened)
             return std::unexpected(std::move(opened.error()));
@@ -176,13 +175,13 @@ struct PlayerWorldContext {
             return std::unexpected(std::move(connected.error()));
         client = std::move(*connected);
         player->set_client_context(client);
-        if (indexed_position)
-            player->movement_controller().set_position(*indexed_position);
-        auto entered = indexed_position ? world->add_entity(player)
-                                        : player->init(*world, 100, EntityMode::Master);
+        if (indexedPosition)
+            player->movement_controller().set_position(*indexedPosition);
+        auto entered = indexedPosition ? world->add_entity(player)
+                                       : player->init(*world, 100, EntityMode::Master);
         if (!entered)
             return std::unexpected(std::move(entered.error()));
-        registered = indexed_position.has_value();
+        registered = indexedPosition.has_value();
         initialized = true;
         return player->refresh_humanoid();
     }
@@ -209,7 +208,7 @@ std::expected<std::unique_ptr<Root>, StarException> human_animation_root(GameTes
                                       File::relative_to(overlay, "species/human.species.patch"));
         !wrote)
         return std::unexpected(std::move(wrote.error()));
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
@@ -237,12 +236,12 @@ headless_player_root(GameTest& fixture, String const& directory, JsonArray patch
     auto quests = File::relative_to(overlay, "quests");
     if (auto made = File::create_directory(quests); !made)
         return std::unexpected(std::move(made.error()));
-    auto initial_quests =
+    auto initialQuests =
         File::write_file(String(R"([{"op":"replace","path":"/initialquests/human","value":[]}])"),
                          File::relative_to(quests, "quests.config.patch"));
-    if (!initial_quests)
-        return std::unexpected(std::move(initial_quests.error()));
-    auto settings = fixture.rootSettings();
+    if (!initialQuests)
+        return std::unexpected(std::move(initialQuests.error()));
+    auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
@@ -252,7 +251,7 @@ headless_player_root(GameTest& fixture, String const& directory, JsonArray patch
     return Root::create(std::move(settings));
 }
 
-const GameTestRegistration deployment_config_limits(
+const GameTestRegistration DEPLOYMENT_CONFIG_LIMITS(
     "PlayerDeployment", "RejectsUnrepresentableScriptPeriods", [](GameTest& fixture) {
         auto parse = [](Json delta) {
             return DeploymentConfig::parse(JsonObject{{"scriptDelta", std::move(delta)}});
@@ -270,7 +269,7 @@ const GameTestRegistration deployment_config_limits(
                       "invalid periods are not silently truncated or wrapped");
     });
 
-const GameTestRegistration deployment_lifecycle(
+const GameTestRegistration DEPLOYMENT_LIFECYCLE(
     "PlayerDeployment", "RetriesAdmissionAndRetiresAnimationOutput", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private deployment directory"))
@@ -325,16 +324,16 @@ const GameTestRegistration deployment_lifecycle(
         auto backing = File::ephemeral_file((*root)->random());
         if (!fixture.check(bool(backing), "create destination world storage"))
             return;
-        auto other_world = WorldServer::create(**root, Vec2U(512, 512), *backing);
-        if (!fixture.check(bool(other_world), "create distinct destination world"))
+        auto otherWorld = WorldServer::create(**root, Vec2U(512, 512), *backing);
+        if (!fixture.check(bool(otherWorld), "create distinct destination world"))
             return;
-        auto close_other = make_scope_exit(
-            [&] { fixture.check(bool((*other_world)->close()), "close inactive world"); });
-        auto change_world = [&] {
+        auto closeOther = make_scope_exit(
+            [&] { fixture.check(bool((*otherWorld)->close()), "close inactive world"); });
+        auto changeWorld = [&] {
             if (!player.uninit())
                 return false;
             setup.initialized = false;
-            setup.world.swap(*other_world);
+            setup.world.swap(*otherWorld);
             setup.initialized = bool(player.init(*setup.world, 100, EntityMode::Master));
             return setup.initialized;
         };
@@ -342,7 +341,7 @@ const GameTestRegistration deployment_lifecycle(
                                player.is_deploying(),
                            "outgoing deployment is pending, not already arrived"))
             return;
-        if (!fixture.check(change_world(), "transfer master player to the destination world"))
+        if (!fixture.check(changeWorld(), "transfer master player to the destination world"))
             return;
         if (!fixture.check(player.is_deployed() && !player.is_deploying() &&
                                player.can_deploy() == true,
@@ -355,11 +354,11 @@ const GameTestRegistration deployment_lifecycle(
             return;
         PlayerDeployment deployment(**root, *config);
         deployment.set_deploying(true);
-        auto world_lua = setup.world->lua_root();
-        if (!fixture.check(bool(world_lua->shutdown()), "stop private world Lua root"))
+        auto worldLua = setup.world->lua_root();
+        if (!fixture.check(bool(worldLua->shutdown()), "stop private world Lua root"))
             return;
         auto admitted = deployment.init(player, *setup.world);
-        if (!fixture.check(bool(world_lua->restart()), "repair private world Lua root"))
+        if (!fixture.check(bool(worldLua->restart()), "repair private world Lua root"))
             return;
         if (!fixture.check(!admitted && deployment.is_deploying() && !deployment.is_deployed(),
                            "native init failure preserves pending arrival"))
@@ -374,9 +373,9 @@ const GameTestRegistration deployment_lifecycle(
         struct Sink final : NullRenderCallback {
             unsigned drawables = 0;
             unsigned lights = 0;
-            bool reject_particle = true;
-            bool reject_audio = true;
-            std::function<std::expected<void, StarException>()> on_particle;
+            bool rejectParticle = true;
+            bool rejectAudio = true;
+            std::function<std::expected<void, StarException>()> onParticle;
             StringList particles;
             List<int> sounds;
             List<Vec2F> positions;
@@ -389,10 +388,10 @@ const GameTestRegistration deployment_lifecycle(
                 return {};
             }
             std::expected<void, StarException> add_particle(Particle&& particle) override {
-                if (auto action = std::exchange(on_particle, {}))
+                if (auto action = std::exchange(onParticle, {}))
                     if (auto result = action(); !result)
                         return result;
-                if (particle.string == "2" && std::exchange(reject_particle, false))
+                if (particle.string == "2" && std::exchange(rejectParticle, false))
                     return std::unexpected(StarException("rejected before particle acceptance"));
                 particles.push_back(std::move(particle.string));
                 return {};
@@ -401,7 +400,7 @@ const GameTestRegistration deployment_lifecycle(
             add_audio(std::shared_ptr<AudioInstance> audio) override {
                 sounds.push_back(audio->loops());
                 positions.push_back(audio->position().value_or(Vec2F{}));
-                if (audio->loops() == 2 && std::exchange(reject_audio, false))
+                if (audio->loops() == 2 && std::exchange(rejectAudio, false))
                     return std::unexpected(StarException("reported after audio acceptance"));
                 return {};
             }
@@ -427,26 +426,26 @@ const GameTestRegistration deployment_lifecycle(
                                sink.positions == List<Vec2F>{position, position, position},
                            "only unattempted audio retries at absolute player position"))
             return;
-        auto check_period = [&] {
+        auto checkPeriod = [&] {
             for (unsigned i = 0; i != 3; ++i)
                 if (!deployment.update(.25f))
                     return false;
             auto save = deployment.disk_store();
             return save && save->query_float("scriptStorage.dt") == .5f;
         };
-        if (!fixture.check(check_period(),
+        if (!fixture.check(checkPeriod(),
                            "first update receives configured period before Lua changes it"))
             return;
         if (!fixture.check(bool(deployment.teleport_out()) && deployment.uninit(),
                            "retire context with queued output"))
             return;
-        if (!fixture.check(change_world(), "return player to original world"))
+        if (!fixture.check(changeWorld(), "return player to original world"))
             return;
         if (!fixture.check(bool(deployment.disk_load(JsonObject{})) &&
                                deployment.init(player, *setup.world),
                            "enter clean successor context"))
             return;
-        if (!fixture.check(check_period() && deployment.render(sink, position) &&
+        if (!fixture.check(checkPeriod() && deployment.render(sink, position) &&
                                deployment.render_light_sources(sink) &&
                                deployment.collect_render_events(sink, position) &&
                                sink.drawables == 1 && sink.lights == 1 &&
@@ -457,7 +456,7 @@ const GameTestRegistration deployment_lifecycle(
             return;
         sink.particles.clear();
         sink.sounds.clear();
-        sink.on_particle = [&]() -> std::expected<void, StarException> {
+        sink.onParticle = [&]() -> std::expected<void, StarException> {
             if (auto stopped = deployment.uninit(); !stopped)
                 return stopped;
             if (auto started = deployment.init(player, *setup.world); !started)
@@ -475,7 +474,7 @@ const GameTestRegistration deployment_lifecycle(
                       "successor's reentrantly queued output survives retirement of the old batch");
     });
 
-const GameTestRegistration companion_load(
+const GameTestRegistration COMPANION_LOAD(
     "PlayerCompanions", "LiveScriptAndCategoriesCommitTogether", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private companion directory"))
@@ -521,8 +520,8 @@ const GameTestRegistration companion_load(
             return;
         auto shutdown = make_scope_exit(
             [&] { fixture.check(bool(companions.uninit()), "shut down companion script"); });
-        Uuid pod_uuid((*root)->random());
-        if (!fixture.check(bool(companions.dismiss_companion("crew", pod_uuid)),
+        Uuid podUuid((*root)->random());
+        if (!fixture.check(bool(companions.dismiss_companion("crew", podUuid)),
                            "inspect active crew from Lua"))
             return;
         auto before = companions.disk_store();
@@ -553,7 +552,7 @@ const GameTestRegistration companion_load(
             return;
         if (!fixture.check(bool(companions.disk_load(state(2))), "retry repaired companion load"))
             return;
-        if (!fixture.check(bool(companions.dismiss_companion("crew", pod_uuid)),
+        if (!fixture.check(bool(companions.dismiss_companion("crew", podUuid)),
                            "inspect replacement from active Lua"))
             return;
         auto expected = state(2).set("scriptStorage", JsonObject{{"version", 2}, {"observed", 2}});
@@ -564,7 +563,7 @@ const GameTestRegistration companion_load(
                       "the old companion");
     });
 
-const GameTestRegistration companion_portrait_reload(
+const GameTestRegistration COMPANION_PORTRAIT_RELOAD(
     "PlayerCompanions", "LuaPublicationKeepsExactJsonAndRefreshesCenteredPortrait",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -578,16 +577,16 @@ const GameTestRegistration companion_portrait_reload(
         if (!fixture.check(bool(File::create_directory(overlay)),
                            "create companion portrait overlay"))
             return;
-        auto image_path = File::relative_to(overlay, "companion-reload-probe.png");
-        auto write_image = [&](Vec2U size) -> std::expected<void, StarException> {
+        auto imagePath = File::relative_to(overlay, "companion-reload-probe.png");
+        auto writeImage = [&](Vec2U size) -> std::expected<void, StarException> {
             Buffer png;
             auto encoded =
                 Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png);
             if (!encoded)
                 return encoded;
-            return File::write_file(png.take_data(), image_path);
+            return File::write_file(png.take_data(), imagePath);
         };
-        if (!fixture.check(bool(write_image({8, 4})), "write original portrait image"))
+        if (!fixture.check(bool(writeImage({8, 4})), "write original portrait image"))
             return;
         auto script = File::relative_to(overlay, "companion-reload-probe.lua");
         if (!fixture.check(bool(File::write_file(String(R"LUA(
@@ -620,12 +619,12 @@ const GameTestRegistration companion_portrait_reload(
         auto shutdown = make_scope_exit([&] {
             fixture.check(bool(companions.uninit()), "shut down companion publication script");
         });
-        auto integer_pod = Uuid::nil();
-        auto float_pod = Uuid::from_hex("00000000000000000000000000000001");
-        if (!fixture.check(bool(float_pod), "construct distinct companion argument"))
+        auto integerPod = Uuid::nil();
+        auto floatPod = Uuid::from_hex("00000000000000000000000000000001");
+        if (!fixture.check(bool(floatPod), "construct distinct companion argument"))
             return;
 
-        if (!fixture.check(bool(companions.dismiss_companion("crew", integer_pod)),
+        if (!fixture.check(bool(companions.dismiss_companion("crew", integerPod)),
                            "publish centered portrait from Lua"))
             return;
         auto original = companions.category_snapshot("crew");
@@ -640,13 +639,13 @@ const GameTestRegistration companion_portrait_reload(
         if (!fixture.check(origin(*original->front()) == Vec2F(-4, -2),
                            "original portrait is centered on the original dimensions"))
             return;
-        if (!fixture.check(bool(companions.dismiss_companion("crew", integer_pod)) &&
+        if (!fixture.check(bool(companions.dismiss_companion("crew", integerPod)) &&
                                companions.category_snapshot("crew") == original,
                            "identical Lua publication retains the original centered portrait "
                            "snapshot"))
             return;
 
-        if (!fixture.check(bool(companions.dismiss_companion("crew", *float_pod)),
+        if (!fixture.check(bool(companions.dismiss_companion("crew", *floatPod)),
                            "publish a float in the opaque nested field"))
             return;
         auto floating = companions.category_snapshot("crew");
@@ -657,18 +656,18 @@ const GameTestRegistration companion_portrait_reload(
                            "ordinary JSON equality does not suppress changes to the source "
                            "representation"))
             return;
-        auto old_value = original->front()->to_json().query("opaque.nested.value");
-        auto new_value = floating->front()->to_json().query("opaque.nested.value");
-        if (!fixture.check(old_value && old_value->type() == Json::Type::Int && new_value &&
-                               new_value->type() == Json::Type::Float,
+        auto oldValue = original->front()->to_json().query("opaque.nested.value");
+        auto newValue = floating->front()->to_json().query("opaque.nested.value");
+        if (!fixture.check(oldValue && oldValue->type() == Json::Type::Int && newValue &&
+                               newValue->type() == Json::Type::Float,
                            "retained and current snapshots preserve their exact opaque Lua numeric "
                            "values"))
             return;
 
-        if (!fixture.check(bool(write_image({14, 10})) && bool((*root)->reload()),
+        if (!fixture.check(bool(writeImage({14, 10})) && bool((*root)->reload()),
                            "replace the same image path and reload Root"))
             return;
-        if (!fixture.check(bool(companions.dismiss_companion("crew", *float_pod)),
+        if (!fixture.check(bool(companions.dismiss_companion("crew", *floatPod)),
                            "republish identical Lua state after Root reload"))
             return;
         auto refreshed = companions.category_snapshot("crew");
@@ -689,7 +688,7 @@ struct UseTarget final : InteractiveEntity, PhysicsEntity {
     UseTarget(Root& root, Player& player, Vec2F position)
         : Entity(root),
           player(player),
-          target_position(position) {}
+          targetPosition(position) {}
 
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<UseTarget, InteractiveEntity, PhysicsEntity>(*this, query);
@@ -701,7 +700,7 @@ struct UseTarget final : InteractiveEntity, PhysicsEntity {
         return EntityType::Object;
     }
     Vec2F position() const override {
-        return target_position;
+        return targetPosition;
     }
     RectF meta_bound_box() const override {
         return {-2, -2, 2, 2};
@@ -713,33 +712,33 @@ struct UseTarget final : InteractiveEntity, PhysicsEntity {
     }
 
     std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override {
-        if (std::exchange(press_during_movement, false))
+        if (std::exchange(pressDuringMovement, false))
             press();
-        if (std::exchange(fail_movement, false))
+        if (std::exchange(failMovement, false))
             return std::unexpected(StarException("before use dispatch"));
         return List<PhysicsForceRegion>{};
     }
 
     std::expected<InteractAction, StarException> interact(InteractRequest const& request) override {
         ++deliveries;
-        if (std::exchange(press_during_interaction, false))
+        if (std::exchange(pressDuringInteraction, false))
             press();
-        if (std::exchange(fail_interaction, false))
+        if (std::exchange(failInteraction, false))
             return std::unexpected(StarException("after use dispatch"));
         return InteractAction{InteractActionType::Message, request.targetId, request.sourceId};
     }
 
     Player& player;
-    Vec2F target_position;
-    mutable bool press_during_movement = false;
-    mutable bool fail_movement = false;
-    bool press_during_interaction = false;
-    bool fail_interaction = false;
+    Vec2F targetPosition;
+    mutable bool pressDuringMovement = false;
+    mutable bool failMovement = false;
+    bool pressDuringInteraction = false;
+    bool failInteraction = false;
     unsigned deliveries = 0;
 };
 
 const GameTestRegistration
-    use_edges("PlayerUse", "EdgeRetriesAndDispatchesOnce", [](GameTest& fixture) {
+    USE_EDGES("PlayerUse", "EdgeRetriesAndDispatchesOnce", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private use fixture directory"))
             return;
@@ -793,7 +792,7 @@ const GameTestRegistration
         };
 
         // A press from movement is too late for this tick, and holding it does not repeat.
-        target->press_during_movement = true;
+        target->pressDuringMovement = true;
         if (!tick(0) || !tick(1))
             return;
         player.begin_trigger();
@@ -802,15 +801,15 @@ const GameTestRegistration
 
         // Neither the retry nor the later press from the failed tick may be lost.
         target->press();
-        target->press_during_movement = true;
-        target->fail_movement = true;
+        target->pressDuringMovement = true;
+        target->failMovement = true;
         if (!tick(1, "before use dispatch") || !tick(2) || !tick(3) || !tick(3))
             return;
 
         // A failing handler has already received its press but can enqueue another one.
         target->press();
-        target->press_during_interaction = true;
-        target->fail_interaction = true;
+        target->pressDuringInteraction = true;
+        target->failInteraction = true;
         if (!tick(4, "after use dispatch") || !tick(5) || !tick(5))
             return;
 
@@ -825,7 +824,7 @@ const GameTestRegistration
                           "action preserves source and target");
     });
 
-const GameTestRegistration quest_focus(
+const GameTestRegistration QUEST_FOCUS(
     "PlayerQuestFocus", "RetainsPublishesAndSnapshotsHighlights", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private quest fixture directory"))
@@ -881,22 +880,22 @@ const GameTestRegistration quest_focus(
         }
         auto& player = *setup.player;
         auto& movement = player.movement_controller();
-        ActorMovementParameters movement_parameters;
-        movement_parameters.gravityEnabled = false;
-        movement_parameters.collisionEnabled = false;
-        if (!fixture.check(bool(movement.update_base_parameters(movement_parameters)),
+        ActorMovementParameters movementParameters;
+        movementParameters.gravityEnabled = false;
+        movementParameters.collisionEnabled = false;
+        if (!fixture.check(bool(movement.update_base_parameters(movementParameters)),
                            "configure stationary player"))
             return;
         player.aim({1030, 1024});
 
-        auto item_database = (*root)->item_database();
-        auto scanner_descriptor =
+        auto itemDatabase = (*root)->item_database();
+        auto scannerDescriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"requireLineOfSight", false},
                                               {"inspectionAngles", JsonArray{3.2, 3.3}}});
-        if (!fixture.check(item_database && scanner_descriptor, "resolve scan tool descriptor"))
+        if (!fixture.check(itemDatabase && scannerDescriptor, "resolve scan tool descriptor"))
             return;
-        auto scanner = (*item_database)->item(*scanner_descriptor);
+        auto scanner = (*itemDatabase)->item(*scannerDescriptor);
         if (!fixture.check(scanner && *scanner, "create scan tool"))
             return;
         auto inventory = player.inventory();
@@ -906,26 +905,26 @@ const GameTestRegistration quest_focus(
                            "select scan tool"))
             return;
 
-        auto object_database = (*root)->object_database();
-        if (!fixture.check(bool(object_database), "load object assets"))
+        auto objectDatabase = (*root)->object_database();
+        if (!fixture.check(bool(objectDatabase), "load object assets"))
             return;
-        constexpr std::array<std::string_view, 3> probe_names{"original", "replacement", "peer"};
-        std::array<std::shared_ptr<InspectableEntity>, probe_names.size()> probes;
-        std::array<EntityId, probe_names.size()> probe_ids{};
+        constexpr std::array<std::string_view, 3> PROBE_NAMES{"original", "replacement", "peer"};
+        std::array<std::shared_ptr<InspectableEntity>, PROBE_NAMES.size()> probes;
+        std::array<EntityId, PROBE_NAMES.size()> probeIds{};
         auto& world = *setup.world;
-        auto remove_probes = make_scope_exit([&] {
-            for (auto id : probe_ids)
+        auto removeProbes = make_scope_exit([&] {
+            for (auto id : probeIds)
                 if (id != NULL_ENTITY_ID)
                     fixture.check(bool(world.remove_entity(id, false)),
                                   "remove inspectable object");
         });
-        Vec2I const first_probe(1027, 1024);
+        Vec2I const firstProbe(1027, 1024);
         if (!fixture.check(bool(world.generate_region(
-                               RectI::with_size(first_probe - Vec2I(4, 4), {17, 8}))),
+                               RectI::with_size(firstProbe - Vec2I(4, 4), {17, 8}))),
                            "generate scan probe region"))
             return;
         for (int x = -2; x <= 9; ++x) {
-            auto floor = world.modify_server_tile(first_probe + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(firstProbe + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under scan probe"))
                 return;
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
@@ -933,16 +932,16 @@ const GameTestRegistration quest_focus(
         }
         for (std::size_t i = 0; i < probes.size(); ++i) {
             auto object =
-                (*object_database)
+                (*objectDatabase)
                     ->create_object("woodenchair",
-                                    JsonObject{{"inspectionLogName", String(probe_names[i])}});
+                                    JsonObject{{"inspectionLogName", String(PROBE_NAMES[i])}});
             if (!fixture.check(object && *object &&
                                    (*object)->set_tile_position(
-                                       first_probe + Vec2I(3 * static_cast<int>(i), 0)) &&
+                                       firstProbe + Vec2I(3 * static_cast<int>(i), 0)) &&
                                    world.add_entity(*object),
                                "place inspectable object"))
                 return;
-            probe_ids[i] = (*object)->entity_id();
+            probeIds[i] = (*object)->entity_id();
             if (!fixture.check((*object)->inspectable(), "placed object is scannable") ||
                 !fixture.check(!(*object)->spaces().empty(),
                                "placed object has an anchored orientation"))
@@ -958,7 +957,7 @@ const GameTestRegistration quest_focus(
             return;
         for (std::size_t i = 0; i < probes.size(); ++i) {
             auto name = probes[i]->inspection_log_name();
-            if (!fixture.check(name && *name && **name == String(probe_names[i]),
+            if (!fixture.check(name && *name && **name == String(PROBE_NAMES[i]),
                                "scan probe has its authored log name"))
                 return;
             auto highlight = player.inspection_highlight(probes[i]);
@@ -967,13 +966,13 @@ const GameTestRegistration quest_focus(
                 !fixture.check(highlight->level > 0 &&
                                    highlight->type == EntityHighlightEffectType::Inspectable,
                                std::format("baseline scan for {} has level {} and type {}",
-                                           probe_names[i], highlight->level,
+                                           PROBE_NAMES[i], highlight->level,
                                            std::to_underlying(highlight->type))))
                 return;
         }
 
         auto manager = player.quest_manager();
-        auto offer = [&](String id, String template_id) -> std::expected<void, StarException> {
+        auto offer = [&](String id, String templateId) -> std::expected<void, StarException> {
             auto arc =
                 QuestArcDescriptor::from_json(**root,
                                               JsonObject{
@@ -981,7 +980,7 @@ const GameTestRegistration quest_focus(
                                                    JsonArray{
                                                        JsonObject{{"questId", std::move(id)},
                                                                   {"templateId",
-                                                                   std::move(template_id)},
+                                                                   std::move(templateId)},
                                                                   {"parameters", JsonObject{}}}}}});
             if (!arc)
                 return std::unexpected(std::move(arc.error()));
@@ -998,9 +997,9 @@ const GameTestRegistration quest_focus(
             return;
         }
 
-        auto check_tick = [&](String const& mode, std::array<bool, probe_names.size()> interesting,
-                              bool bad = false,
-                              std::source_location at = std::source_location::current()) {
+        auto checkTick = [&](String const& mode, std::array<bool, PROBE_NAMES.size()> interesting,
+                             bool bad = false,
+                             std::source_location at = std::source_location::current()) {
             player.set_generic_property("zzFocusMode", mode);
             auto result = player.update(1.0f / 60, ++step);
             if (bad) {
@@ -1022,7 +1021,7 @@ const GameTestRegistration quest_focus(
                                    at) ||
                     !fixture.check(highlight->level > 0 && highlight->type == expected,
                                    std::format("{}: {} highlight type {}, expected {} (level {})",
-                                               mode.utf8(), probe_names[i],
+                                               mode.utf8(), PROBE_NAMES[i],
                                                std::to_underlying(highlight->type),
                                                std::to_underlying(expected), highlight->level),
                                    at))
@@ -1030,25 +1029,25 @@ const GameTestRegistration quest_focus(
             }
             return true;
         };
-        if (!check_tick("initial", {true, false, true}) ||
-            !check_tick("invalid", {true, false, true}, true) ||
-            !check_tick("repaired", {false, true, true}) ||
-            !check_tick("clear", {false, false, false}))
+        if (!checkTick("initial", {true, false, true}) ||
+            !checkTick("invalid", {true, false, true}, true) ||
+            !checkTick("repaired", {false, true, true}) ||
+            !checkTick("clear", {false, false, false}))
             return;
 
         // The callback replaces its own quest while the pass holds the old quest.
         // Its old result and the peer's result both land; the replacement waits a tick.
-        if (!check_tick("replaceQuest", {true, false, true}))
+        if (!checkTick("replaceQuest", {true, false, true}))
             return;
         auto replacement = manager->get_quest("zz-focus-driver");
         if (!fixture.check(replacement && (*replacement)->template_id() == "zz-focus-replacement",
                            "Lua replaced the active quest"))
             return;
-        check_tick("replaceQuest", {false, true, true});
+        checkTick("replaceQuest", {false, true, true});
     });
 
 const GameTestRegistration
-    scan_batch("PlayerScanDelivery", "QuestFailureRetainsBatchAfterUnequip", [](GameTest& fixture) {
+    SCAN_BATCH("PlayerScanDelivery", "QuestFailureRetainsBatchAfterUnequip", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private scan fixture directory"))
             return;
@@ -1095,7 +1094,7 @@ const GameTestRegistration
                            "configure stationary scanner owner"))
             return;
 
-        auto item_database = (*root)->item_database();
+        auto itemDatabase = (*root)->item_database();
         auto descriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"allowScanning", true},
@@ -1103,9 +1102,9 @@ const GameTestRegistration
                                               {"inspectionAngles", JsonArray{3.2, 3.3}},
                                               {"inspectionRanges", JsonArray{24, 32}},
                                               {"minimumInspectionLevel", 0.5}});
-        if (!fixture.check(item_database && descriptor, "resolve scan tool descriptor"))
+        if (!fixture.check(itemDatabase && descriptor, "resolve scan tool descriptor"))
             return;
-        auto item = (*item_database)->item(*descriptor);
+        auto item = (*itemDatabase)->item(*descriptor);
         if (!fixture.check(item && *item, "create scan tool"))
             return;
         auto scanner = as<InspectionTool>(*item);
@@ -1119,37 +1118,37 @@ const GameTestRegistration
             return;
         player.aim({1030, 1024});
 
-        auto object_database = (*root)->object_database();
-        if (!fixture.check(bool(object_database), "load scan probe object assets"))
+        auto objectDatabase = (*root)->object_database();
+        if (!fixture.check(bool(objectDatabase), "load scan probe object assets"))
             return;
         StringList const names{"shared-scan-name", "middle-scan-name", "shared-scan-name"};
         StringList const messages{"first scan", "middle scan", "tail scan"};
         std::array<EntityId, 3> ids{};
         std::array<Vec2F, 3> aims{};
-        auto remove_probes = make_scope_exit([&] {
+        auto removeProbes = make_scope_exit([&] {
             for (auto id : ids)
                 if (id != NULL_ENTITY_ID)
                     fixture.check(bool(world.remove_entity(id, false)), "remove scan probe");
         });
-        Vec2I const first_probe(1027, 1024);
+        Vec2I const firstProbe(1027, 1024);
         if (!fixture.check(bool(world.generate_region(
-                               RectI::with_size(first_probe - Vec2I(4, 4), {17, 8}))),
+                               RectI::with_size(firstProbe - Vec2I(4, 4), {17, 8}))),
                            "generate scan probe region"))
             return;
         for (int x = -2; x <= 9; ++x) {
-            auto floor = world.modify_server_tile(first_probe + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(firstProbe + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under scan probe"))
                 return;
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
         for (std::size_t i = 0; i < ids.size(); ++i) {
-            auto probe = (*object_database)
+            auto probe = (*objectDatabase)
                              ->create_object("woodenchair",
                                              JsonObject{{"inspectionLogName", names[i]},
                                                         {"inspectionDescription", messages[i]}});
             if (!fixture.check(probe && *probe, "create scan probe") ||
-                !fixture.check(bool((*probe)->set_tile_position(first_probe +
+                !fixture.check(bool((*probe)->set_tile_position(firstProbe +
                                                                 Vec2I(3 * static_cast<int>(i), 0))),
                                "position scan probe") ||
                 !fixture.check(bool(world.add_entity(*probe)), "insert scan probe"))
@@ -1223,12 +1222,12 @@ const GameTestRegistration
             auto sink = std::make_shared<ScanLogSink>();
             auto& logger = (*root)->logger();
             logger.add_sink(sink);
-            auto remove_sink = make_scope_exit([&] { logger.remove_sink(sink); });
+            auto removeSink = make_scope_exit([&] { logger.remove_sink(sink); });
             testing::TestPartResultArray errors;
             testing::ScopedFakeTestPartResultReporter
-                suppress_expected_errors(testing::ScopedFakeTestPartResultReporter::
-                                             INTERCEPT_ONLY_CURRENT_THREAD,
-                                         &errors);
+                suppressExpectedErrors(testing::ScopedFakeTestPartResultReporter::
+                                           INTERCEPT_ONLY_CURRENT_THREAD,
+                                       &errors);
             return tick();
         }();
         if (!fixture.check(!failed, "tick must surface the middle quest delivery failure"))
@@ -1244,7 +1243,7 @@ const GameTestRegistration
         fixture.check(player.get_generic_property("zzScanSeen") ==
                           Json(JsonArray{JsonArray{names[0], ids[0]}}),
                       "only the first quest event completed");
-        auto check_chat = [&](StringList const& expected) {
+        auto checkChat = [&](StringList const& expected) {
             auto actions = player.pull_pending_chat_actions();
             if (!fixture.check(actions.size() == expected.size(),
                                "chat published exactly the expected batch segment"))
@@ -1266,7 +1265,7 @@ const GameTestRegistration
                               "scan preserves legacy chat payload");
             }
         };
-        check_chat({messages[0]});
+        checkChat({messages[0]});
 
         // A failed Lua session is retired. A replacement quest receives the retry.
         offered = offer();
@@ -1282,14 +1281,14 @@ const GameTestRegistration
                       "middle and duplicate-name tail events complete without replaying the first");
         fixture.check(player.log().has_scanned_object(names[1]),
                       "acknowledged middle scan reached the log");
-        check_chat({messages[1], messages[2]});
+        checkChat({messages[1], messages[2]});
         auto idle = tick();
         if (!fixture.check(bool(idle), idle ? "tick after draining scans" : idle.error().what()))
             return;
-        check_chat({});
+        checkChat({});
     });
 
-const GameTestRegistration scan_chat_retry(
+const GameTestRegistration SCAN_CHAT_RETRY(
     "PlayerScanDelivery", "ChatFailureRetriesOnlyUnacknowledgedStages", [](GameTest& fixture) {
         using ScanEvent = InspectionTool::ScanEvent;
         InspectionDelivery delivery;
@@ -1298,17 +1297,17 @@ const GameTestRegistration scan_chat_retry(
                          {"tail", std::nullopt}});
         List<EntityId> events;
         StringList recorded;
-        StringList attempted_chat;
-        StringList published_chat;
+        StringList attemptedChat;
+        StringList publishedChat;
         auto dispatch = [&](ScanEvent const& event) -> std::expected<void, StarException> {
             events.push_back(event.entityId);
             return {};
         };
         auto record = [&](String const& name) { recorded.push_back(name); };
-        bool fail_chat = true;
+        bool failChat = true;
         auto chat = [&](String const& message) -> std::expected<void, StarException> {
-            attempted_chat.push_back(message);
-            if (message == "middle" && std::exchange(fail_chat, false)) {
+            attemptedChat.push_back(message);
+            if (message == "middle" && std::exchange(failChat, false)) {
                 auto nested =
                     delivery.deliver(dispatch, record,
                                      [](String const&) -> std::expected<void, StarException> {
@@ -1318,7 +1317,7 @@ const GameTestRegistration scan_chat_retry(
                 fixture.check(nested == true, "nested delivery leaves the in-flight result alone");
                 return std::unexpected(StarException("chat publication failed"));
             }
-            published_chat.push_back(message);
+            publishedChat.push_back(message);
             return {};
         };
 
@@ -1331,7 +1330,7 @@ const GameTestRegistration scan_chat_retry(
                       "two distinct same-name scans reach the quest before chat fails");
         fixture.check(recorded == StringList{"shared", "shared"},
                       "both quest acknowledgements reached the log consumer");
-        fixture.check(published_chat == StringList{"first"}, "only the first chat completed");
+        fixture.check(publishedChat == StringList{"first"}, "only the first chat completed");
 
         fixture.check(delivery.deliver(dispatch, record, chat) == true,
                       "retry finishes the retained suffix");
@@ -1339,12 +1338,12 @@ const GameTestRegistration scan_chat_retry(
                       "retry sends neither acknowledged quest events nor a chat-only event");
         fixture.check(recorded == StringList{"shared", "shared"},
                       "retry does not repeat acknowledged log commits");
-        fixture.check(attempted_chat == StringList{"first", "middle", "middle", "tail"},
+        fixture.check(attemptedChat == StringList{"first", "middle", "middle", "tail"},
                       "retry starts at failed chat and preserves FIFO");
-        fixture.check(published_chat == StringList{"first", "middle", "tail"},
+        fixture.check(publishedChat == StringList{"first", "middle", "tail"},
                       "each chat publishes exactly once");
         fixture.check(delivery.deliver(dispatch, record, chat) == true, "empty delivery succeeds");
-        fixture.check(published_chat.size() == 3, "drained batch does not publish again");
+        fixture.check(publishedChat.size() == 3, "drained batch does not publish again");
 
         delivery.append({{"old world", ScanEvent{"retired", 2}}, {"old suffix"}});
         auto retire = [&](ScanEvent const&) -> std::expected<void, StarException> {
@@ -1355,17 +1354,17 @@ const GameTestRegistration scan_chat_retry(
         fixture.check(delivery.deliver(retire, record, chat) == false,
                       "retiring the world terminates in-flight delivery");
         fixture.check(recorded.size() == 2, "retired event never reaches the log");
-        fixture.check(published_chat.size() == 3, "retired batch never publishes chat");
+        fixture.check(publishedChat.size() == 3, "retired batch never publishes chat");
         fixture.check(delivery.deliver(dispatch, record, chat) == true,
                       "new world can deliver on the same queue");
         fixture.check(recorded == StringList{"shared", "shared", "fresh"},
                       "new world gets only its own log entry");
-        fixture.check(published_chat == StringList{"first", "middle", "tail", "new world"},
+        fixture.check(publishedChat == StringList{"first", "middle", "tail", "new world"},
                       "new world gets only its own chat");
     });
 }  // namespace
 
-const GameTestRegistration handheld_light_units(
+const GameTestRegistration HANDHELD_LIGHT_UNITS(
     "LightSourceTest", "EquippedToolsKeepTheirAuthoredOffsetUnits", [](GameTest& fixture) {
         PlayerWorldContext setup;
         auto& root = fixture.root();
@@ -1385,7 +1384,7 @@ const GameTestRegistration handheld_light_units(
             return;
 
         using ToolScale = std::pair<std::string_view, float>;
-        for (auto const& [name, units_per_tile] :
+        for (auto const& [name, unitsPerTile] :
              {ToolScale{"flashlight", TILE_PIXELS}, ToolScale{"scanmode", 1.f}}) {
             auto descriptor = ItemDescriptor::create(name, 1,
                                                      JsonObject{{"handPosition", JsonArray{1, 2}},
@@ -1401,19 +1400,18 @@ const GameTestRegistration handheld_light_units(
             if (!fixture.check(bool((*tools)->append_light_sources(lights)) && lights.size() == 1,
                                name))
                 return;
-            auto expected_hand =
-                player.hand_position(ToolHand::Primary, Vec2F(4, 1) / units_per_tile);
-            if (!fixture.check(bool(expected_hand), "resolve hand anchor"))
+            auto expectedHand = player.hand_position(ToolHand::Primary, Vec2F(4, 1) / unitsPerTile);
+            if (!fixture.check(bool(expectedHand), "resolve hand anchor"))
                 return;
             auto const& light = lights.front();
-            fixture.check(light.position == player.position() + *expected_hand, name);
+            fixture.check(light.position == player.position() + *expectedHand, name);
             fixture.check(light.type == LightType::Point && light.pointBeam == .75f &&
                               light.beamAmbience == .125f && light.beamAngle == 0.f,
                           "keep authored beam and aim");
         }
     });
 
-const GameTestRegistration self_damage_history(
+const GameTestRegistration SELF_DAMAGE_HISTORY(
     "StatusControllerTest", "SelfDamageRecordedOnceForObserversAndPendingDelivery",
     [](GameTest& fixture) {
         PlayerWorldContext setup;
@@ -1476,7 +1474,7 @@ const GameTestRegistration self_damage_history(
         EXPECT_EQ(*inflicted, *observed);
     });
 
-const GameTestRegistration status_parent_directives(
+const GameTestRegistration STATUS_PARENT_DIRECTIVES(
     "StatusControllerTest", "ParentDirectivesPublishAtTickEndAcrossReentrantReplacement",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1600,7 +1598,7 @@ const GameTestRegistration status_parent_directives(
     });
 
 const GameTestRegistration
-    armor_retry("ArmorWearerTest", "BadLegacyCosmeticCanRetrySameRevision", [](GameTest& fixture) {
+    ARMOR_RETRY("ArmorWearerTest", "BadLegacyCosmeticCanRetrySameRevision", [](GameTest& fixture) {
         PlayerWorldContext setup;
         if (!fixture.check(bool(setup.init(fixture.root())), "create player world"))
             return;
@@ -1648,10 +1646,8 @@ const GameTestRegistration
                                sync(),
                            "apply first cosmetic packet"))
             return;
-        auto read_slot = [&] {
-            return (*replica)->inventory()->items_at(EquipmentSlot::Cosmetic1);
-        };
-        auto previous = read_slot();
+        auto readSlot = [&] { return (*replica)->inventory()->items_at(EquipmentSlot::Cosmetic1); };
+        auto previous = readSlot();
         if (!fixture.check(previous && *previous, "replica received armor"))
             return;
         if (!fixture.check(sender.set_secret_property("armorWearer.cosmetic1.version", 2) &&
@@ -1660,15 +1656,15 @@ const GameTestRegistration
                            "set bad save"))
             return;
         fixture.check(!sync(), "bad cosmetic save rejected");
-        fixture.check(read_slot() == *previous, "bad save preserves previous cosmetic");
+        fixture.check(readSlot() == *previous, "bad save preserves previous cosmetic");
         if (!fixture.check(sender.set_secret_property("armorWearer.cosmetic1.data", Json()) &&
                                sync(),
                            "retry same revision"))
             return;
-        fixture.check(read_slot() == nullptr, "corrected revision clears cosmetic");
+        fixture.check(readSlot() == nullptr, "corrected revision clears cosmetic");
     });
 
-const GameTestRegistration player_lounge_cosmetics(
+const GameTestRegistration PLAYER_LOUNGE_COSMETICS(
     "HumanoidRenderTest", "PlayerLoungeCosmeticsRestoreAndKeepEmitting", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create an isolated lounge asset directory"))
@@ -1708,7 +1704,7 @@ const GameTestRegistration player_lounge_cosmetics(
                                                 File::relative_to(overlay, "lounge.particle")),
                            "write a looping lounge effect"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -1719,20 +1715,20 @@ const GameTestRegistration player_lounge_cosmetics(
         if (!fixture.check(bool(root), root ? "create lounge root" : root.error().what()))
             return;
 
-        Vec2I first_seat(1024, 1024);
+        Vec2I firstSeat(1024, 1024);
         PlayerWorldContext setup;
-        auto initialized = setup.init(**root, Vec2F(first_seat) + Vec2F(0, 2));
+        auto initialized = setup.init(**root, Vec2F(firstSeat) + Vec2F(0, 2));
         if (!fixture.check(bool(initialized),
                            initialized ? "initialize player" : initialized.error().what()))
             return;
         auto& player = *setup.player;
         auto& world = *setup.world;
         if (!fixture.check(bool(world.generate_region(
-                               RectI::with_size(first_seat - Vec2I(4, 4), {24, 16}))),
+                               RectI::with_size(firstSeat - Vec2I(4, 4), {24, 16}))),
                            "generate chair region"))
             return;
         for (int x = -2; x <= 14; ++x) {
-            auto floor = world.modify_server_tile(first_seat + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(firstSeat + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under chair"))
                 return;
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
@@ -1742,8 +1738,8 @@ const GameTestRegistration player_lounge_cosmetics(
         auto objects = (*root)->object_database();
         if (!fixture.check(items && objects, "load armor and chair catalogs"))
             return;
-        String const inventory_marker = "lounge-inventory-head";
-        String const override_marker = "lounge-override-head";
+        String const inventoryMarker = "lounge-inventory-head";
+        String const overrideMarker = "lounge-override-head";
         auto descriptor = [](String const& marker) {
             return ItemDescriptor::create("apextier1head", 1,
                                           JsonObject{{"humanoidConfig",
@@ -1753,24 +1749,24 @@ const GameTestRegistration player_lounge_cosmetics(
                                                      {"effectSources",
                                                       JsonArray{"player-lounge-probe"}}});
         };
-        auto inventory_descriptor = descriptor(inventory_marker);
-        auto override_descriptor = descriptor(override_marker);
-        if (!fixture.check(inventory_descriptor && override_descriptor,
+        auto inventoryDescriptor = descriptor(inventoryMarker);
+        auto overrideDescriptor = descriptor(overrideMarker);
+        if (!fixture.check(inventoryDescriptor && overrideDescriptor,
                            "create cosmetic head descriptions"))
             return;
-        auto inventory_armor = (*items)->item(*inventory_descriptor);
-        if (!fixture.check(inventory_armor && *inventory_armor &&
+        auto inventoryArmor = (*items)->item(*inventoryDescriptor);
+        if (!fixture.check(inventoryArmor && *inventoryArmor &&
                                player.inventory()->set_item(EquipmentSlot::HeadCosmetic,
-                                                            *inventory_armor) == true,
+                                                            *inventoryArmor) == true,
                            "equip the inventory cosmetic"))
             return;
 
-        std::array<JsonObject, 4> overrides{{{{"head", override_descriptor->to_json()}},
+        std::array<JsonObject, 4> overrides{{{{"head", overrideDescriptor->to_json()}},
                                              {},
                                              {{"unrelated", false}},
                                              {{"head", "apextier1chest"}}}};
         std::array<EntityId, overrides.size()> seats{};
-        auto remove_chairs = make_scope_exit([&] {
+        auto removeChairs = make_scope_exit([&] {
             for (auto id : seats)
                 if (id != NULL_ENTITY_ID)
                     fixture.check(bool(world.remove_entity(id, false)), "remove test chair");
@@ -1786,7 +1782,7 @@ const GameTestRegistration player_lounge_cosmetics(
                                                       JsonArray{JsonObject{{"stat", "loungeProbe"},
                                                                            {"amount", 2}}}}});
             if (!fixture.check(chair && *chair &&
-                                   (*chair)->set_tile_position(first_seat +
+                                   (*chair)->set_tile_position(firstSeat +
                                                                Vec2I(4 * static_cast<int>(i), 0)) &&
                                    world.add_entity(*chair),
                                "place a real loungeable chair"))
@@ -1816,22 +1812,22 @@ const GameTestRegistration player_lounge_cosmetics(
             return fixture.check(bool(collected),
                                  collected ? "collect player effects" : collected.error().what());
         };
-        auto check_cosmetic = [&](std::string_view phase, EntityId seat, String const& marker) {
+        auto checkCosmetic = [&](std::string_view phase, EntityId seat, String const& marker) {
             auto anchor = player.lounging_in();
-            EntityId actual_seat = anchor ? anchor->entityId : NULL_ENTITY_ID;
-            if (!fixture.check(actual_seat == seat,
+            EntityId actualSeat = anchor ? anchor->entityId : NULL_ENTITY_ID;
+            if (!fixture.check(actualSeat == seat,
                                std::format("{}: expected seat {}, anchored to {}", phase, seat,
-                                           actual_seat)))
+                                           actualSeat)))
                 return false;
             auto equipped = player.inventory()->equipment(EquipmentSlot::HeadCosmetic);
             auto presented = player.humanoid()->default_death_particles();
             return fixture.check(equipped &&
-                                     equipped->descriptor() == (*inventory_armor)->descriptor(),
+                                     equipped->descriptor() == (*inventoryArmor)->descriptor(),
                                  "lounge must not replace the inventory cosmetic") &&
                    fixture.check(presented == marker,
                                  std::format("{}: tick {}, seat {}: expected '{}', presented '{}'; "
                                              "seat stat={}, particles={}",
-                                             phase, step, actual_seat, marker.utf8(),
+                                             phase, step, actualSeat, marker.utf8(),
                                              presented.utf8(),
                                              player.status_controller().stat("loungeProbe"),
                                              events.particles));
@@ -1840,7 +1836,7 @@ const GameTestRegistration player_lounge_cosmetics(
             if (!fixture.check(player.lounge(seat, 0) == true, "enter or switch to chair"))
                 return false;
             for (unsigned i = 0; i != 2; ++i)
-                if (!tick() || !check_cosmetic(phase, seat, marker) ||
+                if (!tick() || !checkCosmetic(phase, seat, marker) ||
                     !fixture.check(player.status_controller().stat("loungeProbe") == 2.f &&
                                        events.particles == 2,
                                    "submit seat and armor effects on every lounge tick"))
@@ -1850,19 +1846,19 @@ const GameTestRegistration player_lounge_cosmetics(
 
         if (!fixture.check(!player.lounging_in(), "begin standing before any gameplay tick"))
             return;
-        if (!tick() || !check_cosmetic("standing", NULL_ENTITY_ID, inventory_marker) ||
+        if (!tick() || !checkCosmetic("standing", NULL_ENTITY_ID, inventoryMarker) ||
             !fixture.check(events.particles == 1, "emit equipped armor effect while standing"))
             return;
-        constexpr std::array<std::string_view, 3> switch_phases{"switch to empty",
+        constexpr std::array<std::string_view, 3> SWITCH_PHASES{"switch to empty",
                                                                 "switch to unknown",
                                                                 "switch to incompatible"};
-        for (std::size_t i = 0; i != switch_phases.size(); ++i)
-            if (!sit("override", seats.front(), override_marker) ||
-                !sit(switch_phases[i], seats[i + 1], inventory_marker))
+        for (std::size_t i = 0; i != SWITCH_PHASES.size(); ++i)
+            if (!sit("override", seats.front(), overrideMarker) ||
+                !sit(SWITCH_PHASES[i], seats[i + 1], inventoryMarker))
                 return;
-        if (!sit("override before leaving", seats.front(), override_marker) ||
+        if (!sit("override before leaving", seats.front(), overrideMarker) ||
             !fixture.check(bool(player.stop_lounging()), "leave the override chair") || !tick() ||
-            !check_cosmetic("leave override", NULL_ENTITY_ID, inventory_marker) ||
+            !checkCosmetic("leave override", NULL_ENTITY_ID, inventoryMarker) ||
             !fixture.check(player.status_controller().stat("loungeProbe") == 0.f,
                            "clear persistent lounge status on leave") ||
             !tick() || !tick())
@@ -1871,7 +1867,7 @@ const GameTestRegistration player_lounge_cosmetics(
                       "retire the seat emitter while keeping the restored armor emitter");
     });
 
-const GameTestRegistration armor_visibility_transitions(
+const GameTestRegistration ARMOR_VISIBILITY_TRANSITIONS(
     "ArmorWearerTest", "CosmeticBoundsMaskingNudityAndConfigRetry", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto assets = root.assets();
@@ -1896,7 +1892,7 @@ const GameTestRegistration armor_visibility_transitions(
             }
         }
         ASSERT_FALSE(name.empty());
-        auto make_armor = [&](JsonObject overrides) -> std::shared_ptr<ArmorItem> {
+        auto makeArmor = [&](JsonObject overrides) -> std::shared_ptr<ArmorItem> {
             auto descriptor = ItemDescriptor::create(name, 1, std::move(overrides));
             if (!descriptor)
                 return {};
@@ -1904,14 +1900,14 @@ const GameTestRegistration armor_visibility_transitions(
             return item ? as<ArmorItem>(std::move(*item)) : std::shared_ptr<ArmorItem>{};
         };
         auto base = (*humanoid)->default_movement_parameters();
-        auto functional = make_armor(
+        auto functional = makeArmor(
             {{"hideInVanillaSlots", false},
              {"bypassNude", false},
              {"humanoidConfig", JsonObject{{"movementParameters", JsonObject{{"armorProbe", 1}}},
                                            {"mouthOffset", JsonArray{8, 16}},
                                            {"deathParticles", "equipped-a"}}}});
         auto cosmetic =
-            make_armor({{"armorTypesToHide", JsonArray{"Head"}}, {"humanoidConfig", JsonObject{}}});
+            makeArmor({{"armorTypesToHide", JsonArray{"Head"}}, {"humanoidConfig", JsonObject{}}});
         ASSERT_TRUE(functional);
         ASSERT_TRUE(cosmetic);
         ASSERT_TRUE(wearer.set_item(0, functional));
@@ -1935,9 +1931,9 @@ const GameTestRegistration armor_visibility_transitions(
         ASSERT_EQ(refresh(true), true);
         EXPECT_EQ((*humanoid)->default_movement_parameters(), base);
         ASSERT_EQ(refresh(), true);
-        auto equipped_config = (*humanoid)->humanoid_config(true);
-        ASSERT_TRUE(equipped_config);
-        auto broken = make_armor(
+        auto equippedConfig = (*humanoid)->humanoid_config(true);
+        ASSERT_TRUE(equippedConfig);
+        auto broken = makeArmor(
             {{"hideInVanillaSlots", false},
              {"humanoidConfig", JsonObject{{"mouthOffset", JsonArray{32, 48}},
                                            {"deathParticles", "rejected-b"},
@@ -1949,7 +1945,7 @@ const GameTestRegistration armor_visibility_transitions(
             EXPECT_FALSE(refresh().has_value());
             EXPECT_EQ((*humanoid)->mouth_offset(true), Vec2F(1, 2));
             EXPECT_EQ((*humanoid)->default_death_particles(), "equipped-a");
-            EXPECT_EQ((*humanoid)->humanoid_config(true), *equipped_config);
+            EXPECT_EQ((*humanoid)->humanoid_config(true), *equippedConfig);
             EXPECT_EQ((*humanoid)->default_movement_parameters(), equipped);
         }
         ASSERT_TRUE(wearer.set_item(0, functional));
@@ -1970,33 +1966,33 @@ const GameTestRegistration armor_visibility_transitions(
         Json overlay = JsonObject{{"mouthOffset", JsonArray{16, -8}},
                                   {"movementParameters", JsonObject{{"armorProbe", 7}}}};
         ASSERT_EQ(model.load_config(overlay), true);
-        auto accepted_base = model.humanoid_config(false);
-        auto accepted_config = model.humanoid_config(true);
-        ASSERT_TRUE(accepted_base);
-        ASSERT_TRUE(accepted_config);
-        auto accepted_movement = model.default_movement_parameters();
-        auto accepted_player_movement = model.player_movement_parameters();
+        auto acceptedBase = model.humanoid_config(false);
+        auto acceptedConfig = model.humanoid_config(true);
+        ASSERT_TRUE(acceptedBase);
+        ASSERT_TRUE(acceptedConfig);
+        auto acceptedMovement = model.default_movement_parameters();
+        auto acceptedPlayerMovement = model.player_movement_parameters();
         JsonObject invalid{{"deathParticles", "base-b"},
                            {"playerMovementParameters", JsonObject{{"probe", 2}}},
                            {"headRotationCenter", JsonArray{1}}};
         for (unsigned attempt = 0; attempt != 2; ++attempt) {
             EXPECT_FALSE(wrapper.set_humanoid_parameters(invalid).has_value());
             EXPECT_EQ(wrapper.humanoid_parameters(), accepted);
-            EXPECT_EQ(model.humanoid_config(false), *accepted_base);
-            EXPECT_EQ(model.humanoid_config(true), *accepted_config);
+            EXPECT_EQ(model.humanoid_config(false), *acceptedBase);
+            EXPECT_EQ(model.humanoid_config(true), *acceptedConfig);
             EXPECT_EQ(model.default_death_particles(), "base-a");
             EXPECT_EQ(model.mouth_offset(true), Vec2F(2, -1));
-            EXPECT_EQ(model.default_movement_parameters(), accepted_movement);
-            EXPECT_EQ(model.player_movement_parameters(), accepted_player_movement);
+            EXPECT_EQ(model.default_movement_parameters(), acceptedMovement);
+            EXPECT_EQ(model.player_movement_parameters(), acceptedPlayerMovement);
         }
         ASSERT_TRUE(wrapper.set_humanoid_parameters({{"deathParticles", "base-c"}}));
         EXPECT_EQ(model.default_death_particles(), "base-c");
         EXPECT_EQ(model.mouth_offset(true), Vec2F(2, -1));
-        EXPECT_EQ(model.default_movement_parameters(), accepted_movement);
+        EXPECT_EQ(model.default_movement_parameters(), acceptedMovement);
         EXPECT_EQ(model.load_config(overlay), false);
     });
 
-const GameTestRegistration sleeveLighting(
+const GameTestRegistration SLEEVE_LIGHTING(
     "HumanoidRenderTest", "BackSleeveRetainsArmorLightingWhileHolding", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -2066,7 +2062,7 @@ const GameTestRegistration sleeveLighting(
         }
     });
 
-const GameTestRegistration transientMovementAnimation(
+const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
     "HumanoidRenderTest", "PlayerMovementRequestIsTransientRotatedAndNetworked",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -2089,7 +2085,7 @@ const GameTestRegistration transientMovementAnimation(
       end
     )LUA"),
                                      File::relative_to(overlay, "pose.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -2134,8 +2130,8 @@ const GameTestRegistration transientMovementAnimation(
         EXPECT_TRUE(*valid);
 
         std::uint64_t step = 0;
-        constexpr float dt = 1.f / 60;
-        auto tick = [&] { return player.update(dt, step++); };
+        constexpr float DT = 1.f / 60;
+        auto tick = [&] { return player.update(DT, step++); };
         std::array rules{NetCompatibilityRules(LEGACY_VERSION),
                          NetCompatibilityRules(OPEN_PROTOCOL_VERSION)};
         std::array<std::shared_ptr<Player>, 2> remotes;
@@ -2162,7 +2158,7 @@ const GameTestRegistration transientMovementAnimation(
                 ASSERT_TRUE(packet);
                 versions[i] = packet->second;
                 ASSERT_TRUE(remotes[i]->read_net_state(packet->first, 0.f, rules[i]));
-                ASSERT_TRUE(remotes[i]->update(dt, step));
+                ASSERT_TRUE(remotes[i]->update(DT, step));
                 EXPECT_EQ(remotes[i]->humanoid()->state(), state);
                 EXPECT_EQ(remotes[i]->humanoid()->facing_direction(),
                           player.humanoid()->facing_direction());
@@ -2295,7 +2291,7 @@ const GameTestRegistration transientMovementAnimation(
         ASSERT_TRUE(abortTime);
         auto abortSeconds = abortTime->to_float();
         ASSERT_TRUE(abortSeconds);
-        auto abortTicks = static_cast<unsigned>(std::ceil(*abortSeconds / dt)) + 1;
+        auto abortTicks = static_cast<unsigned>(std::ceil(*abortSeconds / DT)) + 1;
         for (unsigned i = 0; i < abortTicks && player.is_teleporting(); ++i)
             ASSERT_TRUE(tick());
         ASSERT_FALSE(player.is_teleporting());
@@ -2309,7 +2305,7 @@ const GameTestRegistration transientMovementAnimation(
         sync(player.humanoid()->state(), movement.moving_direction());
     });
 
-const GameTestRegistration refreshedMovementCycles(
+const GameTestRegistration REFRESHED_MOVEMENT_CYCLES(
     "HumanoidRenderTest", "RefreshedRotatedWalkRunAdvanceVisibleFrames", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -2348,7 +2344,7 @@ const GameTestRegistration refreshedMovementCycles(
         }
     });
 
-const GameTestRegistration semanticPartSampling(
+const GameTestRegistration SEMANTIC_PART_SAMPLING(
     "HumanoidRenderTest", "PartSamplingWrapsAndResetsWithoutChangingLogicalFrames", [](GameTest&) {
         auto config = Json::parse(R"({
       "stateTypes":{"movement":{"default":"walk","states":{
@@ -2412,7 +2408,7 @@ const GameTestRegistration semanticPartSampling(
         EXPECT_NEAR(sampled->get().frameProgress, .4f, 1e-5f);
     });
 
-const GameTestRegistration animator_include_chain(
+const GameTestRegistration ANIMATOR_INCLUDE_CHAIN(
     "HumanoidRenderTest", "AnimatorAllowsSharedIncludesAndRejectsCycles", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private include fixture"))
@@ -2433,7 +2429,7 @@ const GameTestRegistration animator_include_chain(
             !asset("left.config", R"({"includes":["shared.config"]})") ||
             !asset("right.config", R"({"includes":["shared.config"]})"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -2461,7 +2457,7 @@ const GameTestRegistration animator_include_chain(
                       "shared includes contribute their groups");
     });
 
-const GameTestRegistration animatorSemanticSampling(
+const GameTestRegistration ANIMATOR_SEMANTIC_SAMPLING(
     "HumanoidRenderTest", "AnimatorSampleDrivesGeometryLightsAndScopedOverrides",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -2526,30 +2522,29 @@ const GameTestRegistration animatorSemanticSampling(
             auto expected = line;
             expected.transform(Mat3F::translation({2.8f, 0}));
             EXPECT_NEAR((*drawables)[0].position[0], expected.position[0], 1e-5f);
-            constexpr float pi = std::numbers::pi_v<float>;
+            constexpr float PI = std::numbers::pi_v<float>;
             Vec2F const translation{3, -4};
             auto lights = sample.light_sources(translation);
             if (!fixture.check(bool(lights), "sampled animator lights") ||
                 !fixture.check(lights->size() == 3u, "three active lights in animator order"))
                 return;
             auto const& beam = (*lights)[0];
-            auto check_near = [&](float actual, float expected, std::string_view what,
-                                  std::source_location at = std::source_location::current()) {
+            auto checkNear = [&](float actual, float expected, std::string_view what,
+                                 std::source_location at = std::source_location::current()) {
                 fixture.check(std::abs(actual - expected) <= 1e-5f, what, at);
             };
             fixture.check(beam.type == LightType::Point, "beam is a point light");
             fixture.check(beam.pointBeam == .75f, "configured beam strength");
             fixture.check(beam.beamAmbience == .25f, "configured beam ambience");
-            check_near(beam.position[0], 5.f - std::sin(.25f), "beam x uses the overridden pivot");
-            check_near(beam.position[1], -4.f + std::cos(.25f), "beam y uses the overridden pivot");
-            check_near(beam.beamAngle, -pi / 6 + .25f, "beam angle includes sampled rotation");
-            check_near((*lights)[1].position[0], 5.8f, "glow tracks the animated anchor");
-            check_near((*lights)[2].position[0], 4.f + std::cos(.25f),
-                       "rim x uses the inherited pivot");
-            check_near((*lights)[2].position[1], -2.f + std::sin(.25f),
-                       "rim y uses the inherited pivot");
-            check_near((*lights)[2].beamAngle, pi / 6 + .25f,
-                       "rim angle includes sampled rotation");
+            checkNear(beam.position[0], 5.f - std::sin(.25f), "beam x uses the overridden pivot");
+            checkNear(beam.position[1], -4.f + std::cos(.25f), "beam y uses the overridden pivot");
+            checkNear(beam.beamAngle, -PI / 6 + .25f, "beam angle includes sampled rotation");
+            checkNear((*lights)[1].position[0], 5.8f, "glow tracks the animated anchor");
+            checkNear((*lights)[2].position[0], 4.f + std::cos(.25f),
+                      "rim x uses the inherited pivot");
+            checkNear((*lights)[2].position[1], -2.f + std::sin(.25f),
+                      "rim y uses the inherited pivot");
+            checkNear((*lights)[2].beamAngle, PI / 6 + .25f, "rim angle includes sampled rotation");
 
             animator.set_zoom(2);
             animator.set_flipped(true, 1);
@@ -2560,23 +2555,23 @@ const GameTestRegistration animatorSemanticSampling(
                 return;
             fixture.check(appended[0].position == beam.position,
                           "append preserves the existing light");
-            check_near(appended[1].position[0], 1.f + 2.f * std::sin(.25f),
-                       "flipped beam x uses the global center and zoom");
-            check_near(appended[1].position[1], -4.f + 2.f * std::cos(.25f),
-                       "flipped beam y uses global zoom");
-            check_near(appended[1].beamAngle, -pi - beam.beamAngle, "flipped negative beam angle");
-            check_near(appended[2].position[0], -.6f,
-                       "flipped glow still tracks the animated anchor");
-            check_near(appended[3].beamAngle, pi - (*lights)[2].beamAngle,
-                       "flipped positive beam angle");
-            auto logical_lights = animator.light_sources(translation);
-            if (!fixture.check(bool(logical_lights), "logical animator lights") ||
-                !fixture.check(logical_lights->size() == 3u, "three active logical lights"))
+            checkNear(appended[1].position[0], 1.f + 2.f * std::sin(.25f),
+                      "flipped beam x uses the global center and zoom");
+            checkNear(appended[1].position[1], -4.f + 2.f * std::cos(.25f),
+                      "flipped beam y uses global zoom");
+            checkNear(appended[1].beamAngle, -PI - beam.beamAngle, "flipped negative beam angle");
+            checkNear(appended[2].position[0], -.6f,
+                      "flipped glow still tracks the animated anchor");
+            checkNear(appended[3].beamAngle, PI - (*lights)[2].beamAngle,
+                      "flipped positive beam angle");
+            auto logicalLights = animator.light_sources(translation);
+            if (!fixture.check(bool(logicalLights), "logical animator lights") ||
+                !fixture.check(logicalLights->size() == 3u, "three active logical lights"))
                 return;
-            check_near((*logical_lights)[0].position[0], 1.f + 2.f * std::sin(.5f),
-                       "logical beam uses current rather than sampled rotation");
-            check_near((*logical_lights)[0].beamAngle, -pi + pi / 6 - .5f,
-                       "logical flipped beam angle");
+            checkNear((*logicalLights)[0].position[0], 1.f + 2.f * std::sin(.5f),
+                      "logical beam uses current rather than sampled rotation");
+            checkNear((*logicalLights)[0].beamAngle, -PI + PI / 6 - .5f,
+                      "logical flipped beam angle");
             if (!fixture.check(bool(animator.set_light_active("zBroken", true)),
                                "enable the invalid light"))
                 return;
@@ -2649,7 +2644,7 @@ const GameTestRegistration animatorSemanticSampling(
         EXPECT_FLOAT_EQ(*angle, -2.f);
     });
 
-const GameTestRegistration sampledPartTransformOverrides(
+const GameTestRegistration SAMPLED_PART_TRANSFORM_OVERRIDES(
     "HumanoidRenderTest", "SharedSampleTransformOverridesReachAnchorsAndConsumers",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -2789,7 +2784,7 @@ const GameTestRegistration sampledPartTransformOverrides(
         }
     });
 
-const GameTestRegistration animator_anchor_cycles(
+const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
     "HumanoidRenderTest", "DynamicAnimatorAnchorsDetectOnlyActiveCyclesAndRetry",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -2818,8 +2813,8 @@ const GameTestRegistration animator_anchor_cycles(
         if (!fixture.check(bool(made), "create dynamic anchor animator"))
             return;
         auto& animator = **made;
-        auto check_position = [&](std::expected<Mat3F, StarException> const& transform,
-                                  Vec2F expected, std::string_view context) {
+        auto checkPosition = [&](std::expected<Mat3F, StarException> const& transform,
+                                 Vec2F expected, std::string_view context) {
             if (fixture.check(bool(transform), context))
                 fixture.check(transform->transform_point(Vec2F{}) == expected,
                               "correct anchored position");
@@ -2829,9 +2824,9 @@ const GameTestRegistration animator_anchor_cycles(
             {
                 auto sample = animator.sample(1.f);
                 shared.emplace(sample);
-                check_position(sample.part_transformation("tail"), {4, 2}, "cache acyclic tail");
-                check_position(sample.part_transformation("sibling"), {4, 4},
-                               "shared parent is not a cycle");
+                checkPosition(sample.part_transformation("tail"), {4, 2}, "cache acyclic tail");
+                checkPosition(sample.part_transformation("sibling"), {4, 4},
+                              "shared parent is not a cycle");
                 if (!fixture.check(shared->set_local_state("pose", "self") == true,
                                    "enter self anchor through sample copy"))
                     return;
@@ -2841,8 +2836,8 @@ const GameTestRegistration animator_anchor_cycles(
                               "self cycle invalidates cached descendant and reports the full path");
             }
             auto independent = animator.sample(1.f);
-            check_position(independent.part_transformation("tail"), {4, 2},
-                           "independent sample remains acyclic");
+            checkPosition(independent.part_transformation("tail"), {4, 2},
+                          "independent sample remains acyclic");
             auto failed = shared->part_transformation("tail");
             fixture.check(!failed && std::string_view(failed.error().what())
                                          .contains("tail -> pivot -> pivot"),
@@ -2850,22 +2845,22 @@ const GameTestRegistration animator_anchor_cycles(
             if (!fixture.check(shared->set_local_state("pose", "idle") == true,
                                "restore acyclic sampled pose"))
                 return;
-            check_position(shared->part_transformation("tail"), {4, 2},
-                           "same sample retries self cycle successfully");
+            checkPosition(shared->part_transformation("tail"), {4, 2},
+                          "same sample retries self cycle successfully");
         }
         if (!fixture.check(animator.set_state("pose", "looping") == true,
                            "start frame-driven anchor animation") ||
             !fixture.check(bool(animator.update(.6f, {})), "advance to cyclic frame"))
             return;
-        auto logical_failed = animator.part_transformation("tail");
-        fixture.check(!logical_failed && std::string_view(logical_failed.error().what())
-                                             .contains("tail -> pivot -> tail"),
+        auto logicalFailed = animator.part_transformation("tail");
+        fixture.check(!logicalFailed && std::string_view(logicalFailed.error().what())
+                                            .contains("tail -> pivot -> tail"),
                       "logical frame reports the mutual anchor cycle");
         {
             auto previous = animator.sample(.25f);
             auto cyclic = animator.sample(1.f);
-            check_position(previous.part_transformation("tail"), {4, 2},
-                           "earlier sampled frame is acyclic");
+            checkPosition(previous.part_transformation("tail"), {4, 2},
+                          "earlier sampled frame is acyclic");
             auto failed = cyclic.part_point("tail", "point");
             fixture.check(!failed && std::string_view(failed.error().what())
                                          .contains("tail -> pivot -> tail"),
@@ -2877,23 +2872,23 @@ const GameTestRegistration animator_anchor_cycles(
             if (!fixture.check(cyclic.set_local_state("pose", "idle") == true,
                                "restore acyclic sampled frame"))
                 return;
-            check_position(cyclic.part_transformation("sibling"), {4, 4},
-                           "valid sibling after sampled cycle");
-            check_position(cyclic.part_transformation("tail"), {4, 2},
-                           "valid descendant after sampled cycle");
+            checkPosition(cyclic.part_transformation("sibling"), {4, 4},
+                          "valid sibling after sampled cycle");
+            checkPosition(cyclic.part_transformation("tail"), {4, 2},
+                          "valid descendant after sampled cycle");
             fixture.check(!animator.part_transformation("tail"),
                           "sample repair does not rewrite logical pose");
         }
         if (!fixture.check(animator.set_state("pose", "idle") == true,
                            "restore acyclic logical pose"))
             return;
-        check_position(animator.part_transformation("tail"), {4, 2},
-                       "same animator retries cycle successfully");
-        check_position(animator.sample(1.f).part_transformation("tail"), {4, 2},
-                       "reused sample slot remains valid");
+        checkPosition(animator.part_transformation("tail"), {4, 2},
+                      "same animator retries cycle successfully");
+        checkPosition(animator.sample(1.f).part_transformation("tail"), {4, 2},
+                      "reused sample slot remains valid");
     });
 
-const GameTestRegistration humanoidSemanticSampling(
+const GameTestRegistration HUMANOID_SEMANTIC_SAMPLING(
     "HumanoidRenderTest", "LegacyAndAnimatorHumanoidsSamplePoseWithoutAdvancing",
     [](GameTest& fixture) {
         auto assets = fixture.root().assets();
@@ -2937,7 +2932,7 @@ const GameTestRegistration humanoidSemanticSampling(
         }
     });
 
-const GameTestRegistration playerPresentationEvents(
+const GameTestRegistration PLAYER_PRESENTATION_EVENTS(
     "HumanoidRenderTest", "PlayerEventsAreTickOwnedAndInvisibleEventsAreDiscarded",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -2976,9 +2971,9 @@ const GameTestRegistration playerPresentationEvents(
         std::sort(sounds->begin(), sounds->end());
         ASSERT_TRUE(player.add_particles({particle}));
         ASSERT_TRUE(player.add_sound(sounds->front()));
-        constexpr std::uint64_t gameplaySeed = 0x50524553454e54;
-        root.random().seed(gameplaySeed);
-        RandomSource untouchedGameplay(gameplaySeed);
+        constexpr std::uint64_t GAMEPLAY_SEED = 0x50524553454e54;
+        root.random().seed(GAMEPLAY_SEED);
+        RandomSource untouchedGameplay(GAMEPLAY_SEED);
         for (float alpha : {0.0f, 0.25f, 0.75f, 1.0f, 0.5f}) {
             events.alpha = alpha;
             auto geometry = player.render(events);
@@ -3050,40 +3045,40 @@ const GameTestRegistration playerPresentationEvents(
     });
 
 const GameTestRegistration
-    hiddenLoopingPresentationAudio("HumanoidRenderTest",
-                                   "HiddenPresentationDiscardsOneShotsButRetainsLoops",
-                                   [](GameTest& fixture) {
-                                       auto assets = fixture.root().assets();
-                                       ASSERT_TRUE(assets);
-                                       auto sounds = (*assets)->scan("/sfx/", ".ogg");
-                                       ASSERT_TRUE(sounds);
-                                       ASSERT_FALSE(sounds->empty());
-                                       std::sort(sounds->begin(), sounds->end());
-                                       auto sample = (*assets)->audio(sounds->front());
-                                       ASSERT_TRUE(sample);
-                                       auto oneShot = AudioInstance::create(**sample);
-                                       auto loop = AudioInstance::create(**sample);
-                                       ASSERT_TRUE(oneShot);
-                                       ASSERT_TRUE(loop);
-                                       (*loop)->set_loops(-1);
-                                       List<std::shared_ptr<AudioInstance>> retained;
-                                       NullRenderCallback hidden(retained);
-                                       EXPECT_FALSE((*oneShot)->position());
-                                       ASSERT_TRUE(hidden.add_audios({*oneShot}));
-                                       ASSERT_TRUE((*oneShot)->position());
-                                       EXPECT_EQ(*(*oneShot)->position(), Vec2F());
-                                       EXPECT_TRUE(retained.empty());
-                                       ASSERT_TRUE(hidden.add_audio(*loop));
-                                       ASSERT_EQ(retained.size(), 1u);
-                                       EXPECT_EQ(retained[0], *loop);
-                                       // The original instance survives so animator position/volume/stop updates
-                                       // while hidden still affect the instance eventually submitted on reveal.
-                                       (*loop)->set_position(Vec2F(7, 9));
-                                       EXPECT_EQ(*retained[0]->position(), Vec2F(7, 9));
-                                       (*loop)->stop();
-                                   });
+    HIDDEN_LOOPING_PRESENTATION_AUDIO("HumanoidRenderTest",
+                                      "HiddenPresentationDiscardsOneShotsButRetainsLoops",
+                                      [](GameTest& fixture) {
+                                          auto assets = fixture.root().assets();
+                                          ASSERT_TRUE(assets);
+                                          auto sounds = (*assets)->scan("/sfx/", ".ogg");
+                                          ASSERT_TRUE(sounds);
+                                          ASSERT_FALSE(sounds->empty());
+                                          std::sort(sounds->begin(), sounds->end());
+                                          auto sample = (*assets)->audio(sounds->front());
+                                          ASSERT_TRUE(sample);
+                                          auto oneShot = AudioInstance::create(**sample);
+                                          auto loop = AudioInstance::create(**sample);
+                                          ASSERT_TRUE(oneShot);
+                                          ASSERT_TRUE(loop);
+                                          (*loop)->set_loops(-1);
+                                          List<std::shared_ptr<AudioInstance>> retained;
+                                          NullRenderCallback hidden(retained);
+                                          EXPECT_FALSE((*oneShot)->position());
+                                          ASSERT_TRUE(hidden.add_audios({*oneShot}));
+                                          ASSERT_TRUE((*oneShot)->position());
+                                          EXPECT_EQ(*(*oneShot)->position(), Vec2F());
+                                          EXPECT_TRUE(retained.empty());
+                                          ASSERT_TRUE(hidden.add_audio(*loop));
+                                          ASSERT_EQ(retained.size(), 1u);
+                                          EXPECT_EQ(retained[0], *loop);
+                                          // The original instance survives so animator position/volume/stop updates
+                                          // while hidden still affect the instance eventually submitted on reveal.
+                                          (*loop)->set_position(Vec2F(7, 9));
+                                          EXPECT_EQ(*retained[0]->position(), Vec2F(7, 9));
+                                          (*loop)->stop();
+                                      });
 
-const GameTestRegistration arm_rotation_group_order(
+const GameTestRegistration ARM_ROTATION_GROUP_ORDER(
     "HumanoidRenderTest", "ArmRotationPreservesGroupsOnBothSides", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -3129,38 +3124,38 @@ const GameTestRegistration arm_rotation_group_order(
         ASSERT_TRUE(animator->get().translate_transformation_group("frontArmRotation", {100, 0}));
         ASSERT_TRUE(animator->get().translate_transformation_group("backArmRotation", {0, 100}));
 
-        constexpr float angle = std::numbers::pi_v<float> / 2;
-        auto expect_position = [&](ToolHand hand, Direction facing, Vec2F expected) {
-            auto actual = humanoid.arm_position(hand, facing, angle, {3, 4});
+        constexpr float ANGLE = std::numbers::pi_v<float> / 2;
+        auto expectPosition = [&](ToolHand hand, Direction facing, Vec2F expected) {
+            auto actual = humanoid.arm_position(hand, facing, ANGLE, {3, 4});
             ASSERT_TRUE(actual) << actual.error().what();
             EXPECT_NEAR((*actual)[0], expected[0], 1e-5f);
             EXPECT_NEAR((*actual)[1], expected[1], 1e-5f);
         };
         // Offset + pre-translation gives (5,7) relative to either center.
         // Quarter-turn to (-7,5), restore the center, scale, translate by anchor, then mirror.
-        expect_position(ToolHand::Primary, Direction::Left, {7, 28});
-        expect_position(ToolHand::Alt, Direction::Right, {-7, 28});
-        expect_position(ToolHand::Primary, Direction::Right, {-11, 25});
-        expect_position(ToolHand::Alt, Direction::Left, {11, 25});
+        expectPosition(ToolHand::Primary, Direction::Left, {7, 28});
+        expectPosition(ToolHand::Alt, Direction::Right, {-7, 28});
+        expectPosition(ToolHand::Primary, Direction::Right, {-11, 25});
+        expectPosition(ToolHand::Alt, Direction::Left, {11, 25});
 
         humanoid.set_hand_frame_overrides(ToolHand::Primary, "rotation", "plain");
-        expect_position(ToolHand::Alt, Direction::Right, {17, 34});  // No rotation marker.
+        expectPosition(ToolHand::Alt, Direction::Right, {17, 34});  // No rotation marker.
         humanoid.set_hand_frame_overrides(ToolHand::Primary, "rotation", "broken");
-        EXPECT_FALSE(humanoid.arm_position(ToolHand::Alt, Direction::Right, angle, {3, 4}));
+        EXPECT_FALSE(humanoid.arm_position(ToolHand::Alt, Direction::Right, ANGLE, {3, 4}));
 
-        auto expect_offset = [&](ToolHand hand, Direction facing, Vec2F expected) {
+        auto expectOffset = [&](ToolHand hand, Direction facing, Vec2F expected) {
             EXPECT_EQ(humanoid.hand_offset(hand, facing), expected);
         };
-        expect_offset(ToolHand::Primary, Direction::Right, {-3, 5});
-        expect_offset(ToolHand::Alt, Direction::Right, {4, 7});
+        expectOffset(ToolHand::Primary, Direction::Right, {-3, 5});
+        expectOffset(ToolHand::Alt, Direction::Right, {4, 7});
         ASSERT_TRUE(animator->get().set_local_state("frontArm", "plain"));
-        expect_offset(ToolHand::Alt, Direction::Right, {7, 7});
+        expectOffset(ToolHand::Alt, Direction::Right, {7, 7});
         humanoid.set_hand_parameters(ToolHand::Primary, true, 0, 0, true, false, false);
-        expect_offset(ToolHand::Primary, Direction::Right, {7, 7});
-        expect_offset(ToolHand::Alt, Direction::Right, {-3, 5});
+        expectOffset(ToolHand::Primary, Direction::Right, {7, 7});
+        expectOffset(ToolHand::Alt, Direction::Right, {-3, 5});
     });
 
-const GameTestRegistration authoredAnimationGroupSampling(
+const GameTestRegistration AUTHORED_ANIMATION_GROUP_SAMPLING(
     "HumanoidRenderTest", "SampledGroupCurvesRespectDiscreteAndInterpolatedFrames",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -3183,7 +3178,7 @@ const GameTestRegistration authoredAnimationGroupSampling(
         auto& animator = **made;
         ASSERT_TRUE(animator.update(.4f, {}));
         ASSERT_TRUE(animator.update(.2f, {}));
-        std::array const smooth_groups{String("smooth")};
+        std::array const smoothGroups{String("smooth")};
         for (float alpha : {.25f, .75f, .25f}) {
             auto sample = animator.sample(alpha);
             auto opposite = animator.sample(1.f - alpha);
@@ -3197,7 +3192,7 @@ const GameTestRegistration authoredAnimationGroupSampling(
             ASSERT_TRUE(discrete);
             ASSERT_TRUE(*discrete);
             EXPECT_FLOAT_EQ((**discrete)[0], alpha < .5f ? 0 : 8);
-            auto smooth = sample.group_transformation(smooth_groups);
+            auto smooth = sample.group_transformation(smoothGroups);
             ASSERT_TRUE(smooth);
             EXPECT_NEAR(smooth->transform_point(Vec2F{})[0], 7.2f, 1e-5f);
         }
@@ -3209,7 +3204,7 @@ const GameTestRegistration authoredAnimationGroupSampling(
         EXPECT_NEAR(*timer, .6f, 1e-5f);
     });
 
-const GameTestRegistration animator_drawable_cache(
+const GameTestRegistration ANIMATOR_DRAWABLE_CACHE(
     "HumanoidRenderTest", "AnimatorDrawableCacheRespectsCenterAndLiteralDirectivesInBothOrders",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -3242,7 +3237,7 @@ const GameTestRegistration animator_drawable_cache(
             return;
         Vec2F const extent = Vec2F(*size) / static_cast<float>(TILE_PIXELS);
 
-        for (bool center_first : {true, false}) {
+        for (bool centerFirst : {true, false}) {
             auto made = NetworkedAnimator::create(fixture.root(), *config);
             if (!GameTest::check(bool(made), "create animator"))
                 return;
@@ -3251,7 +3246,7 @@ const GameTestRegistration animator_drawable_cache(
             animator.set_local_tag("frame", "flipx");
             animator.set_part_tag("sprite", "frame", "flipy");
             auto sample = animator.sample(1);
-            for (bool centered : {center_first, !center_first, center_first}) {
+            for (bool centered : {centerFirst, !centerFirst, centerFirst}) {
                 if (!GameTest::check(bool(sample.set_local_state("pose",
                                                                  centered ? "center" : "corner")),
                                      "switch sample state"))
@@ -3286,8 +3281,8 @@ const GameTestRegistration animator_drawable_cache(
             if (!GameTest::check(bool(sample.set_local_state("pose", "tagged")),
                                  "switch to a directive using the frame tag"))
                 return;
-            for (bool remove_local : {false, true}) {
-                if (remove_local)
+            for (bool removeLocal : {false, true}) {
+                if (removeLocal)
                     sample.set_local_tag("frame", std::nullopt);
                 auto rendered = sample.drawables();
                 if (!GameTest::check(bool(rendered) && rendered->size() == 1 &&
@@ -3295,7 +3290,7 @@ const GameTestRegistration animator_drawable_cache(
                                      "render sprite with a tagged directive"))
                     return;
                 GameTest::check(AssetPath::join((*rendered)[0].image_part().image) ==
-                                    path + (remove_local ? "?flipy" : "?flipx"),
+                                    path + (removeLocal ? "?flipy" : "?flipx"),
                                 "directive frame tags follow normal precedence, including sample "
                                 "removal");
             }
@@ -3303,14 +3298,14 @@ const GameTestRegistration animator_drawable_cache(
     });
 
 static void exercise_movement_transitions(Root& root, Json const& config) {
-    auto bob_config = config.set_path("runBob", JsonArray{0, 1, 2, 3, 4, 5, 6, 7});
-    ASSERT_TRUE(bob_config);
-    for (bool break_body : {true, false}) {
+    auto bobConfig = config.set_path("runBob", JsonArray{0, 1, 2, 3, 4, 5, 6, 7});
+    ASSERT_TRUE(bobConfig);
+    for (bool breakBody : {true, false}) {
         JsonObject broken{{"body",
-                           JsonArray{break_body ? Json("missing") : Json("walk"), true, true}},
+                           JsonArray{breakBody ? Json("missing") : Json("walk"), true, true}},
                           {"bodyHighPriority",
-                           JsonArray{break_body ? Json("walk") : Json("missing"), true, true}}};
-        auto forward = bob_config->set_path("stateAnimations.jump", broken);
+                           JsonArray{breakBody ? Json("walk") : Json("missing"), true, true}}};
+        auto forward = bobConfig->set_path("stateAnimations.jump", broken);
         ASSERT_TRUE(forward);
         auto both = forward->set_path("stateAnimationsBackwards.run", broken);
         ASSERT_TRUE(both);
@@ -3325,18 +3320,18 @@ static void exercise_movement_transitions(Root& root, Json const& config) {
             ASSERT_TRUE(model.animate(cycle * .28f, {}));
             auto previous = animator.sample(0.f).state_timer("body").value();
             auto current = animator.state_timer("body").value();
-            auto previous_bob = model.bob_y_offset(0.f).value();
-            auto current_bob = model.bob_y_offset(1.f).value();
+            auto previousBob = model.bob_y_offset(0.f).value();
+            auto currentBob = model.bob_y_offset(1.f).value();
             ASSERT_NE(previous, current);
-            ASSERT_NE(previous_bob, current_bob);
+            ASSERT_NE(previousBob, currentBob);
             for (int attempt = 0; attempt < 2; ++attempt) {
                 for (bool backwards : {false, true}) {
                     EXPECT_FALSE(backwards ? model.set_moving_backwards(true)
                                            : model.set_state(Humanoid::Jump));
                     EXPECT_EQ(model.state(), Humanoid::Run);
                     EXPECT_FALSE(model.moving_backwards());
-                    EXPECT_EQ(model.bob_y_offset(0.f).value(), previous_bob);
-                    EXPECT_EQ(model.bob_y_offset(1.f).value(), current_bob);
+                    EXPECT_EQ(model.bob_y_offset(0.f).value(), previousBob);
+                    EXPECT_EQ(model.bob_y_offset(1.f).value(), currentBob);
                     for (auto const& type : {String("body"), String("bodyHighPriority")}) {
                         EXPECT_EQ(animator.state(type).value(), "run");
                         EXPECT_FALSE(animator.state_reverse(type).value());
@@ -3364,10 +3359,10 @@ static void exercise_movement_transitions(Root& root, Json const& config) {
         EXPECT_EQ(animator.state_timer("bodyHighPriority").value(), 0.f);
         ASSERT_TRUE(model.animate(.04f, {}));
         timer = animator.state_timer("body").value();
-        auto high_timer = animator.state_timer("bodyHighPriority").value();
-        ASSERT_GT(high_timer, 0.f);
+        auto highTimer = animator.state_timer("bodyHighPriority").value();
+        ASSERT_GT(highTimer, 0.f);
         ASSERT_TRUE(model.set_moving_backwards(true));  // Same direction never restarts.
-        EXPECT_EQ(animator.state_timer("bodyHighPriority").value(), high_timer);
+        EXPECT_EQ(animator.state_timer("bodyHighPriority").value(), highTimer);
         ASSERT_TRUE(model.set_state(Humanoid::Jump));  // No backwards group: use forward.
         EXPECT_EQ(animator.state_timer("body").value(), timer);
         EXPECT_EQ(animator.state_timer("bodyHighPriority").value(), 0.f);
@@ -3377,29 +3372,29 @@ static void exercise_movement_transitions(Root& root, Json const& config) {
 static void exercise_dummy_preview(Root& root, Json const& config) {
     auto database = root.item_database();
     ASSERT_TRUE(database);
-    String head_name, back_name;
+    String headName, backName;
     for (auto const& name : (*database)->all_items()) {
         auto type = (*database)->item_type(name);
         ASSERT_TRUE(type);
-        if (*type == ItemType::HeadArmor && head_name.empty())
-            head_name = name;
-        if (*type == ItemType::BackArmor && back_name.empty())
-            back_name = name;
-        if (!head_name.empty() && !back_name.empty())
+        if (*type == ItemType::HeadArmor && headName.empty())
+            headName = name;
+        if (*type == ItemType::BackArmor && backName.empty())
+            backName = name;
+        if (!headName.empty() && !backName.empty())
             break;
     }
-    ASSERT_FALSE(head_name.empty() || back_name.empty());
+    ASSERT_FALSE(headName.empty() || backName.empty());
     auto item = [&](String const& name, JsonObject parameters) {
         auto descriptor = ItemDescriptor::create(name, 1, std::move(parameters));
         return (*database)->item(descriptor.value()).value();
     };
-    auto back = as<BackArmor>(item(back_name, {}));
+    auto back = as<BackArmor>(item(backName, {}));
     ASSERT_TRUE(back);
     auto gender = Gender::Male;
-    auto back_image = AssetPath::split(back->frameset(gender)).basePath;
-    auto shows_back = [&](List<Drawable> const& drawables) {
+    auto backImage = AssetPath::split(back->frameset(gender)).basePath;
+    auto showsBack = [&](List<Drawable> const& drawables) {
         return std::ranges::any_of(drawables, [&](Drawable const& d) {
-            return d.is_image() && d.image_part().image.basePath == back_image;
+            return d.is_image() && d.image_part().image.basePath == backImage;
         });
     };
     auto legacy = config.erase("animation");
@@ -3413,65 +3408,65 @@ static void exercise_dummy_preview(Root& root, Json const& config) {
         ASSERT_TRUE(animator);
         // Legacy humanoids own an empty animator for the shared network path.
         ASSERT_EQ(animator->get().parts().contains("frontArm"), animated);
-        auto head_a = as<HeadArmor>(item(head_name, {{"mask", "?multiply=ffbbbb"}}));
+        auto headA = as<HeadArmor>(item(headName, {{"mask", "?multiply=ffbbbb"}}));
         JsonObject tags;
         if (animated)
             tags = JsonObject{{"previewProbe", "preview"}};
-        auto head_b = as<HeadArmor>(
-            item(head_name, {{"mask", "?multiply=bbbbff"}, {"humanoidAnimationTags", tags}}));
-        auto bad = as<HeadArmor>(item(head_name, {{"mask", ""}, {"humanoidAnimationTags", false}}));
-        ASSERT_TRUE(head_a && head_b && bad);
-        ASSERT_TRUE(model.set_wearable_from_head(3, *head_a, gender));
+        auto headB = as<HeadArmor>(
+            item(headName, {{"mask", "?multiply=bbbbff"}, {"humanoidAnimationTags", tags}}));
+        auto bad = as<HeadArmor>(item(headName, {{"mask", ""}, {"humanoidAnimationTags", false}}));
+        ASSERT_TRUE(headA && headB && bad);
+        ASSERT_TRUE(model.set_wearable_from_head(3, *headA, gender));
         ASSERT_TRUE(model.set_wearable_from_back(0, *back, gender));
         ASSERT_TRUE(model.set_state(Humanoid::Walk));
         model.set_head_rotation(.21f);
         ASSERT_TRUE(model.animate(.08f, {}));
         auto real = model.render();
         ASSERT_TRUE(real) << real.error().what();
-        ASSERT_TRUE(shows_back(*real));
-        String real_tags;
-        String tags_query = "<backCosmetic1Frameset>|<headCosmetic4Frameset>|<helmetMaskDirectives>"
-                            "|<hairFrameset>|<previewProbe>";
+        ASSERT_TRUE(showsBack(*real));
+        String realTags;
+        String tagsQuery = "<backCosmetic1Frameset>|<headCosmetic4Frameset>|<helmetMaskDirectives>"
+                           "|<hairFrameset>|<previewProbe>";
         if (animated) {
             animator->get().set_local_tag("previewProbe", String("real"));
-            real_tags = animator->get().apply_part_tags("body", tags_query).value();
+            realTags = animator->get().apply_part_tags("body", tagsQuery).value();
         }
-        auto check_restored = [&] {
+        auto checkRestored = [&] {
             EXPECT_EQ(model.state(), Humanoid::Walk);
             EXPECT_EQ(model.back_armor_frameset(), back->frameset(gender));
             if (animated)  // Observe logical tags before a render could repair them.
-                EXPECT_EQ(animator->get().apply_part_tags("body", tags_query).value(), real_tags);
+                EXPECT_EQ(animator->get().apply_part_tags("body", tagsQuery).value(), realTags);
             EXPECT_EQ(model.render().value(), *real);
         };
-        auto preview_a = [&] {
-            return model.render_dummy(gender, std::cref(*head_a), {}, {}, std::cref(*back));
+        auto previewA = [&] {
+            return model.render_dummy(gender, std::cref(*headA), {}, {}, std::cref(*back));
         };
-        auto a = preview_a();
+        auto a = previewA();
         ASSERT_TRUE(a) << a.error().what();
-        EXPECT_TRUE(shows_back(*a));
-        check_restored();
-        auto b = model.render_dummy(gender, std::cref(*head_b));
+        EXPECT_TRUE(showsBack(*a));
+        checkRestored();
+        auto b = model.render_dummy(gender, std::cref(*headB));
         ASSERT_TRUE(b) << b.error().what();
-        EXPECT_FALSE(shows_back(*b));
-        check_restored();
-        EXPECT_EQ(preview_a().value(), *a);
-        check_restored();
+        EXPECT_FALSE(showsBack(*b));
+        checkRestored();
+        EXPECT_EQ(previewA().value(), *a);
+        checkRestored();
         EXPECT_FALSE(model.render_dummy(gender, std::cref(*bad)));
-        check_restored();
+        checkRestored();
         if (animated) {
             // Fail after the sample received B's tags, not during armor parsing.
             auto& props = animator->get().parts().get("frontArm").value().get().partProperties;
             auto center = props.get("rotationCenter").value().get();
             props.set("rotationCenter", false);
-            EXPECT_FALSE(model.render_dummy(gender, std::cref(*head_b)));
+            EXPECT_FALSE(model.render_dummy(gender, std::cref(*headB)));
             props.set("rotationCenter", center);
-            check_restored();
-            EXPECT_EQ(preview_a().value(), *a);
+            checkRestored();
+            EXPECT_EQ(previewA().value(), *a);
         }
     }
 }
 
-const GameTestRegistration emote_transaction(
+const GameTestRegistration EMOTE_TRANSACTION(
     "HumanoidRenderTest", "EmoteTransitionsAndForcedResetAreRetryable", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -3486,11 +3481,11 @@ const GameTestRegistration emote_transaction(
         exercise_movement_transitions(**root, *config);
         exercise_dummy_preview(**root, *config);
         // Try both targets as the broken one: iteration order is not a contract.
-        for (bool break_body : {false, true}) {
+        for (bool breakBody : {false, true}) {
             JsonObject group{{"body",
-                              JsonArray{break_body ? Json("missing") : Json("walk"), true, true}},
-                             {"emote", JsonArray{break_body ? Json("happy") : Json("missing"), true,
-                                                 false}}};
+                              JsonArray{breakBody ? Json("missing") : Json("walk"), true, true}},
+                             {"emote",
+                              JsonArray{breakBody ? Json("happy") : Json("missing"), true, false}}};
             auto broken = config->set_path("emoteAnimations.happy", group);
             ASSERT_TRUE(broken);
             auto made = Humanoid::create(**root, *broken);
@@ -3557,7 +3552,7 @@ const GameTestRegistration emote_transaction(
         }
     });
 
-const GameTestRegistration humanoidTickOwnedPose(
+const GameTestRegistration HUMANOID_TICK_OWNED_POSE(
     "HumanoidRenderTest", "TickPoseAndFreshLightSamplesDoNotDependOnPreviousRender",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -3613,30 +3608,30 @@ const GameTestRegistration humanoidTickOwnedPose(
         ASSERT_TRUE(logicalHead);
         ASSERT_TRUE(logicalArm);
         for (float alpha : {0.f, .5f, 1.f, .5f}) {
-            List<LightSource> sampled_lights;
+            List<LightSource> sampledLights;
             {
                 auto sample = animator.sample(alpha);
                 ASSERT_TRUE(humanoid.prepare_animator_pose(sample));
-                if (!fixture.check(bool(sample.append_light_sources(sampled_lights)),
+                if (!fixture.check(bool(sample.append_light_sources(sampledLights)),
                                    "append lights before rendering") ||
-                    !fixture.check(sampled_lights.size() == 2u, "two lights before rendering"))
+                    !fixture.check(sampledLights.size() == 2u, "two lights before rendering"))
                     return;
             }
             {
                 auto sample = animator.sample(alpha);
                 auto drawables = humanoid.render(sample, true, true);
                 ASSERT_TRUE(drawables) << drawables.error().what();
-                auto after_geometry = sample.light_sources();
-                if (!fixture.check(bool(after_geometry), "query lights after rendering") ||
-                    !fixture.check(after_geometry->size() == sampled_lights.size(),
+                auto afterGeometry = sample.light_sources();
+                if (!fixture.check(bool(afterGeometry), "query lights after rendering") ||
+                    !fixture.check(afterGeometry->size() == sampledLights.size(),
                                    "rendering preserves the light count"))
                     return;
-                for (std::size_t i = 0; i != sampled_lights.size(); ++i) {
-                    fixture.check(std::abs((*after_geometry)[i].position[0] -
-                                           sampled_lights[i].position[0]) <= 1e-5f,
+                for (std::size_t i = 0; i != sampledLights.size(); ++i) {
+                    fixture.check(std::abs((*afterGeometry)[i].position[0] -
+                                           sampledLights[i].position[0]) <= 1e-5f,
                                   "rendering preserves the light x position");
-                    fixture.check(std::abs((*after_geometry)[i].position[1] -
-                                           sampled_lights[i].position[1]) <= 1e-5f,
+                    fixture.check(std::abs((*afterGeometry)[i].position[1] -
+                                           sampledLights[i].position[1]) <= 1e-5f,
                                   "rendering preserves the light y position");
                 }
             }
@@ -3655,21 +3650,21 @@ const GameTestRegistration humanoidTickOwnedPose(
         }
     });
 
-const GameTestRegistration humanoid_dance_playback(
+const GameTestRegistration HUMANOID_DANCE_PLAYBACK(
     "HumanoidRenderTest", "DancePoseItemsTimingAndReloadOnBothRenderers", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
-        auto dance_path = File::relative_to(overlay, "renderprobe.dance");
+        auto dancePath = File::relative_to(overlay, "renderprobe.dance");
         ASSERT_TRUE(File::write_file(String(R"({
       "name":"renderprobe","states":["idle"],"cycle":1,"duration":2,"cyclic":false,
       "steps":[{"bodyFrame":"idle.2","frontArmFrame":"idle.3","backArmFrame":"rotation?flipx",
                 "headOffset":[5,-3],"frontArmOffset":[2,3],"backArmOffset":[-3,2],
                 "frontArmRotation":0.5,"backArmRotation":-0.25},{}]
     })"),
-                                     dance_path));
+                                     dancePath));
         ASSERT_TRUE(File::write_file(String(R"({
       "name":"emptyprobe","states":["idle"],"cycle":1,"duration":1,"cyclic":true,"steps":[]
     })"),
@@ -3686,18 +3681,17 @@ const GameTestRegistration humanoid_dance_playback(
         HumanoidIdentity identity;
         identity.personality.headOffset = {1, 2};
         std::array<std::shared_ptr<Humanoid>, 2> models;
-        auto find_sprite = [](List<Drawable> const& drawables, String const& path)
+        auto findSprite = [](List<Drawable> const& drawables, String const& path)
             -> std::optional<std::reference_wrapper<Drawable::ImagePart const>> {
             for (auto const& drawable : drawables)
                 if (drawable.is_image() && drawable.image_part().image.basePath == path)
                     return std::cref(drawable.image_part());
             return {};
         };
-        auto check_pose = [&](List<Drawable> const& drawables, String const& body_frame,
-                              bool held) {
-            auto body = find_sprite(drawables, "/humanoid/human/malebody.png");
+        auto checkPose = [&](List<Drawable> const& drawables, String const& bodyFrame, bool held) {
+            auto body = findSprite(drawables, "/humanoid/human/malebody.png");
             ASSERT_TRUE(body);
-            EXPECT_EQ(body->get().image.subPath, body_frame);
+            EXPECT_EQ(body->get().image.subPath, bodyFrame);
             EXPECT_EQ(std::ranges::count_if(drawables, &Drawable::is_line), held ? 2 : 0);
         };
         auto near = [](Vec2F actual, Vec2F expected) {
@@ -3720,7 +3714,7 @@ const GameTestRegistration humanoid_dance_playback(
                 auto drawn = model.render(false);
                 if (animated) {
                     ASSERT_TRUE(drawn) << drawn.error().what();
-                    EXPECT_TRUE(find_sprite(*drawn, "/humanoid/human/malebody.png"));
+                    EXPECT_TRUE(findSprite(*drawn, "/humanoid/human/malebody.png"));
                 } else {
                     EXPECT_FALSE(drawn) << key.utf8();
                 }
@@ -3733,8 +3727,8 @@ const GameTestRegistration humanoid_dance_playback(
                 ASSERT_TRUE(model.set_moving_backwards(true));
                 auto backwards = model.render(false);
                 ASSERT_TRUE(backwards) << backwards.error().what();
-                auto arm = find_sprite(*backwards, "/humanoid/human/frontarm.png");
-                auto body = find_sprite(*backwards, "/humanoid/human/malebody.png");
+                auto arm = findSprite(*backwards, "/humanoid/human/frontarm.png");
+                auto body = findSprite(*backwards, "/humanoid/human/malebody.png");
                 ASSERT_TRUE(arm);
                 ASSERT_TRUE(body);
                 EXPECT_EQ(arm->get().image.subPath, "walk.3");
@@ -3783,9 +3777,9 @@ const GameTestRegistration humanoid_dance_playback(
             }
             auto idle = model.render();
             ASSERT_TRUE(idle) << idle.error().what();
-            check_pose(*idle, "idle.1", true);
-            auto idle_head = find_sprite(*idle, "/humanoid/human/malehead.png");
-            ASSERT_TRUE(idle_head);
+            checkPose(*idle, "idle.1", true);
+            auto idleHead = findSprite(*idle, "/humanoid/human/malehead.png");
+            ASSERT_TRUE(idleHead);
 
             ASSERT_TRUE(model.set_dance("renderprobe"));
             ASSERT_TRUE(model.animate(.25f, {}));
@@ -3800,24 +3794,24 @@ const GameTestRegistration humanoid_dance_playback(
                 auto shown = model.render(true, true, alpha);
                 ASSERT_TRUE(shown) << shown.error().what();
                 bool first = alpha == .25f;
-                check_pose(*shown, first ? "idle.2" : "idle.1", false);
-                auto head = find_sprite(*shown, "/humanoid/human/malehead.png");
+                checkPose(*shown, first ? "idle.2" : "idle.1", false);
+                auto head = findSprite(*shown, "/humanoid/human/malehead.png");
                 ASSERT_TRUE(head);
                 auto delta = head->get().transformation.transform_point(Vec2F{}) -
-                             idle_head->get().transformation.transform_point(Vec2F{});
+                             idleHead->get().transformation.transform_point(Vec2F{});
                 near(delta, ((first ? Vec2F(5, -3) : Vec2F{}) - identity.personality.headOffset) /
                                 TILE_PIXELS);
                 if (first) {
-                    auto body = find_sprite(*shown, "/humanoid/human/malebody.png");
+                    auto body = findSprite(*shown, "/humanoid/human/malebody.png");
                     ASSERT_TRUE(body);
-                    auto body_size = (*metadata)->image_size(body->get().image);
-                    ASSERT_TRUE(body_size);
-                    auto body_center =
-                        body->get().transformation.transform_point(Vec2F(*body_size) / 2);
+                    auto bodySize = (*metadata)->image_size(body->get().image);
+                    ASSERT_TRUE(bodySize);
+                    auto bodyCenter =
+                        body->get().transformation.transform_point(Vec2F(*bodySize) / 2);
                     for (bool front : {false, true}) {
                         auto arm =
-                            find_sprite(*shown, front ? String("/humanoid/human/frontarm.png")
-                                                      : String("/humanoid/human/backarm.png"));
+                            findSprite(*shown, front ? String("/humanoid/human/frontarm.png")
+                                                     : String("/humanoid/human/backarm.png"));
                         ASSERT_TRUE(arm);
                         EXPECT_EQ(arm->get().image.subPath,
                                   front ? String("idle.3") : String("rotation"));
@@ -3825,11 +3819,11 @@ const GameTestRegistration humanoid_dance_playback(
                         float rotation = front ? .5f : -.25f;
                         near(matrix.transform_direction(Vec2F(1, 0)),
                              Vec2F(1.f / TILE_PIXELS, 0).rotate(rotation));
-                        auto arm_size = (*metadata)->image_size(arm->get().image);
-                        ASSERT_TRUE(arm_size);
+                        auto armSize = (*metadata)->image_size(arm->get().image);
+                        ASSERT_TRUE(armSize);
                         // The offset is translated before the arm is rotated about the origin.
                         auto offset = (front ? Vec2F(2, 3) : Vec2F(-3, 2)) / TILE_PIXELS;
-                        near(matrix.transform_point(Vec2F(*arm_size) / 2) - body_center,
+                        near(matrix.transform_point(Vec2F(*armSize) / 2) - bodyCenter,
                              offset.rotate(rotation));
                     }
                 }
@@ -3853,29 +3847,29 @@ const GameTestRegistration humanoid_dance_playback(
             EXPECT_EQ(model.dance_cyclic_or_ended(), false);  // duration, not cycle
             ASSERT_TRUE(model.animate(.25f, {}));
             EXPECT_EQ(model.dance_cyclic_or_ended(), true);
-            auto final_pose = model.render();
-            ASSERT_TRUE(final_pose);
-            check_pose(*final_pose, "idle.1", false);  // last step, not wrapped
+            auto finalPose = model.render();
+            ASSERT_TRUE(finalPose);
+            checkPose(*finalPose, "idle.1", false);  // last step, not wrapped
             ASSERT_TRUE(model.set_state(Humanoid::Duck));
             ASSERT_TRUE(model.animate(0.f, {}));
             auto filtered = model.render();
             ASSERT_TRUE(filtered);
-            check_pose(*filtered, "duck.1", true);
+            checkPose(*filtered, "duck.1", true);
             ASSERT_TRUE(model.set_state(Humanoid::Idle));
             ASSERT_TRUE(model.set_dance("emptyprobe"));
             ASSERT_TRUE(model.animate(0.f, {}));
             auto empty = model.render();
             ASSERT_TRUE(empty);
-            check_pose(*empty, "idle.1", true);
+            checkPose(*empty, "idle.1", true);
             ASSERT_TRUE(model.set_dance("loopprobe"));
             ASSERT_TRUE(model.animate(.5f, {}));
             auto second = model.render();
             ASSERT_TRUE(second);
-            check_pose(*second, "idle.3", false);
+            checkPose(*second, "idle.3", false);
             ASSERT_TRUE(model.animate(.5f, {}));
             auto wrapped = model.render();
             ASSERT_TRUE(wrapped);
-            check_pose(*wrapped, "idle.2", false);
+            checkPose(*wrapped, "idle.2", false);
             ASSERT_TRUE(model.set_dance("renderprobe"));
             ASSERT_TRUE(model.animate(.25f, {}));
         }
@@ -3885,21 +3879,21 @@ const GameTestRegistration humanoid_dance_playback(
       "name":"renderprobe","states":["idle"],"cycle":1,"duration":2,"cyclic":false,
       "steps":[{"bodyFrame":"idle.4"}]
     })"),
-                                     dance_path));
+                                     dancePath));
         ASSERT_TRUE((*root)->reload());
         for (auto& model : models) {
             ASSERT_TRUE(model->animate(0.f, {}));
             auto replaced = model->render();
             ASSERT_TRUE(replaced) << replaced.error().what();
-            check_pose(*replaced, "idle.4", false);
+            checkPose(*replaced, "idle.4", false);
             ASSERT_TRUE(model->set_dance({}));
             auto stopped = model->render();
             ASSERT_TRUE(stopped);
-            check_pose(*stopped, "idle.1", true);
+            checkPose(*stopped, "idle.1", true);
         }
     });
 
-const GameTestRegistration animator_sound_retry(
+const GameTestRegistration ANIMATOR_SOUND_RETRY(
     "HumanoidRenderTest", "AnimatorSoundSwitchesAndSignalOrderSurviveFailedLoads",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -3908,37 +3902,37 @@ const GameTestRegistration animator_sound_retry(
         auto cleanup = make_scope_exit(
             [&] { GameTest::check(bool(File::remove_all(*directory)), "remove sound fixture"); });
         auto overlay = File::relative_to(*directory, "assets");
-        auto sound_directory = File::relative_to(overlay, "eventprobe");
-        if (!GameTest::check(bool(File::create_directories(sound_directory)),
+        auto soundDirectory = File::relative_to(overlay, "eventprobe");
+        if (!GameTest::check(bool(File::create_directories(soundDirectory)),
                              "create sound overlay"))
             return;
-        auto write_wave = [&](String const& name, std::uint32_t frames) {
+        auto writeWave = [&](String const& name, std::uint32_t frames) {
             ByteArray bytes;
             auto text = [&](std::string_view value) { bytes.append(std::span(value)); };
-            auto little_endian = [&](std::uint32_t value, unsigned width) {
+            auto littleEndian = [&](std::uint32_t value, unsigned width) {
                 for (unsigned i = 0; i < width; ++i)
                     bytes.push_back(static_cast<char>(value >> (8 * i)));
             };
             text("RIFF");
-            little_endian(36 + frames * 2, 4);
+            littleEndian(36 + frames * 2, 4);
             text("WAVEfmt ");
-            little_endian(16, 4);
-            little_endian(1, 2);
-            little_endian(1, 2);
-            little_endian(8000, 4);
-            little_endian(16000, 4);
-            little_endian(2, 2);
-            little_endian(16, 2);
+            littleEndian(16, 4);
+            littleEndian(1, 2);
+            littleEndian(1, 2);
+            littleEndian(8000, 4);
+            littleEndian(16000, 4);
+            littleEndian(2, 2);
+            littleEndian(16, 2);
             text("data");
-            little_endian(frames * 2, 4);
+            littleEndian(frames * 2, 4);
             for (std::uint32_t frame = 0; frame < frames; ++frame)
-                little_endian(12000, 2);
-            return File::write_file(bytes, File::relative_to(sound_directory, name));
+                littleEndian(12000, 2);
+            return File::write_file(bytes, File::relative_to(soundDirectory, name));
         };
-        if (!GameTest::check(write_wave("base.wav", 64) && write_wave("long.wav", 128),
+        if (!GameTest::check(writeWave("base.wav", 64) && writeWave("long.wav", 128),
                              "write distinct PCM sounds"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.assetsSettings.missingAudio.reset();
         settings.storageDirectory = File::relative_to(*directory, "storage");
@@ -3978,9 +3972,9 @@ const GameTestRegistration animator_sound_retry(
             return mixer.play(audio) && mixer.read(output, output.size());
         };
         auto& random = (*root)->random();
-        constexpr std::uint64_t seed = 0x534f554e44504f4f;
-        random.seed(seed);
-        RandomService expected(seed);
+        constexpr std::uint64_t SEED = 0x534f554e44504f4f;
+        random.seed(SEED);
+        RandomService expected(SEED);
         StringList pool{"base.wav", "long.wav"};
         auto matches = [](std::shared_ptr<AudioInstance> const& audio, String const& selected) {
             auto total = audio->total_time();
@@ -4000,9 +3994,9 @@ const GameTestRegistration animator_sound_retry(
             return;
         GameTest::check(random.next_u64() == expected.next_u64(),
                         "initial sound selection uses the original RNG stream");
-        auto stable_persistent = expected.sample_value(pool);
-        auto stable_immediate = expected.sample_value(pool);
-        if (!GameTest::check(stable_persistent && stable_immediate && tick() &&
+        auto stablePersistent = expected.sample_value(pool);
+        auto stableImmediate = expected.sample_value(pool);
+        if (!GameTest::check(stablePersistent && stableImmediate && tick() &&
                                  target.pull_new_audios().empty(),
                              "unchanged pools do not publish replacements"))
             return;
@@ -4015,7 +4009,7 @@ const GameTestRegistration animator_sound_retry(
                           !first[0]->finished(),
                       "failed persistent load keeps the running voice and publishes nothing"))
             return;
-        if (!GameTest::check(write_wave("replacement.wav", 64) && (*root)->reload() && !tick(),
+        if (!GameTest::check(writeWave("replacement.wav", 64) && (*root)->reload() && !tick(),
                              "same state retries persistent but still lacks immediate audio"))
             return;
         auto replacement = target.pull_new_audios();
@@ -4025,7 +4019,7 @@ const GameTestRegistration animator_sound_retry(
                              "committed replacement stops the original once"))
             return;
         if (!GameTest::
-                check(!tick() && target.pull_new_audios().empty() && write_wave("late.wav", 64) &&
+                check(!tick() && target.pull_new_audios().empty() && writeWave("late.wav", 64) &&
                           (*root)->reload() && tick(),
                       "unchanged failed immediate sound retries without replaying persistent"))
             return;
@@ -4051,48 +4045,48 @@ const GameTestRegistration animator_sound_retry(
         if (!GameTest::check(bool(independent), "create independent-only animator"))
             return;
         auto& sounds = **independent;
-        NetworkedAnimator::DynamicTarget sound_target;
+        NetworkedAnimator::DynamicTarget soundTarget;
         if (!GameTest::check(sounds.play_sound("voice", -1) &&
-                                 sounds.update(0, std::ref(sound_target)),
+                                 sounds.update(0, std::ref(soundTarget)),
                              "start existing independent loop"))
             return;
-        auto existing = sound_target.pull_new_audios();
-        StringList interrupted_pool{"/eventprobe/base.wav", "/eventprobe/missing.wav"};
-        std::optional<std::uint64_t> interrupted_seed;
+        auto existing = soundTarget.pull_new_audios();
+        StringList interruptedPool{"/eventprobe/base.wav", "/eventprobe/missing.wav"};
+        std::optional<std::uint64_t> interruptedSeed;
         for (std::uint64_t candidate = 1; candidate <= 64; ++candidate) {
             RandomService probe(candidate);
-            auto first_pick = probe.sample_value(interrupted_pool);
-            auto second_pick = probe.sample_value(interrupted_pool);
-            if (first_pick && second_pick && *first_pick == interrupted_pool.front() &&
-                *second_pick == interrupted_pool.back()) {
-                interrupted_seed = candidate;
+            auto firstPick = probe.sample_value(interruptedPool);
+            auto secondPick = probe.sample_value(interruptedPool);
+            if (firstPick && secondPick && *firstPick == interruptedPool.front() &&
+                *secondPick == interruptedPool.back()) {
+                interruptedSeed = candidate;
                 break;
             }
         }
-        if (!GameTest::check(existing.size() == 1 && interrupted_seed &&
-                                 sounds.set_sound_pool("voice", interrupted_pool),
+        if (!GameTest::check(existing.size() == 1 && interruptedSeed &&
+                                 sounds.set_sound_pool("voice", interruptedPool),
                              "choose a stream where the first play works and the next fails"))
             return;
-        random.seed(*interrupted_seed);
+        random.seed(*interruptedSeed);
         if (!GameTest::check(sounds.stop_all_sounds("voice") && sounds.play_sound("voice", -1) &&
                                  sounds.play_sound("voice", -1) &&
                                  sounds.stop_all_sounds("voice") &&
                                  sounds.play_sound("voice", -1) &&
-                                 !sounds.update(0, std::ref(sound_target)) && mix(existing[0]) &&
+                                 !sounds.update(0, std::ref(soundTarget)) && mix(existing[0]) &&
                                  existing[0]->finished(),
                              "deliver the stop and play prefix; hold the failed play and suffix"))
             return;
-        auto prefix = sound_target.pull_new_audios();
+        auto prefix = soundTarget.pull_new_audios();
         if (!GameTest::
                 check(prefix.size() == 1 && mix(prefix[0]) && !prefix[0]->finished(),
                       "the successful prefix is published without applying the retained stop"))
             return;
         if (!GameTest::check(sounds.set_sound_pool("voice", {"/eventprobe/base.wav"}) &&
                                  sounds.play_sound("voice", -1) &&
-                                 sounds.update(0, std::ref(sound_target)),
+                                 sounds.update(0, std::ref(soundTarget)),
                              "retry the undelivered signals before the new play"))
             return;
-        auto played = sound_target.pull_new_audios();
+        auto played = soundTarget.pull_new_audios();
         if (!GameTest::check(played.size() == 3 && mix(prefix[0]) && prefix[0]->finished() &&
                                  mix(played[0]) && played[0]->finished() && mix(played[1]) &&
                                  !played[1]->finished() && mix(played[2]) && !played[2]->finished(),
@@ -4106,13 +4100,13 @@ const GameTestRegistration animator_sound_retry(
         std::weak_ptr<AudioInstance> finished = played[1];
         played[1].reset();
         if (!GameTest::check(sounds.set_sound_position("voice", {3, 5}) &&
-                                 sounds.update(0, std::ref(sound_target)),
+                                 sounds.update(0, std::ref(soundTarget)),
                              "update the remaining independent voice"))
             return;
-        sound_target.update_position({7, 11});
+        soundTarget.update_position({7, 11});
         if (!GameTest::
                 check(finished.expired() && played[2]->position() == Vec2F(10, 16) &&
-                          sound_target.pull_new_audios().empty(),
+                          soundTarget.pull_new_audios().empty(),
                       "position update releases finished voices and still tracks active ones"))
             return;
         played[2]->stop();
@@ -4122,14 +4116,14 @@ const GameTestRegistration animator_sound_retry(
         finished = played[2];
         played[2].reset();
         if (!GameTest::check(sounds.play_sound("voice", -1) &&
-                                 sounds.update(0, std::ref(sound_target)),
+                                 sounds.update(0, std::ref(soundTarget)),
                              "queue another voice without a position update"))
             return;
-        GameTest::check(sound_target.pull_new_audios().size() == 1 && finished.expired(),
+        GameTest::check(soundTarget.pull_new_audios().size() == 1 && finished.expired(),
                         "event-only consumers release finished voices when publishing new audio");
     });
 
-const GameTestRegistration animator_particle_bursts(
+const GameTestRegistration ANIMATOR_PARTICLE_BURSTS(
     "HumanoidRenderTest", "AnimatorParticleBurstsPreserveShuffleOrderAndCheckCycleOverflow",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({
@@ -4153,10 +4147,10 @@ const GameTestRegistration animator_particle_bursts(
             return;
         auto& animator = **made;
         NetworkedAnimator::DynamicTarget target;
-        constexpr std::uint64_t seed = 0x4255525354494458;
+        constexpr std::uint64_t SEED = 0x4255525354494458;
         auto& random = fixture.root().random();
-        random.seed(seed);
-        RandomService expected(seed);
+        random.seed(SEED);
+        RandomService expected(SEED);
         std::array<String, 3> ids{"a", "b", "c"};
         for (unsigned bursts : {2u, 1u}) {
             for (unsigned i = 0; i < bursts; ++i) {
@@ -4168,33 +4162,33 @@ const GameTestRegistration animator_particle_bursts(
                                      animator.update(0, std::ref(target)),
                                  "deliver accumulated bursts in emitter order"))
                 return;
-            StringList expected_ids;
+            StringList expectedIds;
             for (unsigned i = 0; i < 2 * bursts; ++i) {
                 auto order = ids;
                 expected.shuffle(order);
                 for (auto const& id : std::span(order).first(2)) {
                     for (unsigned copies = id == "b" ? 2 : 1; copies > 0; --copies) {
-                        expected_ids.push_back(id);
-                        std::array<float, 11> variance_draws;
-                        expected.fill_uniform(variance_draws);
+                        expectedIds.push_back(id);
+                        std::array<float, 11> varianceDraws;
+                        expected.fill_uniform(varianceDraws);
                     }
                 }
             }
             std::array<unsigned, 2> silent{0, 1};
             expected.shuffle(silent);
-            StringList actual_ids;
+            StringList actualIds;
             for (auto const& emitted : target.pull_new_particles())
-                actual_ids.push_back(emitted.string);
+                actualIds.push_back(emitted.string);
             GameTest::
-                check(actual_ids == expected_ids,
+                check(actualIds == expectedIds,
                       "each cycle shuffles a fresh authored order and preserves multiplicity");
             GameTest::check(random.next_u64() == expected.next_u64(),
                             "shuffle including zero picks and particle creation preserve RNG");
         }
 
-        constexpr unsigned max_cycles = std::numeric_limits<unsigned>::max();
+        constexpr unsigned MAX_CYCLES = std::numeric_limits<unsigned>::max();
         if (!GameTest::check(animator.set_particle_emitter_burst_count("picked",
-                                                                       max_cycles / 2 + 1) &&
+                                                                       MAX_CYCLES / 2 + 1) &&
                                  animator.burst_particle_emitter("picked") &&
                                  animator.burst_particle_emitter("picked"),
                              "queue a burst product that would wrap to zero"))
@@ -4205,7 +4199,7 @@ const GameTestRegistration animator_particle_bursts(
                              "reject burst product overflow without publishing particles"))
             return;
         if (!GameTest::check(animator.set_particle_emitter_active("picked", true) &&
-                                 animator.set_particle_emitter_burst_count("picked", max_cycles) &&
+                                 animator.set_particle_emitter_burst_count("picked", MAX_CYCLES) &&
                                  animator.burst_particle_emitter("picked"),
                              "queue a burst whose addition to the first timer cycle would wrap"))
             return;
@@ -4227,7 +4221,7 @@ const GameTestRegistration animator_particle_bursts(
 
 namespace {
 
-const GameTestRegistration projectile_presentation(
+const GameTestRegistration PROJECTILE_PRESENTATION(
     "ProjectileLifecycle", "SamplesAnimationPhasesAndReloadsDisplayedFrameGeometry",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -4247,7 +4241,7 @@ const GameTestRegistration projectile_presentation(
                                                                     "projectile-render-probe.png")),
                              "write real projectile spritesheet"))
             return;
-        auto write_frames = [&](bool repaired) {
+        auto writeFrames = [&](bool repaired) {
             return File::write_file(repaired ? String(R"({"frameList":{
           "0fx":[0,0,3,2],"1fx":[2,0,6,2],"2fx":[6,0,8,2],"3fx":[0,2,2,4],"4fx":[2,2,4,4],
           "7fx":[4,2,6,4],"2147483647fx":[6,2,8,4]}})")
@@ -4256,7 +4250,7 @@ const GameTestRegistration projectile_presentation(
           "7fx":[4,2,6,4],"2147483647fx":[6,2,8,4]}})"),
                                     File::relative_to(overlay, "projectile-render-probe.frames"));
         };
-        auto write_type = [&](String const& name, JsonObject data) {
+        auto writeType = [&](String const& name, JsonObject data) {
             data["projectileName"] = name;
             data["image"] = "projectile-render-probe.png";
             data["speed"] = 0;
@@ -4267,36 +4261,36 @@ const GameTestRegistration projectile_presentation(
             return encoded &&
                    File::write_file(*encoded, File::relative_to(overlay, name + ".projectile"));
         };
-        constexpr auto frame_limit = std::int64_t(std::numeric_limits<int>::max()) + 1;
-        if (!GameTest::check(write_frames(false) &&
-                                 write_type("display-stages", {{"frameNumber", 2},
-                                                               {"animationCycle", 2.0},
-                                                               {"windupFrames", 1},
-                                                               {"winddownFrames", 2},
-                                                               {"intangibleWindup", true},
-                                                               {"intangibleWinddown", true},
-                                                               {"timeToLive", 1.0}}) &&
-                                 write_type("display-single", {{"animationCycle", 0}}) &&
-                                 write_type("display-loop", {{"frameNumber", 2},
-                                                             {"animationCycle", 0.5},
-                                                             {"intangibleWinddown", true}}) &&
-                                 write_type("display-edge", {{"frameNumber", frame_limit},
-                                                             {"animationCycle", 1e-12},
-                                                             {"animationLoops", false}}) &&
-                                 write_type("display-float",
-                                            {{"frameNumber", 10}, {"animationLoops", false}}) &&
-                                 write_type("display-zero", {{"frameNumber", 0}}) &&
-                                 write_type("display-fraction", {{"windupFrames", 1.5}}) &&
-                                 write_type("display-negative", {{"winddownFrames", -1}}) &&
-                                 write_type("display-out-of-range", {{"frameNumber", frame_limit},
-                                                                     {"winddownFrames", 1}}) &&
-                                 write_type("display-overflow",
-                                            {{"winddownFrames", 2}, {"animationCycle", 3e38}}) &&
-                                 write_type("display-underflow",
-                                            {{"frameNumber", 2}, {"animationCycle", 1e-45}}),
+        constexpr auto FRAME_LIMIT = std::int64_t(std::numeric_limits<int>::max()) + 1;
+        if (!GameTest::check(writeFrames(false) &&
+                                 writeType("display-stages", {{"frameNumber", 2},
+                                                              {"animationCycle", 2.0},
+                                                              {"windupFrames", 1},
+                                                              {"winddownFrames", 2},
+                                                              {"intangibleWindup", true},
+                                                              {"intangibleWinddown", true},
+                                                              {"timeToLive", 1.0}}) &&
+                                 writeType("display-single", {{"animationCycle", 0}}) &&
+                                 writeType("display-loop", {{"frameNumber", 2},
+                                                            {"animationCycle", 0.5},
+                                                            {"intangibleWinddown", true}}) &&
+                                 writeType("display-edge", {{"frameNumber", FRAME_LIMIT},
+                                                            {"animationCycle", 1e-12},
+                                                            {"animationLoops", false}}) &&
+                                 writeType("display-float",
+                                           {{"frameNumber", 10}, {"animationLoops", false}}) &&
+                                 writeType("display-zero", {{"frameNumber", 0}}) &&
+                                 writeType("display-fraction", {{"windupFrames", 1.5}}) &&
+                                 writeType("display-negative", {{"winddownFrames", -1}}) &&
+                                 writeType("display-out-of-range",
+                                           {{"frameNumber", FRAME_LIMIT}, {"winddownFrames", 1}}) &&
+                                 writeType("display-overflow",
+                                           {{"winddownFrames", 2}, {"animationCycle", 3e38}}) &&
+                                 writeType("display-underflow",
+                                           {{"frameNumber", 2}, {"animationCycle", 1e-45}}),
                              "write valid and invalid catalog entries"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.assetsSettings.missingImage.reset();
         settings.storageDirectory = File::relative_to(*directory, "storage");
@@ -4335,15 +4329,15 @@ const GameTestRegistration projectile_presentation(
         if (!GameTest::check(bool(world),
                              world ? "create projectile test world" : world.error().what()))
             return;
-        auto close_world = make_scope_exit(
+        auto closeWorld = make_scope_exit(
             [&] { GameTest::check(bool((*world)->close()), "close projectile test world"); });
         List<std::shared_ptr<Projectile>> initialized;
-        auto uninit_projectiles = make_scope_exit([&] {
+        auto uninitProjectiles = make_scope_exit([&] {
             for (auto const& projectile : initialized)
                 GameTest::check(bool(projectile->uninit()), "uninitialize test projectile");
         });
         Vec2F position{64.5f, 64.5f};
-        auto make_projectile = [&](String const& name, EntityMode mode, JsonObject parameters = {})
+        auto makeProjectile = [&](String const& name, EntityMode mode, JsonObject parameters = {})
             -> std::expected<std::shared_ptr<Projectile>, StarException> {
             parameters["processing"] = "fx?scalenearest=2;1";
             auto projectile = (*database)->create_projectile(name, std::move(parameters));
@@ -4361,9 +4355,9 @@ const GameTestRegistration projectile_presentation(
                 return PresentationContext(alpha);
             }
             std::expected<void, StarException> add_drawable(Drawable next,
-                                                            EntityRenderLayer next_layer) override {
+                                                            EntityRenderLayer nextLayer) override {
                 drawable = std::move(next);
-                layer = next_layer;
+                layer = nextLayer;
                 return {};
             }
             std::optional<Drawable> drawable;
@@ -4387,62 +4381,62 @@ const GameTestRegistration projectile_presentation(
                           sink.layer == RENDER_LAYER_PROJECTILE,
                       "sample the expected processed frame centered at the projectile");
         };
-        auto damage_enabled = [](Projectile const& projectile, bool expected) {
+        auto damageEnabled = [](Projectile const& projectile, bool expected) {
             auto damage = projectile.damage_sources();
             return GameTest::check(damage && damage->empty() != expected,
                                    "damage follows the logical animation phase");
         };
 
-        auto single = make_projectile("display-single", EntityMode::Master);
+        auto single = makeProjectile("display-single", EntityMode::Master);
         auto stages =
-            make_projectile("display-stages", EntityMode::Master, {{"animationCycle", 0.5}});
-        auto initial_override =
-            make_projectile("display-loop", EntityMode::Slave, {{"timeToLive", -0.125}});
-        auto negative_ttl =
-            make_projectile("display-loop", EntityMode::Slave, {{"timeToLive", 0.125}});
-        auto edge = make_projectile("display-edge", EntityMode::Slave);
-        auto legacy_float = make_projectile("display-float", EntityMode::Slave);
+            makeProjectile("display-stages", EntityMode::Master, {{"animationCycle", 0.5}});
+        auto initialOverride =
+            makeProjectile("display-loop", EntityMode::Slave, {{"timeToLive", -0.125}});
+        auto negativeTtl =
+            makeProjectile("display-loop", EntityMode::Slave, {{"timeToLive", 0.125}});
+        auto edge = makeProjectile("display-edge", EntityMode::Slave);
+        auto legacyFloat = makeProjectile("display-float", EntityMode::Slave);
         if (!GameTest::
-                check(single && stages && initial_override && negative_ttl && edge && legacy_float,
+                check(single && stages && initialOverride && negativeTtl && edge && legacyFloat,
                       "initialize static, phased, overridden, looping, and non-looping animations"))
             return;
         if (!GameTest::check(bool((*single)->update(0.375f, 1)),
                              "advance a single-frame projectile") ||
             !draws(**single, 0.5f, 0, {4, 2}) || !draws(**single, 1, 0, {4, 2}) ||
-            !draws(**initial_override, 0.5f, 0, {4, 2}))
+            !draws(**initialOverride, 0.5f, 0, {4, 2}))
             return;
         if (!GameTest::check(bool((*stages)->update(0.125f, 1)), "advance inside windup") ||
-            !damage_enabled(**stages, false) || !draws(**stages, 1, 0, {4, 2}) ||
+            !damageEnabled(**stages, false) || !draws(**stages, 1, 0, {4, 2}) ||
             !GameTest::check(bool((*stages)->update(0.25f, 2)),
                              "enter the loop using the overridden cycle") ||
-            !damage_enabled(**stages, true) || !draws(**stages, 1, 2, {4, 2}) ||
+            !damageEnabled(**stages, true) || !draws(**stages, 1, 2, {4, 2}) ||
             !draws(**stages, 0, 0, {4, 2}) || !draws(**stages, 0.5f, 2, {4, 2}) ||
             !GameTest::check((*stages)->update(0.125f, 3) && (*stages)->update(0.125f, 4),
                              "wrap the cycle and enter winddown") ||
-            !damage_enabled(**stages, false) || !draws(**stages, 0, 1, {8, 2}))
+            !damageEnabled(**stages, false) || !draws(**stages, 0, 1, {8, 2}))
             return;
         sink.alpha = 1.0f;
         sink.drawable.reset();
         if (!GameTest::check(!(*stages)->render(sink) && !sink.drawable,
                              "a missing displayed frame publishes nothing"))
             return;
-        if (!GameTest::check(write_frames(true) && (*root)->reload(),
+        if (!GameTest::check(writeFrames(true) && (*root)->reload(),
                              "reload a repaired frame and replace old frame geometry") ||
             !draws(**stages, 1, 3, {4, 2}) || !draws(**single, 1, 0, {6, 2}) ||
             !GameTest::check(bool((*stages)->update(0.25f, 5)),
                              "advance to the last winddown frame") ||
             !draws(**stages, 1, 4, {4, 2}))
             return;
-        if (!GameTest::check(bool((*negative_ttl)->update(0.5f, 1)),
+        if (!GameTest::check(bool((*negativeTtl)->update(0.5f, 1)),
                              "advance the slave past zero TTL") ||
-            !draws(**negative_ttl, 1, 1, {8, 2}) || !damage_enabled(**negative_ttl, false) ||
+            !draws(**negativeTtl, 1, 1, {8, 2}) || !damageEnabled(**negativeTtl, false) ||
             !GameTest::check(bool((*edge)->update(0.125f, 1)),
                              "age beyond a non-looping animation with the maximum final index") ||
             !draws(**edge, 1, std::numeric_limits<int>::max(), {4, 2}) ||
-            !GameTest::check(bool((*legacy_float)->update(0.7f, 1)),
+            !GameTest::check(bool((*legacyFloat)->update(0.7f, 1)),
                              "sample a non-looping float rounding boundary"))
             return;
-        draws(**legacy_float, 1, 7, {4, 2});
+        draws(**legacyFloat, 1, 7, {4, 2});
     });
 
 }  // namespace

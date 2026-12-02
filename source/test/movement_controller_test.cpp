@@ -27,7 +27,7 @@ using namespace Star;
 
 TEST(ActorMovementWire, LegacyParametersAndNestedJumpProfiles) {
     // Presence bytes and big-endian payloads, independent of the current writer.
-    constexpr char legacy[] =
+    constexpr char LEGACY[] =
         "\x01\x3f\x80\x00\x00"               // mass = 1
         "\0\0\0\0\0\0\0\0\0\0"               // gravityMultiplier through speedLimit
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"   // standingPoly through liquidForce
@@ -35,7 +35,7 @@ TEST(ActorMovementWire, LegacyParametersAndNestedJumpProfiles) {
         "\0\0\0\0\0\0\0\0\x01\x01"           // liquid: collisionCancelled = true
         "\0\0\0\0\0"                         // fallStatusSpeedMin through physicsEffectCategories
         "\x01\x00\0\0\x01\x40\x00\x00\x00";  // collisionEnabled = false, pathExploreRate = 2
-    ByteArray bytes({legacy, sizeof(legacy) - 1});
+    ByteArray bytes({LEGACY, sizeof(LEGACY) - 1});
     DataStreamBuffer input(bytes);
     ActorMovementParameters p;
     p.groundMovementMinimumSustain = 3.0f;
@@ -56,9 +56,9 @@ TEST(ActorMovementWire, LegacyParametersAndNestedJumpProfiles) {
 }
 
 TEST(ActorMovementWire, ModifierFlagOrderAndTruncatedPrefix) {
-    constexpr char legacy[] =
+    constexpr char LEGACY[] =
         "\x3f\x80\0\0\x40\0\0\0\x40\x40\0\0\x40\x80\0\0\x40\xa0\0\0\x01\x00\x01\x00";
-    ByteArray bytes({legacy, sizeof(legacy) - 1});
+    ByteArray bytes({LEGACY, sizeof(LEGACY) - 1});
     DataStreamBuffer input(bytes);
     ActorMovementModifiers m;
     ASSERT_TRUE(input >> m);
@@ -75,7 +75,7 @@ TEST(ActorMovementWire, ModifierFlagOrderAndTruncatedPrefix) {
     ASSERT_TRUE(output << m);
     EXPECT_EQ(output.data(), bytes);
 
-    DataStreamBuffer truncated(ByteArray({legacy, 8}));
+    DataStreamBuffer truncated(ByteArray({LEGACY, 8}));
     m.liquidMovementModifier = m.liquidJumpModifier = -1.0f;
     EXPECT_FALSE(truncated >> m);
     EXPECT_EQ(m.liquidMovementModifier, 2.0f);
@@ -84,7 +84,7 @@ TEST(ActorMovementWire, ModifierFlagOrderAndTruncatedPrefix) {
 
 // Exercise the real WorldServer collision query and tickMaster consumer rather
 // than a local solver or a fake World. The ephemeral storage cannot touch saves.
-const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
+const GameTestRegistration MOVEMENT_TERRAIN_CONTACT_PRESERVES_POSITION_AND_VELOCITY(
     "MovementController", "TerrainContactPreservesPositionAndVelocity", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -149,9 +149,9 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
         ASSERT_TRUE((*hit)->second);
         EXPECT_FLOAT_EQ((*(*hit)->second)[0], 0.0f);
         EXPECT_FLOAT_EQ((*(*hit)->second)[1], 1.0f);
-        auto point_hit = world->point_collision(inside);
-        ASSERT_TRUE(point_hit) << point_hit.error().what();
-        EXPECT_TRUE(*point_hit);
+        auto pointHit = world->point_collision(inside);
+        ASSERT_TRUE(pointHit) << pointHit.error().what();
+        EXPECT_TRUE(*pointHit);
         auto empty = world->poly_collision(PolyF(RectF::with_size(above, {0.25f, 0.25f})));
         ASSERT_TRUE(empty) << empty.error().what();
         EXPECT_FALSE(*empty);
@@ -179,7 +179,7 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
             Vec2F expectedPosition;
             Vec2F expectedVelocity;
             bool ignorePlatforms;
-            bool on_ground;
+            bool onGround;
         };
         for (auto const& contact :
              std::array{Contact{{4, 2}, {0, -60}, {4, 1.25f}, {0, -46}, false, true},
@@ -200,7 +200,7 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
             EXPECT_NEAR(position[1], contact.expectedPosition[1], 0.0002f);
             EXPECT_NEAR(controller->x_velocity(), contact.expectedVelocity[0], 0.02f);
             EXPECT_NEAR(controller->y_velocity(), contact.expectedVelocity[1], 0.02f);
-            EXPECT_EQ(controller->on_ground(), contact.on_ground);
+            EXPECT_EQ(controller->on_ground(), contact.onGround);
             EXPECT_FALSE(controller->is_collision_stuck());
             EXPECT_FALSE(controller->is_null_colliding());
         }

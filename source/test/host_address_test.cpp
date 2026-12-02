@@ -25,8 +25,8 @@ using namespace Star;
 
 namespace {
 
-constexpr std::array<std::uint8_t, 4> bytes4{128, 255, 1, 254};
-constexpr std::array<std::uint8_t, 16> bytes6{0x20, 1, 0x0d, 0xb8, 0,   0,   0, 0,
+constexpr std::array<std::uint8_t, 4> BYTES4{128, 255, 1, 254};
+constexpr std::array<std::uint8_t, 16> BYTES6{0x20, 1, 0x0d, 0xb8, 0,   0,   0, 0,
                                               0,    0, 0,    0,    128, 255, 1, 254};
 
 static_assert(!std::is_copy_constructible_v<UdpServer>);
@@ -61,26 +61,26 @@ TEST(HostAddress, BinaryConstructionValidatesFamilyAndExtent) {
             }
         }
     }
-    auto v4 = HostAddress::from_bytes(NetworkMode::IPv4, bytes4);
+    auto v4 = HostAddress::from_bytes(NetworkMode::IPv4, BYTES4);
     ASSERT_TRUE(v4);
-    EXPECT_EQ(*v4, HostAddress(bytes4));
-    auto v6 = HostAddress::from_bytes(NetworkMode::IPv6, bytes6);
+    EXPECT_EQ(*v4, HostAddress(BYTES4));
+    auto v6 = HostAddress::from_bytes(NetworkMode::IPv6, BYTES6);
     ASSERT_TRUE(v6);
-    EXPECT_EQ(*v6, HostAddress(bytes6));
+    EXPECT_EQ(*v6, HostAddress(BYTES6));
     EXPECT_NE(*v4, *v6);
 }
 
 TEST(HostAddress, OwnsBytesBeyondInputAndEndpointScopes) {
     auto endpoint = [] {
-        auto input = bytes6;
+        auto input = BYTES6;
         HostAddress address(input);
         input.fill(0);
         return HostAddressWithPort(address, 80);
     }();
-    EXPECT_TRUE(std::ranges::equal(endpoint.address().bytes(), bytes6));
+    EXPECT_TRUE(std::ranges::equal(endpoint.address().bytes(), BYTES6));
     auto owned = std::move(endpoint).address();
     endpoint = {};
-    EXPECT_TRUE(std::ranges::equal(owned.bytes(), bytes6));
+    EXPECT_TRUE(std::ranges::equal(owned.bytes(), BYTES6));
 }
 
 TEST(HostAddress, WildcardsAndLocalhost) {
@@ -121,14 +121,14 @@ TEST(HostAddressWithPort, StrictDecimalPortAndLegacyAddressSpellings) {
         EXPECT_FALSE(HostAddressWithPort::lookup(text)) << text;
     EXPECT_FALSE(HostAddressWithPort::lookup(String(std::string("*:1\0x", 5))));
     EXPECT_FALSE(HostAddressWithPort::lookup(String(std::string("127.0.0.1\0x:80", 14))));
-    auto explicit_port = HostAddressWithPort::lookup("::", 65535);
-    ASSERT_TRUE(explicit_port);
-    EXPECT_EQ(explicit_port->address(), HostAddress(std::array<std::uint8_t, 16>{}));
-    EXPECT_EQ(explicit_port->port(), 65535);
+    auto explicitPort = HostAddressWithPort::lookup("::", 65535);
+    ASSERT_TRUE(explicitPort);
+    EXPECT_EQ(explicitPort->address(), HostAddress(std::array<std::uint8_t, 16>{}));
+    EXPECT_EQ(explicitPort->port(), 65535);
 }
 
 TEST(HostAddress, ExactFormatAndUnsignedLegacyHashes) {
-    HostAddress v4(bytes4), v6(bytes6);
+    HostAddress v4(BYTES4), v6(BYTES6);
     HostAddressWithPort ep4(v4, 65534), ep6(v6, 65534);
     EXPECT_EQ(std::format("{}", v4), "128.255.1.254");
     EXPECT_EQ(std::format("{}", ep4), "128.255.1.254:65534");
@@ -162,7 +162,7 @@ TEST(HostAddressWithPort, NumericIPv6ResolverRoundTrip) {
         GTEST_SKIP() << "Native numeric IPv6 lookup unavailable: " << error;
     ::freeaddrinfo(result);
 
-    HostAddress host(bytes6);
+    HostAddress host(BYTES6);
     auto formatted = std::format("{}", host);
     auto parsed = HostAddress::lookup(String(formatted));
     ASSERT_TRUE(parsed);
@@ -179,7 +179,7 @@ TEST(HostAddressWithPort, NumericIPv6ResolverRoundTrip) {
 }
 
 TEST(HostAddressWithPort, NativeFamilyAndLengthAreCheckedBeforeDecoding) {
-    for (auto const& host : {HostAddress(bytes4), HostAddress(bytes6)}) {
+    for (auto const& host : {HostAddress(BYTES4), HostAddress(BYTES6)}) {
         HostAddressWithPort endpoint(host, 0x80ff);
         sockaddr_storage storage{};
         auto length = native_from_address(endpoint, storage);
@@ -256,7 +256,7 @@ TEST(HostAddressWithPort, TcpIPv6Loopback) {
 }
 
 TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestruction) {
-    auto bind_exclusive = [](SocketImpl& socket, HostAddressWithPort const& address) {
+    auto bindExclusive = [](SocketImpl& socket, HostAddressWithPort const& address) {
         socket.socketDesc = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         ASSERT_FALSE(invalid_socket_descriptor(socket.socketDesc));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
@@ -274,7 +274,7 @@ TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestructio
     HostAddressWithPort endpoint;
     {
         SocketImpl occupied;
-        ASSERT_NO_FATAL_FAILURE(bind_exclusive(occupied, {HostAddress::localhost(), 0}));
+        ASSERT_NO_FATAL_FAILURE(bindExclusive(occupied, {HostAddress::localhost(), 0}));
         sockaddr_storage storage{};
         socklen_t length = sizeof(storage);
         ASSERT_EQ(::getsockname(occupied.socketDesc, reinterpret_cast<sockaddr*>(&storage),
@@ -311,7 +311,7 @@ TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestructio
         ASSERT_FALSE(failed);
         EXPECT_TRUE(std::string_view(failed.error().what()).contains("TCP startup log failed"));
         SocketImpl released;
-        ASSERT_NO_FATAL_FAILURE(bind_exclusive(released, endpoint));
+        ASSERT_NO_FATAL_FAILURE(bindExclusive(released, endpoint));
     }
     logger.remove_sink(sink);
 
@@ -322,19 +322,18 @@ TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestructio
             [](std::shared_ptr<TcpSocket>) -> std::expected<void, StarException> { return {}; }));
     }
     SocketImpl released;
-    ASSERT_NO_FATAL_FAILURE(bind_exclusive(released, endpoint));
+    ASSERT_NO_FATAL_FAILURE(bindExclusive(released, endpoint));
 }
 
 class NativeUdpLoopbackPeer {
 public:
     void bind() {
-        m_socket.socketDesc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        ASSERT_FALSE(invalid_socket_descriptor(m_socket.socketDesc));
+        socket_.socketDesc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        ASSERT_FALSE(invalid_socket_descriptor(socket_.socketDesc));
         sockaddr_storage bound{};
         auto length = native_from_address({HostAddress::localhost(), 0}, bound);
-        ASSERT_EQ(::bind(m_socket.socketDesc, reinterpret_cast<sockaddr const*>(&bound), length),
-                  0);
-        ASSERT_EQ(::getsockname(m_socket.socketDesc, reinterpret_cast<sockaddr*>(&bound), &length),
+        ASSERT_EQ(::bind(socket_.socketDesc, reinterpret_cast<sockaddr const*>(&bound), length), 0);
+        ASSERT_EQ(::getsockname(socket_.socketDesc, reinterpret_cast<sockaddr*>(&bound), &length),
                   0);
         auto endpoint = address_from_native(bound, length, AF_INET);
         ASSERT_TRUE(endpoint);
@@ -346,25 +345,25 @@ public:
 #else
         timeval timeout{2, 0};
 #endif
-        ASSERT_TRUE(m_socket.set_option(SOL_SOCKET, SO_RCVTIMEO, timeout));
+        ASSERT_TRUE(socket_.set_option(SOL_SOCKET, SO_RCVTIMEO, timeout));
     }
 
     void echo(std::array<char, 3> const& payload) {
         sockaddr_storage sender{};
-        socklen_t sender_length = sizeof(sender);
+        socklen_t senderLength = sizeof(sender);
         std::array<char, 3> buffer{};
-        ASSERT_EQ(::recvfrom(m_socket.socketDesc, buffer.data(), buffer.size(), 0,
-                             reinterpret_cast<sockaddr*>(&sender), &sender_length),
+        ASSERT_EQ(::recvfrom(socket_.socketDesc, buffer.data(), buffer.size(), 0,
+                             reinterpret_cast<sockaddr*>(&sender), &senderLength),
                   3);
         ASSERT_EQ(buffer, payload);
-        ASSERT_EQ(::sendto(m_socket.socketDesc, buffer.data(), buffer.size(), 0,
-                           reinterpret_cast<sockaddr const*>(&sender), sender_length),
+        ASSERT_EQ(::sendto(socket_.socketDesc, buffer.data(), buffer.size(), 0,
+                           reinterpret_cast<sockaddr const*>(&sender), senderLength),
                   3);
     }
 
     HostAddressWithPort address;
 private:
-    SocketImpl m_socket;
+    SocketImpl socket_;
 };
 
 TEST(HostAddressWithPort, UdpLoopbackReturnsReplyAddress) {
@@ -399,17 +398,17 @@ TEST(HostAddressWithPort, UdpServerLoopback) {
     EXPECT_EQ((*server)->receive(std::nullopt, buffer, 0), 0u);
     ASSERT_EQ((*server)->send(client.address, payload), payload.size());
     ASSERT_NO_FATAL_FAILURE(client.echo(payload));
-    HostAddressWithPort client_address;
-    ASSERT_EQ((*server)->receive(std::ref(client_address), buffer, 1000), payload.size());
+    HostAddressWithPort clientAddress;
+    ASSERT_EQ((*server)->receive(std::ref(clientAddress), buffer, 1000), payload.size());
     EXPECT_EQ(buffer, payload);
-    EXPECT_EQ(client_address, client.address);
+    EXPECT_EQ(clientAddress, client.address);
 
     (*server)->close();
     EXPECT_FALSE((*server)->is_listening());
     auto received = (*server)->receive(std::nullopt, buffer, 0);
     ASSERT_FALSE(received);
     EXPECT_TRUE(received.error().is<SocketClosedException>());
-    auto sent = (*server)->send(client_address, payload);
+    auto sent = (*server)->send(clientAddress, payload);
     ASSERT_FALSE(sent);
     EXPECT_TRUE(sent.error().is<SocketClosedException>());
 }
@@ -421,10 +420,10 @@ TEST(SocketPoll, ReportsClosedAndReadyDescriptors) {
     SocketPollQuery query{{*closed, {true, false}}};
     auto result = Socket::poll(query, 0);
     ASSERT_TRUE(result && *result);
-    auto const& closed_event = (**result)[*closed];
-    EXPECT_TRUE(closed_event.exception);
-    EXPECT_FALSE(closed_event.readable);
-    EXPECT_FALSE(closed_event.writable);
+    auto const& closedEvent = (**result)[*closed];
+    EXPECT_TRUE(closedEvent.exception);
+    EXPECT_FALSE(closedEvent.readable);
+    EXPECT_FALSE(closedEvent.writable);
 
     Logger logger;
     auto ready = UdpSocket::create(NetworkMode::IPv4);

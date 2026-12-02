@@ -24,7 +24,7 @@ using namespace Star;
 namespace {
 
 std::expected<String, StarException>
-wiredObjectName(ObjectDatabase const& database, WorldServer const& world, Vec2I const& position) {
+wired_object_name(ObjectDatabase const& database, WorldServer const& world, Vec2I const& position) {
     // Use a real installed object with both node directions, without replacing its
     // scripts, node configuration, or entity implementation with a test double.
     for (auto const& name : database.all_objects()) {
@@ -51,14 +51,14 @@ wiredObjectName(ObjectDatabase const& database, WorldServer const& world, Vec2I 
         "Real assets contain no placeable object with both input and output wire nodes"));
 }
 
-void expectConnection(Object const& object, WireDirection direction,
-                      WireConnection const& connection, bool present) {
+void expect_connection(Object const& object, WireDirection direction,
+                       WireConnection const& connection, bool present) {
     auto connections = object.connections_for_node({direction, 0});
     ASSERT_TRUE(connections) << connections.error().what();
     EXPECT_EQ(std::ranges::find(*connections, connection) != connections->end(), present);
 }
 
-void exerciseNetwork(GameTest& fixture, bool cycle) {
+void exercise_network(GameTest& fixture, bool cycle) {
     auto storage = File::ephemeral_file(fixture.root().random());
     ASSERT_TRUE(storage) << storage.error().what();
     auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
@@ -81,7 +81,7 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
     }
     auto database = fixture.root().object_database();
     ASSERT_TRUE(database) << database.error().what();
-    auto name = wiredObjectName(**database, *world, Vec2I(1000, 1024));
+    auto name = wired_object_name(**database, *world, Vec2I(1000, 1024));
     ASSERT_TRUE(name) << name.error().what();
     SCOPED_TRACE(name->utf8());
     std::array<std::shared_ptr<Object>, 3> objects;
@@ -116,8 +116,8 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
     WireConnection missingOutput{Vec2I(1104, 1024), 0};
     ASSERT_TRUE(objects[1]->add_node_connection({WireDirection::Input, 0}, missingInput));
     ASSERT_TRUE(objects[2]->add_node_connection({WireDirection::Output, 0}, missingOutput));
-    expectConnection(*objects[1], WireDirection::Input, missingInput, true);
-    expectConnection(*objects[2], WireDirection::Output, missingOutput, true);
+    expect_connection(*objects[1], WireDirection::Input, missingInput, true);
+    expect_connection(*objects[2], WireDirection::Output, missingOutput, true);
 
     bool removed = false;
     for (unsigned step = 0; step < 128; ++step) {
@@ -135,23 +135,24 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
     ASSERT_TRUE(removed);
     for (auto const& object : objects)
         EXPECT_EQ(world->entity(object->entity_id()).get(), object.get());
-    expectConnection(*objects[0], WireDirection::Output, {objects[1]->tile_position(), 0}, true);
-    expectConnection(*objects[1], WireDirection::Input, {objects[0]->tile_position(), 0}, true);
-    expectConnection(*objects[1], WireDirection::Output, {objects[2]->tile_position(), 0}, true);
-    expectConnection(*objects[2], WireDirection::Input, {objects[1]->tile_position(), 0}, true);
+    expect_connection(*objects[0], WireDirection::Output, {objects[1]->tile_position(), 0}, true);
+    expect_connection(*objects[1], WireDirection::Input, {objects[0]->tile_position(), 0}, true);
+    expect_connection(*objects[1], WireDirection::Output, {objects[2]->tile_position(), 0}, true);
+    expect_connection(*objects[2], WireDirection::Input, {objects[1]->tile_position(), 0}, true);
     if (cycle) {
-        expectConnection(*objects[2], WireDirection::Output, {objects[0]->tile_position(), 0},
-                         true);
-        expectConnection(*objects[0], WireDirection::Input, {objects[2]->tile_position(), 0}, true);
+        expect_connection(*objects[2], WireDirection::Output, {objects[0]->tile_position(), 0},
+                          true);
+        expect_connection(*objects[0], WireDirection::Input, {objects[2]->tile_position(), 0},
+                          true);
     }
 }
 
-const GameTestRegistration wireChain("WireProcessor",
-                                     "RealWorldChainRetainsLinksAndPrunesMissingEndpoints",
-                                     [](GameTest& fixture) { exerciseNetwork(fixture, false); });
+const GameTestRegistration WIRE_CHAIN("WireProcessor",
+                                      "RealWorldChainRetainsLinksAndPrunesMissingEndpoints",
+                                      [](GameTest& fixture) { exercise_network(fixture, false); });
 
-const GameTestRegistration wireCycle("WireProcessor",
-                                     "RealWorldCycleTerminatesAndPrunesMissingEndpoints",
-                                     [](GameTest& fixture) { exerciseNetwork(fixture, true); });
+const GameTestRegistration WIRE_CYCLE("WireProcessor",
+                                      "RealWorldCycleTerminatesAndPrunesMissingEndpoints",
+                                      [](GameTest& fixture) { exercise_network(fixture, true); });
 
 }  // namespace

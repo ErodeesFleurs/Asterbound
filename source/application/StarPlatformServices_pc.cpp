@@ -39,7 +39,7 @@ import star.desktop_service_pc_steam;
 namespace Star {
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-std::uint64_t const DiscordClientId = STAR_DISCORD_APPLICATION_ID;
+std::uint64_t const DISCORD_CLIENT_ID = STAR_DISCORD_APPLICATION_ID;
 #endif
 
 PcPlatformServicesState::PcPlatformServicesState(Logger& logger)
@@ -47,7 +47,7 @@ PcPlatformServicesState::PcPlatformServicesState(Logger& logger)
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
       ,
       callbackGameOverlayActivated(steamDispatch, *this,
-                                   &PcPlatformServicesState::onGameOverlayActivated)
+                                   &PcPlatformServicesState::on_game_overlay_activated)
 #endif
 {
 }
@@ -55,13 +55,13 @@ PcPlatformServicesState::PcPlatformServicesState(Logger& logger)
 std::expected<std::shared_ptr<PcPlatformServicesState>, StarException>
 PcPlatformServicesState::create(Logger& logger) {
     auto state = std::shared_ptr<PcPlatformServicesState>(new PcPlatformServicesState(logger));
-    auto initialized = state->initialize();
+    auto initialized = state->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return state;
 }
 
-std::expected<void, StarException> PcPlatformServicesState::initialize() {
+std::expected<void, StarException> PcPlatformServicesState::initialize_() {
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
     bool shouldLoadSteam = true;
@@ -166,11 +166,11 @@ std::expected<void, StarException> PcPlatformServicesState::initialize() {
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    static std::int64_t const DiscordEventSleep = 3;
+    static std::int64_t const discordEventSleep = 3;
 
     discord::Core* discordCorePtr = nullptr;
     discord::Result res =
-        discord::Core::Create(DiscordClientId, DiscordCreateFlags_NoRequireDiscord,
+        discord::Core::Create(DISCORD_CLIENT_ID, DiscordCreateFlags_NoRequireDiscord,
                               &discordCorePtr);
     if (res == discord::Result::Ok && discordCorePtr) {
         discordCore.reset(discordCorePtr);
@@ -252,7 +252,7 @@ std::expected<void, StarException> PcPlatformServicesState::initialize() {
                                        }
                                    }
                                    std::this_thread::sleep_for(
-                                       std::chrono::milliseconds(DiscordEventSleep));
+                                       std::chrono::milliseconds(discordEventSleep));
                                }
                                return {};
                            });
@@ -292,7 +292,7 @@ PcPlatformServicesState::~PcPlatformServicesState() {
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 std::expected<void, StarException>
-PcPlatformServicesState::onGameOverlayActivated(GameOverlayActivated_t& callback) {
+PcPlatformServicesState::on_game_overlay_activated(GameOverlayActivated_t& callback) {
     overlayActive = callback.m_bActive;
     return {};
 }
@@ -306,48 +306,48 @@ PcPlatformServices::create(Logger& logger, [[maybe_unused]] String const& path,
     auto state = PcPlatformServicesState::create(logger);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    services->m_state = std::move(*state);
+    services->state_ = std::move(*state);
 
     bool provideP2PNetworking = false;
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
-    provideP2PNetworking |= services->m_state->steamAvailable;
+    provideP2PNetworking |= services->state_->steamAvailable;
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    provideP2PNetworking |= services->m_state->discordAvailable;
+    provideP2PNetworking |= services->state_->discordAvailable;
 #endif
 
     if (provideP2PNetworking) {
-        auto p2pNetworkingService = std::make_shared<PcP2PNetworkingService>(services->m_state);
+        auto p2pNetworkingService = std::make_shared<PcP2PNetworkingService>(services->state_);
         for (auto const& argument : platformArguments) {
-            if (auto joined = p2pNetworkingService->addPendingJoin(argument.utf8()); !joined)
+            if (auto joined = p2pNetworkingService->add_pending_join(argument.utf8()); !joined)
                 return std::unexpected(std::move(joined.error()));
         }
 
-        services->m_p2pNetworkingService = p2pNetworkingService;
+        services->p2pNetworkingService_ = p2pNetworkingService;
     }
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
-    if (services->m_state->steamAvailable) {
-        auto statistics = SteamStatisticsService::create(services->m_state);
+    if (services->state_->steamAvailable) {
+        auto statistics = SteamStatisticsService::create(services->state_);
         if (!statistics)
             return std::unexpected(std::move(statistics.error()));
-        services->m_statistics_service = std::move(*statistics);
-        services->m_userGeneratedContentService =
-            std::make_shared<SteamUserGeneratedContentService>(services->m_state);
-        services->m_desktopService = std::make_shared<SteamDesktopService>(services->m_state);
+        services->statisticsService_ = std::move(*statistics);
+        services->userGeneratedContentService_ =
+            std::make_shared<SteamUserGeneratedContentService>(services->state_);
+        services->desktopService_ = std::make_shared<SteamDesktopService>(services->state_);
     }
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    std::lock_guard discordLocker(services->m_state->discordMutex);
-    if (services->m_state->discordAvailable) {
+    std::lock_guard discordLocker(services->state_->discordMutex);
+    if (services->state_->discordAvailable) {
         if (auto logged = logger.debug("Registering Asterbound to Discord at path: {}", path);
             !logged)
             return std::unexpected(std::move(logged.error()));
         auto registered =
-            services->m_state->discordCore->ActivityManager().RegisterCommand(path.utf8().c_str());
+            services->state_->discordCore->ActivityManager().RegisterCommand(path.utf8().c_str());
         if (registered != discord::Result::Ok)
             if (auto logged = logger.warn("Could not register Discord launch command (err {})",
                                           (int)registered);
@@ -359,43 +359,43 @@ PcPlatformServices::create(Logger& logger, [[maybe_unused]] String const& path,
     return services;
 }
 
-std::shared_ptr<StatisticsService> PcPlatformServices::statisticsService() const {
-    return m_statistics_service;
+std::shared_ptr<StatisticsService> PcPlatformServices::statistics_service() const {
+    return statisticsService_;
 }
 
-std::shared_ptr<P2PNetworkingService> PcPlatformServices::p2pNetworkingService() const {
-    return m_p2pNetworkingService;
+std::shared_ptr<P2PNetworkingService> PcPlatformServices::p2p_networking_service() const {
+    return p2pNetworkingService_;
 }
 
 std::shared_ptr<UserGeneratedContentService>
-PcPlatformServices::userGeneratedContentService() const {
-    return m_userGeneratedContentService;
+PcPlatformServices::user_generated_content_service() const {
+    return userGeneratedContentService_;
 }
 
-std::shared_ptr<DesktopService> PcPlatformServices::desktopService() const {
-    return m_desktopService;
+std::shared_ptr<DesktopService> PcPlatformServices::desktop_service() const {
+    return desktopService_;
 }
 
-bool PcPlatformServices::steamIsFlatpak() const {
-    return m_state->steamIsFlatpak;
+bool PcPlatformServices::steam_is_flatpak() const {
+    return state_->steamIsFlatpak;
 }
 
-bool PcPlatformServices::overlayActive() const {
-    return m_state->overlayActive;
+bool PcPlatformServices::overlay_active() const {
+    return state_->overlayActive;
 }
 
 std::expected<void, StarException> PcPlatformServices::update() {
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
-    if (m_state->steamAvailable) {
-        auto dispatched = m_state->steamDispatch.runCallbacks();
+    if (state_->steamAvailable) {
+        auto dispatched = state_->steamDispatch.run_callbacks();
         if (!dispatched)
             return std::unexpected(std::move(dispatched.error()));
     }
 #endif
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    std::lock_guard discordLocker(m_state->discordMutex);
-    if (m_state->discordAvailable && m_state->discordError)
-        return std::unexpected(std::move(*std::exchange(m_state->discordError, {})));
+    std::lock_guard discordLocker(state_->discordMutex);
+    if (state_->discordAvailable && state_->discordError)
+        return std::unexpected(std::move(*std::exchange(state_->discordError, {})));
 #endif
     return {};
 }

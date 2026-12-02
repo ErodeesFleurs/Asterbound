@@ -160,7 +160,7 @@ TEST(ForceRegions, LegacyWireLayout) {
 TEST(ForceRegions, InvalidWireDoesNotReplaceValues) {
     RadialForceRegion original{{2, 3}, 4, 1, -6, 5, PhysicsCategoryFilter::whitelist({"actor"})};
     auto radial = original;
-    auto check_radii = [&](std::uint32_t outer, float inner) {
+    auto checkRadii = [&](std::uint32_t outer, float inner) {
         DataStreamBuffer wire;
         ASSERT_TRUE(wire << Vec2F() << outer << inner << 1.f << 2.f << std::uint32_t{1}
                          << StringSet{});
@@ -169,23 +169,23 @@ TEST(ForceRegions, InvalidWireDoesNotReplaceValues) {
         EXPECT_TRUE(result.error().is<DataStreamException>());
         EXPECT_EQ(radial, original);
     };
-    check_radii(0x7fc00001u,
-                0.f);  // NaN payload, independent of compiler floating-point assumptions
-    check_radii(0x7f800000u, 0.f);
-    check_radii(std::bit_cast<std::uint32_t>(2.f), 3.f);
-    check_radii(std::bit_cast<std::uint32_t>(2.f), -1.f);
-    DataStreamBuffer bad_gradient;
+    checkRadii(0x7fc00001u,
+               0.f);  // NaN payload, independent of compiler floating-point assumptions
+    checkRadii(0x7f800000u, 0.f);
+    checkRadii(std::bit_cast<std::uint32_t>(2.f), 3.f);
+    checkRadii(std::bit_cast<std::uint32_t>(2.f), -1.f);
+    DataStreamBuffer badGradient;
     PolyF polygon(RectF(0, 0, 2, 3));
-    ASSERT_TRUE(bad_gradient << polygon << Vec2F(1, 2) << Vec2F(1, 2) << 3.f << 4.f
-                             << std::uint32_t{1} << StringSet{});
+    ASSERT_TRUE(badGradient << polygon << Vec2F(1, 2) << Vec2F(1, 2) << 3.f << 4.f
+                            << std::uint32_t{1} << StringSet{});
     GradientForceRegion gradient{polygon, Line2F({3, 0}, {0, 4}), 3, 4, {}};
     auto previous = gradient;
-    EXPECT_FALSE(DataStreamBuffer::deserialize(gradient, bad_gradient.span()));
+    EXPECT_FALSE(DataStreamBuffer::deserialize(gradient, badGradient.span()));
     EXPECT_EQ(gradient, previous);
-    DataStreamBuffer bad_filter;
-    ASSERT_TRUE(bad_filter << std::uint32_t{2} << StringSet{});
+    DataStreamBuffer badFilter;
+    ASSERT_TRUE(badFilter << std::uint32_t{2} << StringSet{});
     auto filter = original.categoryFilter;
-    EXPECT_FALSE(DataStreamBuffer::deserialize(filter, bad_filter.span()));
+    EXPECT_FALSE(DataStreamBuffer::deserialize(filter, badFilter.span()));
     EXPECT_EQ(filter, original.categoryFilter);
 }
 
@@ -212,10 +212,10 @@ TEST(SlidingWindow, RejectsInvalidConfiguration) {
     EXPECT_FALSE(SlidingWindow::create(1, std::numeric_limits<std::size_t>::max(), 0));
     EXPECT_FALSE(SlidingWindow::create(-1, 1, 0));
     EXPECT_FALSE(SlidingWindow::create(0, 1, 0));
-    constexpr float infinite_window = std::numeric_limits<float>::infinity();
-    constexpr float nan_sample = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_FALSE(SlidingWindow::create(infinite_window, 1, 0));
-    EXPECT_FALSE(SlidingWindow::create(1, 1, nan_sample));
+    constexpr float INFINITE_WINDOW = std::numeric_limits<float>::infinity();
+    constexpr float NAN_SAMPLE = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SlidingWindow::create(INFINITE_WINDOW, 1, 0));
+    EXPECT_FALSE(SlidingWindow::create(1, 1, NAN_SAMPLE));
 }
 
 TEST(SlidingWindow, FailedSampleConsumesPeriodWithoutReplacingSlot) {
@@ -246,7 +246,7 @@ TEST(SlidingWindow, FailedSampleConsumesPeriodWithoutReplacingSlot) {
 }
 
 const GameTestRegistration
-    farm_immersion("FarmableObject", "ImmersionSampleThreshold", [](GameTest& fixture) {
+    FARM_IMMERSION("FarmableObject", "ImmersionSampleThreshold", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto assets = root.assets();
         ASSERT_TRUE(assets);
@@ -295,7 +295,7 @@ concept typed_map_query =
 static_assert(typed_map_query<PhysicsEntity> && !typed_map_query<int>);
 
 const GameTestRegistration
-    typed_tile_queries("EntityMap", "TypedLinesAndMutableWrappedTiles", [](GameTest& fixture) {
+    TYPED_TILE_QUERIES("EntityMap", "TypedLinesAndMutableWrappedTiles", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
         Vec2U size(128, 128);
@@ -348,7 +348,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    preferred_orientation("ObjectDatabase", "PreferredOrientationFallback", [](GameTest& fixture) {
+    PREFERRED_ORIENTATION("ObjectDatabase", "PreferredOrientationFallback", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
         auto world = WorldServer::create(fixture.root(), Vec2U(128, 128), *storage);
@@ -374,7 +374,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    legacy_orientation_order("ObjectDatabase", "LegacyOrientationExpansion", [](GameTest& fixture) {
+    LEGACY_ORIENTATION_ORDER("ObjectDatabase", "LegacyOrientationExpansion", [](GameTest& fixture) {
         auto parse = [&](Json const& entries) {
             return ObjectDatabase::parse_orientations(fixture.root(), "/test.object", entries,
                                                       JsonObject());
@@ -413,7 +413,7 @@ const GameTestRegistration
                   std::string_view::npos);
     });
 
-const GameTestRegistration object_orientation_numbers(
+const GameTestRegistration OBJECT_ORIENTATION_NUMBERS(
     "ObjectDatabase", "RejectsInvalidFrameAndEmitterNumbers", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto parse = [&](JsonObject fields) {
@@ -422,10 +422,10 @@ const GameTestRegistration object_orientation_numbers(
                                                       JsonArray{std::move(fields)}, JsonObject{});
         };
         // Materialize nonfinite JSON values even with finite-math-only compilation.
-        volatile std::uint64_t nan_bits = 0x7ff8000000000001ull;
-        volatile std::uint64_t infinity_bits = 0x7ff0000000000000ull;
-        auto nan = std::bit_cast<double>(static_cast<std::uint64_t>(nan_bits));
-        auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinity_bits));
+        volatile std::uint64_t nanBits = 0x7ff8000000000001ull;
+        volatile std::uint64_t infinityBits = 0x7ff0000000000000ull;
+        auto nan = std::bit_cast<double>(static_cast<std::uint64_t>(nanBits));
+        auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinityBits));
         auto rejects = [&](JsonObject fields, std::string_view field) {
             auto parsed = parse(std::move(fields));
             ASSERT_FALSE(parsed) << field;
@@ -466,7 +466,7 @@ const GameTestRegistration object_orientation_numbers(
                   orientation.particleEmitters[2].particleEmissionRateVariance);
     });
 
-const GameTestRegistration object_animation_clock(
+const GameTestRegistration OBJECT_ANIMATION_CLOCK(
     "Object", "SamplesBeforeAdvanceAndClampsAfterOrientationChange", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -493,7 +493,7 @@ const GameTestRegistration object_animation_clock(
         ASSERT_TRUE((*object)->set_tile_position({64, 64}));
         ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
         auto release = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
-        auto check_frame = [&](int frame) {
+        auto checkFrame = [&](int frame) {
             auto drawables = (*object)->cursor_hint_drawables();
             ASSERT_TRUE(drawables) << drawables.error().what();
             ASSERT_EQ(drawables->size(), 1u);
@@ -501,20 +501,20 @@ const GameTestRegistration object_animation_clock(
                       "/orientation-clock.png:" + Star::to_string(frame));
         };
         ASSERT_TRUE((*object)->update(0.5f, 1));
-        check_frame(0);
+        checkFrame(0);
         ASSERT_TRUE((*object)->update(1.5f, 2));
-        check_frame(2);
+        checkFrame(2);
         (*object)->set_direction(Direction::Right);
         ASSERT_TRUE((*object)->update_orientation());
         ASSERT_TRUE((*object)->update(0.125f, 3));
-        check_frame(std::numeric_limits<int>::max() - 1);
+        checkFrame(std::numeric_limits<int>::max() - 1);
         ASSERT_TRUE((*object)->update(0.125f, 4));
-        check_frame(1 << 30);
+        checkFrame(1 << 30);
         ASSERT_TRUE((*object)->update(0.0f, 5));
-        check_frame(0);
+        checkFrame(0);
     });
 
-const GameTestRegistration local_force_bounds(
+const GameTestRegistration LOCAL_FORCE_BOUNDS(
     "PhysicsObject", "LocalBoundsAndWorldForcesAtLargeCoordinates", [](GameTest& fixture) {
         // The empty world is sparse: no sectors or terrain need to be generated to
         // initialize an anchor-free object and index its physics bounds.
@@ -547,7 +547,7 @@ const GameTestRegistration local_force_bounds(
     }
   })");
         ASSERT_TRUE(forceConfig) << forceConfig.error().what();
-        RectF expected_bounds(-12, -9, 13, 8);
+        RectF expectedBounds(-12, -9, 13, 8);
         Vec2I farPosition(EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 1024,
                           EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 2048);
         ASSERT_LT(farPosition[0] + 13, static_cast<int>(worldSize[0]));
@@ -570,9 +570,9 @@ const GameTestRegistration local_force_bounds(
             std::optional<RectF> firstBounds;
 
             // Exercise ordinary, large-coordinate and horizontally wrapped bounds.
-            int const world_width = static_cast<int>(worldSize[0]);
+            int const worldWidth = static_cast<int>(worldSize[0]);
             for (auto const& tilePosition : {Vec2I(512, 256), farPosition, Vec2I(0, 256),
-                                             Vec2I(world_width - 13, 256), Vec2I(12, 256)}) {
+                                             Vec2I(worldWidth - 13, 256), Vec2I(12, 256)}) {
                 SCOPED_TRACE(Star::format("position {}", tilePosition));
                 ASSERT_TRUE(object->set_tile_position(tilePosition));
                 auto id = entities.reserve_entity_id();
@@ -585,7 +585,7 @@ const GameTestRegistration local_force_bounds(
                 });
                 Vec2F position(tilePosition);
                 EXPECT_EQ(object->position(), position);
-                EXPECT_EQ(object->meta_bound_box(), expected_bounds);
+                EXPECT_EQ(object->meta_bound_box(), expectedBounds);
                 if (firstBounds)
                     EXPECT_EQ(object->meta_bound_box(), *firstBounds);
                 else
@@ -643,27 +643,27 @@ const GameTestRegistration local_force_bounds(
                         ASSERT_EQ(hits->size(), 1u);
                         EXPECT_EQ((*hits)[0], object);
                     }
-                    int filter_calls = 0;
+                    int filterCalls = 0;
                     auto rejected =
                         entities.entity_query(RectF(-11, y, 10, y + 1),
                                               [&](std::shared_ptr<Entity> const&)
                                                   -> std::expected<bool, StarException> {
-                                                  ++filter_calls;
+                                                  ++filterCalls;
                                                   return std::unexpected(
                                                       EntityMapException("seam filter"));
                                               });
                     ASSERT_FALSE(rejected);
                     EXPECT_TRUE(rejected.error().is<EntityMapException>());
-                    EXPECT_EQ(filter_calls, 1);
+                    EXPECT_EQ(filterCalls, 1);
                     auto other = PhysicsObject::create(fixture.root(), config,
                                                        JsonObject{{"physicsForces", JsonObject()}});
                     ASSERT_TRUE(other) << other.error().what();
                     ASSERT_TRUE((*other)->set_tile_position(Vec2I(128, 256)));
-                    auto other_id = entities.reserve_entity_id();
-                    ASSERT_TRUE(other_id);
-                    ASSERT_TRUE((*other)->init(*world, *other_id, EntityMode::Master));
-                    auto release_other = make_scope_exit([&] {
-                        entities.remove_entity(*other_id);
+                    auto otherId = entities.reserve_entity_id();
+                    ASSERT_TRUE(otherId);
+                    ASSERT_TRUE((*other)->init(*world, *otherId, EntityMode::Master));
+                    auto releaseOther = make_scope_exit([&] {
+                        entities.remove_entity(*otherId);
                         EXPECT_TRUE((*other)->uninit());
                     });
                     (*other)->set_unique_id(String("second-object"));
@@ -674,38 +674,38 @@ const GameTestRegistration local_force_bounds(
                     ASSERT_FALSE(conflict);
                     EXPECT_TRUE(conflict.error().is<EntityMapException>());
                     EXPECT_EQ(entities.unique_entity_id("indexed-object"), *id);
-                    EXPECT_EQ(entities.unique_entity_id("second-object"), *other_id);
-                    auto old_hits = entities.entity_query(RectF(128, 256, 128, 256));
-                    ASSERT_TRUE(old_hits);
-                    ASSERT_EQ(old_hits->size(), 1u);
-                    EXPECT_EQ((*old_hits)[0], *other);
-                    auto new_hits = entities.entity_query(RectF(512, 256, 512, 256));
-                    ASSERT_TRUE(new_hits);
-                    EXPECT_TRUE(new_hits->empty());
+                    EXPECT_EQ(entities.unique_entity_id("second-object"), *otherId);
+                    auto oldHits = entities.entity_query(RectF(128, 256, 128, 256));
+                    ASSERT_TRUE(oldHits);
+                    ASSERT_EQ(oldHits->size(), 1u);
+                    EXPECT_EQ((*oldHits)[0], *other);
+                    auto newHits = entities.entity_query(RectF(512, 256, 512, 256));
+                    ASSERT_TRUE(newHits);
+                    EXPECT_TRUE(newHits->empty());
                     (*other)->set_unique_id(String("second-object"));
                     ASSERT_TRUE(entities.update_all_entities());
-                    new_hits = entities.entity_query(RectF(512, 256, 512, 256));
-                    ASSERT_TRUE(new_hits);
-                    ASSERT_EQ(new_hits->size(), 1u);
-                    EXPECT_EQ((*new_hits)[0], *other);
+                    newHits = entities.entity_query(RectF(512, 256, 512, 256));
+                    ASSERT_TRUE(newHits);
+                    ASSERT_EQ(newHits->size(), 1u);
+                    EXPECT_EQ((*newHits)[0], *other);
                 }
-                if (tilePosition[0] == 12 || tilePosition[0] == world_width - 13) {
+                if (tilePosition[0] == 12 || tilePosition[0] == worldWidth - 13) {
                     // Exact periodic contact, not a box straddling the seam.
-                    bool const at_left = tilePosition[0] == 12;
-                    float const seam = at_left ? static_cast<float>(world_width) : 0.f;
+                    bool const atLeft = tilePosition[0] == 12;
+                    float const seam = atLeft ? static_cast<float>(worldWidth) : 0.f;
                     Vec2F const edge(seam, position[1]);
-                    Vec2F const outside(seam + (at_left ? -1.f : 1.f), position[1]);
-                    auto point_hits = entities.entity_query(RectF(edge, edge));
-                    ASSERT_TRUE(point_hits) << point_hits.error().what();
-                    ASSERT_EQ(point_hits->size(), 1u);
-                    EXPECT_EQ((*point_hits)[0], object);
-                    auto line_hits = entities.entity_line_query(outside, edge);
-                    ASSERT_TRUE(line_hits) << line_hits.error().what();
-                    ASSERT_EQ(line_hits->size(), 1u);
-                    EXPECT_EQ((*line_hits)[0], object);
-                    auto diagonal_miss = entities.entity_line_query(outside, edge + Vec2F(0, 20));
-                    ASSERT_TRUE(diagonal_miss) << diagonal_miss.error().what();
-                    EXPECT_TRUE(diagonal_miss->empty());
+                    Vec2F const outside(seam + (atLeft ? -1.f : 1.f), position[1]);
+                    auto pointHits = entities.entity_query(RectF(edge, edge));
+                    ASSERT_TRUE(pointHits) << pointHits.error().what();
+                    ASSERT_EQ(pointHits->size(), 1u);
+                    EXPECT_EQ((*pointHits)[0], object);
+                    auto lineHits = entities.entity_line_query(outside, edge);
+                    ASSERT_TRUE(lineHits) << lineHits.error().what();
+                    ASSERT_EQ(lineHits->size(), 1u);
+                    EXPECT_EQ((*lineHits)[0], object);
+                    auto diagonalMiss = entities.entity_line_query(outside, edge + Vec2F(0, 20));
+                    ASSERT_TRUE(diagonalMiss) << diagonalMiss.error().what();
+                    EXPECT_TRUE(diagonalMiss->empty());
                 }
                 ASSERT_TRUE(entities.update_all_entities());
                 expectQuery(Vec2F(-11, -3), true);
@@ -715,14 +715,14 @@ const GameTestRegistration local_force_bounds(
     });
 
 const GameTestRegistration
-    entity_id_range("EntityMap", "InclusiveIdReservation", [](GameTest& fixture) {
-        Vec2U world_size(128, 128);
+    ENTITY_ID_RANGE("EntityMap", "InclusiveIdReservation", [](GameTest& fixture) {
+        Vec2U worldSize(128, 128);
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
-        auto world = WorldServer::create(fixture.root(), world_size, *storage);
+        auto world = WorldServer::create(fixture.root(), worldSize, *storage);
         ASSERT_TRUE(world) << world.error().what();
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        EntityMap pair(world_size, 7, 8);
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        EntityMap pair(worldSize, 7, 8);
         auto cleanup = make_scope_exit([&] {
             for (auto id : pair.entity_ids())
                 EXPECT_TRUE(pair.remove_entity(id)->uninit());
@@ -733,10 +733,10 @@ const GameTestRegistration
         // The foreign entity must not consume either of its two slots.
         std::array<std::pair<EntityId, EntityId>, 3> requests{
             {{42, 42}, {42, 7}, {NULL_ENTITY_ID, 8}}};
-        for (auto [request, expected_id] : requests) {
+        for (auto [request, expectedId] : requests) {
             auto id = pair.reserve_entity_id(request);
             ASSERT_TRUE(id) << id.error().what();
-            ASSERT_EQ(*id, expected_id);
+            ASSERT_EQ(*id, expectedId);
             auto object = PhysicsObject::create(fixture.root(), config, JsonObject());
             ASSERT_TRUE(object) << object.error().what();
             ASSERT_TRUE((*object)->set_tile_position({64, 64}));
@@ -755,39 +755,39 @@ const GameTestRegistration
         auto released = pair.remove_entity(8);
         ASSERT_TRUE(released);
         EXPECT_TRUE(released->uninit());
-        auto last_slot = pair.reserve_entity_id(7);
-        ASSERT_TRUE(last_slot);
-        EXPECT_EQ(*last_slot, 8);
+        auto lastSlot = pair.reserve_entity_id(7);
+        ASSERT_TRUE(lastSlot);
+        EXPECT_EQ(*lastSlot, 8);
 
-        EntityMap singleton(world_size, 7, 7);
-        auto only_id = singleton.reserve_entity_id();
-        ASSERT_TRUE(only_id);
-        EXPECT_EQ(*only_id, 7);
+        EntityMap singleton(worldSize, 7, 7);
+        auto onlyId = singleton.reserve_entity_id();
+        ASSERT_TRUE(onlyId);
+        EXPECT_EQ(*onlyId, 7);
         ASSERT_TRUE(singleton.add_entity(pair.entity(7)));
         EXPECT_FALSE(singleton.reserve_entity_id());
         ASSERT_TRUE(singleton.remove_entity(7));
-        only_id = singleton.reserve_entity_id();
-        ASSERT_TRUE(only_id);
-        EXPECT_EQ(*only_id, 7);
+        onlyId = singleton.reserve_entity_id();
+        ASSERT_TRUE(onlyId);
+        EXPECT_EQ(*onlyId, 7);
     });
 
-const GameTestRegistration entity_query_geometry(
+const GameTestRegistration ENTITY_QUERY_GEOMETRY(
     "EntityMap", "InteractionRadiusAndWrappedOrdering", [](GameTest& fixture) {
-        Vec2U world_size(128, 128);
+        Vec2U worldSize(128, 128);
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
-        auto world = WorldServer::create(fixture.root(), world_size, *storage);
+        auto world = WorldServer::create(fixture.root(), worldSize, *storage);
         ASSERT_TRUE(world) << world.error().what();
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        EntityMap entities(world_size, 1, 2);
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        EntityMap entities(worldSize, 1, 2);
         auto cleanup = make_scope_exit([&] {
             for (auto id : entities.entity_ids())
                 EXPECT_TRUE(entities.remove_entity(id)->uninit());
         });
-        auto add = [&](EntityId id, int x, RectF bounds, int interaction_x) {
+        auto add = [&](EntityId id, int x, RectF bounds, int interactionX) {
             auto config = unanchored_physics_config();
             config->orientations.front()->metaBoundBox = bounds;
-            config->orientations.front()->interactiveSpaces = List<Vec2I>{{interaction_x, 0}};
+            config->orientations.front()->interactiveSpaces = List<Vec2I>{{interactionX, 0}};
             auto object =
                 PhysicsObject::create(fixture.root(), config,
                                       JsonObject{{"interactAction", "OpenCraftingInterface"}});
@@ -796,22 +796,22 @@ const GameTestRegistration entity_query_geometry(
             ASSERT_TRUE((*object)->init(**world, id, EntityMode::Master));
             ASSERT_TRUE(entities.add_entity(*object));
         };
-        auto expect_near = [&](float x, EntityId wanted) {
+        auto expectNear = [&](float x, EntityId wanted) {
             auto found = entities.interactive_entity_near({x, 64.5f}, 4.f);
             ASSERT_TRUE(found) << found.error().what();
             EXPECT_EQ(*found ? (*found)->entity_id() : NULL_ENTITY_ID, wanted);
         };
         ASSERT_NO_FATAL_FAILURE(add(1, 127, RectF(0, 0, 2, 1), 0));
         // Across the seam, the tile center is at -0.5 and its bounds end at 1.
-        expect_near(3.25f, 1);
-        expect_near(3.5f, 1);
-        expect_near(3.75f, NULL_ENTITY_ID);
+        expectNear(3.25f, 1);
+        expectNear(3.5f, 1);
+        expectNear(3.75f, NULL_ENTITY_ID);
 
         ASSERT_NO_FATAL_FAILURE(add(2, 2, RectF(-3, 0, 1, 1), -3));
         // Both objects offer the same interaction tile. Moving the cursor between
         // their distinct box centers must flip the tie-break, in either visit order.
-        expect_near(0.f, 1);
-        expect_near(1.f, 2);
+        expectNear(0.f, 1);
+        expectNear(1.f, 2);
         auto ordered = entities.entities_at({0.f, 64.5f});
         ASSERT_TRUE(ordered) << ordered.error().what();
         ASSERT_EQ(ordered->size(), 2u);
@@ -819,14 +819,14 @@ const GameTestRegistration entity_query_geometry(
         EXPECT_EQ((*ordered)[1]->entity_id(), 2);
     });
 
-const GameTestRegistration moving_collision_filter(
+const GameTestRegistration MOVING_COLLISION_FILTER(
     "MovementController", "MovingPlatformAcrossSeam", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage) << storage.error().what();
         auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         // Indices follow key order: reject 0 by category, accept 1, stop before 2.
         auto shapes = Json::parse(R"({
     "a":{"collision":[[-1,0],[1,0],[1,1],[-1,1]],"categoryWhitelist":["vehicle"]},
@@ -880,7 +880,7 @@ public:
     using MovementController::surface_velocity;
 };
 
-const GameTestRegistration moving_platform_detachment(
+const GameTestRegistration MOVING_PLATFORM_DETACHMENT(
     "MovementController", "MovingPlatformLaunchMomentum", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -929,41 +929,41 @@ const GameTestRegistration moving_platform_detachment(
         auto release = make_scope_exit([&] { rider.uninit(); });
         rider.set_position({1024, 1025.375f});
         rider.set_velocity({0, -30});
-        constexpr float dt = 1.0f / 60;
-        if (!fixture.check(bool(rider.tick_master(dt)) && rider.y_position() == 1025.25f,
+        constexpr float DT = 1.0f / 60;
+        if (!fixture.check(bool(rider.tick_master(DT)) && rider.y_position() == 1025.25f,
                            "land on moving deck"))
             return;
         if (!fixture.check(bool((*deck)->set_tile_position({1025, 1024})), "shift supporting deck"))
             return;
         rider.set_velocity({0, 30});
-        if (!fixture.check(bool(rider.tick_master(dt)), "launch from translated deck"))
+        if (!fixture.check(bool(rider.tick_master(DT)), "launch from translated deck"))
             return;
         fixture.check(rider.position() == Vec2F(1025, 1025.75f) &&
-                          rider.velocity() == Vec2F(1 / dt, 30),
+                          rider.velocity() == Vec2F(1 / DT, 30),
                       "launch inherits deck motion exactly once");
         fixture.check(rider.surface_velocity() == Vec2F{},
                       "detached rider has no supporting surface velocity");
 
-        auto next_deck = PhysicsObject::create(root, unanchored_physics_config(),
-                                               JsonObject{{"physicsCollisions", *shapes}});
-        if (!fixture.check(bool(next_deck) && bool((*next_deck)->set_tile_position({1031, 1024})) &&
-                               bool((*world)->add_entity(*next_deck)),
+        auto nextDeck = PhysicsObject::create(root, unanchored_physics_config(),
+                                              JsonObject{{"physicsCollisions", *shapes}});
+        if (!fixture.check(bool(nextDeck) && bool((*nextDeck)->set_tile_position({1031, 1024})) &&
+                               bool((*world)->add_entity(*nextDeck)),
                            "place second deck"))
             return;
-        auto remove_next = make_scope_exit([&] {
-            fixture.check(bool((*world)->remove_entity((*next_deck)->entity_id(), false)),
+        auto removeNext = make_scope_exit([&] {
+            fixture.check(bool((*world)->remove_entity((*nextDeck)->entity_id(), false)),
                           "remove second deck");
         });
         rider.set_position({1025, 1025.375f});
         rider.set_velocity({0, -30});
-        if (!fixture.check(bool(rider.tick_master(dt)) && rider.y_position() == 1025.25f,
+        if (!fixture.check(bool(rider.tick_master(DT)) && rider.y_position() == 1025.25f,
                            "land back on first deck"))
             return;
         if (!fixture.check(bool((*deck)->set_tile_position({1026, 1024})),
                            "translate first deck again"))
             return;
         rider.set_velocity({300, -7.5f});
-        if (!fixture.check(bool(rider.tick_master(dt)), "cross directly to second deck"))
+        if (!fixture.check(bool(rider.tick_master(DT)), "cross directly to second deck"))
             return;
         if (!fixture.check(rider.position() == Vec2F(1031, 1025.25f),
                            std::format("land on second deck, got ({}, {})", rider.x_position(),
@@ -973,27 +973,27 @@ const GameTestRegistration moving_platform_detachment(
                            "second deck must not inherit first deck velocity"))
             return;
         rider.set_velocity({0, -7.5f});
-        if (!fixture.check(bool(rider.tick_master(dt)), "stay on second deck"))
+        if (!fixture.check(bool(rider.tick_master(DT)), "stay on second deck"))
             return;
         if (!fixture.check(rider.position() == Vec2F(1031, 1025.25f),
                            std::format("stay on second deck, got ({}, {})", rider.x_position(),
                                        rider.y_position())))
             return;
-        auto velocity_before_pause = rider.velocity();
-        if (!fixture.check(bool((*next_deck)->set_tile_position({1032, 1024})),
+        auto velocityBeforePause = rider.velocity();
+        if (!fixture.check(bool((*nextDeck)->set_tile_position({1032, 1024})),
                            "translate deck while paused"))
             return;
         if (!fixture.check(bool(rider.tick_master(0)),
                            "synchronize attached rider at zero timestep"))
             return;
         fixture.check(rider.position() == Vec2F(1032, 1025.25f) &&
-                          rider.velocity() == velocity_before_pause,
+                          rider.velocity() == velocityBeforePause,
                       std::format("paused deck: pos ({}, {}), velocity ({}, {})",
                                   rider.x_position(), rider.y_position(), rider.x_velocity(),
                                   rider.y_velocity()));
     });
 
-const GameTestRegistration force_narrow_phase(
+const GameTestRegistration FORCE_NARROW_PHASE(
     "MovementController", "ForceRegionNarrowPhaseAndOrder", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
@@ -1073,7 +1073,7 @@ const GameTestRegistration force_narrow_phase(
         }
     });
 
-const GameTestRegistration force_path_reset(
+const GameTestRegistration FORCE_PATH_RESET(
     "MovementController", "ForceRegionResetsOnlyAnAffectedPath", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);

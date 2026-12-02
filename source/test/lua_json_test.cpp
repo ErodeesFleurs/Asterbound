@@ -841,16 +841,16 @@ TEST(LuaJsonTest, ExportRetainsImmutableRootAndRestoresStackOnLuaError) {
     ASSERT_TRUE(context);
 
     auto const binary = String(std::string_view("start\0end", 9));
-    auto make_source = [&]() -> Json {
+    auto makeSource = [&]() -> Json {
         return JsonObject{
             {"nested", JsonArray{JsonObject{}, JsonArray{},
                                  JsonObject{{binary, binary}, {"null", Json()}}, Json()}}};
     };
-    auto const expected = make_source();
+    auto const expected = makeSource();
     Json source;
     bool pushing = false;
     bool replaced = false;
-    auto export_json = (*engine)->create_wrapped_function(
+    auto exportJson = (*engine)->create_wrapped_function(
         [&](LuaStack stack) -> std::expected<int, StarException> {
             auto top = stack.top();
             pushing = true;
@@ -861,17 +861,17 @@ TEST(LuaJsonTest, ExportRetainsImmutableRootAndRestoresStackOnLuaError) {
                 return std::unexpected(std::move(pushed.error()));
             return 1;
         });
-    ASSERT_TRUE(export_json);
-    ASSERT_TRUE(context->set("exportJson", *export_json));
-    auto replace_source = (*engine)->create_function([&] {
+    ASSERT_TRUE(exportJson);
+    ASSERT_TRUE(context->set("exportJson", *exportJson));
+    auto replaceSource = (*engine)->create_function([&] {
         if (!pushing || replaced)
             return false;
         source = Json("replacement");
         replaced = true;
         return true;
     });
-    ASSERT_TRUE(replace_source);
-    ASSERT_TRUE(context->set("replaceSource", *replace_source));
+    ASSERT_TRUE(replaceSource);
+    ASSERT_TRUE(context->set("replaceSource", *replaceSource));
     ASSERT_TRUE(context->load(R"LUA(
     function exportWithHook(fail)
       debug.sethook(function()
@@ -884,7 +884,7 @@ TEST(LuaJsonTest, ExportRetainsImmutableRootAndRestoresStackOnLuaError) {
     end
   )LUA"));
     for (bool fail : {true, false}) {
-        source = make_source();
+        source = makeSource();
         replaced = false;
         auto exported = context->invoke_path<Json>("exportWithHook", fail);
         EXPECT_TRUE(replaced);

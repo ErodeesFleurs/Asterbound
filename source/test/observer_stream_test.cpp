@@ -106,15 +106,15 @@ TEST(ObserverStreamTest, QuerySnapshotsRemainIndependentAfterEviction) {
 }
 
 TEST(ObserverStreamTest, LastRepresentableCursorIsValidButCannotAdvance) {
-    constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+    constexpr auto LAST = std::numeric_limits<std::uint64_t>::max();
     ObserverStream<int> stream(1);
-    stream.tick(last - 1);
+    stream.tick(LAST - 1);
     stream.push_back(77);
     stream.tick(0);
-    auto snapshot = stream.query(last - 1);
+    auto snapshot = stream.query(LAST - 1);
     EXPECT_EQ(snapshot.first, (List<int>{77}));
-    EXPECT_EQ(snapshot.second, last);
-    EXPECT_TRUE(stream.query(last).first.empty());
+    EXPECT_EQ(snapshot.second, LAST);
+    EXPECT_TRUE(stream.query(LAST).first.empty());
     EXPECT_DEATH(stream.tick(), ".*");
     EXPECT_DEATH(stream.push_back(88), ".*");
 }

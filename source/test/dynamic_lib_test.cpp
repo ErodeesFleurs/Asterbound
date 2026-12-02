@@ -18,7 +18,7 @@ extern "C"
 
 namespace {
 using Transform = int(int);
-constexpr char transform_name[] = "asterbound_fixture_transform";
+constexpr char TRANSFORM_NAME[] = "asterbound_fixture_transform";
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
 static_assert(DynamicLib::extension() == ".dll");
@@ -29,19 +29,19 @@ static_assert(DynamicLib::extension() == ".so");
 #endif
 
 TEST(DynamicLibTest, SymbolOutlivesMovedAndDestroyedLibrary) {
-    using Lookup = decltype(std::declval<DynamicLib const&>().find<Transform>(transform_name));
+    using Lookup = decltype(std::declval<DynamicLib const&>().find<Transform>(TRANSFORM_NAME));
     std::optional<Lookup::value_type> retained;
     {
         auto library = DynamicLib::open(STAR_DYNAMIC_LIB_FIXTURE);
         ASSERT_TRUE(library.has_value()) << library.error().what();
-        auto symbol = std::as_const(*library).find<Transform>(transform_name);
+        auto symbol = std::as_const(*library).find<Transform>(TRANSFORM_NAME);
         ASSERT_TRUE(symbol.has_value()) << symbol.error().what();
         retained.emplace(std::move(*symbol));
         auto moved = std::move(*library);
-        auto rejected = library->find<Transform>(transform_name);
+        auto rejected = library->find<Transform>(TRANSFORM_NAME);
         ASSERT_FALSE(rejected.has_value());
         EXPECT_NE("", rejected.error().what());
-        auto valid = moved.find<Transform>(transform_name);
+        auto valid = moved.find<Transform>(TRANSFORM_NAME);
         ASSERT_TRUE(valid.has_value()) << valid.error().what();
         EXPECT_EQ((*valid)(4), 13);
     }
@@ -61,9 +61,9 @@ TEST(DynamicLibTest, LastReferenceReleasesFixtureState) {
 
 TEST(DynamicLibTest, RejectsEmbeddedNulAndRecoversAfterLookupFailure) {
     String path(STAR_DYNAMIC_LIB_FIXTURE);
-    auto invalid_path = path;
-    invalid_path.append(std::string_view("\0tail", 5));
-    EXPECT_FALSE(DynamicLib::open(invalid_path).has_value());
+    auto invalidPath = path;
+    invalidPath.append(std::string_view("\0tail", 5));
+    EXPECT_FALSE(DynamicLib::open(invalidPath).has_value());
     EXPECT_FALSE(DynamicLib::open(path + ".missing").has_value());
 
     auto base = path.utf8();
@@ -71,11 +71,11 @@ TEST(DynamicLibTest, RejectsEmbeddedNulAndRecoversAfterLookupFailure) {
     base.resize(base.size() - DynamicLib::extension().size());
     auto library = DynamicLib::open_base(base);
     ASSERT_TRUE(library.has_value()) << library.error().what();
-    String invalid_name(transform_name);
-    invalid_name.append(std::string_view("\0tail", 5));
-    EXPECT_FALSE(library->find<Transform>(invalid_name).has_value());
+    String invalidName(TRANSFORM_NAME);
+    invalidName.append(std::string_view("\0tail", 5));
+    EXPECT_FALSE(library->find<Transform>(invalidName).has_value());
     EXPECT_FALSE(library->find<Transform>("asterbound_fixture_missing").has_value());
-    auto symbol = library->find<Transform>(transform_name);
+    auto symbol = library->find<Transform>(TRANSFORM_NAME);
     ASSERT_TRUE(symbol.has_value()) << symbol.error().what();
     EXPECT_EQ((*symbol)(7), 22);
 }

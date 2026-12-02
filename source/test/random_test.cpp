@@ -29,7 +29,7 @@ struct ExplicitCopy {
 struct OversizedSelection {
     using value_type = int;
     std::array<int, 1> values{7};
-    mutable int begin_calls = 0;
+    mutable int beginCalls = 0;
     bool empty() const {
         return false;
     }
@@ -37,11 +37,11 @@ struct OversizedSelection {
         return std::numeric_limits<std::size_t>::max();
     }
     auto begin() {
-        ++begin_calls;
+        ++beginCalls;
         return values.begin();
     }
     auto begin() const {
-        ++begin_calls;
+        ++beginCalls;
         return values.begin();
     }
     auto end() {
@@ -104,12 +104,12 @@ struct CountedSelection {
     };
 
     std::span<int> values;
-    mutable int size_calls = 0;
+    mutable int sizeCalls = 0;
     bool empty() const {
         return values.empty();
     }
     std::size_t size() const {
-        ++size_calls;
+        ++sizeCalls;
         return values.size();
     }
     Iterator begin() const {
@@ -134,8 +134,8 @@ TEST(RandTest, SelectionReadsOneBoundAndUsesTheActualOffsetType) {
         EXPECT_EQ(random.sample_value(range), storage[oracle.uniform_uint(4)]);
         EXPECT_EQ(random.sample_value(range, -1), storage[oracle.uniform_uint(4)]);
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
-        EXPECT_EQ(range.size_calls, 3);
-        range.size_calls = 0;
+        EXPECT_EQ(range.sizeCalls, 3);
+        range.sizeCalls = 0;
     };
     RandomSource source(23);
     RandomService service(23);
@@ -148,13 +148,13 @@ TEST(RandTest, SelectionReadsOneBoundAndUsesTheActualOffsetType) {
     ASSERT_TRUE(ref);
     EXPECT_EQ(std::addressof(ref->get()), std::addressof(storage[*index]));
     EXPECT_EQ(static_random_value_from(range, 23), storage[*index]);
-    EXPECT_EQ(range.size_calls, 2);
+    EXPECT_EQ(range.sizeCalls, 2);
 
     auto expected = storage;
     ASSERT_TRUE(static_random_shuffle(expected, 23));
     ASSERT_TRUE(static_random_shuffle(range, 23));
     EXPECT_EQ(storage, expected);
-    EXPECT_EQ(range.size_calls, 3);
+    EXPECT_EQ(range.sizeCalls, 3);
 }
 
 TEST(StaticRandomTest, FromEmptyContainerReturnsError) {
@@ -189,11 +189,11 @@ TEST(RandTest, BorrowingPreservesReadOnlyKeysAndMutableReferenceSlots) {
         ASSERT_TRUE(slot);
         slot->get() = std::ref(second);
         EXPECT_EQ(std::addressof(slots.front().get()), std::addressof(second));
-        std::vector<int> mutable_values{3};
-        auto mutable_value = random.sample_ref(mutable_values);
-        ASSERT_TRUE(mutable_value);
-        mutable_value->get() = 4;
-        EXPECT_EQ(mutable_values.front(), 4);
+        std::vector<int> mutableValues{3};
+        auto mutableValue = random.sample_ref(mutableValues);
+        ASSERT_TRUE(mutableValue);
+        mutableValue->get() = 4;
+        EXPECT_EQ(mutableValues.front(), 4);
         HashSet<int> empty;
         auto rejected = random.sample_ref(empty);
         ASSERT_FALSE(rejected);
@@ -544,16 +544,16 @@ TEST(RandTest, InvalidParametersRejectWithoutDrawing) {
         RandomSource oracle(2);
         auto nan = std::bit_cast<double>(0x7ff8000000000001ull);
         auto infinity = std::bit_cast<double>(0x7ff0000000000000ull);
-        auto float_nan = std::bit_cast<float>(0x7fc00001u);
+        auto floatNan = std::bit_cast<float>(0x7fc00001u);
         EXPECT_FALSE(random.uniform_int(-1));
         EXPECT_FALSE(random.uniform_int(7, -7));
         EXPECT_FALSE(random.uniform_uint(7, 6));
         EXPECT_FALSE(random.uniform_float(1.0f, -1.0f));
-        EXPECT_FALSE(random.uniform_float(float_nan, 1.0f));
+        EXPECT_FALSE(random.uniform_float(floatNan, 1.0f));
         EXPECT_FALSE(random.uniform_double(-infinity, 1.0));
         EXPECT_FALSE(random.uniform_double(0.0, nan));
         EXPECT_FALSE(random.normal_float(-1.0f));
-        EXPECT_FALSE(random.normal_float(1.0f, float_nan));
+        EXPECT_FALSE(random.normal_float(1.0f, floatNan));
         EXPECT_FALSE(random.normal_double(infinity));
         EXPECT_FALSE(random.normal_double(1.0, nan));
         EXPECT_FALSE(random.stochastic_round(nan));
@@ -572,24 +572,24 @@ TEST(RandTest, InvalidParametersRejectWithoutDrawing) {
 
 TEST(RandTest, IntegerDomainsPreserveQuotientsAndState) {
     auto check = []<typename Random>() {
-        constexpr auto unsigned_max = std::numeric_limits<std::uint64_t>::max();
-        constexpr auto signed_min = std::numeric_limits<std::int64_t>::min();
-        constexpr auto signed_max = std::numeric_limits<std::int64_t>::max();
+        constexpr auto UNSIGNED_MAX = std::numeric_limits<std::uint64_t>::max();
+        constexpr auto SIGNED_MIN = std::numeric_limits<std::int64_t>::min();
+        constexpr auto SIGNED_MAX = std::numeric_limits<std::int64_t>::max();
         Random random(2);
         RandomSource oracle(2);
-        EXPECT_EQ(random.uniform_uint(unsigned_max), oracle.next_u64());
-        auto full_signed = random.uniform_int(signed_min, signed_max);
-        ASSERT_TRUE(full_signed);
-        EXPECT_EQ(*full_signed, std::bit_cast<std::int64_t>(static_cast<std::uint64_t>(signed_min) +
-                                                            oracle.next_u64()));
-        auto full_unsigned = random.uniform_uint(0, unsigned_max);
-        ASSERT_TRUE(full_unsigned);
-        EXPECT_EQ(*full_unsigned, oracle.next_u64());
+        EXPECT_EQ(random.uniform_uint(UNSIGNED_MAX), oracle.next_u64());
+        auto fullSigned = random.uniform_int(SIGNED_MIN, SIGNED_MAX);
+        ASSERT_TRUE(fullSigned);
+        EXPECT_EQ(*fullSigned, std::bit_cast<std::int64_t>(static_cast<std::uint64_t>(SIGNED_MIN) +
+                                                           oracle.next_u64()));
+        auto fullUnsigned = random.uniform_uint(0, UNSIGNED_MAX);
+        ASSERT_TRUE(fullUnsigned);
+        EXPECT_EQ(*fullUnsigned, oracle.next_u64());
         EXPECT_EQ(random.uniform_uint(0), 0u);
         oracle.next_u64();
-        auto singleton = random.uniform_int(signed_min, signed_min);
+        auto singleton = random.uniform_int(SIGNED_MIN, SIGNED_MIN);
         ASSERT_TRUE(singleton);
-        EXPECT_EQ(*singleton, signed_min);
+        EXPECT_EQ(*singleton, SIGNED_MIN);
         oracle.next_u64();
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
 
@@ -597,12 +597,12 @@ TEST(RandTest, IntegerDomainsPreserveQuotientsAndState) {
         oracle.seed(2);
         // Seed 2's first candidate exceeds INT64_MAX; the old quotient returned a
         // negative signed value. Rejection must consume fresh complete draws.
-        ASSERT_GT(oracle.next_u64(), static_cast<std::uint64_t>(signed_max));
+        ASSERT_GT(oracle.next_u64(), static_cast<std::uint64_t>(SIGNED_MAX));
         std::uint64_t accepted;
         do {
             accepted = oracle.next_u64();
-        } while (accepted > static_cast<std::uint64_t>(signed_max));
-        auto bounded = random.uniform_int(signed_max);
+        } while (accepted > static_cast<std::uint64_t>(SIGNED_MAX));
+        auto bounded = random.uniform_int(SIGNED_MAX);
         ASSERT_TRUE(bounded);
         EXPECT_EQ(*bounded, static_cast<std::int64_t>(accepted));
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
@@ -685,22 +685,22 @@ TEST(RandTest, ExplicitCopySamplingNeedsNoDefaultOrMoveConstruction) {
     ExplicitCopy fallback(19);
     RandomSource source(3);
     RandomService service(3);
-    auto source_copy = source.sample_value(values, fallback);
-    auto service_copy = service.sample_value(values, fallback);
-    ASSERT_TRUE(source_copy);
-    ASSERT_TRUE(service_copy);
-    EXPECT_EQ(source_copy->value, 7);
-    EXPECT_EQ(service_copy->value, 7);
+    auto sourceCopy = source.sample_value(values, fallback);
+    auto serviceCopy = service.sample_value(values, fallback);
+    ASSERT_TRUE(sourceCopy);
+    ASSERT_TRUE(serviceCopy);
+    EXPECT_EQ(sourceCopy->value, 7);
+    EXPECT_EQ(serviceCopy->value, 7);
     auto copied = static_random_value_from(values, 3);
     ASSERT_TRUE(copied);
     EXPECT_EQ(copied->value, 7);
     std::array<ExplicitCopy, 0> empty;
-    auto source_default = source.sample_value(empty, fallback);
-    auto service_default = service.sample_value(empty, fallback);
-    ASSERT_TRUE(source_default);
-    ASSERT_TRUE(service_default);
-    EXPECT_EQ(source_default->value, 19);
-    EXPECT_EQ(service_default->value, 19);
+    auto sourceDefault = source.sample_value(empty, fallback);
+    auto serviceDefault = service.sample_value(empty, fallback);
+    ASSERT_TRUE(sourceDefault);
+    ASSERT_TRUE(serviceDefault);
+    EXPECT_EQ(sourceDefault->value, 19);
+    EXPECT_EQ(serviceDefault->value, 19);
     EXPECT_FALSE(static_random_value_from(empty, 3));
     std::array<std::unique_ptr<int>, 1> owners{std::make_unique<int>(23)};
     auto selected = source.sample_ref(owners);
@@ -712,12 +712,12 @@ TEST(RandTest, ExplicitCopySamplingNeedsNoDefaultOrMoveConstruction) {
 
 TEST(RandTest, ExtremeRealBoundsStayFiniteAndRoundingIsChecked) {
     RandomSource random(19), oracle(19);
-    constexpr auto largest = std::numeric_limits<double>::max();
-    auto interpolated = random.uniform_double(-largest, largest);
+    constexpr auto LARGEST = std::numeric_limits<double>::max();
+    auto interpolated = random.uniform_double(-LARGEST, LARGEST);
     ASSERT_TRUE(interpolated);
     EXPECT_TRUE(is_finite(*interpolated));
-    EXPECT_GE(*interpolated, -largest);
-    EXPECT_LE(*interpolated, largest);
+    EXPECT_GE(*interpolated, -LARGEST);
+    EXPECT_LE(*interpolated, LARGEST);
     oracle.uniform_double();
     EXPECT_EQ(random.next_u64(), oracle.next_u64());
     auto lower = random.stochastic_round(-0x1p63);
@@ -741,11 +741,11 @@ TEST(RandTest, NormalZeroDeviationRetainsPolarDrawConsumptionAndChecksOutput) {
         ASSERT_TRUE(zero);
         EXPECT_EQ(*zero, 19);
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
-        auto double_draw = oracle.normal_double();
-        ASSERT_TRUE(double_draw);
-        auto double_zero = random.normal_double(0, -23);
-        ASSERT_TRUE(double_zero);
-        EXPECT_EQ(*double_zero, -23);
+        auto doubleDraw = oracle.normal_double();
+        ASSERT_TRUE(doubleDraw);
+        auto doubleZero = random.normal_double(0, -23);
+        ASSERT_TRUE(doubleZero);
+        EXPECT_EQ(*doubleZero, -23);
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
 
         random.seed(31);
@@ -760,13 +760,13 @@ TEST(RandTest, NormalZeroDeviationRetainsPolarDrawConsumptionAndChecksOutput) {
 
         random.seed(31);
         oracle.seed(31);
-        auto float_unit = oracle.normal_float();
-        ASSERT_TRUE(float_unit);
-        auto float_mean = *float_unit < 0 ? -std::numeric_limits<float>::max()
-                                          : std::numeric_limits<float>::max();
-        auto float_overflow = random.normal_float(std::numeric_limits<float>::max(), float_mean);
-        ASSERT_FALSE(float_overflow);
-        EXPECT_TRUE(float_overflow.error().template is<RandomException>());
+        auto floatUnit = oracle.normal_float();
+        ASSERT_TRUE(floatUnit);
+        auto floatMean =
+            *floatUnit < 0 ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+        auto floatOverflow = random.normal_float(std::numeric_limits<float>::max(), floatMean);
+        ASSERT_FALSE(floatOverflow);
+        EXPECT_TRUE(floatOverflow.error().template is<RandomException>());
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
     };
     check.template operator()<RandomSource>();
@@ -774,31 +774,31 @@ TEST(RandTest, NormalZeroDeviationRetainsPolarDrawConsumptionAndChecksOutput) {
 }
 
 TEST(StaticRandomTest, CheckedDomainsPreserveAcceptedHashMapping) {
-    constexpr auto largest = std::numeric_limits<std::uint64_t>::max();
+    constexpr auto LARGEST = std::numeric_limits<std::uint64_t>::max();
     auto hash = static_random_u64("bounds", 17);
-    auto unsigned_range =
+    auto unsignedRange =
         static_random_u32_range(0, std::numeric_limits<std::uint32_t>::max(), "bounds", 17);
-    auto signed_range =
+    auto signedRange =
         static_random_i32_range(std::numeric_limits<std::int32_t>::min(),
                                 std::numeric_limits<std::int32_t>::max(), "bounds", 17);
-    ASSERT_TRUE(unsigned_range);
-    ASSERT_TRUE(signed_range);
-    auto offset = hash / (largest / (std::uint64_t{1} << 32));
+    ASSERT_TRUE(unsignedRange);
+    ASSERT_TRUE(signedRange);
+    auto offset = hash / (LARGEST / (std::uint64_t{1} << 32));
     ASSERT_LE(offset, std::numeric_limits<std::uint32_t>::max());
-    EXPECT_EQ(*unsigned_range, offset);
-    EXPECT_EQ(*signed_range, std::bit_cast<std::int32_t>(std::uint32_t{0x80000000} +
-                                                         static_cast<std::uint32_t>(offset)));
+    EXPECT_EQ(*unsignedRange, offset);
+    EXPECT_EQ(*signedRange, std::bit_cast<std::int32_t>(std::uint32_t{0x80000000} +
+                                                        static_cast<std::uint32_t>(offset)));
     EXPECT_EQ(static_random_i32_range(-7, -7, 17), -7);
     EXPECT_FALSE(static_random_i32_range(1, -1, 17));
     EXPECT_FALSE(static_random_u32_range(1, 0, 17));
     // An explicit tail digest deterministically exercises retry derivation.
-    auto candidate = largest;
+    auto candidate = LARGEST;
     std::uint64_t retry = 0;
-    while (candidate > largest / 2)
-        candidate = static_random_u64(largest, ++retry);
+    while (candidate > LARGEST / 2)
+        candidate = static_random_u64(LARGEST, ++retry);
     EXPECT_GT(retry, 0u);
-    EXPECT_EQ(static_random_bounded(largest, largest / 2), candidate);
-    EXPECT_EQ(static_random_bounded(largest, largest), largest);
+    EXPECT_EQ(static_random_bounded(LARGEST, LARGEST / 2), candidate);
+    EXPECT_EQ(static_random_bounded(LARGEST, LARGEST), LARGEST);
 }
 
 TEST(StaticRandomTest, EmptyShuffleBorrowedViewsAndReferenceSlotsAreSafe) {
@@ -832,7 +832,7 @@ TEST(RandTest, OversizedSelectionRejectsBeforeDrawingOrIterating) {
         EXPECT_FALSE(random.sample_ref(values));
         EXPECT_FALSE(random.sample_value(values));
         EXPECT_FALSE(random.sample_value(values, 19));
-        EXPECT_EQ(values.begin_calls, 0);
+        EXPECT_EQ(values.beginCalls, 0);
         EXPECT_EQ(random.next_u64(), oracle.next_u64());
     };
     check.template operator()<RandomSource>();
@@ -841,22 +841,22 @@ TEST(RandTest, OversizedSelectionRejectsBeforeDrawingOrIterating) {
     EXPECT_FALSE(static_random_from(values, 7));
     EXPECT_FALSE(static_random_value_from(values, 7));
     EXPECT_FALSE(static_random_shuffle(values, 7));
-    EXPECT_EQ(values.begin_calls, 0);
+    EXPECT_EQ(values.beginCalls, 0);
 }
 
 TEST(StaticRandomTest, ExtremeRealInterpolationPreservesFiniteBounds) {
-    constexpr auto float_max = std::numeric_limits<float>::max();
-    constexpr auto double_max = std::numeric_limits<double>::max();
-    auto single = static_random_float_range(-float_max, float_max, 17);
-    auto precise = static_random_double_range(-double_max, double_max, 17);
+    constexpr auto FLOAT_MAX = std::numeric_limits<float>::max();
+    constexpr auto DOUBLE_MAX = std::numeric_limits<double>::max();
+    auto single = static_random_float_range(-FLOAT_MAX, FLOAT_MAX, 17);
+    auto precise = static_random_double_range(-DOUBLE_MAX, DOUBLE_MAX, 17);
     ASSERT_TRUE(single);
     ASSERT_TRUE(precise);
     EXPECT_TRUE(is_finite(*single));
     EXPECT_TRUE(is_finite(*precise));
-    EXPECT_GE(*single, -float_max);
-    EXPECT_LE(*single, float_max);
-    EXPECT_GE(*precise, -double_max);
-    EXPECT_LE(*precise, double_max);
+    EXPECT_GE(*single, -FLOAT_MAX);
+    EXPECT_LE(*single, FLOAT_MAX);
+    EXPECT_GE(*precise, -DOUBLE_MAX);
+    EXPECT_LE(*precise, DOUBLE_MAX);
 }
 
 TEST(RandTest, ShuffleAcceptsStandardRandomAccessRangesWithoutMemberAccess) {
@@ -879,9 +879,9 @@ TEST(RandTest, ShuffleAcceptsStandardRandomAccessRangesWithoutMemberAccess) {
 
 TEST(RandTest, NormalRejectsAnActualZeroRadiusPairWithoutLosingStreamOrder) {
     auto check = []<typename Random>() {
-        constexpr std::uint64_t seed = 52339836760827ull;
-        Random random(seed);
-        RandomSource oracle(seed);
+        constexpr std::uint64_t SEED = 52339836760827ull;
+        Random random(SEED);
+        RandomSource oracle(SEED);
         ASSERT_EQ(oracle.uniform_float(), 0.5f);
         ASSERT_EQ(oracle.uniform_float(), 0.5f);
         auto expected = oracle.normal_float(2, 3);
@@ -899,10 +899,10 @@ namespace {
 struct SamplingCopyHandshake {
     std::mutex mutex;
     std::condition_variable condition;
-    bool copy_started = false;
-    bool draw_completed = false;
-    bool draw_completed_during_copy = false;
-    std::uint64_t drawn_value = 0;
+    bool copyStarted = false;
+    bool drawCompleted = false;
+    bool drawCompletedDuringCopy = false;
+    std::uint64_t drawnValue = 0;
 };
 
 struct SamplingCopyItem {
@@ -920,18 +920,18 @@ struct SamplingCopyItem {
             return;
         auto& state = handshake->get();
         std::unique_lock lock(state.mutex);
-        state.copy_started = true;
+        state.copyStarted = true;
         state.condition.notify_all();
-        state.draw_completed_during_copy =
+        state.drawCompletedDuringCopy =
             state.condition.wait_for(lock, std::chrono::seconds(2),
-                                     [&] { return state.draw_completed; });
+                                     [&] { return state.drawCompleted; });
     }
     SamplingCopyItem(SamplingCopyItem&&) = delete;
 };
 }  // namespace
 
 TEST(RandTest, ServiceSamplingDoesNotHoldStreamLockDuringElementCopy) {
-    for (bool with_default : {false, true}) {
+    for (bool withDefault : {false, true}) {
         RandomService service(73);
         RandomSource oracle(73);
         SamplingCopyHandshake state;
@@ -939,38 +939,38 @@ TEST(RandTest, ServiceSamplingDoesNotHoldStreamLockDuringElementCopy) {
                                               SamplingCopyItem(22, state),
                                               SamplingCopyItem(33, state)};
         SamplingCopyItem fallback;
-        auto selected_index = oracle.uniform_uint(items.size() - 1);
-        auto expected_worker_draw = oracle.next_u64();
-        std::latch worker_ready(1);
+        auto selectedIndex = oracle.uniform_uint(items.size() - 1);
+        auto expectedWorkerDraw = oracle.next_u64();
+        std::latch workerReady(1);
         std::thread worker([&] {
             {
                 std::unique_lock lock(state.mutex);
-                worker_ready.count_down();
-                state.condition.wait(lock, [&] { return state.copy_started; });
+                workerReady.count_down();
+                state.condition.wait(lock, [&] { return state.copyStarted; });
             }
             auto drawn = service.next_u64();
             {
                 std::lock_guard lock(state.mutex);
-                state.drawn_value = drawn;
-                state.draw_completed = true;
+                state.drawnValue = drawn;
+                state.drawCompleted = true;
             }
             state.condition.notify_all();
         });
-        worker_ready.wait();
+        workerReady.wait();
         auto selected =
-            with_default ? service.sample_value(items, fallback) : service.sample_value(items);
+            withDefault ? service.sample_value(items, fallback) : service.sample_value(items);
         // Even a failed selection must release the waiting worker before assertions.
         {
             std::lock_guard lock(state.mutex);
-            state.copy_started = true;
+            state.copyStarted = true;
         }
         state.condition.notify_all();
         worker.join();
 
         ASSERT_TRUE(selected);
-        EXPECT_EQ(selected->value, items[selected_index].value);
-        EXPECT_TRUE(state.draw_completed_during_copy);
-        EXPECT_EQ(state.drawn_value, expected_worker_draw);
+        EXPECT_EQ(selected->value, items[selectedIndex].value);
+        EXPECT_TRUE(state.drawCompletedDuringCopy);
+        EXPECT_EQ(state.drawnValue, expectedWorkerDraw);
         EXPECT_EQ(service.next_u64(), oracle.next_u64());
     }
 }

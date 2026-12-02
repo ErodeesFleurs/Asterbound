@@ -118,10 +118,10 @@ void expect_single_pass_ranges() {
     for (int key : {1, 2, 3, 4, 5})
         EXPECT_TRUE(values.contains(key));
     std::istringstream tagged("8 6 8 7");
-    S from_range(std::from_range, std::views::istream<int>(tagged));
-    ASSERT_EQ(from_range.size(), 3u);
+    S fromRange(std::from_range, std::views::istream<int>(tagged));
+    ASSERT_EQ(fromRange.size(), 3u);
     for (int key : {6, 7, 8})
-        EXPECT_TRUE(from_range.contains(key));
+        EXPECT_TRUE(fromRange.contains(key));
 }
 
 template <typename S>
@@ -219,20 +219,20 @@ TEST(SetContract, HashAlgebraRetainsPoliciesAndAllocator) {
 }
 
 TEST(SetContract, IntersectionRepresentativeSelectionRemainsStorageSpecific) {
-    Set<Record, RecordLess> tree_left{{1, 10}, {2, 20}}, tree_right{{1, 99}, {3, 30}};
-    auto tree_common = tree_left.intersection(tree_right);
-    ASSERT_EQ(tree_common.size(), 1u);
-    EXPECT_EQ(tree_common.begin()->revision, 10);
-    HashSet<Record, RecordHash, RecordEqual> flat_left{{1, 10}, {2, 20}},
-        flat_right{{1, 99}, {3, 30}};
-    auto flat_common = flat_left.intersection(flat_right);
-    ASSERT_EQ(flat_common.size(), 1u);
-    EXPECT_EQ(flat_common.begin()->revision, 99);
-    StableHashSet<Record, RecordHash, RecordEqual> stable_left{{1, 10}, {2, 20}},
-        stable_right{{1, 99}, {3, 30}};
-    auto stable_common = stable_left.intersection(stable_right);
-    ASSERT_EQ(stable_common.size(), 1u);
-    EXPECT_EQ(stable_common.begin()->revision, 99);
+    Set<Record, RecordLess> treeLeft{{1, 10}, {2, 20}}, treeRight{{1, 99}, {3, 30}};
+    auto treeCommon = treeLeft.intersection(treeRight);
+    ASSERT_EQ(treeCommon.size(), 1u);
+    EXPECT_EQ(treeCommon.begin()->revision, 10);
+    HashSet<Record, RecordHash, RecordEqual> flatLeft{{1, 10}, {2, 20}},
+        flatRight{{1, 99}, {3, 30}};
+    auto flatCommon = flatLeft.intersection(flatRight);
+    ASSERT_EQ(flatCommon.size(), 1u);
+    EXPECT_EQ(flatCommon.begin()->revision, 99);
+    StableHashSet<Record, RecordHash, RecordEqual> stableLeft{{1, 10}, {2, 20}},
+        stableRight{{1, 99}, {3, 30}};
+    auto stableCommon = stableLeft.intersection(stableRight);
+    ASSERT_EQ(stableCommon.size(), 1u);
+    EXPECT_EQ(stableCommon.begin()->revision, 99);
 }
 
 TEST(SetContract, SinglePassConstructionAndInsertion) {

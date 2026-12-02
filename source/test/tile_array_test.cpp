@@ -43,7 +43,7 @@ using namespace Star;
 
 namespace {
 
-const GameTestRegistration tile_match_rules(
+const GameTestRegistration TILE_MATCH_RULES(
     "TileDrawerTest", "RuleJoinsPreserveFailuresAndLayerSemantics", [](GameTest& fixture) {
         auto materials = fixture.root().material_database();
         auto metadata = fixture.root().image_metadata_database();
@@ -58,25 +58,25 @@ const GameTestRegistration tile_match_rules(
             !fixture.check(bool(grass), grass ? "resolve grass" : grass.error().what()))
             return;
 
-        WorldRenderData render_data;
-        render_data.geometry = WorldGeometry(Vec2U{8, 8});
-        render_data.tileMinPosition = {6, 3};
-        auto sized = render_data.tiles.set_size({4, 1});
+        WorldRenderData renderData;
+        renderData.geometry = WorldGeometry(Vec2U{8, 8});
+        renderData.tileMinPosition = {6, 3};
+        auto sized = renderData.tiles.set_size({4, 1});
         if (!fixture.check(bool(sized), sized ? "allocate match tiles" : sized.error().what()))
             return;
-        render_data.tiles.fill(TileDrawer::DEFAULT_RENDER_TILE);
-        auto& base = render_data.tiles(1, 0);
+        renderData.tiles.fill(TileDrawer::DEFAULT_RENDER_TILE);
+        auto& base = renderData.tiles(1, 0);
         base.foreground = base.background = *dirt;
         base.foregroundMod = *grass;
         base.foregroundHueShift = 11;
         base.foregroundModHueShift = 37;
-        render_data.tiles(0, 0) = base;
-        render_data.tiles(0, 0).foregroundMod = NO_MOD_ID;
-        render_data.tiles(2, 0) = base;  // world X = 0, one step across the seam
-        render_data.tiles(2, 0).foregroundHueShift = 12;
-        render_data.tiles(2, 0).foregroundModHueShift = 38;
-        render_data.tiles(3, 0) = base;
-        render_data.tiles(3, 0).foreground = EMPTY_MATERIAL_ID;
+        renderData.tiles(0, 0) = base;
+        renderData.tiles(0, 0).foregroundMod = NO_MOD_ID;
+        renderData.tiles(2, 0) = base;  // world X = 0, one step across the seam
+        renderData.tiles(2, 0).foregroundHueShift = 12;
+        renderData.tiles(2, 0).foregroundModHueShift = 38;
+        renderData.tiles(3, 0) = base;
+        renderData.tiles(3, 0).foreground = EMPTY_MATERIAL_ID;
 
         auto spec = Json::parse_json(R"json({
     "representativePiece": "",
@@ -104,13 +104,13 @@ const GameTestRegistration tile_match_rules(
   })json");
         if (!fixture.check(bool(spec), spec ? "read matching profile spec" : spec.error().what()))
             return;
-        auto id_rule = [](std::uint16_t id) -> Json {
+        auto idRule = [](std::uint16_t id) -> Json {
             return JsonObject{{"entries", JsonArray{JsonObject{{"type", "EqualsId"}, {"id", id}}}}};
         };
-        spec = spec->set_path("rules.dirtId", id_rule(*dirt));
+        spec = spec->set_path("rules.dirtId", idRule(*dirt));
         if (!fixture.check(bool(spec), spec ? "configure material ID rule" : spec.error().what()))
             return;
-        spec = spec->set_path("rules.grassId", id_rule(*grass));
+        spec = spec->set_path("rules.grassId", idRule(*grass));
         if (!fixture.check(bool(spec), spec ? "configure mod ID rule" : spec.error().what()))
             return;
         auto point = [](String name, int x = 1) -> Json {
@@ -126,7 +126,7 @@ const GameTestRegistration tile_match_rules(
             std::optional<bool>
                 expected;  // Absent means strict material property lookup must fail.
             TileLayer layer = Foreground;
-            bool is_mod = false;
+            bool isMod = false;
         };
         RuleCase const cases[] = {
             {"mod connects to supporting material without a mod", all("connects", -1), true,
@@ -183,8 +183,8 @@ const GameTestRegistration tile_match_rules(
                 return;
             TileDrawer::MaterialPieceResultList pieces;
             auto result =
-                TileDrawer::determine_matching_pieces(pieces, {}, **materials, *profile,
-                                                      render_data, {7, 3}, test.layer, test.is_mod);
+                TileDrawer::determine_matching_pieces(pieces, {}, **materials, *profile, renderData,
+                                                      {7, 3}, test.layer, test.isMod);
             if (test.expected)
                 fixture.check(result == *test.expected && pieces.empty(),
                               result ? test.description : result.error().what());
@@ -196,7 +196,7 @@ const GameTestRegistration tile_match_rules(
         }
     });
 
-const GameTestRegistration tile_match_order(
+const GameTestRegistration TILE_MATCH_ORDER(
     "TileDrawerTest", "EmitsParentBeforeChildrenAndHaltsTheCorrectSiblingList",
     [](GameTest& fixture) {
         auto materials = fixture.root().material_database();
@@ -231,10 +231,10 @@ const GameTestRegistration tile_match_order(
                            profile ? "parse ordered matching profile" : profile.error().what()))
             return;
 
-        WorldRenderData render_data;
-        render_data.geometry = WorldGeometry(Vec2U{8, 8});
-        auto positions_equal = [](TileDrawer::MaterialPieceResultList const& pieces,
-                                  std::initializer_list<Vec2F> expected) {
+        WorldRenderData renderData;
+        renderData.geometry = WorldGeometry(Vec2U{8, 8});
+        auto positionsEqual = [](TileDrawer::MaterialPieceResultList const& pieces,
+                                 std::initializer_list<Vec2F> expected) {
             return std::ranges::equal(pieces, expected, {},
                                       [](TileDrawer::MaterialPieceResultList::value_type const&
                                              placement) { return placement.second; });
@@ -244,23 +244,23 @@ const GameTestRegistration tile_match_order(
             bool occlude = false;
             auto result =
                 TileDrawer::determine_matching_pieces(pieces, std::ref(occlude), **materials,
-                                                      *profile, render_data, {0, 0}, layer, false);
+                                                      *profile, renderData, {0, 0}, layer, false);
             if (!fixture.check(result == true,
                                result ? "match ordered profile" : result.error().what()))
                 continue;
             if (layer == TileLayer::Foreground) {
-                fixture.check(positions_equal(pieces, {{1, 0}, {2, 0}, {3, 0}}) && !occlude,
+                fixture.check(positionsEqual(pieces, {{1, 0}, {2, 0}, {3, 0}}) && !occlude,
                               "emit children after parent, apply child occlusion and halt on a "
                               "successful submatch");
             } else {
-                fixture.check(positions_equal(pieces, {{-1, 0}, {1, 0}, {4, 0}, {5, 0}}) && occlude,
+                fixture.check(positionsEqual(pieces, {{-1, 0}, {1, 0}, {4, 0}, {5, 0}}) && occlude,
                               "ignore mismatched layers, continue after a failed submatch, and "
                               "enter children before the parent halt");
             }
         }
     });
 
-const GameTestRegistration tile_damage_union(
+const GameTestRegistration TILE_DAMAGE_UNION(
     "TileDamageTest", "WeightedUnionDistinguishesMissingAndZero", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -306,7 +306,7 @@ const GameTestRegistration tile_damage_union(
     });
 
 const GameTestRegistration
-    tile_damage_health("TileDamageTest", "ZeroHealthAndExplicitImmunity", [](GameTest& fixture) {
+    TILE_DAMAGE_HEALTH("TileDamageTest", "ZeroHealthAndExplicitImmunity", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
         Json config = JsonObject{{"damageRecovery", 1},
@@ -367,7 +367,7 @@ const GameTestRegistration
         EXPECT_FALSE(maximum->sum(*maximum));
     });
 
-const GameTestRegistration tile_damage_formats(
+const GameTestRegistration TILE_DAMAGE_FORMATS(
     "TileDamageTest", "HarvestConfigPersistedJsonAndLegacyWire", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -376,10 +376,10 @@ const GameTestRegistration tile_damage_formats(
                                  {"damageFactors", JsonObject{{"fire", 2}}},
                                  {"harvestLevel", 7},
                                  {"requiredHarvestLevel", 3}};
-        auto from_config = TileDamageParameters::create(**assets, config);
-        ASSERT_TRUE(from_config);
-        EXPECT_EQ(from_config->required_harvest_level(), 7u);
-        auto persisted = from_config->to_json();
+        auto fromConfig = TileDamageParameters::create(**assets, config);
+        ASSERT_TRUE(fromConfig);
+        EXPECT_EQ(fromConfig->required_harvest_level(), 7u);
+        auto persisted = fromConfig->to_json();
         ASSERT_TRUE(persisted);
         EXPECT_EQ(*persisted, (JsonObject{{"damageRecovery", 1},
                                           {"totalHealth", 4},
@@ -394,23 +394,23 @@ const GameTestRegistration tile_damage_formats(
         EXPECT_EQ(overridden->required_harvest_level(), 0u);
 
         // Map count, enum byte, factor, recovery, unsigned harvest level, effect time, total health.
-        constexpr std::array<char, 22> bytes{1, 5, 0x40, 0,      0, 0, 0x3f, '\x80', 0, 0, 0, 0,
+        constexpr std::array<char, 22> BYTES{1, 5, 0x40, 0,      0, 0, 0x3f, '\x80', 0, 0, 0, 0,
                                              0, 7, 0x3f, '\xc0', 0, 0, 0x40, '\x80', 0, 0};
         DataStreamBuffer encoded;
         ASSERT_TRUE(encoded.write(*restored));
-        EXPECT_TRUE(std::ranges::equal(encoded.span(), bytes));
-        DataStreamExternalBuffer stream(bytes);
+        EXPECT_TRUE(std::ranges::equal(encoded.span(), BYTES));
+        DataStreamExternalBuffer stream(BYTES);
         TileDamageParameters decoded;
         ASSERT_TRUE(stream.read(decoded));
         EXPECT_EQ(stream.remaining(), 0u);
-        auto decoded_json = decoded.to_json();
-        ASSERT_TRUE(decoded_json);
-        EXPECT_EQ(*decoded_json, *persisted);
+        auto decodedJson = decoded.to_json();
+        ASSERT_TRUE(decodedJson);
+        EXPECT_EQ(*decodedJson, *persisted);
     });
 
 TEST(CollisionGenerator, RejectsUnrepresentableHaloBeforeReadingAnyTile) {
-    constexpr int low = std::numeric_limits<int>::min();
-    constexpr int high = std::numeric_limits<int>::max();
+    constexpr int LOW = std::numeric_limits<int>::min();
+    constexpr int HIGH = std::numeric_limits<int>::max();
     CollisionGenerator generator;
     unsigned reads = 0;
     generator.init([&](int, int) {
@@ -419,12 +419,12 @@ TEST(CollisionGenerator, RejectsUnrepresentableHaloBeforeReadingAnyTile) {
     });
 
     for (auto const& region :
-         {RectI({low + 1, 0}, {low + 2, 1}), RectI({0, high - 2}, {1, high - 1}),
-          RectI({low + 2, 0}, {0, 1}), RectI({0, -2}, {1, high - 2})})
+         {RectI({LOW + 1, 0}, {LOW + 2, 1}), RectI({0, HIGH - 2}, {1, HIGH - 1}),
+          RectI({LOW + 2, 0}, {0, 1}), RectI({0, -2}, {1, HIGH - 2})})
         EXPECT_FALSE(generator.get_blocks(region));
     EXPECT_EQ(reads, 0u);
 
-    auto blocks = generator.get_blocks(RectI({low + 2, high - 3}, {low + 3, high - 2}));
+    auto blocks = generator.get_blocks(RectI({LOW + 2, HIGH - 3}, {LOW + 3, HIGH - 2}));
     ASSERT_TRUE(blocks);
     EXPECT_TRUE(blocks->empty());
     EXPECT_EQ(reads, 25u);
@@ -434,7 +434,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
     // Legacy directed segment sequences. Bits name the eight neighbors in
     // row-major order from bottom left, skipping the platform at the center.
     // x = rising then falling, R/F = slope followed by its upward extension.
-    static constexpr std::string_view sequences = "-r--ff------ffff-r-r-r-r--------"
+    static constexpr std::string_view SEQUENCES = "-r--ff------ffff-r-r-r-r--------"
                                                   "ffffffff----ffff-r-r-r-r--------"
                                                   "-r--ff------ff---r---r----------"
                                                   "-f--FF------ff---r---r----------"
@@ -442,7 +442,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
                                                   "-r-rfxfx----ffff-r-r-r-r--------"
                                                   "-R--rR------ff---r---r----------"
                                                   "-R--Fx-x----ff---r---r----------";
-    static_assert(sequences.size() == 256);
+    static_assert(SEQUENCES.size() == 256);
     static_assert(CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE == 3);
     // The negative x also checks that segment origins are not normalized.
     Vec2I const space(-7, 11);
@@ -459,7 +459,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
                                                               : CollisionKind::Block;
     });
     std::size_t largest = 0;
-    for (; mask < sequences.size(); ++mask) {
+    for (; mask < SEQUENCES.size(); ++mask) {
         SCOPED_TRACE(mask);
         auto blocks = generator.get_blocks(RectI::with_size(space, {1, 1}));
         ASSERT_TRUE(blocks);
@@ -467,18 +467,18 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
         ASSERT_LE(blocks->size(), CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE);
         // A non-platform at the upper-left, upper-right or lower-right marching
         // corner contributes exactly one solid polygon, before any segments.
-        constexpr unsigned surrounding_corners = (1u << 6) | (1u << 7) | (1u << 4);
-        bool has_solid = (mask & surrounding_corners) != surrounding_corners;
-        char sequence = sequences[mask];
-        bool has_second = sequence == 'x' || sequence == 'R' || sequence == 'F';
-        ASSERT_EQ(blocks->size(), std::size_t(has_solid + 1 + has_second));
-        if (has_solid)
+        constexpr unsigned SURROUNDING_CORNERS = (1u << 6) | (1u << 7) | (1u << 4);
+        bool hasSolid = (mask & SURROUNDING_CORNERS) != SURROUNDING_CORNERS;
+        char sequence = SEQUENCES[mask];
+        bool hasSecond = sequence == 'x' || sequence == 'R' || sequence == 'F';
+        ASSERT_EQ(blocks->size(), std::size_t(hasSolid + 1 + hasSecond));
+        if (hasSolid)
             EXPECT_EQ((*blocks)[0].kind, CollisionKind::Block);
         for (auto const& block : *blocks) {
             EXPECT_EQ(block.space, space);
             EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
         }
-        auto check_segment = [&](std::size_t index, Vec2F start, Vec2F end) {
+        auto checkSegment = [&](std::size_t index, Vec2F start, Vec2F end) {
             auto const& block = (*blocks)[index];
             EXPECT_EQ(block.kind, CollisionKind::Platform);
             ASSERT_EQ(block.poly.sides(), 2u);
@@ -486,17 +486,17 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
             EXPECT_EQ(block.poly.vertices()[1], Vec2F(space) + end);
         };
         if (sequence == '-')
-            check_segment(has_solid, {0, 1}, {1, 1});
+            checkSegment(hasSolid, {0, 1}, {1, 1});
         else if (sequence == 'f' || sequence == 'F')
-            check_segment(has_solid, {1, 0}, {0, 1});
+            checkSegment(hasSolid, {1, 0}, {0, 1});
         else
-            check_segment(has_solid, {0, 0}, {1, 1});
+            checkSegment(hasSolid, {0, 0}, {1, 1});
         if (sequence == 'x')
-            check_segment(has_solid + 1, {1, 0}, {0, 1});
+            checkSegment(hasSolid + 1, {1, 0}, {0, 1});
         else if (sequence == 'R')
-            check_segment(has_solid + 1, {1, 1}, {2, 2});
+            checkSegment(hasSolid + 1, {1, 1}, {2, 2});
         else if (sequence == 'F')
-            check_segment(has_solid + 1, {0, 1}, {-1, 2});
+            checkSegment(hasSolid + 1, {0, 1}, {-1, 2});
     }
     EXPECT_EQ(largest, CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE);
 }
@@ -504,11 +504,11 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
 TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
     // Each digit is a half-tile vertex, clockwise from the bottom-left
     // corner; 8 is the center. A space separates the two hollow-corner parts.
-    static constexpr std::array<std::string_view, 20> sequences =
+    static constexpr std::array<std::string_view, 20> SEQUENCES =
         {"",      "123",  "345",  "1245",   "756",       "123567",   "7346",
          "12467", "017",  "0237", "013457", "02457",     "0156",     "02356",
          "01346", "0246", "5678", "0187",   "0238 0856", "0186 6834"};
-    static constexpr std::array<unsigned, 4> special_masks = {4, 8, 13, 14};
+    static constexpr std::array<unsigned, 4> SPECIAL_MASKS = {4, 8, 13, 14};
     std::array<Vec2I, 4> const corners = {Vec2I(0, 1), Vec2I(1, 1), Vec2I(1, 0), Vec2I(0, 0)};
     std::array<CollisionKind, 4> const kinds = {CollisionKind::Slippery, CollisionKind::Dynamic,
                                                 CollisionKind::Block, CollisionKind::Dynamic};
@@ -516,13 +516,13 @@ TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
                                           Vec2F(1, 1.5f),   Vec2F(1.5f, 1.5f), Vec2F(1.5f, 1),
                                           Vec2F(1.5f, .5f), Vec2F(1, .5f),     Vec2F(1, 1)};
     Vec2I const space(5, -7);
-    for (unsigned shape = 0; shape < sequences.size(); ++shape) {
+    for (unsigned shape = 0; shape < SEQUENCES.size(); ++shape) {
         SCOPED_TRACE(shape);
-        unsigned mask = shape < 16 ? shape : special_masks[shape - 16];
-        CollisionKind expected_kind = CollisionKind::None;
+        unsigned mask = shape < 16 ? shape : SPECIAL_MASKS[shape - 16];
+        CollisionKind expectedKind = CollisionKind::None;
         for (unsigned i = 0; i < corners.size(); ++i)
             if (mask & (1u << i))
-                expected_kind = std::max(expected_kind, kinds[i]);
+                expectedKind = std::max(expectedKind, kinds[i]);
         CollisionGenerator generator;
         generator.init([&](int x, int y) {
             auto delta = Vec2I(x, y) - space;
@@ -538,10 +538,10 @@ TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
         auto blocks = generator.get_blocks(RectI::with_size(space, {1, 1}));
         ASSERT_TRUE(blocks);
         ASSERT_EQ(blocks->size(), shape == 0 ? 0u : shape >= 18 ? 2u : 1u);
-        auto sequence = sequences[shape];
+        auto sequence = SEQUENCES[shape];
         for (auto const& block : *blocks) {
             EXPECT_EQ(block.space, space);
-            EXPECT_EQ(block.kind, expected_kind);
+            EXPECT_EQ(block.kind, expectedKind);
             EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
             auto end = sequence.find(' ');
             auto vertices = sequence.substr(0, end);
@@ -591,7 +591,7 @@ static_assert(world_impl::collision_tile_source<ServerTileSectorArray>);
 static_assert(!world_impl::collision_tile_source<TileSectorArray<int, 2>>);
 
 const GameTestRegistration
-    wrapped_line_collisions("TileSectorArrayTest", "WrappedLineCollisions", [](GameTest&) {
+    WRAPPED_LINE_COLLISIONS("TileSectorArrayTest", "WrappedLineCollisions", [](GameTest&) {
         WorldGeometry geometry(16, 16);
         ClientTileSectorArray tiles(geometry.size());
         tiles.load_default_sector({0, 0});
@@ -639,18 +639,18 @@ const GameTestRegistration
             world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 3, false);
         ASSERT_TRUE(retained);
         EXPECT_EQ(*retained, (List<Vec2I>{{5, 6}, {4, 6}}));
-        auto glancing_only =
+        auto glancingOnly =
             world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 1, false);
-        ASSERT_TRUE(glancing_only);
-        EXPECT_TRUE(glancing_only->empty());
-        auto no_candidates =
+        ASSERT_TRUE(glancingOnly);
+        EXPECT_TRUE(glancingOnly->empty());
+        auto noCandidates =
             world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 0, false);
-        ASSERT_TRUE(no_candidates);
-        EXPECT_TRUE(no_candidates->empty());
+        ASSERT_TRUE(noCandidates);
+        EXPECT_TRUE(noCandidates->empty());
     });
 
 const GameTestRegistration
-    sector_traversal("TileSectorArrayTest", "SectorTraversal", [](GameTest&) {
+    SECTOR_TRAVERSAL("TileSectorArrayTest", "SectorTraversal", [](GameTest&) {
         VisitGrid grid(2, 2);
         grid.load_sector({0, 0}, std::make_unique<VisitGrid::Array>());
         grid.load_sector({1, 1}, std::make_unique<VisitGrid::Array>());
@@ -678,9 +678,9 @@ const GameTestRegistration
                                                                    {2, 2, 2},
                                                                    {3, 2, 2}}));
         columns.visits.clear();
-        constexpr auto limit = std::numeric_limits<std::size_t>::max();
-        EXPECT_EQ(reader.eval_columns(limit, limit, limit, 0, columns, true), true);
-        EXPECT_FALSE(reader.eval_columns(0, 1, 4, limit, columns, true));
+        constexpr auto LIMIT = std::numeric_limits<std::size_t>::max();
+        EXPECT_EQ(reader.eval_columns(LIMIT, LIMIT, LIMIT, 0, columns, true), true);
+        EXPECT_FALSE(reader.eval_columns(0, 1, 4, LIMIT, columns, true));
         EXPECT_TRUE(columns.visits.empty());
 
         ASSERT_EQ(grid.eval_columns(0, 1, 4, 3,
@@ -707,7 +707,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    sector_parallel_drain("TileSectorArrayTest", "SectorParallelDrain", [](GameTest&) {
+    SECTOR_PARALLEL_DRAIN("TileSectorArrayTest", "SectorParallelDrain", [](GameTest&) {
         VisitGrid const grid(4, 1);
         WorkerPool workers("sector-drain");
         ASSERT_TRUE(workers.start(2));
@@ -735,9 +735,9 @@ const GameTestRegistration
                     return std::unexpected(std::move(result.error()));
                 return *result ? 0 : calls;
             });
-        auto serial_stop = nested.get();
-        ASSERT_TRUE(serial_stop);
-        EXPECT_EQ(serial_stop->get(), 1u);
+        auto serialStop = nested.get();
+        ASSERT_TRUE(serialStop);
+        EXPECT_EQ(serialStop->get(), 1u);
 
         std::array<unsigned, 4> visits{};
         auto stopped = grid.eval_columns_parallel(
@@ -753,10 +753,10 @@ const GameTestRegistration
 
         // Two workers: strip 1 waits while strip 2 fails and strip 3 enters. The
         // earlier submitted error must win, and the final borrowed strip must drain.
-        std::binary_semaphore last_entered(0);
-        std::latch release_first(1);
-        std::latch release_last(1);
-        StarException first_error("first submitted error");
+        std::binary_semaphore lastEntered(0);
+        std::latch releaseFirst(1);
+        std::latch releaseLast(1);
+        StarException firstError("first submitted error");
         auto run = std::async(std::launch::async, [&] {
             return grid.eval_columns_parallel(
                 workers, 0, 0, 8, 1,
@@ -765,22 +765,22 @@ const GameTestRegistration
                     if (x == 0)
                         return false;
                     if (x == 2) {
-                        release_first.wait();
-                        return std::unexpected(first_error);
+                        releaseFirst.wait();
+                        return std::unexpected(firstError);
                     }
                     if (x == 4)
                         return std::unexpected(StarException("later submitted error"));
                     if (x == 6) {
-                        last_entered.release();
-                        release_last.wait();
+                        lastEntered.release();
+                        releaseLast.wait();
                     }
                     return true;
                 },
                 true);
         });
-        bool entered = last_entered.try_acquire_for(std::chrono::seconds(5));
+        bool entered = lastEntered.try_acquire_for(std::chrono::seconds(5));
         EXPECT_TRUE(entered);
-        release_first.count_down();
+        releaseFirst.count_down();
         if (entered) {
             // The other worker can only process this sentinel after strip 1 exits.
             auto sentinel =
@@ -788,134 +788,137 @@ const GameTestRegistration
             EXPECT_EQ(sentinel.wait(5000), true);
             EXPECT_EQ(run.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
         }
-        release_last.count_down();
+        releaseLast.count_down();
         auto failed = run.get();
         ASSERT_TRUE(workers.finish());
         ASSERT_FALSE(failed);
-        EXPECT_EQ(failed.error().what(), first_error.what());
+        EXPECT_EQ(failed.error().what(), firstError.what());
     });
 
 }  // namespace
 
-const GameTestRegistration tileSectorArrayAll("TileSectorArrayTest", "All", [](GameTest& fixture) {
-    typedef TileSectorArray<int, 32> TileArray;
-    TileArray tileSectorArray({100, 100}, -1);
+const GameTestRegistration
+    TILE_SECTOR_ARRAY_ALL("TileSectorArrayTest", "All", [](GameTest& fixture) {
+        typedef TileSectorArray<int, 32> TileArray;
+        TileArray tileSectorArray({100, 100}, -1);
 
-    EXPECT_TRUE(tileSectorArray.sector_valid(TileArray::Sector(1, 1)));
-    EXPECT_TRUE(tileSectorArray.sector_valid(TileArray::Sector(3, 3)));
-    EXPECT_FALSE(tileSectorArray.sector_valid(TileArray::Sector(4, 4)));
+        EXPECT_TRUE(tileSectorArray.sector_valid(TileArray::Sector(1, 1)));
+        EXPECT_TRUE(tileSectorArray.sector_valid(TileArray::Sector(3, 3)));
+        EXPECT_FALSE(tileSectorArray.sector_valid(TileArray::Sector(4, 4)));
 
-    auto validSectors = tileSectorArray.valid_sectors_for(RectI(0, -32, 64, 32));
-    ASSERT_TRUE(validSectors);
-    EXPECT_EQ(*validSectors, List<TileArray::Sector>({{0, 0}, {1, 0}}));
+        auto validSectors = tileSectorArray.valid_sectors_for(RectI(0, -32, 64, 32));
+        ASSERT_TRUE(validSectors);
+        EXPECT_EQ(*validSectors, List<TileArray::Sector>({{0, 0}, {1, 0}}));
 
-    EXPECT_TRUE(TileArray::Sector(0, 0) == tileSectorArray.sector_for({0, 0}));
-    EXPECT_TRUE(TileArray::Sector(3, 1) == tileSectorArray.sector_for({-1, 33}));
-    EXPECT_TRUE(-1 == tileSectorArray.tile({-1, -1}));
-    EXPECT_FALSE(tileSectorArray.modify_tile({-1, -1}));
-    EXPECT_TRUE(RectI(32, 32, 64, 64) == tileSectorArray.sector_region({1, 1}));
-    EXPECT_TRUE(TileArray::Sector(0, 3) == tileSectorArray.adjacent_sector({3, 3}, {1, 0}));
+        EXPECT_TRUE(TileArray::Sector(0, 0) == tileSectorArray.sector_for({0, 0}));
+        EXPECT_TRUE(TileArray::Sector(3, 1) == tileSectorArray.sector_for({-1, 33}));
+        EXPECT_TRUE(-1 == tileSectorArray.tile({-1, -1}));
+        EXPECT_FALSE(tileSectorArray.modify_tile({-1, -1}));
+        EXPECT_TRUE(RectI(32, 32, 64, 64) == tileSectorArray.sector_region({1, 1}));
+        EXPECT_TRUE(TileArray::Sector(0, 3) == tileSectorArray.adjacent_sector({3, 3}, {1, 0}));
 
-    tileSectorArray.load_sector({0, 0}, std::make_unique<TileArray::Array>(1));
-    tileSectorArray.load_sector({1, 0}, std::make_unique<TileArray::Array>(1));
-    tileSectorArray.load_sector({2, 0}, std::make_unique<TileArray::Array>(1));
-    tileSectorArray.load_sector({3, 0}, std::make_unique<TileArray::Array>(1));
-    tileSectorArray.load_sector({0, 1}, std::make_unique<TileArray::Array>(2));
-    tileSectorArray.load_sector({1, 1}, std::make_unique<TileArray::Array>(2));
-    tileSectorArray.load_sector({2, 1}, std::make_unique<TileArray::Array>(2));
-    tileSectorArray.load_sector({3, 1}, std::make_unique<TileArray::Array>(2));
+        tileSectorArray.load_sector({0, 0}, std::make_unique<TileArray::Array>(1));
+        tileSectorArray.load_sector({1, 0}, std::make_unique<TileArray::Array>(1));
+        tileSectorArray.load_sector({2, 0}, std::make_unique<TileArray::Array>(1));
+        tileSectorArray.load_sector({3, 0}, std::make_unique<TileArray::Array>(1));
+        tileSectorArray.load_sector({0, 1}, std::make_unique<TileArray::Array>(2));
+        tileSectorArray.load_sector({1, 1}, std::make_unique<TileArray::Array>(2));
+        tileSectorArray.load_sector({2, 1}, std::make_unique<TileArray::Array>(2));
+        tileSectorArray.load_sector({3, 1}, std::make_unique<TileArray::Array>(2));
 
-    Set<Vec2I> found;
-    ASSERT_TRUE(tileSectorArray.tile_each(RectI(-2, 0, 3, 1),
-                                          [&found](Vec2I const& pos,
-                                                   int tile) -> std::expected<void, StarException> {
-                                              found.add(pos);
-                                              EXPECT_TRUE(pos[0] >= -2 && pos[0] < 3);
-                                              EXPECT_TRUE(pos[1] == 0);
-                                              EXPECT_EQ(1, tile);
-                                              return {};
-                                          }));
-    EXPECT_TRUE(found.contains(Vec2I(0, 0)));
-    EXPECT_TRUE(found.contains(Vec2I(-1, 0)));
-    EXPECT_TRUE(found.contains(Vec2I(-2, 0)));
-    EXPECT_TRUE(found.contains(Vec2I(1, 0)));
+        Set<Vec2I> found;
+        ASSERT_TRUE(tileSectorArray.tile_each(RectI(-2, 0, 3, 1),
+                                              [&found](Vec2I const& pos, int tile)
+                                                  -> std::expected<void, StarException> {
+                                                  found.add(pos);
+                                                  EXPECT_TRUE(pos[0] >= -2 && pos[0] < 3);
+                                                  EXPECT_TRUE(pos[1] == 0);
+                                                  EXPECT_EQ(1, tile);
+                                                  return {};
+                                              }));
+        EXPECT_TRUE(found.contains(Vec2I(0, 0)));
+        EXPECT_TRUE(found.contains(Vec2I(-1, 0)));
+        EXPECT_TRUE(found.contains(Vec2I(-2, 0)));
+        EXPECT_TRUE(found.contains(Vec2I(1, 0)));
 
-    ASSERT_TRUE(tileSectorArray.tile_each(RectI(-10, 0, -1, 1),
-                                          [](Vec2I const& pos,
-                                             int tile) -> std::expected<void, StarException> {
-                                              EXPECT_TRUE(pos[0] >= -10 && pos[0] < -1);
-                                              EXPECT_EQ(1, tile);
-                                              return {};
-                                          }));
+        ASSERT_TRUE(tileSectorArray.tile_each(RectI(-10, 0, -1, 1),
+                                              [](Vec2I const& pos,
+                                                 int tile) -> std::expected<void, StarException> {
+                                                  EXPECT_TRUE(pos[0] >= -10 && pos[0] < -1);
+                                                  EXPECT_EQ(1, tile);
+                                                  return {};
+                                              }));
 
-    ASSERT_TRUE(tileSectorArray.tile_each(RectI(-10, -1, -1, 0),
-                                          [](Vec2I const& pos,
-                                             int tile) -> std::expected<void, StarException> {
-                                              EXPECT_TRUE(pos[0] >= -10 && pos[0] < -1);
-                                              EXPECT_TRUE(pos[1] == -1);
-                                              EXPECT_EQ(-1, tile);
-                                              return {};
-                                          }));
+        ASSERT_TRUE(tileSectorArray.tile_each(RectI(-10, -1, -1, 0),
+                                              [](Vec2I const& pos,
+                                                 int tile) -> std::expected<void, StarException> {
+                                                  EXPECT_TRUE(pos[0] >= -10 && pos[0] < -1);
+                                                  EXPECT_TRUE(pos[1] == -1);
+                                                  EXPECT_EQ(-1, tile);
+                                                  return {};
+                                              }));
 
-    found.clear();
-    ASSERT_TRUE(tileSectorArray.tile_each(RectI(110, 101, 120, 102),
-                                          [&found](Vec2I const& pos,
-                                                   int tile) -> std::expected<void, StarException> {
-                                              found.add(pos);
-                                              EXPECT_TRUE(pos[0] >= 110 && pos[0] < 120);
-                                              EXPECT_TRUE(pos[1] == 101);
-                                              EXPECT_EQ(-1, tile);
-                                              return {};
-                                          }));
-    EXPECT_TRUE(found.contains(Vec2I(110, 101)));
-    EXPECT_TRUE(found.contains(Vec2I(119, 101)));
+        found.clear();
+        ASSERT_TRUE(tileSectorArray.tile_each(RectI(110, 101, 120, 102),
+                                              [&found](Vec2I const& pos, int tile)
+                                                  -> std::expected<void, StarException> {
+                                                  found.add(pos);
+                                                  EXPECT_TRUE(pos[0] >= 110 && pos[0] < 120);
+                                                  EXPECT_TRUE(pos[1] == 101);
+                                                  EXPECT_EQ(-1, tile);
+                                                  return {};
+                                              }));
+        EXPECT_TRUE(found.contains(Vec2I(110, 101)));
+        EXPECT_TRUE(found.contains(Vec2I(119, 101)));
 
-    auto workers = fixture.root().workers();
-    ASSERT_TRUE(workers);
-    auto res1 =
-        tileSectorArray.tile_each_result(workers->get(), RectI(110, 110, 120, 120),
-                                         [](Vec2I const& pos,
-                                            int tile) -> std::expected<int, StarException> {
-                                             return (pos[0] >= 110 && pos[0] < 120 &&
-                                                     pos[1] >= 110 && pos[1] < 120 && tile == -1)
-                                                        ? 1
-                                                        : 0;
-                                         });
-    ASSERT_TRUE(res1);
-    MultiArray<int, 2> res1comp({10, 10}, 1);
+        auto workers = fixture.root().workers();
+        ASSERT_TRUE(workers);
+        auto res1 =
+            tileSectorArray.tile_each_result(workers->get(), RectI(110, 110, 120, 120),
+                                             [](Vec2I const& pos,
+                                                int tile) -> std::expected<int, StarException> {
+                                                 return (pos[0] >= 110 && pos[0] < 120 &&
+                                                         pos[1] >= 110 && pos[1] < 120 &&
+                                                         tile == -1)
+                                                            ? 1
+                                                            : 0;
+                                             });
+        ASSERT_TRUE(res1);
+        MultiArray<int, 2> res1comp({10, 10}, 1);
 
-    EXPECT_TRUE(res1->extents() == res1comp.extents());
-    res1->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
+        EXPECT_TRUE(res1->extents() == res1comp.extents());
+        res1->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
 
-    auto res2 =
-        tileSectorArray.tile_each_result(workers->get(), RectI(32, 32, 64, 64),
-                                         [](Vec2I const& pos,
-                                            int tile) -> std::expected<int, StarException> {
-                                             return (pos[0] >= 32 && pos[0] < 64 && pos[1] >= 32 &&
-                                                     pos[1] < 64 && tile == 2)
-                                                        ? 1
-                                                        : 0;
-                                         });
-    ASSERT_TRUE(res2);
-    MultiArray<int, 2> res2comp({32, 32}, 1);
+        auto res2 =
+            tileSectorArray.tile_each_result(workers->get(), RectI(32, 32, 64, 64),
+                                             [](Vec2I const& pos,
+                                                int tile) -> std::expected<int, StarException> {
+                                                 return (pos[0] >= 32 && pos[0] < 64 &&
+                                                         pos[1] >= 32 && pos[1] < 64 && tile == 2)
+                                                            ? 1
+                                                            : 0;
+                                             });
+        ASSERT_TRUE(res2);
+        MultiArray<int, 2> res2comp({32, 32}, 1);
 
-    EXPECT_TRUE(res2->extents() == res2comp.extents());
-    res2->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
+        EXPECT_TRUE(res2->extents() == res2comp.extents());
+        res2->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
 
-    auto res3 = tileSectorArray.tile_each_result(workers->get(), RectI(-10, -10, 1, 1),
-                                                 [](Vec2I const& pos,
-                                                    int tile) -> std::expected<int, StarException> {
-                                                     if (pos[1] < 0)
-                                                         return tile == -1;
-                                                     else
-                                                         return tile == 1;
-                                                 });
-    ASSERT_TRUE(res3);
-    MultiArray<int, 2> res3comp({11, 11}, 1);
+        auto res3 =
+            tileSectorArray.tile_each_result(workers->get(), RectI(-10, -10, 1, 1),
+                                             [](Vec2I const& pos,
+                                                int tile) -> std::expected<int, StarException> {
+                                                 if (pos[1] < 0)
+                                                     return tile == -1;
+                                                 else
+                                                     return tile == 1;
+                                             });
+        ASSERT_TRUE(res3);
+        MultiArray<int, 2> res3comp({11, 11}, 1);
 
-    EXPECT_TRUE(res3->extents() == res3comp.extents());
-    res3->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
-});
+        EXPECT_TRUE(res3->extents() == res3comp.extents());
+        res3->for_each([](Array2S const&, int elem) { EXPECT_TRUE(elem == 1); });
+    });
 
 namespace {
 
@@ -967,35 +970,35 @@ static_assert(std::same_as<decltype(std::declval<IntGrid const&>().sector({})),
 static_assert(std::same_as<decltype(std::declval<IntGrid const&>().get(0, 0)),
                            std::optional<std::reference_wrapper<int const>>>);
 
-const GameTestRegistration sector_ranges("TileSectorArrayTest", "SectorRanges", [](GameTest&) {
+const GameTestRegistration SECTOR_RANGES("TileSectorArrayTest", "SectorRanges", [](GameTest&) {
     IntGrid grid(3, 2);
     EXPECT_EQ(grid.width(), 6u);
     EXPECT_EQ(grid.height(), 4u);
-    auto clipped_edges = grid.sector_range(1, 1, 5, 2);
-    ASSERT_TRUE(clipped_edges);
-    EXPECT_EQ(clipped_edges->min, Vec2S(0, 0));
-    EXPECT_EQ(clipped_edges->max, Vec2S(3, 2));
+    auto clippedEdges = grid.sector_range(1, 1, 5, 2);
+    ASSERT_TRUE(clippedEdges);
+    EXPECT_EQ(clippedEdges->min, Vec2S(0, 0));
+    EXPECT_EQ(clippedEdges->max, Vec2S(3, 2));
     auto exact = grid.sector_range(2, 0, 2, 2);
     ASSERT_TRUE(exact);
     EXPECT_EQ(exact->min, Vec2S(1, 0));
     EXPECT_EQ(exact->max, Vec2S(2, 1));
 
-    constexpr auto limit = std::numeric_limits<std::size_t>::max();
+    constexpr auto LIMIT = std::numeric_limits<std::size_t>::max();
     for (auto empty : {grid.sector_range(1, 1, 0, 2), grid.sector_range(1, 1, 3, 0),
-                       grid.sector_range(limit, limit, limit, 0)}) {
+                       grid.sector_range(LIMIT, LIMIT, LIMIT, 0)}) {
         ASSERT_TRUE(empty);
         EXPECT_EQ(empty->min, empty->max);
     }
     for (auto invalid :
          {grid.sector_range(5, 3, 2, 1), grid.sector_range(0, 4, 1, 1),
-          grid.sector_range(1, 1, limit, 1), grid.sector_range(limit, limit, 2, 2)}) {
+          grid.sector_range(1, 1, LIMIT, 1), grid.sector_range(LIMIT, LIMIT, 2, 2)}) {
         ASSERT_FALSE(invalid);
         EXPECT_TRUE(invalid.error().is<OutOfRangeException>());
     }
 });
 
 const GameTestRegistration
-    sector_ownership("TileSectorArrayTest", "SectorOwnership", [](GameTest&) {
+    SECTOR_OWNERSHIP("TileSectorArrayTest", "SectorOwnership", [](GameTest&) {
         IntGrid grid(3, 2);
         auto block = std::make_unique<IntGrid::Array>();
         EXPECT_EQ(block->elements, (std::array<int, 4>{}));
@@ -1045,26 +1048,26 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    sector_element_contracts("TileSectorArrayTest", "SectorElementContracts", [](GameTest&) {
+    SECTOR_ELEMENT_CONTRACTS("TileSectorArrayTest", "SectorElementContracts", [](GameTest&) {
         AssignOnlyTile fill;
         fill.value = 17;
         AssignGrid::Array filled(fill);
         for (auto const& tile : filled.elements)
             EXPECT_EQ(tile.value, 17);
 
-        CopyGrid copy_grid(1, 1);
+        CopyGrid copyGrid(1, 1);
         auto copyable = std::make_unique<CopyGrid::Array>();
         (*copyable)(1, 1).value = 31;
-        copy_grid.load_sector({0, 0}, std::move(copyable));
-        auto copy = std::as_const(copy_grid).copy_sector({0, 0});
+        copyGrid.load_sector({0, 0}, std::move(copyable));
+        auto copy = std::as_const(copyGrid).copy_sector({0, 0});
         ASSERT_TRUE(copy);
         EXPECT_EQ((*copy)(1, 1).value, 31);
 
-        MoveGrid move_grid(1, 1);
+        MoveGrid moveGrid(1, 1);
         auto movable = std::make_unique<MoveGrid::Array>();
         (*movable)(1, 0) = std::make_unique<int>(47);
-        move_grid.load_sector({0, 0}, std::move(movable));
-        auto taken = move_grid.take_sector({0, 0});
+        moveGrid.load_sector({0, 0}, std::move(movable));
+        auto taken = moveGrid.take_sector({0, 0});
         ASSERT_TRUE(taken);
         ASSERT_TRUE((*taken)(1, 0));
         EXPECT_EQ(*(*taken)(1, 0), 47);
@@ -1095,7 +1098,7 @@ struct AliasingTileTarget {
 };
 
 const GameTestRegistration
-    tile_output_storage("TileSectorArrayTest", "ProxyAndAliasedOutput", [](GameTest& fixture) {
+    TILE_OUTPUT_STORAGE("TileSectorArrayTest", "ProxyAndAliasedOutput", [](GameTest& fixture) {
         auto pool = fixture.root().workers();
         ASSERT_TRUE(pool);
         auto& workers = pool->get();
@@ -1153,22 +1156,21 @@ const GameTestRegistration
         EXPECT_EQ(calls, (std::vector<int>{1, 1, 2, 2}));
         EXPECT_EQ(sequence.next, 2);
 
-        auto const& read_only = tiles;
+        auto const& readOnly = tiles;
         std::vector<Vec2I> columns;
-        auto scanned =
-            read_only.tile_each_columns(RectI(-1, -1, 2, 3),
-                                        [&](Vec2I const& pos, std::span<int const> column)
-                                            -> std::expected<void, StarException> {
-                                            EXPECT_EQ(column.size(), 2u);
-                                            EXPECT_EQ(column.front(), 17);
-                                            columns.push_back(pos);
-                                            return {};
-                                        });
+        auto scanned = readOnly.tile_each_columns(RectI(-1, -1, 2, 3),
+                                                  [&](Vec2I const& pos, std::span<int const> column)
+                                                      -> std::expected<void, StarException> {
+                                                      EXPECT_EQ(column.size(), 2u);
+                                                      EXPECT_EQ(column.front(), 17);
+                                                      columns.push_back(pos);
+                                                      return {};
+                                                  });
         ASSERT_TRUE(scanned);
         EXPECT_EQ(columns, (std::vector<Vec2I>{{0, 0}, {1, 0}}));
     });
 
-const GameTestRegistration tile_geometry_extremes(
+const GameTestRegistration TILE_GEOMETRY_EXTREMES(
     "TileSectorArrayTest", "EmptyWorldAndExtremeWrap", [](GameTest& fixture) {
         auto pool = fixture.root().workers();
         ASSERT_TRUE(pool);
@@ -1211,13 +1213,13 @@ const GameTestRegistration tile_geometry_extremes(
                                                  });
             ASSERT_TRUE(values);
             for (int i = 0; i < 3; ++i) {
-                int canonical_x = ((x + i) % 5 + 5) % 5;
-                EXPECT_EQ((*values)(i, 0), canonical_x == 2 || canonical_x == 3 ? 9 : -1);
+                int canonicalX = ((x + i) % 5 + 5) % 5;
+                EXPECT_EQ((*values)(i, 0), canonicalX == 2 || canonicalX == 3 ? 9 : -1);
             }
         }
-        auto no_rows = tiles.valid_sectors_for(RectI(low, 3, high, 4));
-        ASSERT_TRUE(no_rows);
-        EXPECT_TRUE(no_rows->empty());
+        auto noRows = tiles.valid_sectors_for(RectI(low, 3, high, 4));
+        ASSERT_TRUE(noRows);
+        EXPECT_TRUE(noRows->empty());
         EXPECT_FALSE(
             tiles.tile_satisfies({high, 0}, 1,
                                  [](Vec2I const&, int) -> std::expected<bool, StarException> {
@@ -1226,7 +1228,7 @@ const GameTestRegistration tile_geometry_extremes(
     });
 
 const GameTestRegistration
-    wrapped_cache_rebuild("TileSectorArrayTest", "WrappedCollisionCacheRebuild", [](GameTest&) {
+    WRAPPED_CACHE_REBUILD("TileSectorArrayTest", "WrappedCollisionCacheRebuild", [](GameTest&) {
         TileSectorArray<ServerTile, 4> tiles({12, 4});
         tiles.load_default_sector({0, 0});
         tiles.load_default_sector({2, 0});
@@ -1246,7 +1248,7 @@ const GameTestRegistration
             return tiles.tile({x, y}).get_collision();
         });
 
-        auto expect_flat = [&](int x) {
+        auto expectFlat = [&](int x) {
             auto const& cache = tiles.tile({x, 1}).collisionCache;
             ASSERT_EQ(cache.size(), 1u);
             auto const& block = cache.front();
@@ -1258,26 +1260,26 @@ const GameTestRegistration
             EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
         };
         ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
-        expect_flat(-1);
-        expect_flat(0);
+        expectFlat(-1);
+        expectFlat(0);
 
         world_impl::invalidate_collision_cache(tiles, {-1, 1, 1, 2});
         fail = true;
         EXPECT_FALSE(world_impl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
         EXPECT_TRUE(tiles.tile({-1, 1}).collisionCacheDirty);
-        expect_flat(-1);  // Failure cannot publish empty or partially generated geometry.
+        expectFlat(-1);  // Failure cannot publish empty or partially generated geometry.
         fail = false;
-        RectI const multi_wrap(-20, 1, 28, 2);
-        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
+        RectI const multiWrap(-20, 1, 28, 2);
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multiWrap, generator));
         for (int x : {0, 1, 2, 3, 8, 9, 10, 11})
-            expect_flat(x);
+            expectFlat(x);
 
         samples = 0;
-        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multiWrap, generator));
         EXPECT_EQ(samples, 0);
         tiles.modify_tile({0, 1})->get().collisionCacheDirty = true;
         tiles.modify_tile({11, 1})->get().collisionCacheDirty = true;
-        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multiWrap, generator));
         EXPECT_EQ(samples, 2 * 5 * 5);  // Two one-tile rebuilds with their full halos.
 
         int visits = 0;
@@ -1313,7 +1315,7 @@ struct SingleBlockTile : ServerTile {
     StaticList<CollisionBlock, 1> collisionCache;
 };
 
-const GameTestRegistration cache_refill_retry(
+const GameTestRegistration CACHE_REFILL_RETRY(
     "TileSectorArrayTest", "CollisionRefillFailureRetriesWholeWindow", [](GameTest&) {
         TileSectorArray<SingleBlockTile, 4> tiles({4, 4});
         tiles.load_default_sector({0, 0});
@@ -1341,7 +1343,7 @@ const GameTestRegistration cache_refill_retry(
     });
 
 const GameTestRegistration
-    effective_tile_collision("TileSectorArrayTest", "ObjectCollisionInvalidation", [](GameTest&) {
+    EFFECTIVE_TILE_COLLISION("TileSectorArrayTest", "ObjectCollisionInvalidation", [](GameTest&) {
         ServerTile tile;
         ASSERT_TRUE(tile.update_collision(CollisionKind::Block));
         tile.collisionCacheDirty = false;
@@ -1363,14 +1365,14 @@ using FallingMove = std::pair<Vec2I, Vec2I>;
 struct FallingGrid : FallingBlocksFacade {
     enum class Fault { None, Source, Target, BeforeMove, AfterMove, Unwritable };
     Fault fault = Fault::None;
-    Vec2I fault_pos{};
+    Vec2I faultPos{};
     std::map<Vec2I, FallingBehavior> tiles;
     std::vector<Vec2I> sources;
     std::vector<Vec2I> targets;
     std::vector<FallingMove> moves;
 
     bool take_fault(Fault kind, Vec2I const& pos) {
-        if (kind != fault || pos != fault_pos)
+        if (kind != fault || pos != faultPos)
             return false;
         fault = Fault::None;
         return true;
@@ -1410,33 +1412,33 @@ struct FallingGrid : FallingBlocksFacade {
 };
 
 const GameTestRegistration
-    falling_limits("FallingBlocksTest", "ProbabilityAndClippedNeighborhoods", [](GameTest&) {
+    FALLING_LIMITS("FallingBlocksTest", "ProbabilityAndClippedNeighborhoods", [](GameTest&) {
         auto grid = std::make_shared<FallingGrid>();
         for (double p : {-0.01, 1.000000001, std::numeric_limits<double>::infinity(),
                          std::numeric_limits<double>::quiet_NaN()})
             EXPECT_FALSE(FallingBlocksAgent::create(grid, 1, p));
         auto agent = FallingBlocksAgent::create(grid, 1, 1);
         ASSERT_TRUE(agent);
-        constexpr int lo = std::numeric_limits<int>::min();
-        constexpr int hi = std::numeric_limits<int>::max();
-        (*agent)->visit_location({lo, lo});
-        (*agent)->visit_location({hi, hi});
-        grid->tiles[{lo, lo}] = FallingBehavior::Cascading;
-        grid->tiles[{hi, hi}] = FallingBehavior::Cascading;
-        grid->tiles[{hi, hi - 1}] = FallingBehavior::Stationary;
+        constexpr int LO = std::numeric_limits<int>::min();
+        constexpr int HI = std::numeric_limits<int>::max();
+        (*agent)->visit_location({LO, LO});
+        (*agent)->visit_location({HI, HI});
+        grid->tiles[{LO, LO}] = FallingBehavior::Cascading;
+        grid->tiles[{HI, HI}] = FallingBehavior::Cascading;
+        grid->tiles[{HI, HI - 1}] = FallingBehavior::Stationary;
         ASSERT_TRUE((*agent)->update());
         EXPECT_EQ((std::set<Vec2I>(grid->sources.begin(), grid->sources.end())),
-                  (std::set<Vec2I>{{lo, lo},
-                                   {lo, lo + 1},
-                                   {lo + 1, lo},
-                                   {lo + 1, lo + 1},
-                                   {hi - 1, hi},
-                                   {hi, hi}}));
-        EXPECT_EQ(grid->targets, (std::vector<Vec2I>{{hi, hi - 1}, {hi - 1, hi - 1}}));
-        EXPECT_EQ(grid->moves, (std::vector<FallingMove>{{{hi, hi}, {hi - 1, hi - 1}}}));
+                  (std::set<Vec2I>{{LO, LO},
+                                   {LO, LO + 1},
+                                   {LO + 1, LO},
+                                   {LO + 1, LO + 1},
+                                   {HI - 1, HI},
+                                   {HI, HI}}));
+        EXPECT_EQ(grid->targets, (std::vector<Vec2I>{{HI, HI - 1}, {HI - 1, HI - 1}}));
+        EXPECT_EQ(grid->moves, (std::vector<FallingMove>{{{HI, HI}, {HI - 1, HI - 1}}}));
     });
 
-const GameTestRegistration falling_quiet("FallingBlocksTest",
+const GameTestRegistration FALLING_QUIET("FallingBlocksTest",
                                          "StationaryAndUnwritableDoNotPropagate", [](GameTest&) {
                                              auto grid = std::make_shared<FallingGrid>();
                                              auto agent = FallingBlocksAgent::create(grid, 23, 1);
@@ -1445,7 +1447,7 @@ const GameTestRegistration falling_quiet("FallingBlocksTest",
                                              (*agent)->visit_location({3, 4});
                                              grid->tiles[{3, 4}] = FallingBehavior::Falling;
                                              grid->fault = FallingGrid::Fault::Unwritable;
-                                             grid->fault_pos = {3, 4};
+                                             grid->faultPos = {3, 4};
                                              ASSERT_TRUE((*agent)->update());
                                              EXPECT_EQ(grid->sources.size(), 32u * 31u);
                                              EXPECT_EQ(grid->targets, (std::vector<Vec2I>{{3, 3}}));
@@ -1456,7 +1458,7 @@ const GameTestRegistration falling_quiet("FallingBlocksTest",
                                          });
 
 const GameTestRegistration
-    falling_column("FallingBlocksTest", "ImmediateColumnVersusNextTick", [](GameTest&) {
+    FALLING_COLUMN("FallingBlocksTest", "ImmediateColumnVersusNextTick", [](GameTest&) {
         for (double probability : {0., 1.}) {
             auto grid = std::make_shared<FallingGrid>();
             auto agent = FallingBlocksAgent::create(grid, 91, probability);
@@ -1478,7 +1480,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    falling_contention("FallingBlocksTest", "SeededSlopeContention", [](GameTest&) {
+    FALLING_CONTENTION("FallingBlocksTest", "SeededSlopeContention", [](GameTest&) {
         // The first pair shares exactly one destination. Later independent two-sided
         // slopes expose the subsequent direction draws, including the draw after a
         // successful move at probability zero, but none after an unwritable move.
@@ -1497,7 +1499,7 @@ const GameTestRegistration
                 grid->tiles[{x, 1}] = FallingBehavior::Stationary;
             }
             grid->fault = FallingGrid::Fault::Unwritable;
-            grid->fault_pos = {10, 2};
+            grid->faultPos = {10, 2};
             RandomSource random(seed);
             auto ordered = candidates.values();
             random.shuffle(ordered);
@@ -1514,7 +1516,7 @@ const GameTestRegistration
                 } else {
                     to[0] = from[0] + (random.next_bool() ? -1 : 1);
                 }
-                if (from == grid->fault_pos)
+                if (from == grid->faultPos)
                     continue;
                 expected.emplace_back(from, to);
                 random.uniform_float();
@@ -1526,7 +1528,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    falling_resume("FallingBlocksTest", "ResumeTailNextWaveAndDeferredWork", [](GameTest&) {
+    FALLING_RESUME("FallingBlocksTest", "ResumeTailNextWaveAndDeferredWork", [](GameTest&) {
         using Fault = FallingGrid::Fault;
         auto setup = [] {
             auto grid = std::make_shared<FallingGrid>();
@@ -1552,7 +1554,7 @@ const GameTestRegistration
             prime(**uninterrupted);
             prime(**agent);
             grid->fault = fault;
-            grid->fault_pos = fault == Fault::Target ? Vec2I{5, 3} : Vec2I{4, 4};
+            grid->faultPos = fault == Fault::Target ? Vec2I{5, 3} : Vec2I{4, 4};
             ASSERT_TRUE((*uninterrupted)->update());
             ASSERT_FALSE((*agent)->update());
             // New external edits during the interruption belong to the next tick.

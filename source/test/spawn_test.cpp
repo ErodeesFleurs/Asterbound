@@ -83,30 +83,30 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
     WorldRenderData frame;
     frame.entityDrawables.resize(2);
     FrameLayers<EntityDrawableGroup> routes;
-    constexpr EntityRenderLayer shared_layer = 0;
-    std::array<std::uintptr_t, 4> stable_storage{};
-    std::array<std::array<std::uintptr_t, 4>, 2> vehicle_storage{};
+    constexpr EntityRenderLayer SHARED_LAYER = 0;
+    std::array<std::uintptr_t, 4> stableStorage{};
+    std::array<std::array<std::uintptr_t, 4>, 2> vehicleStorage{};
     for (EntityRenderLayer i = 0; i < 1024; ++i) {
         // Stable first, then change one simulated vehicle layer every frame.
-        auto const vehicle_layer = i < 16 ? 1u : i;
+        auto const vehicleLayer = i < 16 ? 1u : i;
         frame.prepare_frame();
         auto& first = frame.entityDrawables[0];
         auto& second = frame.entityDrawables[1];
         first.highlightEffect.level = 0.25f;
         second.highlightEffect.level = 0.75f;
-        first.layers.append(vehicle_layer, {});
-        first.layers.append(shared_layer, {});
-        second.layers.append(shared_layer, {});
+        first.layers.append(vehicleLayer, {});
+        first.layers.append(SHARED_LAYER, {});
+        second.layers.append(SHARED_LAYER, {});
         route_entity_drawables(routes, frame.entityDrawables);
 
-        auto const bucket_count = i < 16 ? 2 : 3;
-        ASSERT_EQ(std::ranges::distance(first.layers), bucket_count);
+        auto const bucketCount = i < 16 ? 2 : 3;
+        ASSERT_EQ(std::ranges::distance(first.layers), bucketCount);
         ASSERT_EQ(std::ranges::distance(second.layers), 1);
-        ASSERT_EQ(std::ranges::distance(routes), bucket_count);
+        ASSERT_EQ(std::ranges::distance(routes), bucketCount);
         auto const& shared = *routes.begin();
         auto const& vehicle = *std::prev(routes.end());
-        ASSERT_EQ(vehicle.first, vehicle_layer);
-        ASSERT_EQ(shared.first, shared_layer);
+        ASSERT_EQ(vehicle.first, vehicleLayer);
+        ASSERT_EQ(shared.first, SHARED_LAYER);
         ASSERT_EQ(vehicle.second.size(), 1u);
         ASSERT_EQ(shared.second.size(), 2u);
         EXPECT_EQ(shared.second[0].highlightEffect.level, 0.25f);
@@ -114,7 +114,7 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
         EXPECT_EQ(&shared.second[0].drawables.get(), &first.layers.begin()->second);
         EXPECT_EQ(&shared.second[1].drawables.get(), &second.layers.begin()->second);
         auto const& source = *std::prev(first.layers.end());
-        ASSERT_EQ(source.first, vehicle_layer);
+        ASSERT_EQ(source.first, vehicleLayer);
         EXPECT_EQ(&vehicle.second.front().drawables.get(), &source.second);
         // Nodes and list buffers survive, including the stable key encountered
         // *after* a new key. Churn needs only two alternating vehicle buckets.
@@ -129,13 +129,13 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
                                 reinterpret_cast<std::uintptr_t>(
                                     shared.second[1].drawables.get().data())};
         if (i == 0) {
-            stable_storage = stable;
-            vehicle_storage.fill(changing);
+            stableStorage = stable;
+            vehicleStorage.fill(changing);
         }
         if (i == 16)
-            vehicle_storage[0] = changing;
-        EXPECT_EQ(stable, stable_storage);
-        ASSERT_EQ(changing, vehicle_storage[i % 2]);
+            vehicleStorage[0] = changing;
+        EXPECT_EQ(stable, stableStorage);
+        ASSERT_EQ(changing, vehicleStorage[i % 2]);
     }
     // When a layer disappears and stays absent, release its node and buffer.
     for (int i = 0; i < 3; ++i) {
@@ -147,8 +147,8 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
 }
 
 [[nodiscard]] std::expected<TestUniverse::ReadyWorld, StarException>
-validateWorld(Root& root, TestUniverse& testUniverse, std::int64_t timeoutMilliseconds = 60000) {
-    auto ready = testUniverse.waitForWorldReady(timeoutMilliseconds);
+validate_world(Root& root, TestUniverse& testUniverse, std::int64_t timeoutMilliseconds = 60000) {
+    auto ready = testUniverse.wait_for_world_ready(timeoutMilliseconds);
     if (!ready)
         return std::unexpected(std::move(ready.error()));
 
@@ -172,15 +172,15 @@ validateWorld(Root& root, TestUniverse& testUniverse, std::int64_t timeoutMillis
 }
 
 const GameTestRegistration
-    randomCelestialWorld("SpawnTest", "RandomCelestialWorld", [](GameTest& fixture) {
-        auto celestial_database = CelestialMasterDatabase::create(fixture.root());
-        ASSERT_TRUE(celestial_database);
+    RANDOM_CELESTIAL_WORLD("SpawnTest", "RandomCelestialWorld", [](GameTest& fixture) {
+        auto celestialDatabase = CelestialMasterDatabase::create(fixture.root());
+        ASSERT_TRUE(celestialDatabase);
         auto celestialWorld =
-            (*celestial_database)
+            (*celestialDatabase)
                 ->find_random_world(10, 50,
                                     [&](CelestialCoordinate const& coord)
                                         -> std::expected<bool, StarException> {
-                                        auto parameters = (*celestial_database)->parameters(coord);
+                                        auto parameters = (*celestialDatabase)->parameters(coord);
                                         if (!parameters)
                                             return std::unexpected(std::move(parameters.error()));
                                         return (*parameters)->is_visitable();
@@ -191,25 +191,25 @@ const GameTestRegistration
         auto testUniverse = TestUniverse::create(fixture.root(), Vec2U(100, 100));
         ASSERT_TRUE(testUniverse);
         WorldId worldId = CelestialWorldId(**celestialWorld);
-        ASSERT_TRUE((*testUniverse)->warpPlayer(worldId));
-        EXPECT_EQ((*testUniverse)->currentPlayerWorld(), worldId);
-        auto ready = validateWorld(fixture.root(), **testUniverse);
+        ASSERT_TRUE((*testUniverse)->warp_player(worldId));
+        EXPECT_EQ((*testUniverse)->current_player_world(), worldId);
+        auto ready = validate_world(fixture.root(), **testUniverse);
         ASSERT_TRUE(ready) << ready.error().what();
         EXPECT_GT(ready->readyServerStep, ready->firstServerStep);
         EXPECT_FALSE(ready->drawables.empty());
         ASSERT_TRUE((*testUniverse)->close());
     });
 
-const GameTestRegistration celestialCoordinatorMigration(
+const GameTestRegistration CELESTIAL_COORDINATOR_MIGRATION(
     "SpawnTest", "CelestialCoordinatorLua55Migration", [](GameTest& fixture) {
         // This exact world exposed vanilla npccombat.lua's reassigned loop control.
         auto worldId = parse_world_id("CelestialWorld:399373772:-84992261:-27065884:9");
         ASSERT_TRUE(worldId) << worldId.error().what();
         auto testUniverse = TestUniverse::create(fixture.root(), Vec2U(100, 100));
         ASSERT_TRUE(testUniverse);
-        ASSERT_TRUE((*testUniverse)->warpPlayer(*worldId));
-        EXPECT_EQ((*testUniverse)->currentPlayerWorld(), *worldId);
-        auto ready = validateWorld(fixture.root(), **testUniverse);
+        ASSERT_TRUE((*testUniverse)->warp_player(*worldId));
+        EXPECT_EQ((*testUniverse)->current_player_world(), *worldId);
+        auto ready = validate_world(fixture.root(), **testUniverse);
         ASSERT_TRUE(ready) << ready.error().what();
         EXPECT_GT(ready->readyServerStep, ready->firstServerStep);
         EXPECT_GT(ready->observedScriptedNpcs, 0u);
@@ -224,7 +224,7 @@ const GameTestRegistration celestialCoordinatorMigration(
     });
 
 const GameTestRegistration
-    randomInstanceWorld("SpawnTest", "RandomInstanceWorld", [](GameTest& fixture) {
+    RANDOM_INSTANCE_WORLD("SpawnTest", "RandomInstanceWorld", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto assets = root.assets();
         ASSERT_TRUE(assets);
@@ -240,49 +240,48 @@ const GameTestRegistration
 
         auto testUniverse = TestUniverse::create(root, Vec2U(100, 100));
         ASSERT_TRUE(testUniverse);
-        ASSERT_TRUE((*testUniverse)->warpPlayer(instanceWorld));
-        EXPECT_EQ((*testUniverse)->currentPlayerWorld(), instanceWorld);
+        ASSERT_TRUE((*testUniverse)->warp_player(instanceWorld));
+        EXPECT_EQ((*testUniverse)->current_player_world(), instanceWorld);
         // A bounded failure must leave the same real universe usable for a retry.
-        auto timedOut = validateWorld(root, **testUniverse, 0);
+        auto timedOut = validate_world(root, **testUniverse, 0);
         ASSERT_FALSE(timedOut);
         EXPECT_TRUE(timedOut.error().is<TestUniverseTimeoutException>());
-        EXPECT_EQ((*testUniverse)->currentPlayerWorld(), instanceWorld);
-        auto ready = validateWorld(root, **testUniverse);
+        EXPECT_EQ((*testUniverse)->current_player_world(), instanceWorld);
+        auto ready = validate_world(root, **testUniverse);
         ASSERT_TRUE(ready) << ready.error().what();
         EXPECT_GT(ready->readyServerStep, ready->firstServerStep);
         EXPECT_FALSE(ready->drawables.empty());
         ASSERT_TRUE((*testUniverse)->close());
-        auto closed = (*testUniverse)->waitForWorldReady();
+        auto closed = (*testUniverse)->wait_for_world_ready();
         ASSERT_FALSE(closed);
         EXPECT_TRUE(closed.error().is<TestUniverseException>());
         ASSERT_TRUE((*testUniverse)->close());
     });
 
-const GameTestRegistration client_liquid_prediction(
+const GameTestRegistration CLIENT_LIQUID_PREDICTION(
     "SpawnTest", "LiquidCollectionPredictsAbsoluteRemainders", [](GameTest& fixture) {
-        auto check_result = [&](auto const& result, std::string_view action,
-                                std::source_location at = std::source_location::current()) {
+        auto checkResult = [&](auto const& result, std::string_view action,
+                               std::source_location at = std::source_location::current()) {
             return fixture.check(bool(result), result ? action : result.error().what(), at);
         };
         auto directory = File::temporary_directory(fixture.root().random());
-        if (!check_result(directory, "create liquid prediction fixture directory"))
+        if (!checkResult(directory, "create liquid prediction fixture directory"))
             return;
         auto cleanup = make_scope_exit([&] {
-            check_result(File::remove_all(*directory),
-                         "remove liquid prediction fixture directory");
+            checkResult(File::remove_all(*directory), "remove liquid prediction fixture directory");
         });
         auto overlay = File::relative_to(*directory, "assets");
         auto items = File::relative_to(overlay, "items");
-        if (!check_result(File::create_directories(items), "create item patch directory"))
+        if (!checkResult(File::create_directories(items), "create item patch directory"))
             return;
-        if (!check_result(File::write_file(String(R"([
+        if (!checkResult(File::write_file(String(R"([
     {"op":"replace","path":"/liquidItems/bucketSize","value":1}
   ])"),
-                                           File::relative_to(items,
-                                                             "defaultParameters.config.patch")),
-                          "write one-unit bucket patch"))
+                                          File::relative_to(items,
+                                                            "defaultParameters.config.patch")),
+                         "write one-unit bucket patch"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -290,17 +289,17 @@ const GameTestRegistration client_liquid_prediction(
         settings.logFile = {};
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
-        if (!check_result(root, "create private liquid prediction root"))
+        if (!checkResult(root, "create private liquid prediction root"))
             return;
         auto universe = TestUniverse::create(**root, {100, 100});
-        if (!check_result(universe, "start isolated test universe"))
+        if (!checkResult(universe, "start isolated test universe"))
             return;
         auto close = make_scope_exit(
-            [&] { check_result((*universe)->close(), "close isolated test universe"); });
+            [&] { checkResult((*universe)->close(), "close isolated test universe"); });
         (*universe)->client()->main_player()->log().set_intro_complete(true);
-        if (!check_result((*universe)->warpPlayer(InstanceWorldId("outpost")), "warp to outpost"))
+        if (!checkResult((*universe)->warp_player(InstanceWorldId("outpost")), "warp to outpost"))
             return;
-        auto world = (*universe)->worldClient();
+        auto world = (*universe)->world_client();
         if (!fixture.check(bool(world), "get loaded client world"))
             return;
 
@@ -313,30 +312,30 @@ const GameTestRegistration client_liquid_prediction(
         air.collision = CollisionKind::None;
         air.dungeonId = NO_DUNGEON_ID;
         patch->min = {8, 8};
-        if (!check_result(patch->array.set_size({7, 7}, air), "allocate authoritative tile patch"))
+        if (!checkResult(patch->array.set_size({7, 7}, air), "allocate authoritative tile patch"))
             return;
-        constexpr LiquidId water = 1;
+        constexpr LiquidId WATER = 1;
         Vec2I const first(10, 11), second(11, 11), tail(12, 11), repeated(11, 12),
             placement(12, 12);
         std::array const positions{first, second, tail, repeated, placement};
         std::array<std::uint8_t, positions.size()> const levels{96, 192, 64, 160, 128};
         for (std::size_t i = 0; i < positions.size(); ++i) {
             auto local = positions[i] - patch->min;
-            patch->array(local[0], local[1]).liquid = {water, levels[i]};
+            patch->array(local[0], local[1]).liquid = {WATER, levels[i]};
         }
-        if (!check_result(world->handle_incoming_packets({patch}),
-                          "seed authoritative liquid levels"))
+        if (!checkResult(world->handle_incoming_packets({patch}),
+                         "seed authoritative liquid levels"))
             return;
         auto const wrap = Vec2I(static_cast<int>(world->geometry().width()), 0);
         world->set_client_window(RectI::with_size(patch->min, {7, 7}));
         world->set_full_bright(true);
         WorldRenderData frame;
-        auto render_frame = [&](std::source_location at = std::source_location::current()) {
-            return check_result(world->render(frame, 0, std::nullopt, PresentationContext()),
-                                "render liquid predictions", at);
+        auto renderFrame = [&](std::source_location at = std::source_location::current()) {
+            return checkResult(world->render(frame, 0, std::nullopt, PresentationContext()),
+                               "render liquid predictions", at);
         };
-        auto expect_liquid = [&](Vec2I pos, LiquidId id, std::uint8_t level,
-                                 std::source_location at = std::source_location::current()) {
+        auto expectLiquid = [&](Vec2I pos, LiquidId id, std::uint8_t level,
+                                std::source_location at = std::source_location::current()) {
             auto local = pos - frame.tileMinPosition;
             if (!fixture.check(local[0] >= 0 && local[1] >= 0 &&
                                    static_cast<std::size_t>(local[0]) < frame.tiles.extent(0) &&
@@ -351,80 +350,80 @@ const GameTestRegistration client_liquid_prediction(
                           at);
         };
 
-        if (!check_result(world->collect_liquid({first + wrap, tail}, water),
-                          "predict partial bucket") ||
-            !render_frame())
+        if (!checkResult(world->collect_liquid({first + wrap, tail}, WATER),
+                         "predict partial bucket") ||
+            !renderFrame())
             return;
-        expect_liquid(first, water, levels[0]);
-        expect_liquid(tail, water, levels[2]);
+        expectLiquid(first, WATER, levels[0]);
+        expectLiquid(tail, WATER, levels[2]);
 
         // The first two visits count separately, then the wrapped spelling sees
         // the completed drain. A stale first tile would fill another bucket.
-        if (!check_result(world->collect_liquid({first, first, second, first + wrap, tail}, water),
-                          "predict bucket with a wrapped duplicate") ||
-            !check_result(world->collect_liquid({repeated, repeated + wrap}, water),
-                          "predict bucket filled by revisiting its sole tile"))
+        if (!checkResult(world->collect_liquid({first, first, second, first + wrap, tail}, WATER),
+                         "predict bucket with a wrapped duplicate") ||
+            !checkResult(world->collect_liquid({repeated, repeated + wrap}, WATER),
+                         "predict bucket filled by revisiting its sole tile"))
             return;
-        float const second_remainder =
+        float const secondRemainder =
             byte_to_float(levels[1]) - (1.0f - byte_to_float(levels[0]) - byte_to_float(levels[0]));
-        if (!render_frame())
+        if (!renderFrame())
             return;
-        expect_liquid(first, EMPTY_LIQUID_ID, 0);
-        expect_liquid(second, water, float_to_byte(second_remainder));
-        expect_liquid(tail, water, levels[2]);
-        expect_liquid(repeated, EMPTY_LIQUID_ID, 0);
+        expectLiquid(first, EMPTY_LIQUID_ID, 0);
+        expectLiquid(second, WATER, float_to_byte(secondRemainder));
+        expectLiquid(tail, WATER, levels[2]);
+        expectLiquid(repeated, EMPTY_LIQUID_ID, 0);
         fixture.check(world->liquid_level(first).level == byte_to_float(levels[0]),
                       "direct liquid query ignores predicted drain");
         fixture.check(world->liquid_level(second).level == byte_to_float(levels[1]),
                       "direct liquid query ignores predicted remainder");
 
-        constexpr float added = 0.25f;
-        TileModificationList const placements{{second, PlaceLiquid{water, added}},
-                                              {placement, PlaceLiquid{water, added}}};
+        constexpr float ADDED = 0.25f;
+        TileModificationList const placements{{second, PlaceLiquid{WATER, ADDED}},
+                                              {placement, PlaceLiquid{WATER, ADDED}}};
         auto failed = world->apply_tile_modifications(placements, true);
-        if (!check_result(failed, "predict placements") ||
+        if (!checkResult(failed, "predict placements") ||
             !fixture.check(failed->empty(), "both placements were accepted for prediction") ||
-            !render_frame())
+            !renderFrame())
             return;
-        expect_liquid(second, water, float_to_byte(second_remainder + added));
-        expect_liquid(placement, water, float_to_byte(byte_to_float(levels[4]) + added));
+        expectLiquid(second, WATER, float_to_byte(secondRemainder + ADDED));
+        expectLiquid(placement, WATER, float_to_byte(byte_to_float(levels[4]) + ADDED));
 
         // A placement rejection must not discard the earlier collection.
         auto rejected = std::make_shared<TileModificationFailurePacket>(
-            TileModificationList{{second + wrap, PlaceLiquid{water, added}}});
-        if (!check_result(world->handle_incoming_packets({rejected}),
-                          "apply wrapped placement rejection") ||
-            !render_frame())
+            TileModificationList{{second + wrap, PlaceLiquid{WATER, ADDED}}});
+        if (!checkResult(world->handle_incoming_packets({rejected}),
+                         "apply wrapped placement rejection") ||
+            !renderFrame())
             return;
-        expect_liquid(second, water, float_to_byte(second_remainder));
-        auto retried = world->apply_tile_modifications({{second, PlaceLiquid{water, added}}}, true);
-        if (!check_result(retried, "retry placement") ||
+        expectLiquid(second, WATER, float_to_byte(secondRemainder));
+        auto retried = world->apply_tile_modifications({{second, PlaceLiquid{WATER, ADDED}}}, true);
+        if (!checkResult(retried, "retry placement") ||
             !fixture.check(retried->empty(), "retried placement was accepted for prediction"))
             return;
 
         // A new collection must use the predicted remainder plus the placement,
         // not the authoritative second tile or a delta applied to it twice.
-        if (!check_result(world->collect_liquid({second + wrap, tail}, water),
-                          "collect from the predicted liquid level"))
+        if (!checkResult(world->collect_liquid({second + wrap, tail}, WATER),
+                         "collect from the predicted liquid level"))
             return;
-        float const tail_remainder = byte_to_float(levels[2]) - (1.0f - (second_remainder + added));
-        if (!render_frame())
+        float const tailRemainder = byte_to_float(levels[2]) - (1.0f - (secondRemainder + ADDED));
+        if (!renderFrame())
             return;
-        expect_liquid(second, EMPTY_LIQUID_ID, 0);
-        expect_liquid(tail, water, float_to_byte(tail_remainder));
+        expectLiquid(second, EMPTY_LIQUID_ID, 0);
+        expectLiquid(tail, WATER, float_to_byte(tailRemainder));
 
-        auto liquid_ack =
-            std::make_shared<TileLiquidUpdatePacket>(second + wrap, LiquidNetUpdate{water, 77});
-        auto full_ack = std::make_shared<TileUpdatePacket>();
-        full_ack->position = placement;
-        full_ack->tile = air;
-        full_ack->tile.liquid = {water, 99};
-        if (!check_result(world->handle_incoming_packets({liquid_ack, full_ack}),
-                          "apply authoritative liquid and full-tile updates") ||
-            !render_frame())
+        auto liquidAck =
+            std::make_shared<TileLiquidUpdatePacket>(second + wrap, LiquidNetUpdate{WATER, 77});
+        auto fullAck = std::make_shared<TileUpdatePacket>();
+        fullAck->position = placement;
+        fullAck->tile = air;
+        fullAck->tile.liquid = {WATER, 99};
+        if (!checkResult(world->handle_incoming_packets({liquidAck, fullAck}),
+                         "apply authoritative liquid and full-tile updates") ||
+            !renderFrame())
             return;
-        expect_liquid(second, water, 77);
-        expect_liquid(placement, water, 99);
+        expectLiquid(second, WATER, 77);
+        expectLiquid(placement, WATER, 99);
     });
 
 namespace {
@@ -436,18 +435,18 @@ public:
         return EntityType::Stagehand;
     }
     Vec2F position() const override {
-        return current_position;
+        return currentPosition;
     }
     std::expected<void, StarException> render_light_sources(RenderCallback& renderer) override {
-        ++light_collections;
+        ++lightCollections;
         if (light)
             return renderer.add_light_source(*light);
         return {};
     }
-    static constexpr EntityRenderLayer fixture_layer = RENDER_LAYER_EFFECT + 101;
+    static constexpr EntityRenderLayer FIXTURE_LAYER = RENDER_LAYER_EFFECT + 101;
     std::expected<void, StarException> render(RenderCallback& renderer) override {
         if (image)
-            return renderer.add_drawable(*image, fixture_layer);
+            return renderer.add_drawable(*image, FIXTURE_LAYER);
         return {};
     }
     RectF meta_bound_box() const override {
@@ -473,13 +472,13 @@ public:
     }
     std::expected<void, StarException> collect_render_events(RenderCallback& renderer) override {
         ++collections;
-        if (next_position)
-            current_position = *std::exchange(next_position, std::nullopt);
-        if (fail_collection)
+        if (nextPosition)
+            currentPosition = *std::exchange(nextPosition, std::nullopt);
+        if (failCollection)
             return std::unexpected(StarException("Deliberate presentation lifecycle test failure"));
-        if (next_particle) {
-            auto emitted = renderer.add_particle(std::move(*next_particle));
-            next_particle.reset();
+        if (nextParticle) {
+            auto emitted = renderer.add_particle(std::move(*nextParticle));
+            nextParticle.reset();
             return emitted;
         }
         return {};
@@ -493,14 +492,14 @@ public:
         ++uninitializations;
         return Entity::uninit();
     }
-    Vec2F current_position{1024, 1024};
-    std::optional<Vec2F> next_position;
+    Vec2F currentPosition{1024, 1024};
+    std::optional<Vec2F> nextPosition;
     std::optional<Drawable> image;
     std::optional<LightSource> light;
-    unsigned light_collections = 0;
+    unsigned lightCollections = 0;
     bool dying = false;
-    bool fail_collection = false;
-    std::optional<Particle> next_particle;
+    bool failCollection = false;
+    std::optional<Particle> nextParticle;
     unsigned collections = 0;
     unsigned destructions = 0;
     unsigned uninitializations = 0;
@@ -508,14 +507,14 @@ public:
 
 }  // namespace
 
-const GameTestRegistration presentation_removal_lifecycle(
+const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
     "SpawnTest", "PresentationRemovalCollectsOnceAndIsolatesSlaveFailures", [](GameTest& fixture) {
         // Failure isolation is the subject here; use a private Root rather than
         // the shared fixture's sink that fails on every expected Error record.
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         // Sampled text has no image processing payload; exercise the hit path
         // with a real textured damage particle rather than an animated stock hit.
         auto overlay = File::relative_to(*directory, "assets");
@@ -535,34 +534,34 @@ const GameTestRegistration presentation_removal_lifecycle(
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        auto created_root = Root::create(std::move(settings));
-        ASSERT_TRUE(created_root) << created_root.error().what();
-        auto& root = **created_root;
+        auto createdRoot = Root::create(std::move(settings));
+        ASSERT_TRUE(createdRoot) << createdRoot.error().what();
+        auto& root = **createdRoot;
         auto universe = TestUniverse::create(root, Vec2U(100, 100));
         ASSERT_TRUE(universe) << universe.error().what();
         // This fixture travels straight to the outpost; the unclothed test player
         // never enters the tutorial where the starter clothes would be assigned.
         (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
-        auto ready = (*universe)->waitForWorldReady();
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        auto ready = (*universe)->wait_for_world_ready();
         ASSERT_TRUE(ready) << ready.error().what();
-        auto world = (*universe)->worldClient();
+        auto world = (*universe)->world_client();
         ASSERT_TRUE(world);
-        constexpr float dt = 1.0f / 60.0f;
+        constexpr float DT = 1.0f / 60.0f;
 
         auto dying = std::make_shared<PresentationLifecycleEntity>(root);
         ASSERT_TRUE(world->add_entity(dying));
         ASSERT_TRUE(dying->in_world());
         ASSERT_TRUE(dying->promote(*world));
-        auto dying_id = dying->entity_id();
+        auto dyingId = dying->entity_id();
         dying->dying = true;
-        ASSERT_TRUE(world->update(dt));
+        ASSERT_TRUE(world->update(DT));
         EXPECT_EQ(dying->collections, 1u);
         EXPECT_EQ(dying->destructions, 1u);
         EXPECT_EQ(dying->uninitializations, 1u);
-        EXPECT_FALSE(world->entity(dying_id));
+        EXPECT_FALSE(world->entity(dyingId));
         auto emitter = std::make_shared<PresentationLifecycleEntity>(root);
-        emitter->current_position[0] = static_cast<float>(world->geometry().width()) - 1;
+        emitter->currentPosition[0] = static_cast<float>(world->geometry().width()) - 1;
         ASSERT_TRUE(world->add_entity(emitter));
         Particle newborn;
         newborn.type = Particle::Type::Text;
@@ -575,10 +574,10 @@ const GameTestRegistration presentation_removal_lifecycle(
         newborn.collidesForeground = false;
         newborn.collidesLiquid = false;
         newborn.timeToLive = 2.0f;
-        emitter->next_particle = newborn;
-        ASSERT_TRUE(world->update(dt));
+        emitter->nextParticle = newborn;
+        ASSERT_TRUE(world->update(DT));
         WorldRenderData display;
-        auto find_newborn = [&]() -> std::optional<std::reference_wrapper<Particle const>> {
+        auto findNewborn = [&]() -> std::optional<std::reference_wrapper<Particle const>> {
             for (auto const& particle : display.particles)
                 if (particle.string == newborn.string)
                     return std::cref(particle);
@@ -588,15 +587,15 @@ const GameTestRegistration presentation_removal_lifecycle(
         world->set_full_bright(true);
         for (float alpha : {0.0f, 0.5f, 1.0f, 0.25f}) {
             ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext(alpha)));
-            auto sampled = find_newborn();
+            auto sampled = findNewborn();
             ASSERT_TRUE(sampled);
             EXPECT_EQ(sampled->get().position, newborn.position);
             EXPECT_FLOAT_EQ(sampled->get().timeToLive, 2.0f);
         }
-        EXPECT_EQ(emitter->light_collections, 0u);
+        EXPECT_EQ(emitter->lightCollections, 0u);
         world->set_full_bright(false);
-        emitter->next_position = Vec2F{1, emitter->current_position[1]};
-        ASSERT_TRUE(world->update(dt));
+        emitter->nextPosition = Vec2F{1, emitter->currentPosition[1]};
+        ASSERT_TRUE(world->update(DT));
         auto sample = world->sample_entity(*emitter, PresentationContext(0.25f));
         EXPECT_FLOAT_EQ(sample.context.interpolation(), 0.25f);
         EXPECT_FLOAT_EQ(sample.offset[0], -1.5f);
@@ -612,46 +611,46 @@ const GameTestRegistration presentation_removal_lifecycle(
         EXPECT_EQ(reset.offset, Vec2F());
         EXPECT_FLOAT_EQ(reset.context.interpolation(), 1.0f);
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-        EXPECT_EQ(emitter->light_collections, 1u);
-        auto advanced = find_newborn();
+        EXPECT_EQ(emitter->lightCollections, 1u);
+        auto advanced = findNewborn();
         ASSERT_TRUE(advanced);
         auto travel = world->geometry().diff(advanced->get().position, newborn.position);
         EXPECT_NEAR(travel[0], 1.0f, 1e-4f);
         EXPECT_NEAR(travel[1], 0.0f, 1e-4f);
-        EXPECT_NEAR(advanced->get().timeToLive, 2.0f - dt, 1e-6f);
+        EXPECT_NEAR(advanced->get().timeToLive, 2.0f - DT, 1e-6f);
 
         // Pick a dark cell in the real Outpost, not a fixed pixel whose ambient
         // color could mask the two sources after an asset change.
         auto published = world->wait_for_lighting(std::ref(display));
         ASSERT_TRUE(published && *published);
-        auto light_at = [&](Vec2I cell) {
+        auto lightAt = [&](Vec2I cell) {
             auto index = cell - display.lightMinPosition;
             return display.lightMap.get(index[0], index[1]);
         };
         auto interior = world->client_window().padded(-4);
-        std::optional<Vec2I> probe_cell;
+        std::optional<Vec2I> probeCell;
         Vec3F baseline = Vec3F::filled(1.0f);
         for (int x = interior.x_min(); x < interior.x_max(); ++x) {
             for (int y = interior.y_min(); y < interior.y_max(); ++y) {
-                auto light = light_at({x, y});
+                auto light = lightAt({x, y});
                 ASSERT_TRUE(light) << light.error().what();
                 if (light->max() < baseline.max()) {
-                    probe_cell = Vec2I(x, y);
+                    probeCell = Vec2I(x, y);
                     baseline = *light;
                 }
             }
         }
-        ASSERT_TRUE(probe_cell);
-        auto light_position = center_of_tile(*probe_cell);
+        ASSERT_TRUE(probeCell);
+        auto lightPosition = center_of_tile(*probeCell);
         Particle flash = newborn;
         flash.string = "particle-light-fixture";
-        flash.position = light_position;
+        flash.position = lightPosition;
         flash.light = Color::rgb(255, 0, 0);
-        flash.fade = 2.0f / dt;
-        emitter->light = LightSource{.position = light_position, .color = Vec3F(0, 0, 1)};
-        emitter->next_particle = flash;
-        ASSERT_TRUE(world->update(dt));  // Birth is collected after the tick.
-        ASSERT_TRUE(world->update(dt));  // Move and fade the logical particle to clear.
+        flash.fade = 2.0f / DT;
+        emitter->light = LightSource{.position = lightPosition, .color = Vec3F(0, 0, 1)};
+        emitter->nextParticle = flash;
+        ASSERT_TRUE(world->update(DT));  // Birth is collected after the tick.
+        ASSERT_TRUE(world->update(DT));  // Move and fade the logical particle to clear.
 
         std::array<Vec3F, 2> colors;
         for (unsigned endpoint = 0; endpoint != colors.size(); ++endpoint) {
@@ -659,12 +658,12 @@ const GameTestRegistration presentation_removal_lifecycle(
                                       PresentationContext(static_cast<float>(endpoint))));
             auto particle = std::ranges::find(display.particles, flash.string, &Particle::string);
             ASSERT_NE(particle, display.particles.end());
-            auto sampled_position = light_position + Vec2F(static_cast<float>(endpoint), 0);
-            EXPECT_EQ(particle->position, sampled_position);
+            auto sampledPosition = lightPosition + Vec2F(static_cast<float>(endpoint), 0);
+            EXPECT_EQ(particle->position, sampledPosition);
             EXPECT_EQ(particle->light, endpoint == 0 ? flash.light : Color::PALETTE_CLEAR);
             auto available = world->wait_for_lighting(std::ref(display));
             ASSERT_TRUE(available && *available);
-            auto light = light_at(*probe_cell);
+            auto light = lightAt(*probeCell);
             ASSERT_TRUE(light) << light.error().what();
             colors[endpoint] = *light;
         }
@@ -674,10 +673,10 @@ const GameTestRegistration presentation_removal_lifecycle(
 
         ASSERT_TRUE(world->remove_entity(emitter->entity_id(), false));
 
-        auto parameters_data =
+        auto parametersData =
             net_store_visitable_world_parameters(world->current_template()->world_parameters());
-        ASSERT_TRUE(parameters_data);
-        auto parameters = net_load_visitable_world_parameters(std::move(*parameters_data));
+        ASSERT_TRUE(parametersData);
+        auto parameters = net_load_visitable_world_parameters(std::move(*parametersData));
         ASSERT_TRUE(parameters && *parameters);
         auto metadata = root.image_metadata_database();
         ASSERT_TRUE(metadata);
@@ -700,18 +699,18 @@ const GameTestRegistration presentation_removal_lifecycle(
             auto probe = std::make_shared<PresentationLifecycleEntity>(root);
             probe->image = *image;
             ASSERT_TRUE(world->add_entity(probe));
-            auto expected_directive = [&](EntityId id) {
+            auto expectedDirective = [&](EntityId id) {
                 return mode == 2 ? choices[static_cast<unsigned>(id) % choices.size()].string()
                                  : String();
             };
-            auto expected = expected_directive(probe->entity_id());
-            AssetPath tick_marker(std::string_view{
+            auto expected = expectedDirective(probe->entity_id());
+            AssetPath tickMarker(std::string_view{
                 Star::format("/rendering/sprites/error.png?hueshift={}", 10 + mode)});
-            AssetPath removal_marker(std::string_view{
+            AssetPath removalMarker(std::string_view{
                 Star::format("/rendering/sprites/error.png?hueshift={}", 20 + mode)});
-            probe->next_particle = newborn;
-            probe->next_particle->type = Particle::Type::Textured;
-            probe->next_particle->image = tick_marker;
+            probe->nextParticle = newborn;
+            probe->nextParticle->type = Particle::Type::Textured;
+            probe->nextParticle->image = tickMarker;
             auto damage = std::make_shared<DamageNotificationPacket>();
             auto& hit = damage->remoteDamageNotification.damageNotification;
             hit.targetEntityId = -19;
@@ -719,53 +718,53 @@ const GameTestRegistration presentation_removal_lifecycle(
             hit.damageSourceKind = "presentation-directive-test";
             hit.targetMaterialKind = "organic";
             ASSERT_TRUE(world->handle_incoming_packets({damage}));
-            ASSERT_TRUE(world->update(dt));
+            ASSERT_TRUE(world->update(DT));
             ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-            bool saw_image = false;
+            bool sawImage = false;
             for (auto const& entity : display.entityDrawables) {
                 for (auto const& [layer, drawables] : entity.layers) {
-                    if (layer != probe->fixture_layer || drawables.empty())
+                    if (layer != probe->FIXTURE_LAYER || drawables.empty())
                         continue;
                     ASSERT_EQ(drawables.size(), 1u);
                     EXPECT_EQ(drawables.front().image_part().image.directives.to_string(),
                               expected);
-                    saw_image = true;
+                    sawImage = true;
                 }
             }
-            EXPECT_TRUE(saw_image);
-            probe->next_particle = newborn;
-            probe->next_particle->type = Particle::Type::Textured;
-            probe->next_particle->image = removal_marker;
+            EXPECT_TRUE(sawImage);
+            probe->nextParticle = newborn;
+            probe->nextParticle->type = Particle::Type::Textured;
+            probe->nextParticle->image = removalMarker;
             ASSERT_TRUE(world->remove_entity(probe->entity_id(), true));
             ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-            bool saw_tick = false, saw_removal = false, saw_hit = false;
+            bool sawTick = false, sawRemoval = false, sawHit = false;
             for (auto const& particle : display.particles) {
                 if (particle.type != Particle::Type::Textured)
                     continue;
-                if (particle.image == tick_marker || particle.image == removal_marker) {
+                if (particle.image == tickMarker || particle.image == removalMarker) {
                     EXPECT_EQ(particle.directives.to_string(), expected);
-                    saw_tick |= particle.image == tick_marker;
-                    saw_removal |= particle.image == removal_marker;
+                    sawTick |= particle.image == tickMarker;
+                    sawRemoval |= particle.image == removalMarker;
                 } else if (particle.image.basePath == "/rendering/sprites/error.png" &&
                            particle.image.directives.empty() &&
                            world->geometry().diff(particle.position, hit.position).magnitude() <
                                0.5f) {
                     EXPECT_EQ(particle.directives.to_string(),
-                              expected_directive(hit.targetEntityId));
-                    saw_hit = true;
+                              expectedDirective(hit.targetEntityId));
+                    sawHit = true;
                 }
             }
-            EXPECT_TRUE(saw_tick);
-            EXPECT_TRUE(saw_removal);
-            EXPECT_TRUE(saw_hit);
+            EXPECT_TRUE(sawTick);
+            EXPECT_TRUE(sawRemoval);
+            EXPECT_TRUE(sawHit);
         }
 
         // Exercise the real incoming death-packet path, including its optional
         // interpolation timer. Every intervening live tick and the final removal
         // may collect once, never both regular and teardown passes in one tick.
-        for (bool fail_collection : {false, true}) {
+        for (bool failCollection : {false, true}) {
             auto slave = std::make_shared<PresentationLifecycleEntity>(root);
-            slave->fail_collection = fail_collection;
+            slave->failCollection = failCollection;
             ASSERT_TRUE(world->add_entity(slave));
             ASSERT_TRUE(slave->in_world());
             auto id = slave->entity_id();
@@ -774,7 +773,7 @@ const GameTestRegistration presentation_removal_lifecycle(
             EXPECT_LE(slave->collections, 1u);
             for (unsigned tick = 0; tick != 120 && world->entity(id); ++tick) {
                 auto before = slave->collections;
-                ASSERT_TRUE(world->update(dt));
+                ASSERT_TRUE(world->update(DT));
                 EXPECT_LE(slave->collections - before, 1u);
             }
             EXPECT_FALSE(world->entity(id));
@@ -785,19 +784,19 @@ const GameTestRegistration presentation_removal_lifecycle(
         }
 
         auto master = std::make_shared<PresentationLifecycleEntity>(root);
-        master->fail_collection = true;
+        master->failCollection = true;
         ASSERT_TRUE(world->add_entity(master));
         ASSERT_TRUE(master->promote(*world));
-        auto master_id = master->entity_id();
-        EXPECT_FALSE(world->remove_entity(master_id, true));
-        EXPECT_TRUE(world->entity(master_id));
+        auto masterId = master->entity_id();
+        EXPECT_FALSE(world->remove_entity(masterId, true));
+        EXPECT_TRUE(world->entity(masterId));
         EXPECT_EQ(master->destructions, 0u);
         EXPECT_EQ(master->uninitializations, 0u);
-        ASSERT_TRUE(world->remove_entity(master_id, false));
+        ASSERT_TRUE(world->remove_entity(masterId, false));
         ASSERT_TRUE((*universe)->close());
     });
 
-const GameTestRegistration detached_plant_impact(
+const GameTestRegistration DETACHED_PLANT_IMPACT(
     "PlantDrop", "FinalSparseImpactContinuesAfterDeathPacketWithoutLateReplay",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -805,18 +804,18 @@ const GameTestRegistration detached_plant_impact(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        constexpr unsigned width_in_tiles = 8;
-        Image sparse(width_in_tiles * TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
+        constexpr unsigned WIDTH_IN_TILES = 8;
+        Image sparse(WIDTH_IN_TILES * TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
         for (unsigned y = 0; y < TILE_PIXELS; ++y)
-            for (unsigned x = 0; x < width_in_tiles * TILE_PIXELS; ++x)
+            for (unsigned x = 0; x < WIDTH_IN_TILES * TILE_PIXELS; ++x)
                 ASSERT_TRUE(sparse.set(x, y, Vec4B(255, 255, 255, x < TILE_PIXELS ? 255 : 0)));
         Buffer png;
         ASSERT_TRUE(sparse.write_png(fixture.root().logger(), png));
-        constexpr auto image_path = "/plant-retired-sparse.png";
+        constexpr auto IMAGE_PATH = "/plant-retired-sparse.png";
         ASSERT_TRUE(File::write_file(png.take_data(),
                                      File::relative_to(overlay, "plant-retired-sparse.png")));
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -824,25 +823,25 @@ const GameTestRegistration detached_plant_impact(
         settings.logFile = {};
         settings.includeUGC = false;
         settings.mixRandomEntropy = false;
-        auto created_root = Root::create(std::move(settings));
-        ASSERT_TRUE(created_root) << created_root.error().what();
-        Root& root = **created_root;
+        auto createdRoot = Root::create(std::move(settings));
+        ASSERT_TRUE(createdRoot) << createdRoot.error().what();
+        Root& root = **createdRoot;
         auto universe = TestUniverse::create(root, Vec2U(100, 100));
         ASSERT_TRUE(universe) << universe.error().what();
         (*universe)->client()->main_player()->log().set_intro_complete(true);
-        ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
-        ASSERT_TRUE((*universe)->waitForWorldReady());
-        auto world = (*universe)->worldClient();
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        ASSERT_TRUE((*universe)->wait_for_world_ready());
+        auto world = (*universe)->world_client();
         ASSERT_TRUE(world);
         world->set_async_lighting(false);
         world->set_full_bright(true);
-        constexpr float dt = 1.0f / 60;
-        constexpr EntityId live_id = 16319;
-        constexpr EntityId late_id = 16320;
+        constexpr float DT = 1.0f / 60;
+        constexpr EntityId LIVE_ID = 16319;
+        constexpr EntityId LATE_ID = 16320;
         Vec2F origin(world->client_window().center());
 
         Plant::PlantPiece piece;
-        piece.image = String(std::string_view(image_path));
+        piece.image = String(std::string_view(IMAGE_PATH));
         piece.kind = Plant::Stem;
         piece.spaces.add({0, 0});
         piece.structuralSegment = true;
@@ -859,56 +858,56 @@ const GameTestRegistration detached_plant_impact(
         auto source = PlantDrop::create(root, {piece}, origin, {}, "retired tree", true, stem, {},
                                         {}, false, 0);
         ASSERT_TRUE(source);
-        ASSERT_TRUE((*source)->init(*world, live_id, EntityMode::Master));
+        ASSERT_TRUE((*source)->init(*world, LIVE_ID, EntityMode::Master));
         auto store = (*source)->net_store();
         auto baseline = (*source)->write_net_state();
         ASSERT_TRUE(store && baseline);
         ASSERT_TRUE(world->handle_incoming_packets(
             {std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, std::move(*store),
-                                                  std::move(baseline->first), live_id)}));
-        auto live = world->entity(live_id);
+                                                  std::move(baseline->first), LIVE_ID)}));
+        auto live = world->entity(LIVE_ID);
         ASSERT_TRUE(live);
         for (unsigned tick = 0; tick < 30; ++tick)
-            ASSERT_TRUE(world->update(dt));
+            ASSERT_TRUE(world->update(DT));
 
         ASSERT_TRUE((*source)->update(5001, 1));
         auto final = (*source)->write_net_state(baseline->second);
-        auto late_store = (*source)->net_store();
-        auto late_state = (*source)->snapshot_net_state();
-        ASSERT_TRUE(final && late_store && late_state);
+        auto lateStore = (*source)->net_store();
+        auto lateState = (*source)->snapshot_net_state();
+        ASSERT_TRUE(final && lateStore && lateState);
         ASSERT_TRUE((*source)->uninit());
         root.random().seed(0x51a7710);
         ASSERT_TRUE(world->handle_incoming_packets(
-            {std::make_shared<EntityDestroyPacket>(live_id, std::move(final->first), true)}));
-        for (unsigned tick = 0; tick < 120 && world->entity(live_id); ++tick)
-            ASSERT_TRUE(world->update(dt));
-        ASSERT_FALSE(world->entity(live_id));
+            {std::make_shared<EntityDestroyPacket>(LIVE_ID, std::move(final->first), true)}));
+        for (unsigned tick = 0; tick < 120 && world->entity(LIVE_ID); ++tick)
+            ASSERT_TRUE(world->update(DT));
+        ASSERT_FALSE(world->entity(LIVE_ID));
         ASSERT_FALSE(live->in_world());
 
         WorldRenderData display;
-        auto particle_count = [&] {
+        auto particleCount = [&] {
             return std::ranges::count(display.particles, marker, &Particle::string);
         };
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-        EXPECT_LT(particle_count(), 4);
-        for (unsigned tick = 0; tick < 120 && particle_count() < 4; ++tick) {
-            ASSERT_TRUE(world->update(dt));
+        EXPECT_LT(particleCount(), 4);
+        for (unsigned tick = 0; tick < 120 && particleCount() < 4; ++tick) {
+            ASSERT_TRUE(world->update(DT));
             ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
         }
-        ASSERT_EQ(particle_count(), 4);
+        ASSERT_EQ(particleCount(), 4);
 
         ASSERT_TRUE(world->handle_incoming_packets(
-            {std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, std::move(*late_store),
-                                                  std::move(late_state->first), late_id)}));
-        ASSERT_TRUE(world->entity(late_id));
+            {std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, std::move(*lateStore),
+                                                  std::move(lateState->first), LATE_ID)}));
+        ASSERT_TRUE(world->entity(LATE_ID));
         for (unsigned tick = 0; tick < 30; ++tick)
-            ASSERT_TRUE(world->update(dt));
+            ASSERT_TRUE(world->update(DT));
         ASSERT_TRUE(world->handle_incoming_packets(
-            {std::make_shared<EntityDestroyPacket>(late_id, ByteArray{}, true)}));
+            {std::make_shared<EntityDestroyPacket>(LATE_ID, ByteArray{}, true)}));
         for (unsigned tick = 0; tick < 120; ++tick)
-            ASSERT_TRUE(world->update(dt));
-        ASSERT_FALSE(world->entity(late_id));
+            ASSERT_TRUE(world->update(DT));
+        ASSERT_FALSE(world->entity(LATE_ID));
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-        EXPECT_EQ(particle_count(), 4);
+        EXPECT_EQ(particleCount(), 4);
         ASSERT_TRUE((*universe)->close());
     });

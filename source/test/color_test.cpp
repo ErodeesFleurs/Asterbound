@@ -51,8 +51,8 @@ TEST(ColorTest, StrictHexAcceptsShorthandAndFullMixedCase) {
         ASSERT_TRUE(color);
         EXPECT_EQ(color->to_rgba(), test.bytes);
         EXPECT_EQ(color->to_hex().utf8(), test.canonical);
-        std::string const prefixed_input = std::string("#") + std::string(test.input);
-        auto prefixed = Color::create(prefixed_input);
+        std::string const prefixedInput = std::string("#") + std::string(test.input);
+        auto prefixed = Color::create(prefixedInput);
         ASSERT_TRUE(prefixed);
         EXPECT_EQ(prefixed->to_rgba(), test.bytes);
     }
@@ -300,9 +300,9 @@ TEST(ColorTest, ConstGammaConversionsPreserveAlphaAndSource) {
     Color const restored = linear.to_srgb();
     EXPECT_NEAR(restored.green_f(), 0.5f, 0.000001f);
     EXPECT_FLOAT_EQ(restored.alpha_f(), 0.375f);
-    Color const half_linear = Color::rgba_f(0.5f, 0.0f, 1.0f, 0.375f);
-    EXPECT_NEAR(half_linear.to_srgb().red_f(), 0.7353569831f, 0.000001f);
-    EXPECT_EQ(half_linear.to_rgba_f(), Vec4F(0.5f, 0.0f, 1.0f, 0.375f));
+    Color const halfLinear = Color::rgba_f(0.5f, 0.0f, 1.0f, 0.375f);
+    EXPECT_NEAR(halfLinear.to_srgb().red_f(), 0.7353569831f, 0.000001f);
+    EXPECT_EQ(halfLinear.to_rgba_f(), Vec4F(0.5f, 0.0f, 1.0f, 0.375f));
     EXPECT_NEAR(Color::srgb_to_linear(0.04045f), 0.00313080495f, 0.00000001f);
     EXPECT_NEAR(Color::linear_to_srgb(0.0031308f), 0.040449936f, 0.0000001f);
 }

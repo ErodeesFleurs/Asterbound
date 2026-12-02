@@ -17,12 +17,12 @@ import star.tileset_database;
 
 using namespace Star;
 
-String const InvalidTileImage = "../packed/invalid.png";
-String const AssetsTilesetDirectory = "tilesets";
-String const TileImagesDirectory = "../../../../tiled";
-int const Indentation = 2;
+String const INVALID_TILE_IMAGE = "../packed/invalid.png";
+String const ASSETS_TILESET_DIRECTORY = "tilesets";
+String const TILE_IMAGES_DIRECTORY = "../../../../tiled";
+int const INDENTATION = 2;
 
-String unixFileJoin(String const& dirname, String const& filename) {
+String unix_file_join(String const& dirname, String const& filename) {
     std::string dir = dirname.utf8(), file = filename.utf8();
     while (!dir.empty() && (dir.back() == '\\' || dir.back() == '/'))
         dir.pop_back();
@@ -34,33 +34,33 @@ String unixFileJoin(String const& dirname, String const& filename) {
     return String(std::move(dir));
 }
 
-TileDatabase::TileDatabase(String const& name) : m_name(name) {}
+TileDatabase::TileDatabase(String const& name) : name_(name) {}
 
-void TileDatabase::defineTile(std::shared_ptr<::Star::Tile> const& tile) {
-    m_tiles[tile->name] = tile;
+void TileDatabase::define_tile(std::shared_ptr<::Star::Tile> const& tile) {
+    tiles_[tile->name] = tile;
 }
 
-std::shared_ptr<::Star::Tile> TileDatabase::getTile(String const& tileName) const {
-    return m_tiles.maybe(tileName).value_or(nullptr);
+std::shared_ptr<::Star::Tile> TileDatabase::get_tile(String const& tileName) const {
+    return tiles_.maybe(tileName).value_or(nullptr);
 }
 
 String TileDatabase::name() const {
-    return m_name;
+    return name_;
 }
 
-StringSet TileDatabase::tileNames() const {
-    return StringSet::from(m_tiles.keys());
+StringSet TileDatabase::tile_names() const {
+    return StringSet::from(tiles_.keys());
 }
 
 Tileset::Tileset(Logger& logger, String const& source, String const& name,
                  std::shared_ptr<::Star::TileDatabase> const& database)
-    : m_logger(logger),
-      m_source(source),
-      m_name(name),
-      m_tiles(),
-      m_database(database) {}
+    : logger_(logger),
+      source_(source),
+      name_(name),
+      tiles_(),
+      database_(database) {}
 
-void Tileset::defineTile(std::shared_ptr<::Star::Tile> const& tile) {
+void Tileset::define_tile(std::shared_ptr<::Star::Tile> const& tile) {
     // Each tileset must be exported from a single database. When a tile switches
     // to another tileset (e.g. because an object has changed category), we allow
     // it to stay in the previous tileset to avoid breaking maps.
@@ -69,18 +69,18 @@ void Tileset::defineTile(std::shared_ptr<::Star::Tile> const& tile) {
     // check if a tile still exists in the database and should be exported
     // despite no longer belonging to the tileset.
     if constexpr (Star::DEBUG_ENABLED) {
-        Star::star_assert_failed((m_source == tile->source));
+        Star::star_assert_failed((source_ == tile->source));
     }
     if constexpr (Star::DEBUG_ENABLED) {
-        Star::star_assert_failed((m_database->name() == tile->database));
+        Star::star_assert_failed((database_->name() == tile->database));
     }
 
-    m_tiles.push_back(tile);
+    tiles_.push_back(tile);
 }
 
 [[nodiscard]]
 std::expected<std::optional<std::pair<String, String>>, StarException>
-parseAssetSource(String const& source) {
+parse_asset_source(String const& source) {
     auto directory = File::is_directory(source);
     if (!directory)
         return std::unexpected(std::move(directory.error()));
@@ -97,26 +97,26 @@ parseAssetSource(String const& source) {
     return std::make_optional(std::make_pair(sourceName, sourcePath));
 }
 
-String tilesetExportDir(String const& sourcePath, String const& sourceName) {
-    return StringList{sourcePath, AssetsTilesetDirectory, sourceName}.join("/");
+String tileset_export_dir(String const& sourcePath, String const& sourceName) {
+    return StringList{sourcePath, ASSETS_TILESET_DIRECTORY, sourceName}.join("/");
 }
 
-std::expected<void, StarException> Tileset::exportTileset() const {
-    auto parsedSource = parseAssetSource(m_source);
+std::expected<void, StarException> Tileset::export_tileset() const {
+    auto parsedSource = parse_asset_source(source_);
     if (!parsedSource)
         return std::unexpected(std::move(parsedSource.error()));
     if (!*parsedSource)
         return {};
     auto const& [sourceName, sourcePath] = **parsedSource;
-    String exportDir = tilesetExportDir(sourcePath, sourceName);
-    String tilesetPath = unixFileJoin(exportDir, m_name + ".json");
+    String exportDir = tileset_export_dir(sourcePath, sourceName);
+    String tilesetPath = unix_file_join(exportDir, name_ + ".json");
     auto directory = File::create_directories(File::dir_name(tilesetPath));
     if (!directory)
         return std::unexpected(std::move(directory.error()));
-    auto logged = m_logger.info("Updating tileset at {}", tilesetPath);
+    auto logged = logger_.info("Updating tileset at {}", tilesetPath);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    auto loaded = getTilesetJson(tilesetPath);
+    auto loaded = get_tileset_json_(tilesetPath);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     Json root = std::move(*loaded);
@@ -124,24 +124,24 @@ std::expected<void, StarException> Tileset::exportTileset() const {
     if (!properties)
         return std::unexpected(std::move(properties.error()));
     JsonObject tileProperties = std::move(*properties), tileImages;
-    auto indexed = indexExistingTiles(root);
+    auto indexed = index_existing_tiles_(root);
     if (!indexed)
         return std::unexpected(std::move(indexed.error()));
-    auto& [existingTiles, next_id] = *indexed;
-    auto updated = updateTiles(tileProperties, tileImages, existingTiles, next_id, tilesetPath);
+    auto& [existingTiles, nextId] = *indexed;
+    auto updated = update_tiles_(tileProperties, tileImages, existingTiles, nextId, tilesetPath);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
     auto invalidTiles = StringSet::from(existingTiles.keys()).difference(*updated);
     auto invalidated =
-        invalidateTiles(invalidTiles, existingTiles, tileProperties, tileImages, tilesetPath);
+        invalidate_tiles_(invalidTiles, existingTiles, tileProperties, tileImages, tilesetPath);
     if (!invalidated)
         return std::unexpected(std::move(invalidated.error()));
-    for (std::size_t id = 0; id < next_id; ++id) {
+    for (std::size_t id = 0; id < nextId; ++id) {
         String idKey = Star::to_string(id);
         if (!tileProperties.contains(idKey))
             tileProperties[idKey] = JsonObject{{"invalid", "true"}};
         if (!tileImages.contains(idKey))
-            tileImages[idKey] = imageFileReference(InvalidTileImage);
+            tileImages[idKey] = image_file_reference_(INVALID_TILE_IMAGE);
     }
     auto withImages = root.set("tiles", tileImages);
     if (!withImages)
@@ -149,44 +149,44 @@ std::expected<void, StarException> Tileset::exportTileset() const {
     auto withProperties = withImages->set("tileproperties", tileProperties);
     if (!withProperties)
         return std::unexpected(std::move(withProperties.error()));
-    auto complete = withProperties->set("tilecount", next_id);
+    auto complete = withProperties->set("tilecount", nextId);
     if (!complete)
         return std::unexpected(std::move(complete.error()));
-    auto text = complete->print_json(Indentation, true);
+    auto text = complete->print_json(INDENTATION, true);
     if (!text)
         return std::unexpected(std::move(text.error()));
-    auto images = exportTilesetImages(exportDir);
+    auto images = export_tileset_images_(exportDir);
     if (!images)
         return std::unexpected(std::move(images.error()));
     return File::overwrite_file_with_rename(*text, tilesetPath);
 }
 
 String Tileset::name() const {
-    return m_name;
+    return name_;
 }
 
 std::shared_ptr<::Star::TileDatabase> Tileset::database() const {
-    return m_database;
+    return database_;
 }
 
-String imageExportDirName(String const& baseExportDir, String const& assetSourceName) {
-    String dir = unixFileJoin(baseExportDir, TileImagesDirectory);
-    return unixFileJoin(dir, assetSourceName);
+String image_export_dir_name(String const& baseExportDir, String const& assetSourceName) {
+    String dir = unix_file_join(baseExportDir, TILE_IMAGES_DIRECTORY);
+    return unix_file_join(dir, assetSourceName);
 }
 
-String Tileset::imageDirName(String const& baseExportDir) const {
-    std::string path = m_source.utf8();
+String Tileset::image_dir_name_(String const& baseExportDir) const {
+    std::string path = source_.utf8();
     while (!path.empty() && (path.back() == '/' || path.back() == '\\'))
         path.pop_back();
     auto separator = path.find_last_of("/\\");
     String sourceName(separator == std::string::npos ? path : path.substr(separator + 1));
-    return imageExportDirName(baseExportDir, sourceName);
+    return image_export_dir_name(baseExportDir, sourceName);
 }
 
-String Tileset::relativePathBase() const {
+String Tileset::relative_path_base_() const {
     int subdirs = -1;
     bool inComponent = false;
-    for (char c : m_name.utf8()) {
+    for (char c : name_.utf8()) {
         if (c == '/' || c == '\\') {
             inComponent = false;
         } else if (!inComponent) {
@@ -206,40 +206,40 @@ String Tileset::relativePathBase() const {
     return relativePathBase;
 }
 
-Json Tileset::imageFileReference(String const& fileName) const {
-    String tileImagePath = unixFileJoin(imageDirName(relativePathBase()), fileName);
+Json Tileset::image_file_reference_(String const& fileName) const {
+    String tileImagePath = unix_file_join(image_dir_name_(relative_path_base_()), fileName);
     return JsonObject{{"image", tileImagePath}};
 }
 
-Json Tileset::tileImageReference(String const& tileName, String const& database) const {
-    String tileImageName = unixFileJoin(database, tileName + ".png");
-    return imageFileReference(tileImageName);
+Json Tileset::tile_image_reference_(String const& tileName, String const& database) const {
+    String tileImageName = unix_file_join(database, tileName + ".png");
+    return image_file_reference_(tileImageName);
 }
 
-std::expected<void, StarException> Tileset::exportTilesetImages(String const& exportDir) const {
-    for (auto const& tile : m_tiles) {
-        String imageDir = unixFileJoin(imageDirName(exportDir), tile->database);
+std::expected<void, StarException> Tileset::export_tileset_images_(String const& exportDir) const {
+    for (auto const& tile : tiles_) {
+        String imageDir = unix_file_join(image_dir_name_(exportDir), tile->database);
         auto directory = File::create_directories(imageDir);
         if (!directory)
             return std::unexpected(std::move(directory.error()));
-        String imageName = unixFileJoin(imageDir, tile->name + ".png");
-        auto logged = m_logger.info("Updating image {}", imageName);
+        String imageName = unix_file_join(imageDir, tile->name + ".png");
+        auto logged = logger_.info("Updating image {}", imageName);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
-        File output_file(std::move(imageName));
-        if (auto opened = output_file.open(IOMode::Write); !opened)
+        File outputFile(std::move(imageName));
+        if (auto opened = outputFile.open(IOMode::Write); !opened)
             return std::unexpected(std::move(opened.error()));
-        auto written = tile->image->write_png(m_logger, output_file);
+        auto written = tile->image->write_png(logger_, outputFile);
         if (!written)
             return std::unexpected(std::move(written.error()));
-        auto closed = output_file.close();
+        auto closed = outputFile.close();
         if (!closed)
             return std::unexpected(std::move(closed.error()));
     }
     return {};
 }
 
-std::expected<Json, StarException> Tileset::getTilesetJson(String const& tilesetPath) const {
+std::expected<Json, StarException> Tileset::get_tileset_json_(String const& tilesetPath) const {
     auto exists = File::exists(tilesetPath);
     if (!exists)
         return std::unexpected(std::move(exists.error()));
@@ -249,17 +249,17 @@ std::expected<Json, StarException> Tileset::getTilesetJson(String const& tileset
             return std::unexpected(std::move(text.error()));
         return Json::parse_json(*text);
     } else {
-        auto logged = m_logger.warn("Tileset {} wasn't already present. Creating it from scratch. "
-                                    "Any maps already using this tileset may be "
-                                    "broken.",
-                                    tilesetPath);
+        auto logged = logger_.warn("Tileset {} wasn't already present. Creating it from scratch. "
+                                   "Any maps already using this tileset may be "
+                                   "broken.",
+                                   tilesetPath);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return JsonObject{{"margin", 0},
-                          {"name", m_name},
+                          {"name", name_},
                           {"properties", JsonObject{}},
                           {"spacing", 0},
-                          {"tilecount", m_tiles.size()},
+                          {"tilecount", tiles_.size()},
                           {"tileheight", TILE_PIXELS},
                           {"tilewidth", TILE_PIXELS},
                           {"tiles", JsonObject{}},
@@ -268,9 +268,9 @@ std::expected<Json, StarException> Tileset::getTilesetJson(String const& tileset
 }
 
 std::expected<std::pair<StringMap<std::size_t>, std::size_t>, StarException>
-Tileset::indexExistingTiles(Json tileset) const {
+Tileset::index_existing_tiles_(Json tileset) const {
     StringMap<std::size_t> existingTiles;
-    std::size_t next_id = 0;
+    std::size_t nextId = 0;
     auto properties = tileset.get_object("tileproperties");
     if (!properties)
         return std::unexpected(std::move(properties.error()));
@@ -286,18 +286,18 @@ Tileset::indexExistingTiles(Json tileset) const {
             if (!name)
                 return std::unexpected(std::move(name.error()));
             existingTiles[*name] = *id;
-            next_id = std::max(*id + 1, next_id);
+            nextId = std::max(*id + 1, nextId);
         }
     }
-    return std::make_pair(existingTiles, next_id);
+    return std::make_pair(existingTiles, nextId);
 }
 
 std::expected<StringSet, StarException>
-Tileset::updateTiles(JsonObject& tileProperties, JsonObject& tileImages,
-                     StringMap<std::size_t> const& existingTiles, std::size_t& next_id,
-                     String const& tilesetPath) const {
+Tileset::update_tiles_(JsonObject& tileProperties, JsonObject& tileImages,
+                       StringMap<std::size_t> const& existingTiles, std::size_t& nextId,
+                       String const& tilesetPath) const {
     StringSet updatedTiles;
-    for (std::shared_ptr<::Star::Tile> const& tile : m_tiles) {
+    for (std::shared_ptr<::Star::Tile> const& tile : tiles_) {
         Json properties = tile->properties;
         std::size_t id = 0;
 
@@ -307,11 +307,11 @@ Tileset::updateTiles(JsonObject& tileProperties, JsonObject& tileImages,
             if (auto written = Star::print("Adding '{}' to {}\n", tile->name, tilesetPath);
                 !written)
                 return std::unexpected(std::move(written.error()));
-            id = next_id++;
+            id = nextId++;
         }
 
         tileProperties[Star::to_string(id)] = std::move(properties);
-        tileImages[Star::to_string(id)] = tileImageReference(tile->name, tile->database);
+        tileImages[Star::to_string(id)] = tile_image_reference_(tile->name, tile->database);
 
         updatedTiles.add(tile->name);
     }
@@ -319,20 +319,20 @@ Tileset::updateTiles(JsonObject& tileProperties, JsonObject& tileImages,
 }
 
 std::expected<void, StarException>
-Tileset::invalidateTiles(StringSet const& invalidTiles, StringMap<std::size_t> const& existingTiles,
-                         JsonObject& tileProperties, JsonObject& tileImages,
-                         String const& tilesetPath) const {
+Tileset::invalidate_tiles_(StringSet const& invalidTiles,
+                           StringMap<std::size_t> const& existingTiles, JsonObject& tileProperties,
+                           JsonObject& tileImages, String const& tilesetPath) const {
     for (String tileName : invalidTiles) {
         auto indexed = existingTiles.get(tileName);
         if (!indexed)
             return std::unexpected(std::move(indexed.error()));
         std::size_t id = indexed->get();
 
-        if (std::shared_ptr<::Star::Tile> const& tile = m_database->getTile(tileName)) {
+        if (std::shared_ptr<::Star::Tile> const& tile = database_->get_tile(tileName)) {
             // Tile has moved category, but we're leaving it in this tileset to avoid
             // breaking existing maps.
             tileProperties[Star::to_string(id)] = tile->properties;
-            tileImages[Star::to_string(id)] = tileImageReference(tile->name, tile->database);
+            tileImages[Star::to_string(id)] = tile_image_reference_(tile->name, tile->database);
         } else {
             auto invalid = tileProperties[Star::to_string(id)].contains("invalid");
             if (!invalid)
@@ -344,16 +344,16 @@ Tileset::invalidateTiles(StringSet const& invalidTiles, StringMap<std::size_t> c
             }
             tileProperties[Star::to_string(id)] =
                 JsonObject{{"//name", tileName}, {"invalid", "true"}};
-            tileImages[Star::to_string(id)] = imageFileReference(InvalidTileImage);
+            tileImages[Star::to_string(id)] = image_file_reference_(INVALID_TILE_IMAGE);
         }
     }
     return {};
 }
 
-TilesetUpdater::TilesetUpdater(Logger& logger) : m_logger(logger) {}
+TilesetUpdater::TilesetUpdater(Logger& logger) : logger_(logger) {}
 
-std::expected<void, StarException> TilesetUpdater::defineAssetSource(String const& source) {
-    auto parsedSource = parseAssetSource(source);
+std::expected<void, StarException> TilesetUpdater::define_asset_source(String const& source) {
+    auto parsedSource = parse_asset_source(source);
     if (!parsedSource)
         return std::unexpected(std::move(parsedSource.error()));
     if (!*parsedSource)
@@ -362,10 +362,10 @@ std::expected<void, StarException> TilesetUpdater::defineAssetSource(String cons
     String sourceName;
     String sourcePath;
     std::tie(sourceName, sourcePath) = **parsedSource;
-    String tilesetDir = tilesetExportDir(sourcePath, sourceName);
-    String imageDir = imageExportDirName(tilesetDir, sourceName);
+    String tilesetDir = tileset_export_dir(sourcePath, sourceName);
+    String imageDir = image_export_dir_name(tilesetDir, sourceName);
 
-    auto logged = m_logger.info("Scanning {} for images...", imageDir);
+    auto logged = logger_.info("Scanning {} for images...", imageDir);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     auto directory = File::is_directory(imageDir);
@@ -380,13 +380,12 @@ std::expected<void, StarException> TilesetUpdater::defineAssetSource(String cons
     for (std::pair<String, bool> const& entry : *entries) {
         // Never follow a symlinked directory: it can point outside of the asset
         // source, or at one of its own parents.
-        auto symlink = File::is_symlink(unixFileJoin(imageDir, entry.first));
+        auto symlink = File::is_symlink(unix_file_join(imageDir, entry.first));
         if (!symlink)
             return std::unexpected(std::move(symlink.error()));
         if (*symlink) {
-            auto warning =
-                m_logger.warn("TilesetUpdater: Not scanning '{}' because it is a symlink",
-                              entry.first);
+            auto warning = logger_.warn("TilesetUpdater: Not scanning '{}' because it is a symlink",
+                                        entry.first);
             if (!warning)
                 return std::unexpected(std::move(warning.error()));
             continue;
@@ -394,8 +393,8 @@ std::expected<void, StarException> TilesetUpdater::defineAssetSource(String cons
 
         if (entry.second) {
             String databaseName = entry.first;
-            String databasePath = unixFileJoin(imageDir, databaseName);
-            auto loggedDatabase = m_logger.info("Scanning database {}...", databaseName);
+            String databasePath = unix_file_join(imageDir, databaseName);
+            auto loggedDatabase = logger_.info("Scanning database {}...", databaseName);
             if (!loggedDatabase)
                 return std::unexpected(std::move(loggedDatabase.error()));
             auto images = File::directory_entries(databasePath);
@@ -407,26 +406,26 @@ std::expected<void, StarException> TilesetUpdater::defineAssetSource(String cons
                         StarException::format("Unexpected entry in tile image database: {}",
                                               image.first));
                 String tileName(image.first.utf8().substr(0, image.first.utf8().size() - 4));
-                m_preexistingImages[sourceName][databaseName].add(tileName);
+                preexistingImages_[sourceName][databaseName].add(tileName);
             }
         }
     }
     return {};
 }
 
-void TilesetUpdater::defineTile(std::shared_ptr<::Star::Tile> const& tile) {
-    getDatabase(tile)->defineTile(tile);
-    getTileset(tile)->defineTile(tile);
+void TilesetUpdater::define_tile(std::shared_ptr<::Star::Tile> const& tile) {
+    get_database_(tile)->define_tile(tile);
+    get_tileset_(tile)->define_tile(tile);
 }
 
-std::expected<void, StarException> TilesetUpdater::exportTilesets() {
-    for (auto const& tilesets : m_tilesets) {
-        auto parsedAssetSource = parseAssetSource(tilesets.first);
+std::expected<void, StarException> TilesetUpdater::export_tilesets() {
+    for (auto const& tilesets : tilesets_) {
+        auto parsedAssetSource = parse_asset_source(tilesets.first);
         if (!parsedAssetSource)
             return std::unexpected(std::move(parsedAssetSource.error()));
         if (!*parsedAssetSource) {
             auto logged =
-                m_logger.info("Not updating tilesets in {} because it is packed", tilesets.first);
+                logger_.info("Not updating tilesets in {} because it is packed", tilesets.first);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
@@ -435,21 +434,21 @@ std::expected<void, StarException> TilesetUpdater::exportTilesets() {
         String sourcePath;
         std::tie(sourceName, sourcePath) = **parsedAssetSource;
 
-        String tilesetDir = tilesetExportDir(sourcePath, sourceName);
-        String imageDir = imageExportDirName(tilesetDir, sourceName);
+        String tilesetDir = tileset_export_dir(sourcePath, sourceName);
+        String imageDir = image_export_dir_name(tilesetDir, sourceName);
 
         for (auto const& tileset : tilesets.second.values()) {
-            auto exported = tileset->exportTileset();
+            auto exported = tileset->export_tileset();
             if (!exported)
                 return std::unexpected(std::move(exported.error()));
         }
 
-        for (auto const& database : m_databases[tilesets.first].values()) {
-            String databaseImagePath = unixFileJoin(imageDir, database->name());
+        for (auto const& database : databases_[tilesets.first].values()) {
+            String databaseImagePath = unix_file_join(imageDir, database->name());
             StringSet unusedImages =
-                m_preexistingImages[sourceName][database->name()].difference(database->tileNames());
+                preexistingImages_[sourceName][database->name()].difference(database->tile_names());
             for (String tileName : unusedImages) {
-                String tileImagePath = unixFileJoin(databaseImagePath, tileName + ".png");
+                String tileImagePath = unix_file_join(databaseImagePath, tileName + ".png");
                 auto file = File::is_regular_file(tileImagePath);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
@@ -465,26 +464,26 @@ std::expected<void, StarException> TilesetUpdater::exportTilesets() {
                 if (!removed)
                     return std::unexpected(std::move(removed.error()));
             }
-            m_preexistingImages[sourceName][database->name()] = database->tileNames();
+            preexistingImages_[sourceName][database->name()] = database->tile_names();
         }
     }
     return {};
 }
 
 std::shared_ptr<::Star::TileDatabase> const&
-TilesetUpdater::getDatabase(std::shared_ptr<::Star::Tile> const& tile) {
-    auto& databases = m_databases[tile->source];
+TilesetUpdater::get_database_(std::shared_ptr<::Star::Tile> const& tile) {
+    auto& databases = databases_[tile->source];
     if (!databases.contains(tile->database))
         databases[tile->database] = std::make_shared<TileDatabase>(tile->database);
     return databases[tile->database];
 }
 
 std::shared_ptr<::Star::Tileset> const&
-TilesetUpdater::getTileset(std::shared_ptr<::Star::Tile> const& tile) {
-    std::shared_ptr<::Star::TileDatabase> database = getDatabase(tile);
-    auto& tilesets = m_tilesets[tile->source];
+TilesetUpdater::get_tileset_(std::shared_ptr<::Star::Tile> const& tile) {
+    std::shared_ptr<::Star::TileDatabase> database = get_database_(tile);
+    auto& tilesets = tilesets_[tile->source];
     if (!tilesets.contains(tile->tileset))
         tilesets[tile->tileset] =
-            std::make_shared<Tileset>(m_logger, tile->source, tile->tileset, database);
+            std::make_shared<Tileset>(logger_, tile->source, tile->tileset, database);
     return tilesets[tile->tileset];
 }

@@ -92,19 +92,19 @@ static_assert(!std::is_move_constructible_v<LuaStoredEntityScript>);
 static_assert(!std::is_move_constructible_v<LuaActorScript>);
 static_assert(!std::is_move_constructible_v<LuaActionScript>);
 
-void expectNoResponse(MessageResponseResult response) {
+void expect_no_response(MessageResponseResult response) {
     ASSERT_TRUE(response) << response.error().what();
     EXPECT_FALSE(*response);
 }
 
-void expectResponse(MessageResponseResult response, Json const& expected) {
+void expect_response(MessageResponseResult response, Json const& expected) {
     ASSERT_TRUE(response) << response.error().what();
     ASSERT_TRUE(*response);
     ASSERT_TRUE(std::holds_alternative<Json>(**response));
     EXPECT_EQ(std::get<Json>(**response), expected);
 }
 
-std::expected<RpcPromise<Json>, std::string> promiseResponse(MessageResponseResult response) {
+std::expected<RpcPromise<Json>, std::string> promise_response(MessageResponseResult response) {
     if (!response)
         return std::unexpected(std::string(response.error().what()));
     if (!*response)
@@ -115,13 +115,13 @@ std::expected<RpcPromise<Json>, std::string> promiseResponse(MessageResponseResu
     return std::move(*promise);
 }
 
-void expectPending(RpcPromise<Json> const& promise) {
+void expect_pending(RpcPromise<Json> const& promise) {
     auto finished = promise.finished();
     ASSERT_TRUE(finished) << finished.error().what();
     EXPECT_FALSE(*finished);
 }
 
-void expectPromiseFailure(RpcPromise<Json> const& promise) {
+void expect_promise_failure(RpcPromise<Json> const& promise) {
     auto finished = promise.finished();
     ASSERT_TRUE(finished) << finished.error().what();
     EXPECT_TRUE(*finished);
@@ -130,14 +130,14 @@ void expectPromiseFailure(RpcPromise<Json> const& promise) {
     ASSERT_TRUE(*error);
 }
 
-void expectPromiseStatus(RpcPromise<Json> const& promise, RpcPromiseStatus expected) {
+void expect_promise_status(RpcPromise<Json> const& promise, RpcPromiseStatus expected) {
     auto status = promise.status();
     ASSERT_TRUE(status) << status.error().what();
     EXPECT_EQ(*status, expected);
 }
 
 template <typename Function>
-auto expectLoggedFailure(Function&& function, std::string_view detail) {
+auto expect_logged_failure(Function&& function, std::string_view detail) {
     testing::TestPartResultArray errors;
     auto result = [&] {
         testing::ScopedFakeTestPartResultReporter
@@ -156,7 +156,7 @@ auto expectLoggedFailure(Function&& function, std::string_view detail) {
 }
 
 template <typename Host>
-void expectStorageLifecycle(Root& root, WorldServer& world) {
+void expect_storage_lifecycle(Root& root, WorldServer& world) {
     Host component(root);
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
     JsonObject initial{{"total", 7}, {"saves", 0}};
@@ -226,7 +226,7 @@ void expectStorageLifecycle(Root& root, WorldServer& world) {
     EXPECT_EQ(*unchanged, saved);
 }
 
-const GameTestRegistration persistentStorage(
+const GameTestRegistration PERSISTENT_STORAGE(
     "LuaComponentLifecycle", "PersistentHostsPreserveStorageAcrossContexts", [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -236,19 +236,19 @@ const GameTestRegistration persistentStorage(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         {
             SCOPED_TRACE("LuaStoredEntityScript");
-            expectStorageLifecycle<LuaStoredEntityScript>(fixture.root(), *world);
+            expect_storage_lifecycle<LuaStoredEntityScript>(fixture.root(), *world);
         }
         {
             SCOPED_TRACE("LuaActorScript");
-            expectStorageLifecycle<LuaActorScript>(fixture.root(), *world);
+            expect_storage_lifecycle<LuaActorScript>(fixture.root(), *world);
         }
         {
             SCOPED_TRACE("LuaActionScript");
-            expectStorageLifecycle<LuaActionScript>(fixture.root(), *world);
+            expect_storage_lifecycle<LuaActionScript>(fixture.root(), *world);
         }
     });
 
-const GameTestRegistration messageLifecycle(
+const GameTestRegistration MESSAGE_LIFECYCLE(
     "LuaComponentLifecycle", "MessageArgumentsAndHandlersFollowContextLifetime",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -286,19 +286,19 @@ const GameTestRegistration messageLifecycle(
         ASSERT_TRUE(*defined);
         EXPECT_TRUE(**defined);
 
-        expectNoResponse(component.handle_message("localUnnamed", false, {7}));
+        expect_no_response(component.handle_message("localUnnamed", false, {7}));
         EXPECT_EQ(calls, 0u);
-        expectResponse(component.handle_message("localUnnamed", true, {7}), Json(14));
-        expectResponse(component.handle_message("localNamed", true, {9}),
-                       Json(JsonArray{"localNamed", 9}));
-        expectResponse(component.handle_message("remoteUnnamed", false, {11}),
-                       Json(JsonArray{false, 11}));
-        expectResponse(component.handle_message("legacy", true, {13, "tail"}),
-                       Json(JsonArray{"legacy", true, 13, "tail"}));
+        expect_response(component.handle_message("localUnnamed", true, {7}), Json(14));
+        expect_response(component.handle_message("localNamed", true, {9}),
+                        Json(JsonArray{"localNamed", 9}));
+        expect_response(component.handle_message("remoteUnnamed", false, {11}),
+                        Json(JsonArray{false, 11}));
+        expect_response(component.handle_message("legacy", true, {13, "tail"}),
+                        Json(JsonArray{"legacy", true, 13, "tail"}));
         EXPECT_EQ(calls, 4u);
 
         ASSERT_TRUE(component.uninit());
-        expectNoResponse(component.handle_message("legacy", true, {13, "tail"}));
+        expect_no_response(component.handle_message("legacy", true, {13, "tail"}));
         EXPECT_EQ(calls, 4u);
         auto reinitialized = component.init();
         ASSERT_TRUE(reinitialized) << reinitialized.error().what();
@@ -306,7 +306,7 @@ const GameTestRegistration messageLifecycle(
         // Checking after reinit catches retained LuaFunction handlers; checking only
         // while uninitialized would merely exercise the initialized() guard.
         for (std::string_view name : {"legacy", "localUnnamed", "localNamed", "remoteUnnamed"})
-            expectNoResponse(component.handle_message(name, true, {17, "unused"}));
+            expect_no_response(component.handle_message(name, true, {17, "unused"}));
         EXPECT_EQ(calls, 4u);
         auto registered = component.eval<bool>(R"LUA(
     message.setHandler({name = "replacement", localOnly = true}, function(value)
@@ -318,11 +318,11 @@ const GameTestRegistration messageLifecycle(
         ASSERT_TRUE(registered) << registered.error().what();
         ASSERT_TRUE(*registered);
         EXPECT_TRUE(**registered);
-        expectResponse(component.handle_message("replacement", true, {19}), Json(19));
+        expect_response(component.handle_message("replacement", true, {19}), Json(19));
         EXPECT_EQ(calls, 5u);
     });
 
-const GameTestRegistration threadMessages(
+const GameTestRegistration THREAD_MESSAGES(
     "LuaComponentLifecycle", "ThreadPromisesSettleOnUpdateUninitAndDestruction",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -346,8 +346,8 @@ const GameTestRegistration threadMessages(
             EXPECT_TRUE(**defined);
             auto handled = component->thread_pass_message("worker", "echo", {23});
             auto missing = component->thread_pass_message("worker", "missing", {});
-            expectPending(handled);
-            expectPending(missing);
+            expect_pending(handled);
+            expect_pending(missing);
             auto updated = component->update<Json>();
             ASSERT_TRUE(updated) << updated.error().what();
             EXPECT_FALSE(*updated);
@@ -355,12 +355,12 @@ const GameTestRegistration threadMessages(
             ASSERT_TRUE(result) << result.error().what();
             ASSERT_TRUE(*result);
             EXPECT_EQ(**result, Json(JsonArray{"worker", "echo", 23}));
-            expectPromiseFailure(missing);
+            expect_promise_failure(missing);
 
             auto pending = component->thread_pass_message("worker", "echo", {29});
-            expectPending(pending);
+            expect_pending(pending);
             ASSERT_TRUE(component->uninit());
-            expectPromiseFailure(pending);
+            expect_promise_failure(pending);
             auto reinitialized = component->init();
             ASSERT_TRUE(reinitialized) << reinitialized.error().what();
             ASSERT_TRUE(*reinitialized);
@@ -368,15 +368,15 @@ const GameTestRegistration threadMessages(
             auto afterReinit = component->update<Json>();
             ASSERT_TRUE(afterReinit) << afterReinit.error().what();
             EXPECT_FALSE(*afterReinit);
-            expectPromiseFailure(oldHandler);
+            expect_promise_failure(oldHandler);
             destroyed.emplace(component->thread_pass_message("worker", "echo", {37}));
-            expectPending(*destroyed);
+            expect_pending(*destroyed);
         }
         ASSERT_TRUE(destroyed);
-        expectPromiseFailure(*destroyed);
+        expect_promise_failure(*destroyed);
     });
 
-const GameTestRegistration reloadFirstMessage(
+const GameTestRegistration RELOAD_FIRST_MESSAGE(
     "LuaComponentLifecycle", "FirstMessageConsumesPendingReloadBeforeSelectingHandlers",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -393,24 +393,24 @@ const GameTestRegistration reloadFirstMessage(
         auto queued = component.thread_pass_message("worker", "old", {});
         ASSERT_TRUE((*luaRoot)->restart());
         // No invoke/eval/update may be needed to make ordinary dispatch reload-safe.
-        expectNoResponse(component.handle_message("old", true));
-        expectPromiseFailure(queued);
+        expect_no_response(component.handle_message("old", true));
+        expect_promise_failure(queued);
         auto fresh = component.eval<bool>("return self.retired == nil");
         ASSERT_TRUE(fresh);
         EXPECT_TRUE(fresh->value_or(false));
         auto afterReload = component.thread_pass_message("worker", "old", {});
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPromiseFailure(afterReload);
+        expect_promise_failure(afterReload);
         ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
     threads.setMessageHandler("old", function() error("retired first thread handler") end)
   )LUA"));
         auto firstThreadMessage = component.thread_pass_message("worker", "old", {});
         ASSERT_TRUE((*luaRoot)->restart());
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPromiseFailure(firstThreadMessage);
+        expect_promise_failure(firstThreadMessage);
     });
 
-const GameTestRegistration reentrantMessageReload(
+const GameTestRegistration REENTRANT_MESSAGE_RELOAD(
     "LuaComponentLifecycle", "NativeReloadAndHandlerMutationRetainOnlyActiveFrame",
     [](GameTest& fixture) {
         for (bool threadMessage : {false, true}) {
@@ -458,17 +458,17 @@ const GameTestRegistration reentrantMessageReload(
                 ASSERT_TRUE(*result);
                 EXPECT_EQ(**result, expected);
             } else {
-                expectResponse(component.handle_message("reload", true), expected);
+                expect_response(component.handle_message("reload", true), expected);
             }
             // The next top-level entry, not a nested native call, retires the frame.
-            expectNoResponse(component.handle_message("reload", true));
+            expect_no_response(component.handle_message("reload", true));
             auto fresh = component.eval<bool>("return self.marker == nil and probe == nil");
             ASSERT_TRUE(fresh);
             EXPECT_TRUE(fresh->value_or(false));
         }
     });
 
-const GameTestRegistration threadBatchFailure(
+const GameTestRegistration THREAD_BATCH_FAILURE(
     "LuaComponentLifecycle", "LocalMessageBatchSettlesAfterHandlerDisablesSession",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -487,22 +487,22 @@ const GameTestRegistration threadBatchFailure(
         auto first = component.thread_pass_message("worker", "fail", {});
         auto second = component.thread_pass_message("worker", "later", {});
         auto third = component.thread_pass_message("worker", "missing", {});
-        auto result = expectLoggedFailure([&] { return component.update<LuaValue>(); },
-                                          "local batch failure");
+        auto result = expect_logged_failure([&] { return component.update<LuaValue>(); },
+                                            "local batch failure");
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().is<LuaException>());
         EXPECT_FALSE(component.initialized());
         EXPECT_TRUE(component.error());
-        expectPromiseFailure(first);
-        expectPromiseFailure(second);
-        expectPromiseFailure(third);
+        expect_promise_failure(first);
+        expect_promise_failure(second);
+        expect_promise_failure(third);
         ASSERT_TRUE(component.init());
         auto retired = component.thread_pass_message("worker", "later", {});
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPromiseFailure(retired);
+        expect_promise_failure(retired);
     });
 
-const GameTestRegistration evalErrorPolicy(
+const GameTestRegistration EVAL_ERROR_POLICY(
     "LuaComponentLifecycle", "EvalFailureKeepsContextButInvokeFailureDisablesIt",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -513,7 +513,7 @@ const GameTestRegistration evalErrorPolicy(
         ASSERT_TRUE(component.init());
         ASSERT_TRUE(component.eval<LuaValue>(
             "self.marker = 41; function fail() error('invoke policy failure') end"));
-        auto evaluated = expectLoggedFailure(
+        auto evaluated = expect_logged_failure(
             [&] { return component.eval<Json>("error('eval policy failure')"); },
             "eval policy failure");
         ASSERT_FALSE(evaluated);
@@ -523,8 +523,8 @@ const GameTestRegistration evalErrorPolicy(
         auto marker = component.eval<int>("return self.marker");
         ASSERT_TRUE(marker);
         EXPECT_EQ(marker->value_or(0), 41);
-        auto invoked = expectLoggedFailure([&] { return component.invoke<LuaValue>("fail"); },
-                                           "invoke policy failure");
+        auto invoked = expect_logged_failure([&] { return component.invoke<LuaValue>("fail"); },
+                                             "invoke policy failure");
         ASSERT_FALSE(invoked);
         EXPECT_TRUE(invoked.error().is<LuaException>());
         EXPECT_FALSE(component.initialized());
@@ -549,7 +549,7 @@ protected:
     }
 };
 
-const GameTestRegistration scriptRecoveryCategories(
+const GameTestRegistration SCRIPT_RECOVERY_CATEGORIES(
     "LuaComponentLifecycle", "HostRecoveryKeepsSetupAndCleanupFailuresFatal",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -563,7 +563,7 @@ const GameTestRegistration scriptRecoveryCategories(
             script.failCleanup = failCleanup;
             ASSERT_TRUE(
                 script.eval<LuaValue>("function fail() error('isolated script fault', 0) end"));
-            auto result = expectLoggedFailure(
+            auto result = expect_logged_failure(
                 [&] { return recover_lua_script_error(script.invoke<Json>("fail")); },
                 "isolated script fault");
             EXPECT_FALSE(script.initialized());
@@ -583,13 +583,13 @@ const GameTestRegistration scriptRecoveryCategories(
         ASSERT_TRUE(script.set_lua_root(*luaRoot));
         script.failSetup = true;
         auto initialized =
-            expectLoggedFailure([&] { return recover_lua_script_error(script.init()); },
-                                "host setup failure");
+            expect_logged_failure([&] { return recover_lua_script_error(script.init()); },
+                                  "host setup failure");
         ASSERT_FALSE(initialized);
         EXPECT_FALSE(script.initialized());
     });
 
-const GameTestRegistration nestedHostFailure(
+const GameTestRegistration NESTED_HOST_FAILURE(
     "LuaComponentLifecycle", "HostFailuresRemainFatalAcrossNestedLuaCallbacks",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -640,7 +640,7 @@ struct NpcRecoveryWorld {
 };
 
 std::expected<NpcRecoveryWorld, StarException>
-npcRecoveryWorld(Root& root, std::optional<Json> touch_damage = std::nullopt) {
+npc_recovery_world(Root& root, std::optional<Json> touchDamage = std::nullopt) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -656,8 +656,8 @@ npcRecoveryWorld(Root& root, std::optional<Json> touch_damage = std::nullopt) {
     variant->scripts.clear();
     variant->initialScriptDelta = 1;
     variant->dropPools.clear();
-    if (touch_damage)
-        variant->touchDamageConfig = std::move(*touch_damage);
+    if (touchDamage)
+        variant->touchDamageConfig = std::move(*touchDamage);
     auto npc = (*database)->create_npc(std::move(*variant));
     if (!npc)
         return std::unexpected(std::move(npc.error()));
@@ -667,7 +667,7 @@ npcRecoveryWorld(Root& root, std::optional<Json> touch_damage = std::nullopt) {
     return NpcRecoveryWorld{std::move(*world), std::move(*npc)};
 }
 
-const GameTestRegistration npc_contact_damage(
+const GameTestRegistration NPC_CONTACT_DAMAGE(
     "RootTest", "NpcContactDamageUsesCurrentShapeAndStats", [](GameTest& fixture) {
         std::array<Json, 3> const
             shapes{JsonObject{{"damage", 3}, {"line", JsonArray{JsonArray{1, 2}, JsonArray{4, 8}}}},
@@ -676,13 +676,13 @@ const GameTestRegistration npc_contact_damage(
                                JsonArray{JsonArray{1, 3}, JsonArray{4, 7}, JsonArray{9, 3}}}},
                    JsonObject{{"damage", 3}, {"damageArea", false}}};
         for (auto const& config : shapes) {
-            auto setup = npcRecoveryWorld(fixture.root(), config);
+            auto setup = npc_recovery_world(fixture.root(), config);
             ASSERT_TRUE(setup) << setup.error().what();
             auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
             auto& npc = *setup->npc;
             ASSERT_TRUE(npc.eval_script("npc.setDamageOnTouch(true)"));
             auto& movement = npc.movement_controller();
-            float initial_power = npc.status_controller().stat("powerMultiplier");
+            float initialPower = npc.status_controller().stat("powerMultiplier");
             for (int step : {1, 2}) {
                 if (step == 1)
                     movement.set_collision_poly({{0, 1}, {1, -1}, {2, 3}});
@@ -697,19 +697,19 @@ const GameTestRegistration npc_contact_damage(
                         .set_persistent_effects("contact-test",
                                                 {StatModifier(StatValueModifier{"powerMultiplier",
                                                                                 float(step)})}));
-                auto expected_config = config;
+                auto expectedConfig = config;
                 if (config == shapes.back()) {
-                    auto with_poly = config.set("poly", json_from_polyf(movement.collision_poly()));
-                    ASSERT_TRUE(with_poly) << with_poly.error().what();
-                    expected_config = std::move(*with_poly);
+                    auto withPoly = config.set("poly", json_from_polyf(movement.collision_poly()));
+                    ASSERT_TRUE(withPoly) << withPoly.error().what();
+                    expectedConfig = std::move(*withPoly);
                 }
-                auto expected = DamageSource::create(expected_config);
+                auto expected = DamageSource::create(expectedConfig);
                 ASSERT_TRUE(expected) << expected.error().what();
                 if (std::holds_alternative<PolyF>(expected->damageArea))
                     std::get<PolyF>(expected->damageArea).rotate(movement.rotation());
                 auto power = npc.status_controller().stat("powerMultiplier");
-                EXPECT_NE(power, initial_power);
-                initial_power = power;
+                EXPECT_NE(power, initialPower);
+                initialPower = power;
                 expected->damage *= power;
                 expected->team = npc.get_team();
                 EXPECT_EQ(expected->team.team, step);
@@ -724,7 +724,7 @@ const GameTestRegistration npc_contact_damage(
             }
         }
 
-        auto invalid = npcRecoveryWorld(fixture.root(), JsonObject{{"line", false}});
+        auto invalid = npc_recovery_world(fixture.root(), JsonObject{{"line", false}});
         ASSERT_TRUE(invalid) << invalid.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(invalid->world->close()); });
         EXPECT_TRUE(invalid->npc->damage_sources());
@@ -734,7 +734,7 @@ const GameTestRegistration npc_contact_damage(
         EXPECT_TRUE(invalid->npc->damage_sources());
     });
 
-const GameTestRegistration npc_ordered_drawables(
+const GameTestRegistration NPC_ORDERED_DRAWABLES(
     "RootTest", "NpcDrawablesPreserveOrderAndWorldPosition", [](GameTest& fixture) {
         struct Drawables : NullRenderCallback {
             std::expected<void, StarException> add_drawable(Drawable drawable,
@@ -744,7 +744,7 @@ const GameTestRegistration npc_ordered_drawables(
             }
             List<std::pair<Drawable, EntityRenderLayer>> parts;
         };
-        auto setup = npcRecoveryWorld(fixture.root());
+        auto setup = npc_recovery_world(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
         auto& npc = *setup->npc;
@@ -766,9 +766,9 @@ const GameTestRegistration npc_ordered_drawables(
         EXPECT_EQ(repeated.parts, first.parts);
     });
 
-const GameTestRegistration npc_appearance_transaction(
+const GameTestRegistration NPC_APPEARANCE_TRANSACTION(
     "RootTest", "NpcAppearanceReplacementRetainsLiveStateOnFailure", [](GameTest& fixture) {
-        auto setup = npcRecoveryWorld(fixture.root());
+        auto setup = npc_recovery_world(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
         auto& npc = *setup->npc;
@@ -821,22 +821,22 @@ const GameTestRegistration npc_appearance_transaction(
         EXPECT_FALSE(npc.set_identity(rejected));  // Same-body update.
         rejected.species = "floran";
         EXPECT_FALSE(npc.set_identity(std::move(rejected)));  // Replacement build.
-        auto failed_script = npc.eval_script(R"LUA(
+        auto failedScript = npc.eval_script(R"LUA(
     local ok = pcall(npc.setSpecies, "missing-appearance-test-species")
     assert(not ok and storage.refreshes == 1)
     assert(npc.humanoidIdentity().species == "apex" and animator.animationRate() == 0.5)
     return true
   )LUA");
-        ASSERT_TRUE(failed_script && *failed_script);
-        auto retained_body = npc.humanoid();
-        ASSERT_TRUE(retained_body) << retained_body.error().what();
-        EXPECT_EQ(*retained_body, *body);
-        auto retained_portrait = npc.portrait(PortraitMode::Full);
-        ASSERT_TRUE(retained_portrait) << retained_portrait.error().what();
-        EXPECT_EQ(*retained_portrait, *portrait);
-        auto retained_disk = npc.disk_store();
-        ASSERT_TRUE(retained_disk) << retained_disk.error().what();
-        EXPECT_EQ(*retained_disk, *disk);
+        ASSERT_TRUE(failedScript && *failedScript);
+        auto retainedBody = npc.humanoid();
+        ASSERT_TRUE(retainedBody) << retainedBody.error().what();
+        EXPECT_EQ(*retainedBody, *body);
+        auto retainedPortrait = npc.portrait(PortraitMode::Full);
+        ASSERT_TRUE(retainedPortrait) << retainedPortrait.error().what();
+        EXPECT_EQ(*retainedPortrait, *portrait);
+        auto retainedDisk = npc.disk_store();
+        ASSERT_TRUE(retainedDisk) << retainedDisk.error().what();
+        EXPECT_EQ(*retainedDisk, *disk);
         auto unchanged = npc.write_net_state(full->second, rules);
         ASSERT_TRUE(unchanged) << unchanged.error().what();
         EXPECT_TRUE(unchanged->first.empty());
@@ -861,27 +861,27 @@ const GameTestRegistration npc_appearance_transaction(
         auto delta = npc.write_net_state(unchanged->second, rules);
         ASSERT_TRUE(delta) << delta.error().what();
         ASSERT_TRUE((*replica)->read_net_state(delta->first, 0.25f, rules));
-        auto replica_body = (*replica)->humanoid();
-        ASSERT_TRUE(replica_body) << replica_body.error().what();
-        EXPECT_EQ((*replica_body)->identity().species, "floran");
+        auto replicaBody = (*replica)->humanoid();
+        ASSERT_TRUE(replicaBody) << replicaBody.error().what();
+        EXPECT_EQ((*replicaBody)->identity().species, "floran");
         EXPECT_EQ((*replica)->identity().species, "floran");
         ASSERT_TRUE((*replica)->disable_interpolation());
-        auto finalized_replica_body = (*replica)->humanoid();
-        ASSERT_TRUE(finalized_replica_body) << finalized_replica_body.error().what();
-        EXPECT_EQ(*finalized_replica_body, *replica_body);
+        auto finalizedReplicaBody = (*replica)->humanoid();
+        ASSERT_TRUE(finalizedReplicaBody) << finalizedReplicaBody.error().what();
+        EXPECT_EQ(*finalizedReplicaBody, *replicaBody);
         EXPECT_EQ((*replica)->identity().species, "floran");
         EXPECT_TRUE((*replica)->portrait(PortraitMode::Full));
     });
 
-const GameTestRegistration npcUpdateRecovery(
+const GameTestRegistration NPC_UPDATE_RECOVERY(
     "LuaHostRecovery", "NpcUpdateFailureRemovesNpcWithoutFailingWorld", [](GameTest& fixture) {
-        auto setup = npcRecoveryWorld(fixture.root());
+        auto setup = npc_recovery_world(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
         auto id = setup->npc->entity_id();
         ASSERT_TRUE(setup->npc->eval_script(
             "function update(dt) error('npc update recovery fault', 0) end"));
-        auto updated = expectLoggedFailure(
+        auto updated = expect_logged_failure(
             [&] { return setup->world->update(fixture.root().timing().serverTimeStep); },
             "npc update recovery fault");
         ASSERT_TRUE(updated) << updated.error().what();
@@ -889,9 +889,9 @@ const GameTestRegistration npcUpdateRecovery(
         ASSERT_TRUE(setup->world->update(fixture.root().timing().serverTimeStep));
     });
 
-const GameTestRegistration npcMessageRecovery(
+const GameTestRegistration NPC_MESSAGE_RECOVERY(
     "LuaHostRecovery", "NpcMessageFailureRepliesWithoutRemovingClient", [](GameTest& fixture) {
-        auto setup = npcRecoveryWorld(fixture.root());
+        auto setup = npc_recovery_world(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
         auto client = MIN_CLIENT_CONNECTION_ID;
@@ -908,7 +908,7 @@ const GameTestRegistration npcMessageRecovery(
         auto packet =
             std::make_shared<EntityMessagePacket>(setup->npc->entity_id(), "recoveryProbe",
                                                   JsonArray{}, uuid, client);
-        auto handled = expectLoggedFailure(
+        auto handled = expect_logged_failure(
             [&] { return setup->world->handle_incoming_packets(client, {packet}); },
             "npc message recovery fault");
         ASSERT_TRUE(handled) << handled.error().what();
@@ -926,12 +926,12 @@ const GameTestRegistration npcMessageRecovery(
         EXPECT_EQ(reply->response.error(), "Message not handled by entity");
     });
 
-constexpr ConnectionId origin_owner = MIN_CLIENT_CONNECTION_ID;
-constexpr ConnectionId origin_remote = MIN_CLIENT_CONNECTION_ID + 1;
+constexpr ConnectionId ORIGIN_OWNER = MIN_CLIENT_CONNECTION_ID;
+constexpr ConnectionId ORIGIN_REMOTE = MIN_CLIENT_CONNECTION_ID + 1;
 
 void close_origin_server(GameTest& fixture, WorldServer& server) {
     // Client-owned replicas must be disconnected before the persistence path.
-    for (auto connection : {origin_remote, origin_owner}) {
+    for (auto connection : {ORIGIN_REMOTE, ORIGIN_OWNER}) {
         if (server.has_client(connection)) {
             auto removed = server.remove_client(connection);
             if (!removed)
@@ -951,11 +951,11 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
     auto request = as<EntityMessagePacket>(outgoing.front());
     if (!fixture.check(bool(request), "sender queued an entity message"))
         return false;
-    auto const original_uuid = request->uuid;
+    auto const originalUuid = request->uuid;
     if (!fixture.check(bool(server.handle_incoming_packets(sender, outgoing)),
                        "server accepts the relay request"))
         return false;
-    auto forwarded = server.get_outgoing_packets(origin_owner);
+    auto forwarded = server.get_outgoing_packets(ORIGIN_OWNER);
     if (!fixture.check(forwarded && forwarded->size() == 1u,
                        "server forwarded one packet to the owner"))
         return false;
@@ -967,14 +967,14 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
     if (!fixture.check(bool(owner.handle_incoming_packets(*forwarded)),
                        "owner accepts the forwarded request"))
         return false;
-    auto owner_replies = owner.get_outgoing_packets();
-    if (!fixture.check(owner_replies.size() == 1u, "owner queued one reply"))
+    auto ownerReplies = owner.get_outgoing_packets();
+    if (!fixture.check(ownerReplies.size() == 1u, "owner queued one reply"))
         return false;
-    auto owner_reply = as<EntityMessageResponsePacket>(owner_replies.front());
-    if (!fixture.check(bool(owner_reply), "owner replied with an entity response"))
+    auto ownerReply = as<EntityMessageResponsePacket>(ownerReplies.front());
+    if (!fixture.check(bool(ownerReply), "owner replied with an entity response"))
         return false;
-    fixture.check(owner_reply->uuid == stamped->uuid, "owner replies using the transport UUID");
-    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner, owner_replies)),
+    fixture.check(ownerReply->uuid == stamped->uuid, "owner replies using the transport UUID");
+    if (!fixture.check(bool(server.handle_incoming_packets(ORIGIN_OWNER, ownerReplies)),
                        "server accepts the owner's reply"))
         return false;
     auto replies = server.get_outgoing_packets(sender);
@@ -984,8 +984,8 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
     auto reply = as<EntityMessageResponsePacket>(replies->front());
     if (!fixture.check(reply && reply->response, "requester received a successful entity response"))
         return false;
-    fixture.check(reply->uuid == original_uuid, "requester receives its original UUID");
-    fixture.check(*reply->response == Json(JsonArray{sender == origin_owner, "relay"}),
+    fixture.check(reply->uuid == originalUuid, "requester receives its original UUID");
+    fixture.check(*reply->response == Json(JsonArray{sender == ORIGIN_OWNER, "relay"}),
                   "Lua reports a forwarded message as local only when the sender owns the entity");
     return !requester || fixture.check(bool(requester->get().handle_incoming_packets(*replies)),
                                        "remote requester accepts its reply");
@@ -1011,7 +1011,7 @@ std::optional<EntityId> install_origin_probe(GameTest& fixture, WorldServer& ser
     if (!fixture.check((*object)->is_master(), "probe object is authoritative on the owner"))
         return std::nullopt;
     auto const id = (*object)->entity_id();
-    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner,
+    if (!fixture.check(bool(server.handle_incoming_packets(ORIGIN_OWNER,
                                                            owner.get_outgoing_packets())),
                        "server accepts probe replication"))
         return std::nullopt;
@@ -1037,17 +1037,17 @@ void check_origin_messages(GameTest& fixture, WorldServer& server, WorldClient& 
     auto direct = owner.send_entity_message(id, "originProbe", {"direct"});
     if (!fixture.check(bool(direct), "send direct message"))
         return;
-    auto direct_result = direct->result();
-    if (!fixture.check(direct_result && *direct_result, "direct message resolves immediately"))
+    auto directResult = direct->result();
+    if (!fixture.check(directResult && *directResult, "direct message resolves immediately"))
         return;
-    fixture.check(**direct_result == Json(JsonArray{true, "direct"}),
+    fixture.check(**directResult == Json(JsonArray{true, "direct"}),
                   "Lua reports the direct message as local");
     fixture.check(owner.get_outgoing_packets().empty(), "direct message did not emit a packet");
 
-    auto from_server = server.send_entity_message(id, "originProbe", {"server"});
-    if (!fixture.check(bool(from_server), "send server-originated message"))
+    auto fromServer = server.send_entity_message(id, "originProbe", {"server"});
+    if (!fixture.check(bool(fromServer), "send server-originated message"))
         return;
-    auto requests = server.get_outgoing_packets(origin_owner);
+    auto requests = server.get_outgoing_packets(ORIGIN_OWNER);
     if (!fixture.check(requests && requests->size() == 1u,
                        "server queued one request to the owner"))
         return;
@@ -1059,33 +1059,32 @@ void check_origin_messages(GameTest& fixture, WorldServer& server, WorldClient& 
     if (!fixture.check(bool(owner.handle_incoming_packets(*requests)),
                        "owner accepts server request"))
         return;
-    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner,
+    if (!fixture.check(bool(server.handle_incoming_packets(ORIGIN_OWNER,
                                                            owner.get_outgoing_packets())),
                        "server accepts owner reply"))
         return;
-    auto server_result = from_server->result();
-    if (!fixture.check(server_result && *server_result,
+    auto serverResult = fromServer->result();
+    if (!fixture.check(serverResult && *serverResult,
                        "server-originated message completes its promise"))
         return;
-    fixture.check(**server_result == Json(JsonArray{false, "server"}),
+    fixture.check(**serverResult == Json(JsonArray{false, "server"}),
                   "Lua does not report the server as local");
 
-    auto self_request =
+    auto selfRequest =
         std::make_shared<EntityMessagePacket>(id, "originProbe", JsonArray{"relay"},
                                               Uuid(fixture.root().random()), SERVER_CONNECTION_ID);
-    if (!expect_forwarded_origin(fixture, server, owner, origin_owner, {self_request},
-                                 std::nullopt))
+    if (!expect_forwarded_origin(fixture, server, owner, ORIGIN_OWNER, {selfRequest}, std::nullopt))
         return;
     auto sent = remote.send_entity_message(id, "originProbe", {"relay"});
     if (!fixture.check(bool(sent), "remote requester sends a message to the owner"))
         return;
     auto outgoing = remote.get_outgoing_packets();
-    if (!expect_forwarded_origin(fixture, server, owner, origin_remote, outgoing, std::ref(remote)))
+    if (!expect_forwarded_origin(fixture, server, owner, ORIGIN_REMOTE, outgoing, std::ref(remote)))
         return;
-    auto remote_result = sent->result();
-    if (fixture.check(remote_result && *remote_result,
+    auto remoteResult = sent->result();
+    if (fixture.check(remoteResult && *remoteResult,
                       "forwarded remote reply completes its original promise"))
-        fixture.check(**remote_result == Json(JsonArray{false, "relay"}),
+        fixture.check(**remoteResult == Json(JsonArray{false, "relay"}),
                       "remote promise returns the non-local Lua reply");
 }
 
@@ -1094,7 +1093,7 @@ void expect_entity_message_origins(GameTest& fixture) {
     auto universe = TestUniverse::create(root, {100, 100});
     if (!fixture.check(bool(universe), "create test universe"))
         return;
-    auto close_universe =
+    auto closeUniverse =
         make_scope_exit([&] { fixture.check(bool((*universe)->close()), "close test universe"); });
 
     // Pump an isolated world manually so the server's stamped packet and each reply can be inspected.
@@ -1104,27 +1103,27 @@ void expect_entity_message_origins(GameTest& fixture) {
     auto server = WorldServer::create(root, Vec2U(2048, 2048), *storage);
     if (!fixture.check(bool(server), "create isolated world server"))
         return;
-    auto close_server = make_scope_exit([&] { close_origin_server(fixture, **server); });
+    auto closeServer = make_scope_exit([&] { close_origin_server(fixture, **server); });
     auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, *(*universe)->client());
     if (!fixture.check(bool(client), "create owner world client"))
         return;
-    auto close_client = make_scope_exit(
+    auto closeClient = make_scope_exit(
         [&] { fixture.check(bool((*client)->close()), "close owner world client"); });
     auto remote = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, *(*universe)->client());
     if (!fixture.check(bool(remote), "create remote world client"))
         return;
-    auto close_remote = make_scope_exit(
+    auto closeRemote = make_scope_exit(
         [&] { fixture.check(bool((*remote)->close()), "close remote world client"); });
 
     Vec2F const position(1024, 1024);
-    for (auto connection : {origin_owner, origin_remote}) {
+    for (auto connection : {ORIGIN_OWNER, ORIGIN_REMOTE}) {
         auto accepted = (*server)->add_client(connection, SpawnTargetPosition(position), true);
         if (!fixture.check(accepted && *accepted, "server accepts fixture client"))
             return;
         auto start = (*server)->get_outgoing_packets(connection);
         if (!fixture.check(bool(start), "read world start packets"))
             return;
-        auto& world = connection == origin_owner ? **client : **remote;
+        auto& world = connection == ORIGIN_OWNER ? **client : **remote;
         if (!fixture.check(bool(world.handle_incoming_packets(*start)),
                            "client accepts world start packets"))
             return;
@@ -1133,7 +1132,7 @@ void expect_entity_message_origins(GameTest& fixture) {
                            "server accepts world start acknowledgement"))
             return;
     }
-    if (!fixture.check((*client)->connection() == origin_owner,
+    if (!fixture.check((*client)->connection() == ORIGIN_OWNER,
                        "world start sets the owner connection"))
         return;
 
@@ -1141,11 +1140,11 @@ void expect_entity_message_origins(GameTest& fixture) {
         check_origin_messages(fixture, **server, **client, **remote, *id);
 }
 
-const GameTestRegistration entity_message_origins("LuaComponentLifecycle",
+const GameTestRegistration ENTITY_MESSAGE_ORIGINS("LuaComponentLifecycle",
                                                   "ClientEntityMessagesPreserveOrigin",
                                                   expect_entity_message_origins);
 
-const GameTestRegistration chainedMessageResult(
+const GameTestRegistration CHAINED_MESSAGE_RESULT(
     "LuaComponentLifecycle", "AsyncMessageResultsDistinguishPendingFailureAndSuccess",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -1163,7 +1162,7 @@ const GameTestRegistration chainedMessageResult(
   )LUA"));
         auto response = component.thread_pass_message("worker", "async", {});
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPending(response);
+        expect_pending(response);
         auto pendingResult = response.result();
         ASSERT_TRUE(pendingResult);
         EXPECT_FALSE(*pendingResult);
@@ -1171,14 +1170,14 @@ const GameTestRegistration chainedMessageResult(
         ASSERT_TRUE(pendingError);
         EXPECT_FALSE(*pendingError);
         ASSERT_TRUE(remote.second.fail("remote failure"));
-        expectPromiseFailure(response);
+        expect_promise_failure(response);
         auto failedResult = response.result();
         ASSERT_TRUE(failedResult);
         EXPECT_FALSE(*failedResult);
         remote = RpcPromise<Json>::make_pair();
         auto success = component.thread_pass_message("worker", "async", {});
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPending(success);
+        expect_pending(success);
         ASSERT_TRUE(remote.second.fulfill(Json(53)));
         auto successfulResult = success.result();
         ASSERT_TRUE(successfulResult);
@@ -1186,7 +1185,7 @@ const GameTestRegistration chainedMessageResult(
         EXPECT_EQ(**successfulResult, Json(53));
     });
 
-const GameTestRegistration workerStartupFailure(
+const GameTestRegistration WORKER_STARTUP_FAILURE(
     "LuaComponentLifecycle", "ActualFailedWorkerSettlesMessagesAndPublishesRecyclableOnExit",
     [](GameTest& fixture) {
         LuaMessageScript parent(fixture.root());
@@ -1198,7 +1197,7 @@ const GameTestRegistration workerStartupFailure(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(worker->stop()); });
         auto accepted = RpcPromise<Json>::make_pair();
         ASSERT_TRUE(worker->pass_message({"queued-before-start", {}, accepted.second}));
-        expectPending(accepted.first);
+        expect_pending(accepted.first);
         testing::TestPartResultArray errors;
         {
             testing::ScopedFakeTestPartResultReporter
@@ -1215,17 +1214,17 @@ const GameTestRegistration workerStartupFailure(
         EXPECT_TRUE(worker->error_occurred());
         EXPECT_TRUE(worker->should_expire());
         EXPECT_TRUE(worker->is_joined());
-        expectPromiseFailure(accepted.first);
-        expectPromiseStatus(accepted.first, RpcPromiseStatus::Failed);
+        expect_promise_failure(accepted.first);
+        expect_promise_status(accepted.first, RpcPromiseStatus::Failed);
         auto late = RpcPromise<Json>::make_pair();
         ASSERT_TRUE(worker->pass_message({"after-failure", {}, late.second}));
-        expectPromiseFailure(late.first);
-        expectPromiseStatus(late.first, RpcPromiseStatus::Failed);
+        expect_promise_failure(late.first);
+        expect_promise_status(late.first, RpcPromiseStatus::Failed);
         ASSERT_TRUE(worker->stop());
         cleanup.release();
     });
 
-const GameTestRegistration deferredWorldShutdown(
+const GameTestRegistration DEFERRED_WORLD_SHUTDOWN(
     "LuaComponentLifecycle", "DeferredWorldShutdownKeepsCapabilitiesThroughLuaHooks",
     [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
@@ -1246,14 +1245,14 @@ const GameTestRegistration deferredWorldShutdown(
       return world.size()[1]
     end)
   )LUA"));
-        expectResponse(component.handle_message("retire", true), Json(2048));
+        expect_response(component.handle_message("retire", true), Json(2048));
         EXPECT_FALSE(component.initialized());
         auto saved = component.get_script_storage();
         ASSERT_TRUE(saved);
         EXPECT_EQ(*saved, (JsonObject{{"width", 2048}}));
     });
 
-const GameTestRegistration deferredCallbackRemoval(
+const GameTestRegistration DEFERRED_CALLBACK_REMOVAL(
     "LuaComponentLifecycle", "DeferredUninitKeepsHostServicesUntilShutdownHookReturns",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -1286,7 +1285,7 @@ const GameTestRegistration deferredCallbackRemoval(
     )LUA"));
         auto saved = component.context()->get_path<LuaFunction>("capability.cleanup");
         ASSERT_TRUE(saved);
-        expectResponse(component.handle_message("close", true), Json("closed"));
+        expect_response(component.handle_message("close", true), Json("closed"));
         EXPECT_EQ(cleanups, 1);
         EXPECT_FALSE(component.initialized());
         EXPECT_FALSE(saved->invoke<LuaValue>());
@@ -1304,7 +1303,7 @@ struct FailingLuaLogTag {
 };
 using FailingLuaLog = StarError<FailingLuaLogTag, StarException>;
 
-const GameTestRegistration loggingFailureCategory(
+const GameTestRegistration LOGGING_FAILURE_CATEGORY(
     "LuaComponentLifecycle", "LoggingFailureRemainsInfrastructureFailure", [](GameTest& fixture) {
         class FailingSink final : public LogSink {
         public:
@@ -1339,7 +1338,7 @@ const GameTestRegistration loggingFailureCategory(
         EXPECT_FALSE(component.initialized());
     });
 
-const GameTestRegistration nativeLoggingFailure(
+const GameTestRegistration NATIVE_LOGGING_FAILURE(
     "LuaComponentLifecycle", "InfoSinkFailureIsNotRecoveredAsScriptError", [](GameTest& fixture) {
         class InfoFailingSink final : public LogSink {
         public:
@@ -1364,7 +1363,7 @@ const GameTestRegistration nativeLoggingFailure(
         auto sink = std::make_shared<InfoFailingSink>();
         fixture.root().logger().add_sink(sink);
         auto removed = make_scope_exit([&] { fixture.root().logger().remove_sink(sink); });
-        auto result = expectLoggedFailure(
+        auto result = expect_logged_failure(
             [&] { return recover_lua_script_error(script.invoke<Json>("write")); },
             "info sink unavailable");
         ASSERT_FALSE(result);
@@ -1373,7 +1372,7 @@ const GameTestRegistration nativeLoggingFailure(
         EXPECT_FALSE(script.initialized());
     });
 
-const GameTestRegistration deferredLifecycle(
+const GameTestRegistration DEFERRED_LIFECYCLE(
     "LuaComponentLifecycle", "ExplicitLifecycleReentryDefersRetirementUntilHandlerReturns",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -1393,8 +1392,8 @@ const GameTestRegistration deferredLifecycle(
       return self.marker
     end)
   )LUA"));
-        expectResponse(component.handle_message("reinit", true), Json("before reinit"));
-        expectNoResponse(component.handle_message("reinit", true));
+        expect_response(component.handle_message("reinit", true), Json("before reinit"));
+        expect_no_response(component.handle_message("reinit", true));
         ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
     self.marker = "before uninit"
     function uninit()
@@ -1406,13 +1405,13 @@ const GameTestRegistration deferredLifecycle(
       return self.marker
     end)
   )LUA"));
-        expectResponse(component.handle_message("uninit", true), Json("before uninit"));
+        expect_response(component.handle_message("uninit", true), Json("before uninit"));
         EXPECT_FALSE(component.initialized());
-        expectNoResponse(component.handle_message("uninit", true));
+        expect_no_response(component.handle_message("uninit", true));
         EXPECT_TRUE(component.initialized());
     });
 
-const GameTestRegistration actorParameterCodec(
+const GameTestRegistration ACTOR_PARAMETER_CODEC(
     "LuaComponentBindings", "ActorParametersRoundtripAndReachRealMovementControls",
     [](GameTest& fixture) {
         ActorMovementParameters parameters;
@@ -1470,9 +1469,9 @@ const GameTestRegistration actorParameterCodec(
       mcontroller.controlJump(true)
     end
   )LUA"));
-        ActorMovementParameters native_patch;
-        native_patch.airJumpProfile.jumpInitialPercentage = 0.25f;
-        (*controller)->control_parameters(native_patch);
+        ActorMovementParameters nativePatch;
+        nativePatch.airJumpProfile.jumpInitialPercentage = 0.25f;
+        (*controller)->control_parameters(nativePatch);
         ASSERT_TRUE(component.update<LuaValue>());
         ASSERT_TRUE((*controller)->tick_master(1.0f / 60.0f));
         // The jump uses the speed queued by Lua and the fraction
@@ -1496,8 +1495,8 @@ const GameTestRegistration actorParameterCodec(
         EXPECT_EQ(**restored, (Json(JsonArray{true, false, 1})));
     });
 
-const GameTestRegistration
-    clearedModBind("InputBindings", "ExplicitUnbindSurvivesReopeningInput", [](GameTest& fixture) {
+const GameTestRegistration CLEARED_MOD_BIND(
+    "InputBindings", "ExplicitUnbindSurvivesReopeningInput", [](GameTest& fixture) {
         auto config = fixture.root().configuration();
         ASSERT_TRUE(config);
         auto original = (*config)->get("modBindings");
@@ -1526,7 +1525,7 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
         return std::unexpected(std::move(r.error()));
     if (auto r = File::write_file(String("[]"), File::relative_to(assets, "preload.config")); !r)
         return std::unexpected(std::move(r.error()));
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetDirectories.clear();
     settings.assetSources = {assets};
     settings.assetsSettings.workerPoolSize = 1;
@@ -1537,7 +1536,7 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
     return settings;
 }
 
-const GameTestRegistration failed_binding_reload(
+const GameTestRegistration FAILED_BINDING_RELOAD(
     "InputBindings", "FailedAssetReloadKeepsHeldEntriesAndMappings", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1560,8 +1559,8 @@ const GameTestRegistration failed_binding_reload(
                                    JsonObject{{"test", JsonObject{{"hold", JsonArray{false}}}}}));
         auto input = Input::create(**root);
         ASSERT_TRUE(input) << input.error().what();
-        Json key_a = JsonArray{JsonObject{{"type", "key"}, {"value", "A"}}};
-        EXPECT_EQ((*input)->get_binds("test", "hold"), key_a);
+        Json keyA = JsonArray{JsonObject{{"type", "key"}, {"value", "A"}}};
+        EXPECT_EQ((*input)->get_binds("test", "hold"), keyA);
         (*input)->handle_input(KeyDownEvent{Key::A, KeyMod::NoMod}, false);
         ASSERT_TRUE((*input)->bind_held("test", "hold"));
         EXPECT_EQ((*input)->get_tag("held"), 1u);
@@ -1569,7 +1568,7 @@ const GameTestRegistration failed_binding_reload(
         // The Root listener must not publish partially rebuilt state.
         ASSERT_TRUE(File::write_file(String(R"({"test":{"binds":{"broken":{"tags":17}}}})"), path));
         EXPECT_FALSE((*root)->reload());
-        EXPECT_EQ((*input)->get_default_binds("test", "hold"), key_a);
+        EXPECT_EQ((*input)->get_default_binds("test", "hold"), keyA);
         EXPECT_FALSE((*input)->get_binds("test", "broken"));
         EXPECT_TRUE((*input)->bind_held("test", "hold"));
         EXPECT_EQ((*input)->get_tag("held"), 1u);
@@ -1592,7 +1591,7 @@ const GameTestRegistration failed_binding_reload(
         EXPECT_EQ((*input)->bind_down("test", "hold"), 1u);
     });
 
-const GameTestRegistration literal_binding_ids(
+const GameTestRegistration LITERAL_BINDING_IDS(
     "InputBindings", "LiteralOverridesPreserveSiblingsAcrossColdStart", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1605,12 +1604,12 @@ const GameTestRegistration literal_binding_ids(
   }}})"),
                              File::relative_to(settings->assetSources[0], "literal.binds")));
         String category = "cat.a[0]", action = "do.[1]";
-        Json key_b = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
+        Json keyB = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
         Json empty = JsonArray{};
         Json originals = JsonObject{{"cat", 12}, {category, JsonObject{{"keep[0]", 34}}}};
         Json expected =
             JsonObject{{"cat", 12},
-                       {category, JsonObject{{"keep[0]", 34}, {action, empty}, {"also.b", key_b}}}};
+                       {category, JsonObject{{"keep[0]", 34}, {action, empty}, {"also.b", keyB}}}};
         Json game = JsonObject{{"same.id", JsonArray{17}}};
         {
             auto root = Root::create(*settings);
@@ -1648,14 +1647,14 @@ const GameTestRegistration literal_binding_ids(
         EXPECT_EQ((*config)->get("bindings"), game);
         EXPECT_EQ((*config)->get("modBindings"), expected);
         EXPECT_EQ((*input)->get_binds(category, action), empty);
-        EXPECT_EQ((*input)->get_binds(category, "also.b"), key_b);
+        EXPECT_EQ((*input)->get_binds(category, "also.b"), keyB);
         ASSERT_TRUE((*input)->reset_binds(category, action));
         EXPECT_EQ((*input)->get_binds(category, action),
                   Json(JsonArray{JsonObject{{"type", "key"}, {"value", "A"}}}));
-        EXPECT_EQ((*input)->get_binds(category, "also.b"), key_b);
+        EXPECT_EQ((*input)->get_binds(category, "also.b"), keyB);
     });
 
-const GameTestRegistration failed_binding_write(
+const GameTestRegistration FAILED_BINDING_WRITE(
     "InputBindings", "UnavailableConfigurationKeepsLastBindingAndHeldSource",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1671,9 +1670,9 @@ const GameTestRegistration failed_binding_write(
         ASSERT_TRUE(root);
         auto input = Input::create(**root);
         ASSERT_TRUE(input);
-        Json key_b = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
-        Json key_c = JsonArray{JsonObject{{"type", "key"}, {"value", "C"}}};
-        ASSERT_TRUE((*input)->set_binds("test", "hold", key_b));
+        Json keyB = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
+        Json keyC = JsonArray{JsonObject{{"type", "key"}, {"value", "C"}}};
+        ASSERT_TRUE((*input)->set_binds("test", "hold", keyB));
         ASSERT_TRUE((*root)->reload());  // Flush and release the previous Configuration.
         auto original = File::read_file_string(path);
         ASSERT_TRUE(original);
@@ -1684,21 +1683,21 @@ const GameTestRegistration failed_binding_write(
         ASSERT_TRUE(File::create_directory(path + ".old"));
         ASSERT_TRUE(File::write_file(String("{broken"), path));
         ASSERT_FALSE((*root)->reload());
-        EXPECT_FALSE((*input)->set_binds("test", "hold", key_c));
+        EXPECT_FALSE((*input)->set_binds("test", "hold", keyC));
         EXPECT_FALSE((*input)->reset_binds("test", "hold"));
-        EXPECT_EQ((*input)->get_binds("test", "hold"), key_b);
+        EXPECT_EQ((*input)->get_binds("test", "hold"), keyB);
         EXPECT_TRUE((*input)->bind_held("test", "hold"));
         (*input)->handle_input(KeyUpEvent{Key::B}, true);
         EXPECT_EQ((*input)->bind_up("test", "hold"), 1u);
 
         ASSERT_TRUE(File::write_file(*original, path));
-        ASSERT_TRUE((*input)->set_binds("test", "hold", key_c));
+        ASSERT_TRUE((*input)->set_binds("test", "hold", keyC));
         EXPECT_FALSE((*input)->bind_up("test", "hold"));
         (*input)->handle_input(KeyDownEvent{Key::C, KeyMod::NoMod}, false);
         EXPECT_TRUE((*input)->bind_held("test", "hold"));
     });
 
-const GameTestRegistration inputEventNames(
+const GameTestRegistration INPUT_EVENT_NAMES(
     "InputNameSerialization", "EventJsonPreservesCanonicalNamesAndUnknownEnumErrors",
     [](GameTest&) {
         auto key = Input::input_event_to_json(KeyDownEvent{Key::F16, KeyMod::LGui | KeyMod::AltGr});
@@ -1736,7 +1735,7 @@ const GameTestRegistration inputEventNames(
         EXPECT_TRUE(unknownAxis.error().is<MapException>());
     });
 
-const GameTestRegistration inputBindNames(
+const GameTestRegistration INPUT_BIND_NAMES(
     "InputNameSerialization", "BindJsonPreservesCaseFirstErrorsAndUnknownNames", [](GameTest&) {
         auto key =
             Input::bind_from_json(JsonObject{{"type", "key"},
@@ -1806,26 +1805,26 @@ const GameTestRegistration inputBindNames(
     });
 
 const GameTestRegistration
-    inputModifierPresence("InputNameSerialization",
-                          "ModifierPresencePreservesTypeErrorsAndPriority", [](GameTest&) {
-                              Json plain = JsonObject{{"type", "key"}, {"value", "A"}};
-                              auto nullModifiers = plain.set("mods", Json());
-                              ASSERT_TRUE(nullModifiers);
-                              for (Json const& config : JsonArray{plain, *nullModifiers}) {
-                                  auto decoded = Input::bind_from_json(config);
-                                  ASSERT_TRUE(decoded);
-                                  ASSERT_TRUE(std::holds_alternative<Input::KeyBind>(*decoded));
-                                  auto const& binding = std::get<Input::KeyBind>(*decoded);
-                                  EXPECT_EQ(binding.mods, KeyMod::NoMod);
-                                  EXPECT_EQ(binding.priority, 0);
-                              }
-                              auto badModifiers = plain.set("mods", JsonObject{});
-                              ASSERT_TRUE(badModifiers);
-                              auto invalid = Input::bind_from_json(*badModifiers);
-                              ASSERT_FALSE(invalid);
-                              EXPECT_TRUE(invalid.error().is<JsonException>());
-                          });
-const GameTestRegistration luaEntityIdentifiers(
+    INPUT_MODIFIER_PRESENCE("InputNameSerialization",
+                            "ModifierPresencePreservesTypeErrorsAndPriority", [](GameTest&) {
+                                Json plain = JsonObject{{"type", "key"}, {"value", "A"}};
+                                auto nullModifiers = plain.set("mods", Json());
+                                ASSERT_TRUE(nullModifiers);
+                                for (Json const& config : JsonArray{plain, *nullModifiers}) {
+                                    auto decoded = Input::bind_from_json(config);
+                                    ASSERT_TRUE(decoded);
+                                    ASSERT_TRUE(std::holds_alternative<Input::KeyBind>(*decoded));
+                                    auto const& binding = std::get<Input::KeyBind>(*decoded);
+                                    EXPECT_EQ(binding.mods, KeyMod::NoMod);
+                                    EXPECT_EQ(binding.priority, 0);
+                                }
+                                auto badModifiers = plain.set("mods", JsonObject{});
+                                ASSERT_TRUE(badModifiers);
+                                auto invalid = Input::bind_from_json(*badModifiers);
+                                ASSERT_FALSE(invalid);
+                                EXPECT_TRUE(invalid.error().is<JsonException>());
+                            });
+const GameTestRegistration LUA_ENTITY_IDENTIFIERS(
     "LuaEntityBindings", "EmbeddedNullIdentifiersSurviveFreshAndRestartedEngines",
     [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
@@ -1866,7 +1865,7 @@ const GameTestRegistration luaEntityIdentifiers(
         }
     });
 
-const GameTestRegistration chainedReplyShutdown(
+const GameTestRegistration CHAINED_REPLY_SHUTDOWN(
     "LuaComponentLifecycle", "ClosingSessionSettlesChainedReplyAndIgnoresLateCompletion",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -1884,11 +1883,11 @@ const GameTestRegistration chainedReplyShutdown(
     )LUA"));
         auto response = component.thread_pass_message("worker", "async", {});
         ASSERT_TRUE(component.update<LuaValue>());
-        expectPending(response);
+        expect_pending(response);
         ASSERT_TRUE(component.uninit());
         EXPECT_EQ(response.finished(), true);
-        expectPromiseStatus(response, RpcPromiseStatus::Cancelled);
-        expectPromiseStatus(remote.first, RpcPromiseStatus::Pending);
+        expect_promise_status(response, RpcPromiseStatus::Cancelled);
+        expect_promise_status(remote.first, RpcPromiseStatus::Pending);
         EXPECT_EQ(response.succeeded(), false);
         ASSERT_TRUE(remote.second.fulfill(Json(53)));
         EXPECT_EQ(response.succeeded(), false);
@@ -1897,7 +1896,7 @@ const GameTestRegistration chainedReplyShutdown(
         EXPECT_FALSE(*result);
     });
 
-const GameTestRegistration injectedReplyRetirement(
+const GameTestRegistration INJECTED_REPLY_RETIREMENT(
     "LuaComponentLifecycle", "InjectedRepliesRetireOnUninitReinitAndReloadWithoutCancellingSource",
     [](GameTest& fixture) {
         enum class Retirement { Uninit, Reinit, Reload };
@@ -1917,28 +1916,28 @@ const GameTestRegistration injectedReplyRetirement(
         message.setHandler("async", function() return injected end)
         threads.setMessageHandler("async", function() return injected end)
       )LUA"));
-            auto ordinary = promiseResponse(component.handle_message("async", true));
+            auto ordinary = promise_response(component.handle_message("async", true));
             ASSERT_TRUE(ordinary) << ordinary.error();
             auto reply = std::move(*ordinary);
             auto queued = component.thread_pass_message("worker", "async", {});
             ASSERT_TRUE(component.update<LuaValue>());
-            expectPromiseStatus(reply, RpcPromiseStatus::Pending);
-            expectPromiseStatus(queued, RpcPromiseStatus::Pending);
+            expect_promise_status(reply, RpcPromiseStatus::Pending);
+            expect_promise_status(queued, RpcPromiseStatus::Pending);
             if (retirement == Retirement::Uninit) {
                 ASSERT_TRUE(component.uninit());
             } else if (retirement == Retirement::Reinit) {
                 ASSERT_TRUE(component.init());
             } else {
                 ASSERT_TRUE((*luaRoot)->restart());
-                expectNoResponse(component.handle_message("async", true));
+                expect_no_response(component.handle_message("async", true));
             }
-            expectPromiseStatus(reply, RpcPromiseStatus::Cancelled);
-            expectPromiseStatus(queued, RpcPromiseStatus::Cancelled);
-            expectPromiseStatus(producer.first, RpcPromiseStatus::Pending);
+            expect_promise_status(reply, RpcPromiseStatus::Cancelled);
+            expect_promise_status(queued, RpcPromiseStatus::Cancelled);
+            expect_promise_status(producer.first, RpcPromiseStatus::Pending);
             ASSERT_TRUE(producer.second.fulfill(Json(67)));
-            expectPromiseStatus(producer.first, RpcPromiseStatus::Succeeded);
-            expectPromiseStatus(reply, RpcPromiseStatus::Cancelled);
-            expectPromiseStatus(queued, RpcPromiseStatus::Cancelled);
+            expect_promise_status(producer.first, RpcPromiseStatus::Succeeded);
+            expect_promise_status(reply, RpcPromiseStatus::Cancelled);
+            expect_promise_status(queued, RpcPromiseStatus::Cancelled);
             auto result = producer.first.result();
             ASSERT_TRUE(result);
             ASSERT_TRUE(*result);
@@ -1946,45 +1945,44 @@ const GameTestRegistration injectedReplyRetirement(
         }
     });
 
-const GameTestRegistration
-    publishedNullReply("LuaComponentLifecycle", "PublishedAndDirectNullRepliesSurviveSessionClose",
-                       [](GameTest& fixture) {
-                           auto luaRoot = LuaRoot::create(fixture.root());
-                           ASSERT_TRUE(luaRoot);
-                           LuaMessageScript component(fixture.root());
-                           auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
-                           ASSERT_TRUE(component.set_lua_root(*luaRoot));
-                           ASSERT_TRUE(component.init());
-                           for (bool completedBeforeDispatch : {true, false}) {
-                               SCOPED_TRACE(completedBeforeDispatch ? "completed before dispatch"
-                                                                    : "completed after dispatch");
-                               auto producer = RpcPromise<Json>::make_pair();
-                               if (completedBeforeDispatch)
-                                   ASSERT_TRUE(producer.second.fulfill(Json()));
-                               ASSERT_TRUE(component.context()->set("injected", producer.first));
-                               ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
+const GameTestRegistration PUBLISHED_NULL_REPLY(
+    "LuaComponentLifecycle", "PublishedAndDirectNullRepliesSurviveSessionClose",
+    [](GameTest& fixture) {
+        auto luaRoot = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(luaRoot);
+        LuaMessageScript component(fixture.root());
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(component.uninit()); });
+        ASSERT_TRUE(component.set_lua_root(*luaRoot));
+        ASSERT_TRUE(component.init());
+        for (bool completedBeforeDispatch : {true, false}) {
+            SCOPED_TRACE(completedBeforeDispatch ? "completed before dispatch"
+                                                 : "completed after dispatch");
+            auto producer = RpcPromise<Json>::make_pair();
+            if (completedBeforeDispatch)
+                ASSERT_TRUE(producer.second.fulfill(Json()));
+            ASSERT_TRUE(component.context()->set("injected", producer.first));
+            ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
         message.setHandler("async", function() return injected end)
       )LUA"));
-                               auto response =
-                                   promiseResponse(component.handle_message("async", true));
-                               ASSERT_TRUE(response) << response.error();
-                               auto reply = std::move(*response);
-                               if (!completedBeforeDispatch)
-                                   ASSERT_TRUE(producer.second.fulfill(Json()));
-                               expectPromiseStatus(reply, RpcPromiseStatus::Succeeded);
-                               ASSERT_TRUE(component.uninit());
-                               expectPromiseStatus(reply, RpcPromiseStatus::Succeeded);
-                               auto result = reply.result();
-                               ASSERT_TRUE(result);
-                               ASSERT_TRUE(*result);
-                               EXPECT_EQ(**result, Json());
-                               EXPECT_EQ(reply.failed(), false);
-                               EXPECT_EQ(reply.cancelled(), false);
-                               ASSERT_TRUE(component.init());
-                           }
-                       });
+            auto response = promise_response(component.handle_message("async", true));
+            ASSERT_TRUE(response) << response.error();
+            auto reply = std::move(*response);
+            if (!completedBeforeDispatch)
+                ASSERT_TRUE(producer.second.fulfill(Json()));
+            expect_promise_status(reply, RpcPromiseStatus::Succeeded);
+            ASSERT_TRUE(component.uninit());
+            expect_promise_status(reply, RpcPromiseStatus::Succeeded);
+            auto result = reply.result();
+            ASSERT_TRUE(result);
+            ASSERT_TRUE(*result);
+            EXPECT_EQ(**result, Json());
+            EXPECT_EQ(reply.failed(), false);
+            EXPECT_EQ(reply.cancelled(), false);
+            ASSERT_TRUE(component.init());
+        }
+    });
 
-const GameTestRegistration independentSessionReplies(
+const GameTestRegistration INDEPENDENT_SESSION_REPLIES(
     "LuaComponentLifecycle", "SharedNativeSourceHasIndependentSessionObservers",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -2004,23 +2002,23 @@ const GameTestRegistration independentSessionReplies(
         message.setHandler("async", function() return injected end)
       )LUA"));
         }
-        auto firstResponse = promiseResponse(first.handle_message("async", true));
-        auto secondResponse = promiseResponse(second.handle_message("async", true));
+        auto firstResponse = promise_response(first.handle_message("async", true));
+        auto secondResponse = promise_response(second.handle_message("async", true));
         ASSERT_TRUE(firstResponse) << firstResponse.error();
         ASSERT_TRUE(secondResponse) << secondResponse.error();
         auto firstReply = std::move(*firstResponse);
         auto secondReply = std::move(*secondResponse);
         ASSERT_TRUE(first.uninit());
-        expectPromiseStatus(firstReply, RpcPromiseStatus::Cancelled);
-        expectPromiseStatus(secondReply, RpcPromiseStatus::Pending);
-        expectPromiseStatus(producer.first, RpcPromiseStatus::Pending);
+        expect_promise_status(firstReply, RpcPromiseStatus::Cancelled);
+        expect_promise_status(secondReply, RpcPromiseStatus::Pending);
+        expect_promise_status(producer.first, RpcPromiseStatus::Pending);
         ASSERT_TRUE(producer.second.fulfill(Json()));
-        expectPromiseStatus(secondReply, RpcPromiseStatus::Succeeded);
-        expectPromiseStatus(producer.first, RpcPromiseStatus::Succeeded);
-        expectPromiseStatus(firstReply, RpcPromiseStatus::Cancelled);
+        expect_promise_status(secondReply, RpcPromiseStatus::Succeeded);
+        expect_promise_status(producer.first, RpcPromiseStatus::Succeeded);
+        expect_promise_status(firstReply, RpcPromiseStatus::Cancelled);
     });
 
-const GameTestRegistration methodPromiseLifetime(
+const GameTestRegistration METHOD_PROMISE_LIFETIME(
     "LuaComponentLifecycle", "UserdataMethodsInheritSessionScopeAndRestoreOuterEngineMarker",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -2041,16 +2039,16 @@ const GameTestRegistration methodPromiseLifetime(
         EXPECT_EQ(engine.promise_lifetime(), outer.get_token());
         auto saved = component.context()->get<RpcPromise<Json>>("savedRequest");
         ASSERT_TRUE(saved);
-        expectPromiseStatus(*saved, RpcPromiseStatus::Pending);
+        expect_promise_status(*saved, RpcPromiseStatus::Pending);
         ASSERT_TRUE(component.uninit());
-        expectPromiseStatus(*saved, RpcPromiseStatus::Cancelled);
-        expectPromiseStatus(producer.first, RpcPromiseStatus::Pending);
+        expect_promise_status(*saved, RpcPromiseStatus::Cancelled);
+        expect_promise_status(producer.first, RpcPromiseStatus::Pending);
         EXPECT_EQ(engine.promise_lifetime(), outer.get_token());
         ASSERT_TRUE(producer.second.fulfill(Json(79)));
-        expectPromiseStatus(*saved, RpcPromiseStatus::Cancelled);
+        expect_promise_status(*saved, RpcPromiseStatus::Cancelled);
     });
 
-const GameTestRegistration deferredReplyCancellation(
+const GameTestRegistration DEFERRED_REPLY_CANCELLATION(
     "LuaComponentLifecycle", "DeferredCloseCancelsPendingReplyButPreservesDirectNull",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -2075,26 +2073,26 @@ const GameTestRegistration deferredReplyCancellation(
           return injected
         end)
       )LUA"));
-            auto response = promiseResponse(component.handle_message("close", true));
+            auto response = promise_response(component.handle_message("close", true));
             ASSERT_TRUE(response) << response.error();
             auto reply = std::move(*response);
             EXPECT_FALSE(component.initialized());
-            expectPromiseStatus(reply, completed ? RpcPromiseStatus::Succeeded
-                                                 : RpcPromiseStatus::Cancelled);
+            expect_promise_status(reply, completed ? RpcPromiseStatus::Succeeded
+                                                   : RpcPromiseStatus::Cancelled);
             if (completed) {
                 auto result = reply.result();
                 ASSERT_TRUE(result);
                 ASSERT_TRUE(*result);
                 EXPECT_EQ(**result, Json());
             } else {
-                expectPromiseStatus(producer.first, RpcPromiseStatus::Pending);
+                expect_promise_status(producer.first, RpcPromiseStatus::Pending);
                 ASSERT_TRUE(producer.second.fulfill(Json(83)));
-                expectPromiseStatus(reply, RpcPromiseStatus::Cancelled);
+                expect_promise_status(reply, RpcPromiseStatus::Cancelled);
             }
         }
     });
 
-const GameTestRegistration closedWorkerMessages(
+const GameTestRegistration CLOSED_WORKER_MESSAGES(
     "LuaComponentLifecycle", "ActualWorkerClosureCancelsLateMessagesAndPrestartQueue",
     [](GameTest& fixture) {
         LuaMessageScript parent(fixture.root());
@@ -2108,7 +2106,7 @@ const GameTestRegistration closedWorkerMessages(
         auto beforeStart = RpcPromise<Json>::make_pair();
         ASSERT_TRUE(worker->pass_message({"queued", {}, beforeStart.second}));
         ASSERT_TRUE(worker->stop());
-        expectPromiseStatus(beforeStart.first, RpcPromiseStatus::Cancelled);
+        expect_promise_status(beforeStart.first, RpcPromiseStatus::Cancelled);
         for (unsigned generation = 0; generation < 2; ++generation) {
             SCOPED_TRACE(generation);
             auto started = worker->start();
@@ -2137,10 +2135,10 @@ const GameTestRegistration closedWorkerMessages(
         }
         auto late = RpcPromise<Json>::make_pair();
         ASSERT_TRUE(worker->pass_message({"after-close", {}, late.second}));
-        expectPromiseStatus(late.first, RpcPromiseStatus::Cancelled);
+        expect_promise_status(late.first, RpcPromiseStatus::Cancelled);
     });
 
-const GameTestRegistration workerChainedReplyClosure(
+const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
     "LuaComponentLifecycle", "ActualWorkerClosureCancelsDelegatedReplyWithoutCancellingProducer",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -2154,7 +2152,7 @@ const GameTestRegistration workerChainedReplyClosure(
       end
     )LUA"),
                                      File::relative_to(overlay, "p6-worker.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = String("p6-worker.config");
@@ -2197,14 +2195,14 @@ const GameTestRegistration workerChainedReplyClosure(
         EXPECT_TRUE(worker->is_joined());
         EXPECT_TRUE(worker->should_expire());
         EXPECT_FALSE(worker->error_occurred());
-        expectPromiseStatus(response.first, RpcPromiseStatus::Cancelled);
-        expectPromiseStatus(producer.first, RpcPromiseStatus::Pending);
+        expect_promise_status(response.first, RpcPromiseStatus::Cancelled);
+        expect_promise_status(producer.first, RpcPromiseStatus::Pending);
         ASSERT_TRUE(producer.second.fulfill(Json(89)));
-        expectPromiseStatus(producer.first, RpcPromiseStatus::Succeeded);
-        expectPromiseStatus(response.first, RpcPromiseStatus::Cancelled);
+        expect_promise_status(producer.first, RpcPromiseStatus::Succeeded);
+        expect_promise_status(response.first, RpcPromiseStatus::Cancelled);
     });
 
-const GameTestRegistration shutDownRootSetup(
+const GameTestRegistration SHUT_DOWN_ROOT_SETUP(
     "LuaComponentLifecycle", "ShutDownRootFailsSetupAndRestartRecovers", [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
         ASSERT_TRUE(luaRoot);
@@ -2229,7 +2227,7 @@ const GameTestRegistration shutDownRootSetup(
         EXPECT_TRUE(component.initialized());
     });
 
-const GameTestRegistration removedCapability(
+const GameTestRegistration REMOVED_CAPABILITY(
     "LuaComponentBindings", "RemovingGroupRevokesSavedFunctionsWithoutClosingOtherGroups",
     [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -2259,7 +2257,7 @@ const GameTestRegistration removedCapability(
         EXPECT_EQ(oldCalls, 1);
     });
 
-const GameTestRegistration inheritedCapability(
+const GameTestRegistration INHERITED_CAPABILITY(
     "LuaComponentBindings", "InheritedCapabilitiesRetireWithTheirSession", [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
         ASSERT_TRUE(luaRoot);
@@ -2283,7 +2281,7 @@ const GameTestRegistration inheritedCapability(
         EXPECT_EQ(calls, 2);
     });
 
-const GameTestRegistration nestedCapability(
+const GameTestRegistration NESTED_CAPABILITY(
     "LuaComponentBindings", "ReturnedCallbackTablesInheritGroupRevocation", [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());
         ASSERT_TRUE(luaRoot);
@@ -2311,7 +2309,7 @@ const GameTestRegistration nestedCapability(
         EXPECT_EQ(calls, 1);
     });
 
-const GameTestRegistration scopedPathFinder(
+const GameTestRegistration SCOPED_PATH_FINDER(
     "LuaComponentBindings", "PathFinderCannotExploreRetiredWorldButKeepsResultSnapshot",
     [](GameTest& fixture) {
         auto storage = File::ephemeral_file(fixture.root().random());
@@ -2342,7 +2340,7 @@ const GameTestRegistration scopedPathFinder(
         EXPECT_EQ(*after, *before);
     });
 
-const GameTestRegistration failedCapabilityInstallation(
+const GameTestRegistration FAILED_CAPABILITY_INSTALLATION(
     "LuaComponentBindings", "FailedInstallationRevokesFunctionsEscapedThroughMetamethod",
     [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
@@ -2372,7 +2370,7 @@ const GameTestRegistration failedCapabilityInstallation(
         EXPECT_EQ(calls, 0);
     });
 
-const GameTestRegistration reentrantCapabilityRemoval(
+const GameTestRegistration REENTRANT_CAPABILITY_REMOVAL(
     "LuaComponentBindings", "ReentrantRemovalPreservesReplacementRegistration",
     [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
@@ -2421,7 +2419,7 @@ const GameTestRegistration reentrantCapabilityRemoval(
         EXPECT_FALSE(freshRead->invoke<int>());
     });
 
-const GameTestRegistration retiringCapabilityInstallation(
+const GameTestRegistration RETIRING_CAPABILITY_INSTALLATION(
     "LuaComponentBindings", "SessionRetirementDuringInstallationRevokesEscapedFunctions",
     [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
@@ -2454,7 +2452,7 @@ const GameTestRegistration retiringCapabilityInstallation(
         EXPECT_EQ(calls, 0);
     });
 const GameTestRegistration
-    behavior_lua("Behavior", "LuaFactoryUsesShippedCatalogAndSharedBlackboard",
+    BEHAVIOR_LUA("Behavior", "LuaFactoryUsesShippedCatalogAndSharedBlackboard",
                  [](GameTest& fixture) {
                      auto lua = LuaRoot::create(fixture.root());
                      ASSERT_TRUE(lua);
@@ -2476,7 +2474,7 @@ const GameTestRegistration
                  });
 
 const GameTestRegistration
-    behavior_modules("Behavior", "ModuleCyclesAndEmptyComposites", [](GameTest& fixture) {
+    BEHAVIOR_MODULES("Behavior", "ModuleCyclesAndEmptyComposites", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto directory = File::temporary_directory(root.random());
         ASSERT_TRUE(directory);
@@ -2517,7 +2515,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration behavior_subscriptions(
+const GameTestRegistration BEHAVIOR_SUBSCRIPTIONS(
     "Behavior", "FailedParameterBuildLeavesSharedBoardWritable", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
         ASSERT_TRUE(lua);
@@ -2543,7 +2541,7 @@ const GameTestRegistration behavior_subscriptions(
         EXPECT_EQ(board->get(NodeParameterType::Number, "source"), LuaValue(LuaInt{42}));
     });
 
-const GameTestRegistration behavior_notifications(
+const GameTestRegistration BEHAVIOR_NOTIFICATIONS(
     "Behavior", "ReentrantSubscriptionAndLastStateRelease", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
         ASSERT_TRUE(lua);
@@ -2594,7 +2592,7 @@ const GameTestRegistration behavior_notifications(
         EXPECT_EQ(context->get<int>("deliveries"), 1);
     });
 
-const GameTestRegistration behavior_priority(
+const GameTestRegistration BEHAVIOR_PRIORITY(
     "Behavior", "DynamicPreemptionDropsLowerPriorityCoroutine", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
         ASSERT_TRUE(lua);
@@ -2631,7 +2629,7 @@ const GameTestRegistration behavior_priority(
         EXPECT_EQ(context->get<int>("finishes"), 1);
     });
 
-const GameTestRegistration behavior_ephemeral(
+const GameTestRegistration BEHAVIOR_EPHEMERAL(
     "Behavior", "ExpiredOutputsSurviveFailedTickForCleanup", [](GameTest& fixture) {
         auto lua = LuaRoot::create(fixture.root());
         ASSERT_TRUE(lua);
@@ -2669,7 +2667,7 @@ const GameTestRegistration behavior_ephemeral(
     });
 
 const GameTestRegistration
-    fixedEnumJsonBoundaries("GameEnumNames", "ChatAndBehaviorJsonBoundaries", [](GameTest&) {
+    FIXED_ENUM_JSON_BOUNDARIES("GameEnumNames", "ChatAndBehaviorJsonBoundaries", [](GameTest&) {
         auto message = ChatReceivedMessage::create(
             JsonObject{{"context", JsonObject{{"mode", "rAdIoMeSsAgE"}}}});
         ASSERT_TRUE(message);
@@ -2717,8 +2715,8 @@ const GameTestRegistration
         EXPECT_FALSE(json_from_node_output(*output));
     });
 
-const GameTestRegistration
-    fixedEnumLuaBoundaries("GameEnumNames", "CollisionAndCollectionLuaBoundaries", [](GameTest&) {
+const GameTestRegistration FIXED_ENUM_LUA_BOUNDARIES(
+    "GameEnumNames", "CollisionAndCollectionLuaBoundaries", [](GameTest&) {
         auto engine = LuaEngine::create();
         ASSERT_TRUE(engine);
         auto context = (*engine)->create_context();

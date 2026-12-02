@@ -39,7 +39,7 @@ bool check_result(quest_test_result auto const& result, std::string_view operati
            GameTest::check(false, std::format("{}: {}", operation, result.error().what()), at);
 }
 
-const GameTestRegistration world_tracking_order(
+const GameTestRegistration WORLD_TRACKING_ORDER(
     "QuestManagerTest", "WorldTrackingMatchesOrderedLogOnTiedSortKeys", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!check_result(directory, "create private quest tracking directory"))
@@ -47,11 +47,11 @@ const GameTestRegistration world_tracking_order(
         auto cleanup = make_scope_exit(
             [&] { check_result(File::remove_all(*directory), "remove quest tracking directory"); });
         auto overlay = File::relative_to(*directory, "assets");
-        auto quest_assets = File::relative_to(overlay, "quests");
+        auto questAssets = File::relative_to(overlay, "quests");
         if (!check_result(File::create_directory(overlay), "create quest tracking asset overlay") ||
-            !check_result(File::create_directory(quest_assets), "create quest asset directory") ||
+            !check_result(File::create_directory(questAssets), "create quest asset directory") ||
             !check_result(File::write_file(String(R"({"id":"world-tracking", "showInLog":true})"),
-                                           File::relative_to(quest_assets,
+                                           File::relative_to(questAssets,
                                                              "world-tracking.questtemplate")),
                           "write visible quest tracking template") ||
             !check_result(File::write_file(String(R"([
@@ -59,10 +59,10 @@ const GameTestRegistration world_tracking_order(
           {"questId":"world-tracking-0", "templateId":"world-tracking", "parameters":{}, "seed":73}
         ]}
       ])"),
-                                           File::relative_to(quest_assets, "quests.config.patch")),
+                                           File::relative_to(questAssets, "quests.config.patch")),
                           "write explicit-seed initial quest config"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.logDirectory = {};
@@ -70,18 +70,17 @@ const GameTestRegistration world_tracking_order(
         settings.runtimeConfigFile = {};
         settings.includeUGC = false;
         settings.mixRandomEntropy = false;
-        auto isolated_root = Root::create(std::move(settings));
-        if (!check_result(isolated_root,
-                          "open isolated quest assets without random entropy mixing"))
+        auto isolatedRoot = Root::create(std::move(settings));
+        if (!check_result(isolatedRoot, "open isolated quest assets without random entropy mixing"))
             return;
-        auto& root = **isolated_root;
+        auto& root = **isolatedRoot;
 
         // Keep the live universe's background random draws separate from the Root
         // used for the synchronous manager updates below.
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
         if (!check_result(universe, "create live universe for client world tracking"))
             return;
-        auto close_universe =
+        auto closeUniverse =
             make_scope_exit([&] { check_result((*universe)->close(), "close live universe"); });
         auto const& client = (*universe)->client();
         auto uuid = client->main_player()->uuid();
@@ -89,16 +88,16 @@ const GameTestRegistration world_tracking_order(
             return;
         WorldId const here = ClientShipWorldId(*uuid);
         WorldId const away = InstanceWorldId("world-tracking-away");
-        if (!check_result((*universe)->warpPlayer(here), "enter the live client's ship"))
+        if (!check_result((*universe)->warp_player(here), "enter the live client's ship"))
             return;
         auto context = client->client_context();
         if (!GameTest::check(context && context->player_world_id() == here,
                              "client context publishes the ship world"))
             return;
-        auto const here_text = print_world_id(here);
-        auto const away_text = print_world_id(away);
-        if (!check_result(here_text, "serialize the monitored ship world") ||
-            !check_result(away_text, "serialize the nonmatching world"))
+        auto const hereText = print_world_id(here);
+        auto const awayText = print_world_id(away);
+        if (!check_result(hereText, "serialize the monitored ship world") ||
+            !check_result(awayText, "serialize the nonmatching world"))
             return;
 
         auto factory = root.player_factory();
@@ -122,22 +121,22 @@ const GameTestRegistration world_tracking_order(
         for (int i = 0; i != 36; ++i) {
             auto const id = Star::format("world-tracking-{}", i);
             QuestArcDescriptor const arc{{QuestDescriptor{id, "world-tracking", {}, 71}}, {}};
-            auto stored_arc = arc.disk_store(root);
-            if (!check_result(stored_arc, "serialize the tracking quest arc"))
+            auto storedArc = arc.disk_store(root);
+            if (!check_result(storedArc, "serialize the tracking quest arc"))
                 return;
             // The visible log includes nonmatching entries with the same keys, and
             // the newer manual quest should not win world tracking from another world.
             auto record =
                 (*versions)->make_current_versioned_json("Quest",
                                                          JsonObject{{"state", "Active"},
-                                                                    {"arc", std::move(*stored_arc)},
+                                                                    {"arc", std::move(*storedArc)},
                                                                     {"arcPos", 0},
                                                                     {"parameters", JsonObject{}},
                                                                     {"money", 0},
                                                                     {"rewards", JsonArray{}},
                                                                     {"worldId", i % 3 == 0
-                                                                                    ? *away_text
-                                                                                    : *here_text},
+                                                                                    ? *awayText
+                                                                                    : *hereText},
                                                                     {"lastUpdatedOn", i == 0 ? 90
                                                                                       : i == 1
                                                                                           ? 41
@@ -156,7 +155,7 @@ const GameTestRegistration world_tracking_order(
         auto world = WorldServer::create(root, {128, 128}, *file);
         if (!check_result(world, "create a world for isolated quest updates"))
             return;
-        auto close_world = make_scope_exit(
+        auto closeWorld = make_scope_exit(
             [&] { check_result((*world)->close(), "close the isolated quest world"); });
         if (!check_result(manager->init(**player, **world),
                           "attach quests to the player and world"))
@@ -167,33 +166,33 @@ const GameTestRegistration world_tracking_order(
         auto const ids = manager->quest_ids();
         if (!GameTest::check(ids.size() == 36, "load every quest ID into the manager"))
             return;
-        StringMap<bool> legacy_server_quests;
+        StringMap<bool> legacyServerQuests;
         for (auto const& id : ids)
-            legacy_server_quests.insert(id, true);
-        GameTest::check(manager->server_quest_ids() == legacy_server_quests.keys(),
+            legacyServerQuests.insert(id, true);
+        GameTest::check(manager->server_quest_ids() == legacyServerQuests.keys(),
                         "server quest IDs retain the exact legacy filtered-map order");
 
         auto log = manager->list_active_quests();
         if (!GameTest::check(log.size() == 36, "all 36 active quests appear in the ordered log"))
             return;
         auto ordered = std::views::reverse(log);
-        auto last_match = std::ranges::find_if(ordered, [&](auto const& quest) {
+        auto lastMatch = std::ranges::find_if(ordered, [&](auto const& quest) {
             return quest->world_id() == here;
         });
-        if (!GameTest::check(last_match != ordered.end(),
+        if (!GameTest::check(lastMatch != ordered.end(),
                              "an ordered log quest matches the monitored world"))
             return;
-        auto const& expected = *last_match;
-        auto const retained_manual = manager->current_quest();
-        if (!GameTest::check(retained_manual && retained_manual->quest_id() == manual,
+        auto const& expected = *lastMatch;
+        auto const retainedManual = manager->current_quest();
+        if (!GameTest::check(retainedManual && retainedManual->quest_id() == manual,
                              "the loaded manual quest is current before automatic tracking"))
             return;
 
         // Even with an explicit seed, parsing initial config draws the default
         // seed on every tick before checking whether the quest is already active.
-        constexpr std::uint64_t random_seed = 0x706c61796572;
-        root.random().seed(random_seed);
-        RandomSource control(random_seed);
+        constexpr std::uint64_t RANDOM_SEED = 0x706c61796572;
+        root.random().seed(RANDOM_SEED);
+        RandomSource control(RANDOM_SEED);
         if (!check_result(manager->update(0), "update world tracking with tied sort keys"))
             return;
         std::ignore = control.next_u64();
@@ -203,21 +202,21 @@ const GameTestRegistration world_tracking_order(
                         "automatic tracking picks the last matching quest in the log");
         GameTest::check(manager->tracked_quest_id() == std::optional{manual},
                         "automatic tracking leaves the manual ID intact");
-        GameTest::check(manager->tracked_quest() == retained_manual,
+        GameTest::check(manager->tracked_quest() == retainedManual,
                         "automatic tracking preserves the manual quest");
         GameTest::check(manager->is_current(expected->quest_id()),
                         "the world quest reports itself current");
 
-        std::shared_ptr<Quest> unique_match;
+        std::shared_ptr<Quest> uniqueMatch;
         for (auto const& quest : log) {
             if (quest->world_id() != here)
                 continue;
-            if (quest != expected && !unique_match)
-                unique_match = quest;
+            if (quest != expected && !uniqueMatch)
+                uniqueMatch = quest;
             else
                 quest->set_world_id(away);
         }
-        if (!GameTest::check(bool(unique_match),
+        if (!GameTest::check(bool(uniqueMatch),
                              "the world still has one different matching quest") ||
             !check_result(manager->update(0),
                           "update after the current quest leaves the monitored world"))
@@ -225,12 +224,12 @@ const GameTestRegistration world_tracking_order(
         std::ignore = control.next_u64();
         GameTest::check(root.random().next_u64() == control.next_u64(),
                         "already owned initial config still draws on the next tick");
-        GameTest::check(manager->current_quest() == retained_manual,
+        GameTest::check(manager->current_quest() == retainedManual,
                         "leaving the world quest restores the manual quest this tick");
         if (!check_result(manager->update(0),
                           "update with exactly one quest on the monitored world"))
             return;
-        GameTest::check(manager->current_quest() == unique_match,
+        GameTest::check(manager->current_quest() == uniqueMatch,
                         "the next tick tracks the unique matching quest");
     });
 

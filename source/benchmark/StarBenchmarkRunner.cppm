@@ -10,9 +10,9 @@ import star.native_runtime;
 namespace Star {
 
 struct BenchmarkRunOptions {
-    bool require_matches = true;
-    bool check_benchmark_errors = true;
-    bool report_runtime_error = true;
+    bool requireMatches = true;
+    bool checkBenchmarkErrors = true;
+    bool reportRuntimeError = true;
 };
 
 // Preparation is invoked as an lvalue under NativeRuntime, before Benchmark
@@ -52,14 +52,14 @@ public:
 
 // Deliberately does not clear registrations: Root/UI hosts must release their
 // borrowed callbacks before destroying the corresponding session and Root.
-int run_registered_benchmarks(bool require_matches = true, bool check_errors = true) {
-    if (!check_errors) {
+int run_registered_benchmarks(bool requireMatches = true, bool checkErrors = true) {
+    if (!checkErrors) {
         auto matched = benchmark::RunSpecifiedBenchmarks();
-        return require_matches && matched == 0 ? 1 : 0;
+        return requireMatches && matched == 0 ? 1 : 0;
     }
     CheckedBenchmarkReporter reporter;
     auto matched = benchmark::RunSpecifiedBenchmarks(&reporter);
-    return reporter.failed || (require_matches && matched == 0) ? 1 : 0;
+    return reporter.failed || (requireMatches && matched == 0) ? 1 : 0;
 }
 
 int run_benchmark_command_line(int argc, char** argv, BenchmarkRunOptions options) {
@@ -69,8 +69,7 @@ int run_benchmark_command_line(int argc, char** argv, BenchmarkRunOptions option
         benchmark::Shutdown();
         return 1;
     }
-    auto result =
-        run_registered_benchmarks(options.require_matches, options.check_benchmark_errors);
+    auto result = run_registered_benchmarks(options.requireMatches, options.checkBenchmarkErrors);
     benchmark::Shutdown();
     return result;
 }
@@ -79,7 +78,7 @@ template <benchmark_preparation Preparation>
 int run_benchmarks(int argc, char** argv, Preparation&& prepare, BenchmarkRunOptions options = {}) {
     auto runtime = NativeRuntime::create();
     if (!runtime) {
-        if (options.report_runtime_error)
+        if (options.reportRuntimeError)
             (void)Star::print(*stderr, "{}\n", runtime.error().what());
         return 1;
     }

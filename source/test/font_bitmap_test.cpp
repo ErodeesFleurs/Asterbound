@@ -28,15 +28,15 @@ void check_border(Image const& image, Vec4B color) {
 // hinter differences between supported library versions aren't regressions.
 void check_real_glyph(String const& path, String::Char ch, bool colored, std::uint8_t threshold) {
 #pragma float_control(precise, on)
-    FT_Library raw_library{};
-    ASSERT_EQ(FT_Init_FreeType(&raw_library), 0);
-    std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library(raw_library,
+    FT_Library rawLibrary{};
+    ASSERT_EQ(FT_Init_FreeType(&rawLibrary), 0);
+    std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library(rawLibrary,
                                                                          FT_Done_FreeType);
-    FT_Face raw_face{};
-    ASSERT_EQ(FT_New_Face(library.get(), path.utf8().c_str(), 0, &raw_face), 0);
-    std::unique_ptr<FT_FaceRec, decltype(&FT_Done_Face)> face(raw_face, FT_Done_Face);
-    constexpr unsigned size = 25;
-    ASSERT_EQ(FT_Set_Pixel_Sizes(face.get(), size, 0), 0);
+    FT_Face rawFace{};
+    ASSERT_EQ(FT_New_Face(library.get(), path.utf8().c_str(), 0, &rawFace), 0);
+    std::unique_ptr<FT_FaceRec, decltype(&FT_Done_Face)> face(rawFace, FT_Done_Face);
+    constexpr unsigned SIZE = 25;
+    ASSERT_EQ(FT_Set_Pixel_Sizes(face.get(), SIZE, 0), 0);
     ASSERT_NE(FT_Get_Char_Index(face.get(), ch), 0u);
     ASSERT_EQ(FT_Load_Char(face.get(), ch, FT_LOAD_COLOR | FT_LOAD_NO_SVG | FT_LOAD_RENDER), 0);
     auto const& bitmap = face->glyph->bitmap;
@@ -46,7 +46,7 @@ void check_real_glyph(String const& path, String::Char ch, bool colored, std::ui
 
     auto owner = FontLibrary::create();
     ASSERT_TRUE(owner);
-    auto font = Font::load(*owner, path, size);
+    auto font = Font::load(*owner, path, SIZE);
     ASSERT_TRUE(font);
     (*font)->set_alpha_threshold(threshold);
     auto glyph = (*font)->render(ch);
@@ -54,7 +54,7 @@ void check_real_glyph(String const& path, String::Char ch, bool colored, std::ui
     EXPECT_EQ(glyph->colored, colored);
     EXPECT_EQ(glyph->offset, Vec2I(face->glyph->bitmap_left - 1,
                                    face->glyph->bitmap_top - static_cast<int>(bitmap.rows) +
-                                       static_cast<int>(size / 4) - 1));
+                                       static_cast<int>(SIZE / 4) - 1));
     ASSERT_EQ(glyph->image.size(), Vec2U(bitmap.width + 2, bitmap.rows + 2));
     check_border(glyph->image, colored ? Vec4B(0, 0, 0, 0) : Vec4B(255, 255, 255, 0));
     for (unsigned y = 0; y < bitmap.rows; ++y) {

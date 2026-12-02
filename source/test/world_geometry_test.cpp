@@ -14,51 +14,51 @@ using namespace Star;
 TEST(WorldGeometryTest, All) {
     WorldGeometry geom = WorldGeometry(Vec2U{8192, 3072});
 
-    PolyF shape_a = {{19.9954f, 1603.62f},
-                     {21.9954f, 1602.62f},
-                     {21.9954f, 1607.62f},
-                     {19.9954f, 1606.62f},
-                     {19.9954f, 1605.12f}};
-    Line2F line_a = {{20.9575f, 1605.13f}, {21.7853f, 1605.03f}};
+    PolyF shapeA = {{19.9954f, 1603.62f},
+                    {21.9954f, 1602.62f},
+                    {21.9954f, 1607.62f},
+                    {19.9954f, 1606.62f},
+                    {19.9954f, 1605.12f}};
+    Line2F lineA = {{20.9575f, 1605.13f}, {21.7853f, 1605.03f}};
 
-    EXPECT_EQ(geom.line_intersects_poly(line_a, shape_a), true);
+    EXPECT_EQ(geom.line_intersects_poly(lineA, shapeA), true);
 
-    PolyF shape_a2 = {{0.9954f, 1.62f},
-                      {2.9954f, 0.62f},
-                      {2.9954f, 5.62f},
-                      {0.9954f, 4.62f},
-                      {0.9954f, 3.12f}};
-    Line2F line_a2 = {{1.9575f, 3.13f}, {2.7853f, 3.03f}};
+    PolyF shapeA2 = {{0.9954f, 1.62f},
+                     {2.9954f, 0.62f},
+                     {2.9954f, 5.62f},
+                     {0.9954f, 4.62f},
+                     {0.9954f, 3.12f}};
+    Line2F lineA2 = {{1.9575f, 3.13f}, {2.7853f, 3.03f}};
 
-    EXPECT_EQ(geom.line_intersects_poly(line_a2, shape_a2), true);
+    EXPECT_EQ(geom.line_intersects_poly(lineA2, shapeA2), true);
 
-    PolyF shape_a3 = {{-10.0f, -10.0f}, {10, -10.0f}, {10.0f, 10.0f}, {-10.0f, 10.0f}};
-    Line2F line_a3 = {{1.9575f, 3.13f}, {2.7853f, 3.03f}};
+    PolyF shapeA3 = {{-10.0f, -10.0f}, {10, -10.0f}, {10.0f, 10.0f}, {-10.0f, 10.0f}};
+    Line2F lineA3 = {{1.9575f, 3.13f}, {2.7853f, 3.03f}};
 
-    EXPECT_EQ(geom.line_intersects_poly(line_a3, shape_a3), true);
+    EXPECT_EQ(geom.line_intersects_poly(lineA3, shapeA3), true);
 
-    RectF shape_a3_rect = RectF::with_size({-10, -10}, {20, 20});
+    RectF shapeA3Rect = RectF::with_size({-10, -10}, {20, 20});
 
-    EXPECT_EQ(geom.line_intersects_rect(line_a3, shape_a3_rect), true);
+    EXPECT_EQ(geom.line_intersects_rect(lineA3, shapeA3Rect), true);
 
-    PolyF shape_b = {{20.5608f, 1603.62f},
-                     {22.5608f, 1602.62f},
-                     {22.5608f, 1607.62f},
-                     {20.5608f, 1606.62f},
-                     {20.5608f, 1605.12f}};
-    Line2F line_b = {{21.7893f, 1605.07f}, {22.6173f, 1604.98f}};
+    PolyF shapeB = {{20.5608f, 1603.62f},
+                    {22.5608f, 1602.62f},
+                    {22.5608f, 1607.62f},
+                    {20.5608f, 1606.62f},
+                    {20.5608f, 1605.12f}};
+    Line2F lineB = {{21.7893f, 1605.07f}, {22.6173f, 1604.98f}};
 
-    EXPECT_EQ(geom.line_intersects_poly(line_b, shape_b), true);
+    EXPECT_EQ(geom.line_intersects_poly(lineB, shapeB), true);
 
-    PolyF shape_c = {{-10.0f, -10.0f}, {10.0f, -10.0f}, {10.0f, 10.0f}, {-10.0f, 10.0f}};
-    PolyF shape_c2 = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
+    PolyF shapeC = {{-10.0f, -10.0f}, {10.0f, -10.0f}, {10.0f, 10.0f}, {-10.0f, 10.0f}};
+    PolyF shapeC2 = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
 
-    EXPECT_EQ(geom.poly_intersects_poly(shape_c2, shape_c), true);
-    EXPECT_EQ(geom.poly_intersects_poly(shape_c, shape_c2), true);
-    EXPECT_EQ(geom.poly_contains(shape_c, Vec2F(0, 0)), true);
-    auto overlap_area = geom.poly_overlap_area(shape_c, shape_c2);
-    ASSERT_TRUE(overlap_area);
-    EXPECT_TRUE(std::fabs(*overlap_area - 4) < 0.0001f);
+    EXPECT_EQ(geom.poly_intersects_poly(shapeC2, shapeC), true);
+    EXPECT_EQ(geom.poly_intersects_poly(shapeC, shapeC2), true);
+    EXPECT_EQ(geom.poly_contains(shapeC, Vec2F(0, 0)), true);
+    auto overlapArea = geom.poly_overlap_area(shapeC, shapeC2);
+    ASSERT_TRUE(overlapArea);
+    EXPECT_TRUE(std::fabs(*overlapArea - 4) < 0.0001f);
 }
 
 TEST(WorldGeometryTest, WrappedCircleInteriorAndTangency) {
@@ -93,29 +93,29 @@ TEST(WorldGeometryTest, InterpolatorRetainsWrapAndThresholdAfterGeometryExpires)
 }
 
 TEST(WorldGeometryTest, IntegerExtremesAndExactSeam) {
-    constexpr int low = std::numeric_limits<int>::min();
-    constexpr int high = std::numeric_limits<int>::max();
+    constexpr int LOW = std::numeric_limits<int>::min();
+    constexpr int HIGH = std::numeric_limits<int>::max();
     WorldGeometry geometry(100, 32);
-    EXPECT_EQ(geometry.pdiff(high, low), 95);
-    EXPECT_EQ(geometry.diff(high, low), -5);
+    EXPECT_EQ(geometry.pdiff(HIGH, LOW), 95);
+    EXPECT_EQ(geometry.diff(HIGH, LOW), -5);
     EXPECT_EQ(geometry.diff(50, 0), 50);
     EXPECT_EQ(geometry.diff(0, 50), -50);
-    EXPECT_EQ(WorldGeometry().nearest_to(high, low), low);
-    EXPECT_EQ(geometry.nearest_to(high, low), high);
+    EXPECT_EQ(WorldGeometry().nearest_to(HIGH, LOW), LOW);
+    EXPECT_EQ(geometry.nearest_to(HIGH, LOW), HIGH);
     EXPECT_EQ(geometry.diff(10, -40), -50);
-    EXPECT_EQ(geometry.diff(Vec2I(10, high), Vec2I(9, low)), Vec2I(1, high));
+    EXPECT_EQ(geometry.diff(Vec2I(10, HIGH), Vec2I(9, LOW)), Vec2I(1, HIGH));
     WorldGeometry wide(std::numeric_limits<unsigned>::max(), 32);
     EXPECT_EQ(wide.index(-1), std::numeric_limits<unsigned>::max() - 1);
     EXPECT_FALSE(wide.equal({-1, 0}, {-2, 0}));
     EXPECT_FALSE(wide.split_x_region(Vec2I(-2, -1)).has_value());
-    auto near_limit = geometry.split_x_region(Vec2I(high - 1, high));
-    ASSERT_TRUE(near_limit);
-    ASSERT_EQ(near_limit->size(), 1u);
-    EXPECT_EQ((*near_limit)[0], Vec2I(46, 47));
-    auto exact = geometry.split_rect(RectI(-3, low, 0, high));
+    auto nearLimit = geometry.split_x_region(Vec2I(HIGH - 1, HIGH));
+    ASSERT_TRUE(nearLimit);
+    ASSERT_EQ(nearLimit->size(), 1u);
+    EXPECT_EQ((*nearLimit)[0], Vec2I(46, 47));
+    auto exact = geometry.split_rect(RectI(-3, LOW, 0, HIGH));
     ASSERT_TRUE(exact);
     ASSERT_EQ(exact->size(), 1u);
-    EXPECT_EQ((*exact)[0], RectI(97, low, 100, high));
+    EXPECT_EQ((*exact)[0], RectI(97, LOW, 100, HIGH));
 }
 
 TEST(WorldGeometryTest, PresentationUsesShortestGeometryWithoutAdvancingState) {

@@ -211,14 +211,14 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        bool alwaysAllow) {
     LuaCallbacks callbacks;
     auto available = [appController, alwaysAllow, &input]() {
-        return alwaysAllow || (appController->isFocused() && input.clipboard_allowed());
+        return alwaysAllow || (appController->is_focused() && input.clipboard_allowed());
     };
     if (auto r = callbacks.register_callback("available", [=]() { return available(); }); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("hasText",
                                              [=]() {
                                                  return available() &&
-                                                        appController->hasClipboard();
+                                                        appController->has_clipboard();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -226,7 +226,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                              [=]() -> std::optional<String> {
                                                  if (!available())
                                                      return {};
-                                                 return appController->getClipboard();
+                                                 return appController->get_clipboard();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -234,7 +234,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                              [=]() -> std::optional<std::string> {
                                                  if (!available())
                                                      return {};
-                                                 return appController->getClipboardImageBytes();
+                                                 return appController->get_clipboard_image_bytes();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -253,18 +253,19 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("getFileReference",
-                                             [=]() -> std::optional<std::string> {
-                                                 if (!available())
-                                                     return {};
-                                                 return appController->getClipboardFileReference();
-                                             });
+    if (auto r =
+            callbacks.register_callback("getFileReference",
+                                        [=]() -> std::optional<std::string> {
+                                            if (!available())
+                                                return {};
+                                            return appController->get_clipboard_file_reference();
+                                        });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setText",
                                              [=](String const& text) {
-                                                 return appController->isFocused() &&
-                                                        appController->setClipboard(text);
+                                                 return appController->is_focused() &&
+                                                        appController->set_clipboard(text);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -272,7 +273,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
             callbacks
                 .register_callback("setData",
                                    [=](LuaTable const& data) -> std::expected<bool, StarException> {
-                                       if (!appController->isFocused())
+                                       if (!appController->is_focused())
                                            return false;
                                        StringMap<ByteArray> clipboardData;
                                        auto iteration = data.iterate(
@@ -292,7 +293,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                            });
                                        if (!iteration)
                                            return std::unexpected(std::move(iteration.error()));
-                                       return appController->setClipboardData(
+                                       return appController->set_clipboard_data(
                                            std::move(clipboardData));
                                    });
         !r)
@@ -302,7 +303,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                 .register_callback("setImage",
                                    [appController, &root, &logger](LuaValue const& imgOrPath)
                                        -> std::expected<bool, StarException> {
-                                       if (!appController->isFocused())
+                                       if (!appController->is_focused())
                                            return false;
                                        std::optional<std::reference_wrapper<Image const>> image;
                                        std::shared_ptr<Image const> ownedImage;
@@ -336,9 +337,9 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        if (auto written = image->get().write_png(logger, buffer);
                                            !written)
                                            return std::unexpected(std::move(written.error()));
-                                       return appController->setClipboardImage(image->get(),
-                                                                               std::ref(
-                                                                                   buffer.data()));
+                                       return appController
+                                           ->set_clipboard_image(image->get(),
+                                                                 std::ref(buffer.data()));
                                    });
         !r)
         return std::unexpected(std::move(r.error()));

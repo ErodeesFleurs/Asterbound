@@ -52,20 +52,20 @@ TEST(StatTest, StatusPropertyMapWireCompatibility) {
         source.set("property", Json(1));
         modern.set("property", Json(1));
 
-        DataStreamBuffer full, expected_full;
+        DataStreamBuffer full, expectedFull;
         ASSERT_TRUE(source.net_store(full, rules));
         if (protocol == 1) {
-            ASSERT_TRUE(expected_full << source.base_map());
+            ASSERT_TRUE(expectedFull << source.base_map());
         } else {
-            ASSERT_TRUE(modern.net_store(expected_full, rules));
+            ASSERT_TRUE(modern.net_store(expectedFull, rules));
         }
-        EXPECT_TRUE(std::ranges::equal(full.span(), expected_full.span()));
+        EXPECT_TRUE(std::ranges::equal(full.span(), expectedFull.span()));
         ASSERT_TRUE(full.seek(0));
         ASSERT_TRUE(replica.net_load(full, rules));
         EXPECT_EQ(replica.base_map(), source.base_map());
 
         auto since = version.increment();
-        DataStreamBuffer delta, expected_delta;
+        DataStreamBuffer delta, expectedDelta;
         auto unchanged = source.write_net_delta(delta, since, rules);
         ASSERT_TRUE(unchanged);
         EXPECT_FALSE(*unchanged);
@@ -76,13 +76,13 @@ TEST(StatTest, StatusPropertyMapWireCompatibility) {
         ASSERT_TRUE(changed);
         ASSERT_TRUE(*changed);
         if (protocol == 1) {
-            ASSERT_TRUE(expected_delta << source.base_map());
+            ASSERT_TRUE(expectedDelta << source.base_map());
         } else {
-            auto written = modern.write_net_delta(expected_delta, since, rules);
+            auto written = modern.write_net_delta(expectedDelta, since, rules);
             ASSERT_TRUE(written);
             ASSERT_TRUE(*written);
         }
-        EXPECT_TRUE(std::ranges::equal(delta.span(), expected_delta.span()));
+        EXPECT_TRUE(std::ranges::equal(delta.span(), expectedDelta.span()));
         ASSERT_TRUE(delta.seek(0));
         ASSERT_TRUE(replica.read_net_delta(delta, 0.0f, rules));
         EXPECT_EQ(replica.base_map(), source.base_map());
@@ -130,29 +130,29 @@ TEST(StatTest, Set) {
     EXPECT_TRUE(within_amount(stats.resource_value("Health"), 200.0f, 0.0001f));
     ASSERT_TRUE(stats.set_stat_base_value("HealthRegen", 0.0f));
 
-    auto id_result = stats.add_stat_modifier_group({StatValueModifier{"HealthRegen", -50.0f}});
-    ASSERT_TRUE(id_result);
-    auto id = *id_result;
+    auto idResult = stats.add_stat_modifier_group({StatValueModifier{"HealthRegen", -50.0f}});
+    ASSERT_TRUE(idResult);
+    auto id = *idResult;
     stats.advance_resources(1.0f);
     EXPECT_TRUE(within_amount(stats.resource_value("Health"), 150.0f, 0.0001f));
     stats.remove_stat_modifier_group(id);
     stats.advance_resources(1.0f);
     EXPECT_TRUE(within_amount(stats.resource_value("Health"), 150.0f, 0.0001f));
 
-    id_result = stats.add_stat_modifier_group(
+    idResult = stats.add_stat_modifier_group(
         {StatBaseMultiplier{"MaxHealth", 1.1f}, StatEffectiveMultiplier{"MaxHealth", 1.1f},
          StatEffectiveMultiplier{"MaxHealth", 1.2f}, StatValueModifier{"MaxHealth", 50.0}});
-    ASSERT_TRUE(id_result);
-    id = *id_result;
+    ASSERT_TRUE(idResult);
+    id = *idResult;
     // 200 (base) + 20 (base perc mod) + 50 (value mod) = 270 ...
     // * 1.1 (eff perc mod) * 1.2 (eff perc mod) = 356.4
     EXPECT_TRUE(within_amount(stats.stat_effective_value("MaxHealth"), 356.4f, 0.0001f));
     stats.remove_stat_modifier_group(id);
 
-    id_result = stats.add_stat_modifier_group(
+    idResult = stats.add_stat_modifier_group(
         {StatBaseMultiplier{"MaxHealth", 1.5f}, StatBaseMultiplier{"MaxHealth", 1.5f}});
-    ASSERT_TRUE(id_result);
-    id = *id_result;
+    ASSERT_TRUE(idResult);
+    id = *idResult;
     // 200 (base) + 100 (base perc mod) + 100 (base perc mod) -- make sure base
     // perc mods do NOT stack
     // with each other
@@ -161,11 +161,11 @@ TEST(StatTest, Set) {
 
     EXPECT_FALSE(stats.is_effective_stat("TempStat"));
     EXPECT_TRUE(within_amount(stats.stat_effective_value("TempStat"), 0.0f, 0.0001f));
-    auto next_id = stats.add_stat_modifier_group({StatValueModifier{"TempStat", 20}});
-    ASSERT_TRUE(next_id);
+    auto nextId = stats.add_stat_modifier_group({StatValueModifier{"TempStat", 20}});
+    ASSERT_TRUE(nextId);
     EXPECT_TRUE(within_amount(stats.stat_effective_value("TempStat"), 20.0f, 0.0001f));
     EXPECT_TRUE(stats.is_effective_stat("TempStat"));
-    stats.remove_stat_modifier_group(*next_id);
+    stats.remove_stat_modifier_group(*nextId);
     EXPECT_TRUE(within_amount(stats.stat_effective_value("TempStat"), 0.0f, 0.0001f));
     EXPECT_FALSE(stats.is_effective_stat("TempStat"));
 }
@@ -258,11 +258,11 @@ TEST(StatTest, ResourceWireOrderAndIndependentDeltaReaders) {
     auto first = version.increment();
     auto id = master.add_stat_modifier_group();
     ASSERT_TRUE(id);
-    DataStreamBuffer empty_group;
-    auto sent = master.write_net_delta(empty_group, first, rules);
+    DataStreamBuffer emptyGroup;
+    auto sent = master.write_net_delta(emptyGroup, first, rules);
     ASSERT_TRUE(sent && *sent);
-    ASSERT_TRUE(empty_group.seek(0));
-    ASSERT_TRUE((*fast)->read_net_delta(empty_group, 0.0f, rules));
+    ASSERT_TRUE(emptyGroup.seek(0));
+    ASSERT_TRUE((*fast)->read_net_delta(emptyGroup, 0.0f, rules));
     EXPECT_TRUE((*fast)->set_stat_modifier_group(*id, {}));
 
     auto second = version.increment();
@@ -288,7 +288,7 @@ TEST(StatTest, ResourceWireOrderAndIndependentDeltaReaders) {
     EXPECT_EQ(master.write_net_delta(idle, version.increment(), rules), false);
 }
 
-const GameTestRegistration zero_maximum_player_and_lua(
+const GameTestRegistration ZERO_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "ZeroMaximumIsNumericThroughPlayerAndLua", [](GameTest& fixture) {
         auto factory = fixture.root().player_factory();
         ASSERT_TRUE(factory) << factory.error().what();
@@ -314,7 +314,7 @@ const GameTestRegistration zero_maximum_player_and_lua(
         EXPECT_EQ(context->eval<bool>("status.resourcePercentage('health') == 0.5"), true);
     });
 
-const GameTestRegistration resource_caps(
+const GameTestRegistration RESOURCE_CAPS(
     "StatBoundaryTest", "NegativeResourceCapsAreBoundedAtZero", [](GameTest& fixture) {
         StatSet stats;
         if (!fixture.check(stats.add_resource("literal", -8.0f, 4.0f) &&
@@ -367,49 +367,49 @@ const GameTestRegistration resource_caps(
                       "percentage writes use the restored positive cap");
     });
 
-const GameTestRegistration resource_scaling(
+const GameTestRegistration RESOURCE_SCALING(
     "StatBoundaryTest", "ResourceScalingHandlesExtremeAndRoundedRatios", [](GameTest& fixture) {
         // All caps and expected nonzero balances are normal floats. Their ratios
         // need not be: the first two caps differ by a factor of 2^200.
-        constexpr float small_cap = 0x1p-100f;
-        constexpr float large_cap = 0x1p100f;
-        constexpr float subnormal_ratio_cap = 0x1.8p-49f;
+        constexpr float SMALL_CAP = 0x1p-100f;
+        constexpr float LARGE_CAP = 0x1p100f;
+        constexpr float SUBNORMAL_RATIO_CAP = 0x1.8p-49f;
         StatSet stats;
-        if (!fixture.check(stats.add_stat("cap", small_cap) &&
+        if (!fixture.check(stats.add_stat("cap", SMALL_CAP) &&
                                stats.add_resource("partial", String("cap")) &&
                                stats.add_resource("empty", String("cap")) &&
-                               stats.set_resource_value("partial", small_cap / 4.0f) ==
-                                   small_cap / 4.0f,
+                               stats.set_resource_value("partial", SMALL_CAP / 4.0f) ==
+                                   SMALL_CAP / 4.0f,
                            "seed an empty and a quarter-full resource at the small cap"))
             return;
 
-        auto has_balance = [&](String const& name, float expected) {
+        auto hasBalance = [&](String const& name, float expected) {
             return std::bit_cast<std::uint32_t>(stats.resource_value(name)) ==
                    std::bit_cast<std::uint32_t>(expected);
         };
-        if (!fixture.check(bool(stats.set_stat_base_value("cap", large_cap)),
+        if (!fixture.check(bool(stats.set_stat_base_value("cap", LARGE_CAP)),
                            "increase the cap past the float ratio range"))
             return;
-        fixture.check(has_balance("partial", large_cap / 4.0f),
+        fixture.check(hasBalance("partial", LARGE_CAP / 4.0f),
                       "an overflowing ratio must not fill the resource");
-        fixture.check(has_balance("empty", 0.0f),
+        fixture.check(hasBalance("empty", 0.0f),
                       "zero stays zero even when the float ratio would overflow");
 
-        if (!fixture.check(bool(stats.set_stat_base_value("cap", subnormal_ratio_cap)),
+        if (!fixture.check(bool(stats.set_stat_base_value("cap", SUBNORMAL_RATIO_CAP)),
                            "reduce the cap by a subnormal ratio"))
             return;
-        fixture.check(has_balance("partial", subnormal_ratio_cap / 4.0f),
+        fixture.check(hasBalance("partial", SUBNORMAL_RATIO_CAP / 4.0f),
                       "a subnormal ratio must not round away part of the balance");
 
-        if (!fixture.check(stats.set_stat_base_value("cap", large_cap) &&
-                               stats.set_resource_value("partial", large_cap / 4.0f) ==
-                                   large_cap / 4.0f &&
-                               stats.set_stat_base_value("cap", small_cap),
+        if (!fixture.check(stats.set_stat_base_value("cap", LARGE_CAP) &&
+                               stats.set_resource_value("partial", LARGE_CAP / 4.0f) ==
+                                   LARGE_CAP / 4.0f &&
+                               stats.set_stat_base_value("cap", SMALL_CAP),
                            "reduce the cap by a ratio that rounds to zero"))
             return;
-        fixture.check(has_balance("partial", small_cap / 4.0f),
+        fixture.check(hasBalance("partial", SMALL_CAP / 4.0f),
                       "an underflowing ratio must preserve the representable balance");
-        fixture.check(has_balance("empty", 0.0f),
+        fixture.check(hasBalance("empty", 0.0f),
                       "zero stays zero even when the float ratio would underflow");
 
         if (!fixture.check(stats.set_stat_base_value("cap", 10.0f) &&
@@ -419,18 +419,18 @@ const GameTestRegistration resource_scaling(
             return;
         // Float 3/10 followed by float multiplication differs by one ULP from
         // doing the entire calculation in double or dividing the balance first.
-        fixture.check(has_balance("partial", 0x1.0ccccep1f),
+        fixture.check(hasBalance("partial", 0x1.0ccccep1f),
                       "preserve the historical ratio-first float rounding");
     });
 
-const GameTestRegistration group_submissions(
+const GameTestRegistration GROUP_SUBMISSIONS(
     "StatBoundaryTest", "EqualGroupSubmissionsLeaveListsAndStatsUnchanged", [](GameTest& fixture) {
         StatSet stats;
         if (!fixture.check(bool(stats.add_stat("cap", 10.0f)), "create a base stat"))
             return;
         auto group = stats.add_stat_modifier_group();
-        auto empty_group = stats.add_stat_modifier_group();
-        if (!fixture.check(group && empty_group, "allocate two empty group IDs"))
+        auto emptyGroup = stats.add_stat_modifier_group();
+        if (!fixture.check(group && emptyGroup, "allocate two empty group IDs"))
             return;
         List<StatModifier> const modifiers{std::monostate{}, StatValueModifier{"cap", 4.0f}};
         if (!fixture.check(stats.set_stat_modifier_group(*group, modifiers) == true &&
@@ -440,27 +440,27 @@ const GameTestRegistration group_submissions(
 
         fixture.check(stats.set_stat_modifier_group(*group, modifiers) == false,
                       "resubmitting an equal lvalue is not a change");
-        auto equal_rvalue = modifiers;
-        fixture.check(stats.set_stat_modifier_group(*group, std::move(equal_rvalue)) == false &&
-                          equal_rvalue == modifiers,
+        auto equalRvalue = modifiers;
+        fixture.check(stats.set_stat_modifier_group(*group, std::move(equalRvalue)) == false &&
+                          equalRvalue == modifiers,
                       "an equal rvalue is neither installed nor consumed");
         fixture.check(stats.stat_modifier_group(*group) == modifiers &&
                           stats.stat_effective_value("cap") == 14.0f,
                       "repeat submissions leave the stored list and effective stat unchanged");
 
-        List<StatModifier> const no_effect{std::monostate{}};
+        List<StatModifier> const noEffect{std::monostate{}};
         if (!fixture.check(stats.set_stat_modifier_group(*group, {std::monostate{}}) == true &&
-                               stats.stat_modifier_group(*group) == no_effect &&
+                               stats.stat_modifier_group(*group) == noEffect &&
                                stats.stat_effective_value("cap") == 10.0f,
                            "replacing the group with monostate removes the old effect but keeps "
                            "the entry"))
             return;
-        fixture.check(stats.set_stat_modifier_group(*group, no_effect) == false &&
-                          stats.set_stat_modifier_group(*empty_group, {}) == false,
+        fixture.check(stats.set_stat_modifier_group(*group, noEffect) == false &&
+                          stats.set_stat_modifier_group(*emptyGroup, {}) == false,
                       "equal monostate-only and empty lists are both unchanged");
-        fixture.check(stats.remove_stat_modifier_group(*empty_group) &&
-                          !stats.remove_stat_modifier_group(*empty_group) &&
-                          stats.stat_modifier_group(*group) == no_effect,
+        fixture.check(stats.remove_stat_modifier_group(*emptyGroup) &&
+                          !stats.remove_stat_modifier_group(*emptyGroup) &&
+                          stats.stat_modifier_group(*group) == noEffect,
                       "an empty ID can be deleted exactly once without changing a different group");
         fixture.check(stats.remove_stat_modifier_group(*group) &&
                           !stats.remove_stat_modifier_group(*group) &&
@@ -468,7 +468,7 @@ const GameTestRegistration group_submissions(
                       "the stored monostate-only list can also be deleted exactly once");
     });
 
-const GameTestRegistration group_deletions(
+const GameTestRegistration GROUP_DELETIONS(
     "StatBoundaryTest", "EmptyAndNonemptyGroupDeletionsReachIndependentReaders",
     [](GameTest& fixture) {
         auto config = Json::parse(R"({"stats":{"cap":{"baseValue":100}},
@@ -501,12 +501,12 @@ const GameTestRegistration group_deletions(
                 return;
         }
 
-        auto from_empty_deletion = version.increment();
+        auto fromEmptyDeletion = version.increment();
         DataStreamBuffer idle;
         fixture.check(master.set_stat_modifier_group(*populated, modifiers) &&
                           master.set_stat_modifier_group(*populated,
                                                          List<StatModifier>{modifiers}) &&
-                          master.write_net_delta(idle, from_empty_deletion, rules) == false &&
+                          master.write_net_delta(idle, fromEmptyDeletion, rules) == false &&
                           idle.size() == 0u,
                       "repeated equal lvalue and rvalue submissions produce no delta");
 
@@ -516,20 +516,20 @@ const GameTestRegistration group_deletions(
                    peer.read_net_delta(delta, 0.0f, rules);
         };
         master.remove_stat_modifier_group(*empty);
-        if (!fixture.check(deliver(**fast, from_empty_deletion),
+        if (!fixture.check(deliver(**fast, fromEmptyDeletion),
                            "empty group deletion produces a delta on its own"))
             return;
         fixture.check(!(*fast)->set_stat_modifier_group(*empty, {}) &&
                           (*fast)->stat("cap") == 200.0f && (*fast)->resource("amount") == 50.0f,
                       "the empty ID is absent but the other group and balance survive");
 
-        auto from_populated_deletion = version.increment();
+        auto fromPopulatedDeletion = version.increment();
         master.remove_stat_modifier_group(*populated);
         fixture
             .check(master.stat("cap") == 100.0f && master.resource("amount") == 25.0f,
                    "removing the nonempty group immediately recomputes the master cap and balance");
         for (auto const& [peer, since] :
-             {std::pair{*fast, from_populated_deletion}, std::pair{*slow, from_empty_deletion}}) {
+             {std::pair{*fast, fromPopulatedDeletion}, std::pair{*slow, fromEmptyDeletion}}) {
             if (!fixture.check(deliver(*peer, since),
                                "deliver deletions from the replica's own version"))
                 return;
@@ -540,7 +540,7 @@ const GameTestRegistration group_deletions(
         }
     });
 
-const GameTestRegistration negative_maximum_player_and_lua(
+const GameTestRegistration NEGATIVE_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "NegativeEffectiveMaximumIsZeroThroughPlayerAndLua", [](GameTest& fixture) {
         auto factory = fixture.root().player_factory();
         if (!fixture.check(bool(factory), factory ? "load player factory" : factory.error().what()))
@@ -576,8 +576,8 @@ const GameTestRegistration negative_maximum_player_and_lua(
         if (!fixture.check(bool(status.clear_persistent_effects("negativeHealthCapTest")),
                            "remove the negative health cap modifier"))
             return;
-        auto restored_maximum = (*player)->max_health();
-        fixture.check(restored_maximum && *restored_maximum > 0.0f &&
+        auto restoredMaximum = (*player)->max_health();
+        fixture.check(restoredMaximum && *restoredMaximum > 0.0f &&
                           (*player)->health_percentage() == 0.0f,
                       "the positive cap returns without restoring the old balance");
         fixture.check(context->eval<bool>(R"(
@@ -587,7 +587,7 @@ const GameTestRegistration negative_maximum_player_and_lua(
                       "a Lua percentage write fills the player resource normally after recovery");
     });
 
-const GameTestRegistration status_disk_predecode(
+const GameTestRegistration STATUS_DISK_PREDECODE(
     "StatusControllerTest", "MalformedLateDiskFieldsLeaveControllerAndLuaUnchanged",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -629,7 +629,7 @@ const GameTestRegistration status_disk_predecode(
                 "write real passive and scripted status effects"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = String("status-disk.config");
@@ -687,13 +687,13 @@ const GameTestRegistration status_disk_predecode(
                            "seed persistent effects, Lua state, resources and locks"))
             return;
         status.set_status_property("marker", "old");
-        auto visit_is = [&](int expected) {
+        auto visitIs = [&](int expected) {
             auto reply = status.receive_message("statusDiskVisit", true);
             return reply && *reply && std::holds_alternative<Json>(**reply) &&
                    std::get<Json>(**reply) == Json(expected);
         };
         auto before = status.disk_store();
-        if (!fixture.check(before && visit_is(1),
+        if (!fixture.check(before && visitIs(1),
                            "capture live controller state and prime the Lua closure"))
             return;
 
@@ -706,16 +706,15 @@ const GameTestRegistration status_disk_predecode(
   })");
         if (!fixture.check(bool(valid), "parse the replacement save"))
             return;
-        auto bad_amount = valid->set("resourceValues", JsonObject{{"amount", JsonArray{}}});
-        auto bad_lock = valid->set("resourcesLocked", JsonObject{{"amount", JsonObject{}}});
-        if (!fixture.check(bad_amount && bad_lock,
+        auto badAmount = valid->set("resourceValues", JsonObject{{"amount", JsonArray{}}});
+        auto badLock = valid->set("resourcesLocked", JsonObject{{"amount", JsonObject{}}});
+        if (!fixture.check(badAmount && badLock,
                            "prepare separate malformed value and lock fixtures"))
             return;
-        fixture.check(!status.disk_load(*bad_amount) && status.disk_store() == *before &&
-                          visit_is(2),
+        fixture.check(!status.disk_load(*badAmount) && status.disk_store() == *before && visitIs(2),
                       "a late malformed resource leaves the disk snapshot and original Lua closure "
                       "untouched");
-        fixture.check(!status.disk_load(*bad_lock) && status.disk_store() == *before && visit_is(3),
+        fixture.check(!status.disk_load(*badLock) && status.disk_store() == *before && visitIs(3),
                       "a late malformed lock does not apply valid earlier values or expire and "
                       "recreate the effect");
 
@@ -731,7 +730,7 @@ const GameTestRegistration status_disk_predecode(
                                   {"newEquipment",
                                    JsonArray{JsonObject{{"stat", "diskPower"}, {"amount", 8}},
                                              "status-disk-passive"}}}) &&
-                          after->query("ephemeralEffects[0].duration") == Json(5) && visit_is(1),
+                          after->query("ephemeralEffects[0].duration") == Json(5) && visitIs(1),
                       "valid load replaces properties and effects, preserving application order, "
                       "save order and default duration");
         fixture.check(status.resource("amount") == 14.0f &&
@@ -741,7 +740,7 @@ const GameTestRegistration status_disk_predecode(
                       "and omitted ones stay unchanged");
     });
 
-const GameTestRegistration ephemeral_lua_duration(
+const GameTestRegistration EPHEMERAL_LUA_DURATION(
     "StatusTypesTest", "LuaDurationUsesLegacySpellingOnlyForNil", [](GameTest& fixture) {
         auto engine = LuaEngine::create();
         if (!fixture.check(bool(engine), "create a Lua engine"))
@@ -795,7 +794,7 @@ const GameTestRegistration ephemeral_lua_duration(
         }
     });
 
-const GameTestRegistration ephemeral_lua_field_access(
+const GameTestRegistration EPHEMERAL_LUA_FIELD_ACCESS(
     "StatusTypesTest", "LuaDurationLooksUpEachEligibleFieldOnceAndPropagatesErrors",
     [](GameTest& fixture) {
         auto engine = LuaEngine::create();
@@ -837,10 +836,10 @@ const GameTestRegistration ephemeral_lua_field_access(
                           context->eval<bool>("return duration_reads == 1 and legacy_reads == 0") ==
                               true,
                       "a canonical zero reads once and does not touch the legacy key");
-        auto wrong_type = context->eval<LuaValue>("return proxy({}, 5)");
-        if (fixture.check(bool(wrong_type),
+        auto wrongType = context->eval<LuaValue>("return proxy({}, 5)");
+        if (fixture.check(bool(wrongType),
                           "create a proxy with a wrongly typed canonical duration")) {
-            auto converted = (*engine)->lua_maybe_to<EphemeralStatusEffect>(*wrong_type);
+            auto converted = (*engine)->lua_maybe_to<EphemeralStatusEffect>(*wrongType);
             fixture.check(converted && !*converted &&
                               context->eval<bool>(
                                   "return duration_reads == 1 and legacy_reads == 0") == true,
@@ -860,7 +859,7 @@ const GameTestRegistration ephemeral_lua_field_access(
         }
     });
 
-const GameTestRegistration persistent_status_json(
+const GameTestRegistration PERSISTENT_STATUS_JSON(
     "StatusTypesTest", "PersistentJsonPreservesModifierPrecedenceAndMonostates",
     [](GameTest& fixture) {
         struct ModifierCase {
@@ -907,9 +906,9 @@ const GameTestRegistration persistent_status_json(
                           source);
         }
 
-        auto missing_stat = json_to_stat_modifier(JsonObject{{"baseMultiplier", JsonArray{}}});
-        fixture.check(!missing_stat &&
-                          std::string_view(missing_stat.error().what()).contains("\"stat\""),
+        auto missingStat = json_to_stat_modifier(JsonObject{{"baseMultiplier", JsonArray{}}});
+        fixture.check(!missingStat &&
+                          std::string_view(missingStat.error().what()).contains("\"stat\""),
                       "a bad multiplier must not mask the missing stat name");
         auto unique = PersistentStatusEffect{UniqueStatusEffect("probe")};
         fixture.check(json_to_persistent_status_effect(Json("probe")) == unique &&
@@ -924,22 +923,22 @@ const GameTestRegistration persistent_status_json(
                       "the nested modifier monostate cannot be exported as JSON");
     });
 
-const GameTestRegistration ephemeral_status_json(
+const GameTestRegistration EPHEMERAL_STATUS_JSON(
     "StatusTypesTest", "EphemeralJsonUsesCanonicalDurationAndPreservesNull", [](GameTest& fixture) {
-        const EphemeralStatusEffect default_effect{"probe", std::nullopt};
-        const EphemeralStatusEffect zero_effect{"probe", 0.0f};
-        fixture.check(json_to_ephemeral_status_effect(Json("probe")) == default_effect &&
+        const EphemeralStatusEffect defaultEffect{"probe", std::nullopt};
+        const EphemeralStatusEffect zeroEffect{"probe", 0.0f};
+        fixture.check(json_to_ephemeral_status_effect(Json("probe")) == defaultEffect &&
                           json_to_ephemeral_status_effect(JsonObject{{"effect", "probe"}}) ==
-                              default_effect &&
+                              defaultEffect &&
                           json_to_ephemeral_status_effect(JsonObject{{"effect", "probe"},
                                                                      {"duration", Json()},
                                                                      {"duratino", 5}}) ==
-                              default_effect,
+                              defaultEffect,
                       "ephemeral JSON string, missing duration and null all use the default "
                       "without a legacy spelling fallback");
         fixture.check(json_to_ephemeral_status_effect(
                           JsonObject{{"effect", "probe"}, {"duration", 0}, {"duratino", 5}}) ==
-                          zero_effect,
+                          zeroEffect,
                       "canonical zero stays present");
         fixture.check(!json_to_ephemeral_status_effect(Json()) &&
                           !json_to_ephemeral_status_effect(JsonObject{{"duration", 5}}) &&
@@ -947,19 +946,19 @@ const GameTestRegistration ephemeral_status_json(
                                                                       {"duration", JsonArray{}},
                                                                       {"duratino", 5}}),
                       "reject null input, missing effect name and wrong canonical duration type");
-        fixture.check(json_from_ephemeral_status_effect(default_effect) ==
+        fixture.check(json_from_ephemeral_status_effect(defaultEffect) ==
                               Json(JsonObject{{"effect", "probe"}, {"duration", Json()}}) &&
-                          json_from_ephemeral_status_effect(zero_effect) ==
+                          json_from_ephemeral_status_effect(zeroEffect) ==
                               Json(JsonObject{{"effect", "probe"}, {"duration", 0.0f}}),
                       "JSON output explicitly distinguishes null and zero for duration");
     });
 
-const GameTestRegistration status_effect_wire(
+const GameTestRegistration STATUS_EFFECT_WIRE(
     "StatusTypesTest", "LegacyBytesPreserveNestedVariantTagsAndOptionalFloats",
     [](GameTest& fixture) {
         using namespace std::string_view_literals;
         // Outer tags, nested tags, VLQ string lengths, and big-endian binary32 payloads.
-        constexpr auto old_bytes = "\x00"
+        constexpr auto OLD_BYTES = "\x00"
                                    "\x01\x00"
                                    "\x01\x01\x03"
                                    "cap"
@@ -995,7 +994,7 @@ const GameTestRegistration status_effect_wire(
             {"probe", 2.75f},
         };
 
-        DataStreamExternalBuffer legacy{std::span<char const>(old_bytes)};
+        DataStreamExternalBuffer legacy{std::span<char const>(OLD_BYTES)};
         DataStreamBuffer encoded;
         for (auto const& effect : persistent) {
             PersistentStatusEffect decoded = UniqueStatusEffect("old");
@@ -1011,7 +1010,7 @@ const GameTestRegistration status_effect_wire(
                 !fixture.check(bool(encoded << effect), "encode the ephemeral effect"))
                 return;
         }
-        fixture.check(legacy.at_end() == true && std::ranges::equal(encoded.span(), old_bytes),
+        fixture.check(legacy.at_end() == true && std::ranges::equal(encoded.span(), OLD_BYTES),
                       "the decoder consumes all independent legacy bytes and the encoder "
                       "reproduces them");
     });

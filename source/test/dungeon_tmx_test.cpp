@@ -43,11 +43,11 @@ TEST(DungeonTmxLayerTest, ChecksFiniteLayerBoundsAndExactPayloadLength) {
                                                {"y", y},
                                                {"data", std::move(data)}});
     };
-    constexpr auto last = std::numeric_limits<int>::max();
-    EXPECT_TRUE(layer(1, 1, last, last, JsonArray{0}));
-    EXPECT_FALSE(layer(2, 1, last, 0, JsonArray{0, 0}));
-    EXPECT_FALSE(layer(1, 2, 0, last, JsonArray{0, 0}));
-    EXPECT_FALSE(layer(1, 1, 0, static_cast<std::int64_t>(last) + 1, JsonArray{0}));
+    constexpr auto LAST = std::numeric_limits<int>::max();
+    EXPECT_TRUE(layer(1, 1, LAST, LAST, JsonArray{0}));
+    EXPECT_FALSE(layer(2, 1, LAST, 0, JsonArray{0, 0}));
+    EXPECT_FALSE(layer(1, 2, 0, LAST, JsonArray{0, 0}));
+    EXPECT_FALSE(layer(1, 1, 0, static_cast<std::int64_t>(LAST) + 1, JsonArray{0}));
     EXPECT_FALSE(layer(-1, 1, 0, 0, JsonArray{}));
     EXPECT_FALSE(layer(0, 3, 0, 0, JsonArray{}));
     EXPECT_FALSE(layer(65536, 65536, 0, 0, JsonArray{}));
@@ -75,7 +75,7 @@ tmx_test_root(GameTest const& fixture, String const& directory,
         if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
             return std::unexpected(std::move(written.error()));
     }
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
     settings.includeUGC = false;
@@ -86,7 +86,7 @@ tmx_test_root(GameTest const& fixture, String const& directory,
     return Root::create(std::move(settings));
 }
 
-const GameTestRegistration tmx_reader(
+const GameTestRegistration TMX_READER(
     "DungeonTmxTest", "OrderedObjectCoordinatesCodecsAndMultiMapStop", [](GameTest& fixture) {
         auto dir = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(dir);
@@ -169,7 +169,7 @@ const GameTestRegistration tmx_reader(
         EXPECT_EQ(calls, 2u);
     });
 
-const GameTestRegistration sparse_tmx_gids(
+const GameTestRegistration SPARSE_TMX_GIDS(
     "DungeonTmxTest", "SparseGidsRespectLayerFallbackOverlapAndBounds", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(directory.has_value(), "create temporary TMX tileset directory"))
@@ -190,12 +190,12 @@ const GameTestRegistration sparse_tmx_gids(
                            root ? "load TMX tileset overlay" : root.error().what()))
             return;
 
-        constexpr auto max_raw_gid = std::numeric_limits<std::uint32_t>::max();
-        constexpr auto max_gid = max_raw_gid & ~static_cast<std::uint32_t>(TileFlip::AllBits);
-        auto tileset = [](String const& source, std::int64_t first_gid) {
-            return JsonObject{{"source", source}, {"firstgid", first_gid}};
+        constexpr auto MAX_RAW_GID = std::numeric_limits<std::uint32_t>::max();
+        constexpr auto MAX_GID = MAX_RAW_GID & ~static_cast<std::uint32_t>(TileFlip::AllBits);
+        auto tileset = [](String const& source, std::int64_t firstGid) {
+            return JsonObject{{"source", source}, {"firstgid", firstGid}};
         };
-        JsonArray const data{1, 2, 3, 4, std::int64_t{max_gid} - 1, std::int64_t{max_raw_gid}};
+        JsonArray const data{1, 2, 3, 4, std::int64_t{MAX_GID} - 1, std::int64_t{MAX_RAW_GID}};
         auto map =
             TmxMap::create(**root, JsonObject{
                                        {"width", 3},
@@ -204,7 +204,7 @@ const GameTestRegistration sparse_tmx_gids(
                                        {"tileheight", 8},
                                        {"tilesets", JsonArray{tileset("/base.json", 1),
                                                               tileset("/overlap.json", 2),
-                                                              tileset("/last.json", max_gid)}},
+                                                              tileset("/last.json", MAX_GID)}},
                                        {"layers",
                                         JsonArray{
                                             JsonObject{{"type", "tilelayer"},
@@ -245,41 +245,41 @@ const GameTestRegistration sparse_tmx_gids(
                       "point lookup treats a sparse gap as foreground null and background clear");
 
         auto const& tilesets = map->tilesets();
-        auto zero_front = tilesets.get_tile(0, TileLayer::Foreground);
-        auto zero_back = tilesets.get_tile(0, TileLayer::Background);
-        fixture.check(zero_front && zero_front->get().brushes.empty() && zero_back &&
-                          zero_back->get().properties.get<bool>("clear") == true,
+        auto zeroFront = tilesets.get_tile(0, TileLayer::Foreground);
+        auto zeroBack = tilesets.get_tile(0, TileLayer::Background);
+        fixture.check(zeroFront && zeroFront->get().brushes.empty() && zeroBack &&
+                          zeroBack->get().properties.get<bool>("clear") == true,
                       "an unassigned zero GID has the same layer-specific fallbacks");
-        fixture.check(!tilesets.get_tile(max_gid + 1, TileLayer::Foreground),
+        fixture.check(!tilesets.get_tile(MAX_GID + 1, TileLayer::Foreground),
                       "an out-of-range GID is not a hole");
 
-        auto zero_tileset = TmxTilesets::create(**root, JsonArray{tileset("/last.json", 0)});
-        if (!fixture.check(zero_tileset.has_value(), "allow zero as an explicit firstgid"))
+        auto zeroTileset = TmxTilesets::create(**root, JsonArray{tileset("/last.json", 0)});
+        if (!fixture.check(zeroTileset.has_value(), "allow zero as an explicit firstgid"))
             return;
-        auto assigned_zero = zero_tileset->get_tile(0, TileLayer::Foreground);
-        fixture.check(assigned_zero && assigned_zero->get().connector &&
-                          assigned_zero->get().connector->value == "max",
+        auto assignedZero = zeroTileset->get_tile(0, TileLayer::Foreground);
+        fixture.check(assignedZero && assignedZero->get().connector &&
+                          assignedZero->get().connector->value == "max",
                       "an explicitly assigned zero GID keeps its tile");
-        auto past_end = zero_tileset->get_tile(1, TileLayer::Background);
+        auto pastEnd = zeroTileset->get_tile(1, TileLayer::Background);
         fixture
-            .check(!past_end,
+            .check(!pastEnd,
                    "a GID immediately above the last range is rejected, even below the mask limit");
-        fixture.check(!TmxTilesets::create(**root, JsonArray{tileset("/base.json", max_gid)}),
+        fixture.check(!TmxTilesets::create(**root, JsonArray{tileset("/base.json", MAX_GID)}),
                       "reject a legal firstgid whose range endpoint overflows the GID domain");
         fixture.check(!TmxTilesets::create(**root, JsonArray{tileset("/last.json",
-                                                                     std::int64_t{max_gid} + 1)}),
+                                                                     std::int64_t{MAX_GID} + 1)}),
                       "reject a firstgid that occupies a flip bit");
         fixture.check(!TmxObject::create(**root, {},
                                          JsonObject{{"id", 1},
                                                     {"x", 0},
                                                     {"y", 0},
-                                                    {"gid", std::int64_t{max_raw_gid} + 2}},
+                                                    {"gid", std::int64_t{MAX_RAW_GID} + 2}},
                                          tilesets),
                       "reject a raw object GID above uint32 rather than narrowing it to the valid "
                       "GID 1");
     });
 
-const GameTestRegistration tmx_property_precedence(
+const GameTestRegistration TMX_PROPERTY_PRECEDENCE(
     "DungeonTmxTest", "InheritMixedPropertyFormsAndPreserveWideWireId", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(directory.has_value(), "create temporary TMX property directory"))
@@ -330,8 +330,8 @@ const GameTestRegistration tmx_property_precedence(
                            "read each object once in its original group"))
             return;
         auto const& objects = groups[0].objects();
-        auto check_stagehand = [&](TmxObject const& object, String const& connector,
-                                   Json const& area, std::string_view message) {
+        auto checkStagehand = [&](TmxObject const& object, String const& connector,
+                                  Json const& area, std::string_view message) {
             auto const& tile = object.tile();
             fixture.check(object.kind() == ObjectKind::Stagehand && tile.connector &&
                               tile.connector->value == connector &&
@@ -339,36 +339,36 @@ const GameTestRegistration tmx_property_precedence(
                               !tile.brushes.empty(),
                           message);
         };
-        check_stagehand(objects[0], "object", JsonArray{1, 2, 3, 4},
-                        "the last duplicate object property wins over tile, group, and computed "
-                        "properties");
-        check_stagehand(objects[1], "tile", JsonArray{2, 3, 4, 5},
-                        "tile properties win over group and computed properties");
-        check_stagehand(objects[2], "group", JsonArray{3, 4, 5, 6},
-                        "group properties win over computed properties");
-        auto const& object_wire = objects[3].tile().properties;
-        auto const& group_wire = objects[4].tile().properties;
-        fixture.check(object_wire.get<String>("wire") == String("object-wire") &&
-                          object_wire.get<bool>("local") == false,
+        checkStagehand(objects[0], "object", JsonArray{1, 2, 3, 4},
+                       "the last duplicate object property wins over tile, group, and computed "
+                       "properties");
+        checkStagehand(objects[1], "tile", JsonArray{2, 3, 4, 5},
+                       "tile properties win over group and computed properties");
+        checkStagehand(objects[2], "group", JsonArray{3, 4, 5, 6},
+                       "group properties win over computed properties");
+        auto const& objectWire = objects[3].tile().properties;
+        auto const& groupWire = objects[4].tile().properties;
+        fixture.check(objectWire.get<String>("wire") == String("object-wire") &&
+                          objectWire.get<bool>("local") == false,
                       "an object's wire and inherited local flag take priority over polyline "
                       "defaults");
-        fixture.check(group_wire.get<String>("wire") == String("group-wire") &&
-                          group_wire.get<bool>("local") == false,
+        fixture.check(groupWire.get<String>("wire") == String("group-wire") &&
+                          groupWire.get<bool>("local") == false,
                       "the array-form group overrides both computed wire properties");
-        auto const& wide_wire = groups[1].objects()[0].tile();
-        fixture.check(wide_wire.connector && wide_wire.connector->value == "wire" &&
-                          wide_wire.properties.get<String>("wire") ==
+        auto const& wideWire = groups[1].objects()[0].tile();
+        fixture.check(wideWire.connector && wideWire.connector->value == "wire" &&
+                          wideWire.properties.get<String>("wire") ==
                               String("_polylineWire4294967297") &&
-                          wide_wire.properties.get<bool>("local") == false &&
-                          wide_wire.brushes.size() == 1,
+                          wideWire.properties.get<bool>("local") == false &&
+                          wideWire.brushes.size() == 1,
                       "inherit dictionary group properties and preserve the complete wire ID "
                       "without overriding the array-form local flag");
     });
 
-const GameTestRegistration tmx_stagehand_centers(
+const GameTestRegistration TMX_STAGEHAND_CENTERS(
     "DungeonTmxTest", "StagehandCentersUseExactSignedRounding", [](GameTest& fixture) {
-        constexpr int low = std::numeric_limits<int>::min();
-        constexpr int high = std::numeric_limits<int>::max();
+        constexpr int LOW = std::numeric_limits<int>::min();
+        constexpr int HIGH = std::numeric_limits<int>::max();
         auto stagehand = [](int id, int x, int y) {
             return JsonObject{{"id", id},
                               {"x", std::int64_t{x} * 8},
@@ -390,13 +390,13 @@ const GameTestRegistration tmx_stagehand_centers(
                                                      {"name", "stagehands"},
                                                      {"objects",
                                                       JsonArray{stagehand(1, -4, -5),
-                                                                stagehand(2, high - 3, high - 4),
-                                                                stagehand(3, low, low + 31)}}}}},
+                                                                stagehand(2, HIGH - 3, HIGH - 4),
+                                                                stagehand(3, LOW, LOW + 31)}}}}},
                            });
         if (!fixture.check(map.has_value(),
                            map ? "build map with signed Stagehand bounds" : map.error().what()))
             return;
-        std::vector<Vec2I> const expected{{-2, 15}, {high - 2, 14 - high}, {low + 2, high - 20}};
+        std::vector<Vec2I> const expected{{-2, 15}, {HIGH - 2, 14 - HIGH}, {LOW + 2, HIGH - 20}};
         std::vector<Vec2I> positions;
         auto collect = [&](Vec2I pos, Tile const&) {
             positions.push_back(pos);
@@ -416,17 +416,16 @@ const GameTestRegistration tmx_stagehand_centers(
                            "retain all signed Stagehand rectangles"))
             return;
         auto const& objects = groups[0].objects();
-        Json const negative_area = JsonArray{-2, -2, 1, 1};
-        Json const positive_area = JsonArray{-1, -1, 2, 2};
-        fixture.check(objects[0].tile().properties.get<Json>("broadcastArea") == negative_area &&
-                          objects[1].tile().properties.get<Json>("broadcastArea") ==
-                              positive_area &&
-                          objects[2].tile().properties.get<Json>("broadcastArea") == negative_area,
+        Json const negativeArea = JsonArray{-2, -2, 1, 1};
+        Json const positiveArea = JsonArray{-1, -1, 2, 2};
+        fixture.check(objects[0].tile().properties.get<Json>("broadcastArea") == negativeArea &&
+                          objects[1].tile().properties.get<Json>("broadcastArea") == positiveArea &&
+                          objects[2].tile().properties.get<Json>("broadcastArea") == negativeArea,
                       "compute broadcast bounds relative to the exact truncated midpoint on both "
                       "axes");
     });
 
-const GameTestRegistration brush_boundaries(
+const GameTestRegistration BRUSH_BOUNDARIES(
     "DungeonTmxTest", "RejectInvalidBrushMaterialFieldsBeforePainting", [](GameTest& fixture) {
         auto& root = fixture.root();
         for (auto const& kind : std::array<String, 2>{"surface", "surfacebackground"}) {
@@ -459,7 +458,7 @@ const GameTestRegistration brush_boundaries(
         }
     });
 
-const GameTestRegistration surface_layers(
+const GameTestRegistration SURFACE_LAYERS(
     "DungeonTmxTest", "PaintAndResolveSurfaceLayersWithoutChangingOverrides",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -473,25 +472,25 @@ const GameTestRegistration surface_layers(
         ASSERT_TRUE(storage) << storage.error().what();
         auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
         ASSERT_TRUE(world) << world.error().what();
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         ASSERT_TRUE((*world)->generate_region(RectI::with_size({120, 12}, {10, 6})));
 
         DungeonGeneratorWorld facade(**world, false);
         DungeonGeneratorWriter writer(root, facade, {}, {});
-        constexpr std::array placeholders{BIOME_MATERIAL_ID,  BIOME1_MATERIAL_ID,
+        constexpr std::array PLACEHOLDERS{BIOME_MATERIAL_ID,  BIOME1_MATERIAL_ID,
                                           BIOME2_MATERIAL_ID, BIOME3_MATERIAL_ID,
                                           BIOME4_MATERIAL_ID, BIOME5_MATERIAL_ID};
-        for (int variant = 0; variant < static_cast<int>(placeholders.size()); ++variant) {
+        for (int variant = 0; variant < static_cast<int>(PLACEHOLDERS.size()); ++variant) {
             auto front =
                 variant == 0
                     ? Brush::parse(root, JsonArray{"surface"})
                     : Brush::parse(root, JsonArray{"surface", JsonObject{{"variant", variant}}});
             ASSERT_TRUE(front) << front.error().what();
-            JsonObject back_properties{{"clear", "false"}, {"surface", format("{}", 5 - variant)}};
+            JsonObject backProperties{{"clear", "false"}, {"surface", format("{}", 5 - variant)}};
             if (variant % 2 == 0)
-                back_properties["mod"] = "grass";
-            auto back = tiled::Tile::create(root, tiled::Properties(back_properties),
-                                            TileLayer::Background);
+                backProperties["mod"] = "grass";
+            auto back =
+                tiled::Tile::create(root, tiled::Properties(backProperties), TileLayer::Background);
             ASSERT_TRUE(back) << back.error().what();
             Vec2I pos(variant - 6, 14);  // Flush through the world seam.
             ASSERT_TRUE((*front)->paint(pos, Phase::WallPhase, writer));
@@ -508,30 +507,30 @@ const GameTestRegistration surface_layers(
                                                                        {"colorVariant", "7"}}),
                                           TileLayer::Foreground);
         ASSERT_TRUE(tinted) << tinted.error().what();
-        Vec2I tinted_pos(122, 15);
-        ASSERT_TRUE((*tinted)->place(tinted_pos, Phase::WallPhase, writer));
+        Vec2I tintedPos(122, 15);
+        ASSERT_TRUE((*tinted)->place(tintedPos, Phase::WallPhase, writer));
         ASSERT_TRUE(writer.flush());
 
-        Biome with_sub_blocks;
-        with_sub_blocks.mainBlock = *dirt;
-        with_sub_blocks.materialHueShift = 191;
-        with_sub_blocks.subBlocks = {EMPTY_MATERIAL_ID, *sand};
-        auto with_sub_blocks_json = with_sub_blocks.to_json();
-        ASSERT_TRUE(with_sub_blocks_json) << with_sub_blocks_json.error().what();
-        with_sub_blocks.subBlocks.clear();
-        auto without_sub_blocks_json = with_sub_blocks.to_json();
-        ASSERT_TRUE(without_sub_blocks_json) << without_sub_blocks_json.error().what();
+        Biome withSubBlocks;
+        withSubBlocks.mainBlock = *dirt;
+        withSubBlocks.materialHueShift = 191;
+        withSubBlocks.subBlocks = {EMPTY_MATERIAL_ID, *sand};
+        auto withSubBlocksJson = withSubBlocks.to_json();
+        ASSERT_TRUE(withSubBlocksJson) << withSubBlocksJson.error().what();
+        withSubBlocks.subBlocks.clear();
+        auto withoutSubBlocksJson = withSubBlocks.to_json();
+        ASSERT_TRUE(withoutSubBlocksJson) << withoutSubBlocksJson.error().what();
         auto layout =
             WorldLayout::create(root, JsonObject{{"worldSize", JsonArray{128, 128}},
-                                                 {"biomes", JsonArray{*with_sub_blocks_json,
-                                                                      *without_sub_blocks_json}},
+                                                 {"biomes", JsonArray{*withSubBlocksJson,
+                                                                      *withoutSubBlocksJson}},
                                                  {"terrainSelectors", JsonArray{}},
                                                  {"layers", JsonArray{}},
                                                  {"regionBlending", 0},
                                                  {"playerStartSearchRegions", JsonArray{}}});
         ASSERT_TRUE(layout) << layout.error().what();
         (*world)->world_template()->set_world_layout(*layout);
-        auto clear_layout =
+        auto clearLayout =
             make_scope_exit([&] { (*world)->world_template()->set_world_layout({}); });
         WorldGenerator generator(**world);
         MaterialId missing = 1;
@@ -539,46 +538,45 @@ const GameTestRegistration surface_layers(
             ++missing;
         if (!fixture.check(is_real_material(missing), "find an unregistered real material"))
             return;
-        ServerTile retry_tile;
-        retry_tile.blockBiomeIndex = 1;
-        retry_tile.foreground = missing;
-        retry_tile.background = BIOME_MATERIAL_ID;
-        retry_tile.backgroundHueShift = 37;
-        if (!fixture.check(!generator.replace_biome_blocks(retry_tile) &&
-                               retry_tile.background == BIOME_MATERIAL_ID &&
-                               retry_tile.backgroundHueShift == 37,
+        ServerTile retryTile;
+        retryTile.blockBiomeIndex = 1;
+        retryTile.foreground = missing;
+        retryTile.background = BIOME_MATERIAL_ID;
+        retryTile.backgroundHueShift = 37;
+        if (!fixture.check(!generator.replace_biome_blocks(retryTile) &&
+                               retryTile.background == BIOME_MATERIAL_ID &&
+                               retryTile.backgroundHueShift == 37,
                            "a collision lookup error must not partially resolve the background"))
             return;
-        retry_tile.foreground = *dirt;
-        if (!fixture.check(generator.replace_biome_blocks(retry_tile) &&
-                               retry_tile.background == *dirt &&
-                               retry_tile.backgroundHueShift == 191,
+        retryTile.foreground = *dirt;
+        if (!fixture.check(generator.replace_biome_blocks(retryTile) &&
+                               retryTile.background == *dirt && retryTile.backgroundHueShift == 191,
                            "retry resolves the original placeholder and hue"))
             return;
 
-        auto tinted_tile = (*world)->get_server_tile(tinted_pos);
-        ASSERT_TRUE(tinted_tile) << tinted_tile.error().what();
-        EXPECT_EQ(tinted_tile->get().foreground, *dirt);
-        EXPECT_EQ(tinted_tile->get().foregroundHueShift, 225);
-        EXPECT_EQ(tinted_tile->get().foregroundColorVariant, 7);
-        EXPECT_EQ(tinted_tile->get().foregroundMod, *grass);
-        EXPECT_EQ(tinted_tile->get().foregroundModHueShift, 63);
+        auto tintedTile = (*world)->get_server_tile(tintedPos);
+        ASSERT_TRUE(tintedTile) << tintedTile.error().what();
+        EXPECT_EQ(tintedTile->get().foreground, *dirt);
+        EXPECT_EQ(tintedTile->get().foregroundHueShift, 225);
+        EXPECT_EQ(tintedTile->get().foregroundColorVariant, 7);
+        EXPECT_EQ(tintedTile->get().foregroundMod, *grass);
+        EXPECT_EQ(tintedTile->get().foregroundModHueShift, 63);
 
         std::array<MaterialId, 6> expected{*dirt, EMPTY_MATERIAL_ID, *sand, EMPTY_MATERIAL_ID,
                                            *sand, EMPTY_MATERIAL_ID};
-        for (std::size_t index = 0; index < placeholders.size(); ++index) {
+        for (std::size_t index = 0; index < PLACEHOLDERS.size(); ++index) {
             SCOPED_TRACE(index);
             auto painted = (*world)->get_server_tile(Vec2I(122 + static_cast<int>(index), 14));
             ASSERT_TRUE(painted) << painted.error().what();
             auto original = painted->get();
-            auto reverse = placeholders.size() - 1 - index;
-            auto const background_mod = index % 2 == 0 ? *grass : BIOME_MOD_ID;
-            EXPECT_EQ(original.foreground, placeholders[index]);
-            EXPECT_EQ(original.background, placeholders[reverse]);
+            auto reverse = PLACEHOLDERS.size() - 1 - index;
+            auto const backgroundMod = index % 2 == 0 ? *grass : BIOME_MOD_ID;
+            EXPECT_EQ(original.foreground, PLACEHOLDERS[index]);
+            EXPECT_EQ(original.background, PLACEHOLDERS[reverse]);
             EXPECT_EQ(original.foregroundHueShift, 0);
             EXPECT_EQ(original.backgroundHueShift, 0);
             EXPECT_EQ(original.foregroundMod, BIOME_MOD_ID);
-            EXPECT_EQ(original.backgroundMod, background_mod);
+            EXPECT_EQ(original.backgroundMod, backgroundMod);
 
             original.foregroundHueShift = 12;
             original.backgroundHueShift = 24;
@@ -592,7 +590,7 @@ const GameTestRegistration surface_layers(
             EXPECT_EQ(tile.foregroundHueShift, index == 0 ? 191 : 0);
             EXPECT_EQ(tile.backgroundHueShift, reverse == 0 ? 191 : 0);
             EXPECT_EQ(tile.foregroundMod, BIOME_MOD_ID);
-            EXPECT_EQ(tile.backgroundMod, background_mod);
+            EXPECT_EQ(tile.backgroundMod, backgroundMod);
             EXPECT_EQ(tile.foregroundModHueShift, 31);
             EXPECT_EQ(tile.backgroundModHueShift, 42);
             EXPECT_EQ(tile.collision, expected[index] == EMPTY_MATERIAL_ID ? CollisionKind::None
@@ -629,37 +627,37 @@ public:
 
     std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& position) override {
         probes.push_back(position);
-        if (auto callback = std::exchange(on_probe, {}))
+        if (auto callback = std::exchange(onProbe, {}))
             callback();
-        if (position == failing_probe)
+        if (position == failingProbe)
             return std::unexpected(StarException("Microdungeon tile probe failed"));
         return DungeonGeneratorWorld::get_dungeon_id_at(position);
     }
 
     std::expected<void, StarException> mark_region(RectI const& region) override {
-        marked_regions.push_back(region);
+        markedRegions.push_back(region);
         return DungeonGeneratorWorld::mark_region(region);
     }
 
     std::expected<void, StarException> mark_space(PolyF const& region) override {
-        space_bounds.push_back(region.bounding_box());
+        spaceBounds.push_back(region.bounding_box());
         return DungeonGeneratorWorld::mark_space(region);
     }
 
     std::expected<void, StarException> connect_wire_group(List<Vec2I> const& positions) override {
-        wire_groups.push_back(positions);
+        wireGroups.push_back(positions);
         return DungeonGeneratorWorld::connect_wire_group(positions);
     }
 
     std::vector<Vec2I> probes;
-    List<RectI> marked_regions;
-    List<RectF> space_bounds;
-    List<List<Vec2I>> wire_groups;
-    std::function<void()> on_probe;
-    std::optional<Vec2I> failing_probe;
+    List<RectI> markedRegions;
+    List<RectF> spaceBounds;
+    List<List<Vec2I>> wireGroups;
+    std::function<void()> onProbe;
+    std::optional<Vec2I> failingProbe;
 };
 
-const GameTestRegistration writer_reset(
+const GameTestRegistration WRITER_RESET(
     "DungeonWriterTest", "ResetClearsStagingWithoutReplayingOrRollingBackWorldChanges",
     [](GameTest& fixture) {
         auto checked = []<typename Value>(std::expected<Value, StarException> const& result,
@@ -686,7 +684,7 @@ const GameTestRegistration writer_reset(
                      "write writer test vehicle"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile.reset();
@@ -702,7 +700,7 @@ const GameTestRegistration writer_reset(
         auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
         if (!checked(world, "create writer test world"))
             return;
-        auto close_world =
+        auto closeWorld =
             make_scope_exit([&] { checked((*world)->close(), "close writer test world"); });
         if (!checked((*world)->generate_region(RectI({12, 16}, {24, 32})),
                      "generate writer test tiles"))
@@ -710,61 +708,60 @@ const GameTestRegistration writer_reset(
 
         TracingDungeonWorld facade(**world);
         DungeonGeneratorWriter writer(**root, facade, {}, {});
-        Vec2I const implicit_position{16, 22}, explicit_position{17, 22}, next_position{18, 22};
-        Vec2F const vehicle_position{16.5f, 25.25f};
-        constexpr DungeonId implicit_id = 41, explicit_id = 42, baseline_id = 43;
+        Vec2I const implicitPosition{16, 22}, explicitPosition{17, 22}, nextPosition{18, 22};
+        Vec2F const vehiclePosition{16.5f, 25.25f};
+        constexpr DungeonId IMPLICIT_ID = 41, EXPLICIT_ID = 42, BASELINE_ID = 43;
         Json const payload = JsonArray{19, JsonObject{{"nested", true}}};
-        writer.set_mark_dungeon_id(implicit_id);
-        writer.mark_position(implicit_position);
-        writer.set_dungeon_id(explicit_position, explicit_id);
-        writer.place_vehicle(vehicle_position, "dungeon-writer-probe",
+        writer.set_mark_dungeon_id(IMPLICIT_ID);
+        writer.mark_position(implicitPosition);
+        writer.set_dungeon_id(explicitPosition, EXPLICIT_ID);
+        writer.place_vehicle(vehiclePosition, "dungeon-writer-probe",
                              JsonObject{{"writerProbe", payload}});
-        writer.request_wire(implicit_position, "shared", true);
-        writer.request_wire(implicit_position, "global", false);
+        writer.request_wire(implicitPosition, "shared", true);
+        writer.request_wire(implicitPosition, "global", false);
         writer.finish_part();
-        writer.request_wire(explicit_position, "shared", true);
-        writer.request_wire(explicit_position, "global", false);
+        writer.request_wire(explicitPosition, "shared", true);
+        writer.request_wire(explicitPosition, "global", false);
         writer.finish_part();
-        auto first_flush = writer.flush();
-        if (!checked(first_flush, "flush first writer build"))
+        auto firstFlush = writer.flush();
+        if (!checked(firstFlush, "flush first writer build"))
             return;
-        fixture.check(facade.get_dungeon_id_at(implicit_position) == implicit_id &&
-                          facade.get_dungeon_id_at(explicit_position) == explicit_id,
+        fixture.check(facade.get_dungeon_id_at(implicitPosition) == IMPLICIT_ID &&
+                          facade.get_dungeon_id_at(explicitPosition) == EXPLICIT_ID,
                       "write both implicit and explicit dungeon marks");
-        fixture.check(facade.wire_groups ==
-                          List<List<Vec2I>>{{implicit_position, explicit_position},
-                                            {implicit_position},
-                                            {explicit_position}},
+        fixture.check(facade.wireGroups == List<List<Vec2I>>{{implicitPosition, explicitPosition},
+                                                             {implicitPosition},
+                                                             {explicitPosition}},
                       "keep global wire order and preserve the two part-local groups separately");
-        RectF const vehicle_area({12.0f, 16.0f}, {24.0f, 32.0f});
-        auto vehicles = (*world)->query<Vehicle>(vehicle_area);
+        RectF const vehicleArea({12.0f, 16.0f}, {24.0f, 32.0f});
+        auto vehicles = (*world)->query<Vehicle>(vehicleArea);
         if (!checked(vehicles, "query first-build writer vehicles") ||
             !fixture.check(vehicles->size() == 1, "place exactly one vehicle"))
             return;
         auto const& vehicle = (*vehicles)[0];
-        fixture.check(vehicle->position() == vehicle_position &&
+        fixture.check(vehicle->position() == vehiclePosition &&
                           vehicle->dynamic_config().get("writerProbe") == payload,
                       "place the vehicle with its original position and nested payload");
 
         writer.reset();
-        for (auto position : {implicit_position, explicit_position, next_position})
-            if (!checked(facade.set_dungeon_id_at(position, baseline_id),
+        for (auto position : {implicitPosition, explicitPosition, nextPosition})
+            if (!checked(facade.set_dungeon_id_at(position, BASELINE_ID),
                          "set post-flush world dungeon mark"))
                 return;
-        writer.mark_position(next_position);
+        writer.mark_position(nextPosition);
         writer.finish_part();
-        auto next_flush = writer.flush();
-        if (!checked(next_flush, "flush reused writer"))
+        auto nextFlush = writer.flush();
+        if (!checked(nextFlush, "flush reused writer"))
             return;
-        fixture.check(*next_flush == List<RectI>{RectI(next_position, next_position)},
+        fixture.check(*nextFlush == List<RectI>{RectI(nextPosition, nextPosition)},
                       "return only the bounds of the reused writer's build");
-        for (auto position : {implicit_position, explicit_position, next_position})
-            fixture.check(facade.get_dungeon_id_at(position) == baseline_id,
+        for (auto position : {implicitPosition, explicitPosition, nextPosition})
+            fixture.check(facade.get_dungeon_id_at(position) == BASELINE_ID,
                           "do not replay dungeon marks or retain implicit marking on reuse");
-        auto next_vehicles = (*world)->query<Vehicle>(vehicle_area);
-        fixture.check(next_vehicles && next_vehicles->size() == 1 && (*next_vehicles)[0] == vehicle,
+        auto nextVehicles = (*world)->query<Vehicle>(vehicleArea);
+        fixture.check(nextVehicles && nextVehicles->size() == 1 && (*nextVehicles)[0] == vehicle,
                       "do not replay the vehicle on reuse");
-        fixture.check(facade.wire_groups.size() == 3, "do not replay wire groups on reuse");
+        fixture.check(facade.wireGroups.size() == 3, "do not replay wire groups on reuse");
 
         writer.reset();
         auto materials = (*root)->material_database();
@@ -773,29 +770,29 @@ const GameTestRegistration writer_reset(
         auto dirt = (*materials)->material_id("dirt");
         if (!checked(dirt, "get dirt material"))
             return;
-        if (!checked(facade.set_foreground_material(next_position, EMPTY_MATERIAL_ID, 0, 0),
+        if (!checked(facade.set_foreground_material(nextPosition, EMPTY_MATERIAL_ID, 0, 0),
                      "clear the test tile before staging"))
             return;
-        writer.set_foreground_material(next_position, *dirt, 0, 0);
-        writer.set_dungeon_id(next_position, explicit_id);
-        writer.place_vehicle(vehicle_position, "missing-dungeon-writer-vehicle", JsonObject{});
+        writer.set_foreground_material(nextPosition, *dirt, 0, 0);
+        writer.set_dungeon_id(nextPosition, EXPLICIT_ID);
+        writer.place_vehicle(vehiclePosition, "missing-dungeon-writer-vehicle", JsonObject{});
         writer.finish_part();
         auto failed = writer.flush();
         fixture.check(!failed && std::string_view(failed.error().what())
                                      .contains("missing-dungeon-writer-vehicle"),
                       "report the real vehicle placement failure");
         writer.reset();
-        auto written = (*world)->get_server_tile(next_position);
+        auto written = (*world)->get_server_tile(nextPosition);
         fixture.check(written && written->get().foreground == *dirt &&
-                          written->get().dungeonId == baseline_id,
+                          written->get().dungeonId == BASELINE_ID,
                       "retain the foreground applied before the failed vehicle, but not the mark "
                       "that would have followed it");
-        auto empty_flush = writer.flush();
-        fixture.check(empty_flush && empty_flush->empty(),
+        auto emptyFlush = writer.flush();
+        fixture.check(emptyFlush && emptyFlush->empty(),
                       "discard the failed build's remaining staging");
     });
 
-const GameTestRegistration writer_edges(
+const GameTestRegistration WRITER_EDGES(
     "DungeonWriterTest", "BiomeNeighborsAndSurfaceExtensionHandleCoordinateLimits",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -805,15 +802,15 @@ const GameTestRegistration writer_edges(
         auto world = WorldServer::create(root, Vec2U{128, 128}, *storage);
         if (!fixture.check(world.has_value(), "create writer edge world"))
             return;
-        auto close_world = make_scope_exit(
+        auto closeWorld = make_scope_exit(
             [&] { fixture.check((*world)->close().has_value(), "close writer edge world"); });
         TracingDungeonWorld facade(**world);
-        constexpr int low = std::numeric_limits<int>::min();
-        constexpr int high = std::numeric_limits<int>::max();
+        constexpr int LOW = std::numeric_limits<int>::min();
+        constexpr int HIGH = std::numeric_limits<int>::max();
 
         DungeonGeneratorWriter writer(root, facade, {}, {});
         DungeonGeneratorWriter const& view = writer;
-        Vec2I const top{3, high}, bottom{3, low};
+        Vec2I const top{3, HIGH}, bottom{3, LOW};
         fixture.check(!view.needs_foreground_biome_mod(top) &&
                           !view.needs_background_biome_mod(top),
                       "untouched cells request no biome mods");
@@ -824,41 +821,41 @@ const GameTestRegistration writer_edges(
         fixture.check(view.needs_foreground_biome_mod(top) && view.needs_background_biome_mod(top),
                       "the top coordinate has no upper neighbor, even if the bottom coordinate is "
                       "occupied");
-        Vec2I const above_bottom{3, low + 1};
-        writer.set_foreground_material(above_bottom, BIOME_MATERIAL_ID, 0, 0);
+        Vec2I const aboveBottom{3, LOW + 1};
+        writer.set_foreground_material(aboveBottom, BIOME_MATERIAL_ID, 0, 0);
         fixture.check(!view.needs_foreground_biome_mod(bottom) &&
                           !view.needs_background_biome_mod(bottom),
                       "foreground above a low coordinate blocks both surface mods");
-        writer.set_foreground_material(above_bottom, EMPTY_MATERIAL_ID, 0, 0);
-        writer.set_background_material(above_bottom, BIOME_MATERIAL_ID, 0, 0);
+        writer.set_foreground_material(aboveBottom, EMPTY_MATERIAL_ID, 0, 0);
+        writer.set_background_material(aboveBottom, BIOME_MATERIAL_ID, 0, 0);
         fixture.check(view.needs_foreground_biome_mod(bottom) &&
                           !view.needs_background_biome_mod(bottom),
                       "background alone blocks only the background surface mod");
-        writer.set_background_material(above_bottom, EMPTY_MATERIAL_ID, 0, 0);
+        writer.set_background_material(aboveBottom, EMPTY_MATERIAL_ID, 0, 0);
         fixture.check(view.needs_foreground_biome_mod(bottom) &&
                           view.needs_background_biome_mod(bottom),
                       "explicitly empty layers leave both surfaces exposed");
 
-        for (auto [part_top, extension] : {std::pair{20, high}, std::pair{-20, low}}) {
-            DungeonGeneratorWriter terrain_writer(root, facade, -30, extension);
-            int part_bottom = part_top - 4;
-            terrain_writer.mark_position(Vec2I{12, part_bottom});
-            terrain_writer.mark_position(Vec2I{17, part_top});
-            terrain_writer.finish_part();
-            facade.space_bounds.clear();
-            auto flushed = terrain_writer.flush();
-            if (!fixture.check(flushed && facade.space_bounds.size() == 1,
+        for (auto [partTop, extension] : {std::pair{20, HIGH}, std::pair{-20, LOW}}) {
+            DungeonGeneratorWriter terrainWriter(root, facade, -30, extension);
+            int partBottom = partTop - 4;
+            terrainWriter.mark_position(Vec2I{12, partBottom});
+            terrainWriter.mark_position(Vec2I{17, partTop});
+            terrainWriter.finish_part();
+            facade.spaceBounds.clear();
+            auto flushed = terrainWriter.flush();
+            if (!fixture.check(flushed && facade.spaceBounds.size() == 1,
                                "flush one space polygon for the part above its surface"))
                 return;
-            float extended = static_cast<float>(std::int64_t{part_top} + extension);
-            float base = static_cast<float>(part_bottom);
-            fixture.check(facade.space_bounds[0] == RectF({12.0f, std::min(base, extended)},
-                                                          {17.0f, std::max(base, extended)}),
+            float extended = static_cast<float>(std::int64_t{partTop} + extension);
+            float base = static_cast<float>(partBottom);
+            fixture.check(facade.spaceBounds[0] == RectF({12.0f, std::min(base, extended)},
+                                                         {17.0f, std::max(base, extended)}),
                           "the space polygon uses the widened surface extension without wrapping");
         }
     });
 
-const GameTestRegistration micro_dungeon_anchor(
+const GameTestRegistration MICRO_DUNGEON_ANCHOR(
     "DungeonTmxTest", "MicroDungeonAnchorShiftOrderForceAndReentry", [](GameTest& fixture) {
         auto checked = [&](auto const& result, std::string_view action) {
             return fixture.check(bool(result), result ? action : result.error().what());
@@ -887,7 +884,7 @@ const GameTestRegistration micro_dungeon_anchor(
     })"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile.reset();
@@ -903,7 +900,7 @@ const GameTestRegistration micro_dungeon_anchor(
         auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
         if (!checked(world, "create empty test world"))
             return;
-        auto close_world =
+        auto closeWorld =
             make_scope_exit([&] { checked((*world)->close(), "close microdungeon test world"); });
         if (!checked((*world)->generate_region(RectI::with_size({126, 16}, {6, 12})),
                      "generate tiles across the seam"))
@@ -918,21 +915,21 @@ const GameTestRegistration micro_dungeon_anchor(
             return factory.generate(area, name, position, 43, 0.0f, facade, force);
         };
 
-        facade.failing_probe = Vec2I{0, 20};
+        facade.failingProbe = Vec2I{0, 20};
         auto failed = generate(bounds);
         fixture.check(!failed && std::string_view(failed.error().what()).contains(name.utf8()),
                       "probe failure retains dungeon name");
-        fixture.check(facade.probes == std::vector<Vec2I>{{0, 20}} && facade.marked_regions.empty(),
+        fixture.check(facade.probes == std::vector<Vec2I>{{0, 20}} && facade.markedRegions.empty(),
                       "probe error stops before drawing or trying another shift");
-        facade.failing_probe.reset();
+        facade.failingProbe.reset();
         facade.probes.clear();
 
-        constexpr DungeonId occupied_id = 41;
+        constexpr DungeonId OCCUPIED_ID = 41;
         for (int y = 18; y <= 23; ++y)
-            if (!checked(facade.set_dungeon_id_at({0, y}, occupied_id), "mark occupied trial tile"))
+            if (!checked(facade.set_dungeon_id_at({0, y}, OCCUPIED_ID), "mark occupied trial tile"))
                 return;
         bool reentered = false;
-        facade.on_probe = [&] {
+        facade.onProbe = [&] {
             auto nested = generate(bounds, true);
             fixture.check(!nested &&
                               std::string_view(nested.error().what()).contains("Not reentrant."),
@@ -953,38 +950,37 @@ const GameTestRegistration micro_dungeon_anchor(
                                                           {0, 17},
                                                           {0, 17}},
                       "visit 0,+1,+2,+3,-1,-2,-3; only the winning shift reaches tile rules");
-        auto check_placement = [&](DungeonBuildResult const& result, Vec2I tile_position) {
+        auto checkPlacement = [&](DungeonBuildResult const& result, Vec2I tilePosition) {
             fixture.check(result.modifiedTiles.size() == 1 &&
-                              result.modifiedTiles.contains(tile_position),
+                              result.modifiedTiles.contains(tilePosition),
                           "return the one painted tile");
-            fixture.check(result.bounds == List<RectI>{RectI(tile_position, tile_position)} &&
-                              facade.marked_regions == result.bounds,
+            fixture.check(result.bounds == List<RectI>{RectI(tilePosition, tilePosition)} &&
+                              facade.markedRegions == result.bounds,
                           "flush the exact region once before returning it");
-            auto tile = (*world)->get_server_tile(tile_position);
+            auto tile = (*world)->get_server_tile(tilePosition);
             if (checked(tile, "read painted server tile"))
                 fixture.check(tile->get().dungeonId == BIOME_MICRO_DUNGEON_ID,
                               "write the biome dungeon ID");
         };
-        check_placement(**shifted, {0, 17});
+        checkPlacement(**shifted, {0, 17});
 
-        facade.marked_regions.clear();
+        facade.markedRegions.clear();
         facade.probes.clear();
-        RectI const unrelated_bounds({4, 4}, {4, 4});
-        auto skipped = generate(unrelated_bounds);
-        fixture.check(skipped && !*skipped && facade.probes.empty() &&
-                          facade.marked_regions.empty(),
+        RectI const unrelatedBounds({4, 4}, {4, 4});
+        auto skipped = generate(unrelatedBounds);
+        fixture.check(skipped && !*skipped && facade.probes.empty() && facade.markedRegions.empty(),
                       "reject out-of-bounds trials without querying the world");
-        auto forced = generate(unrelated_bounds, true);
+        auto forced = generate(unrelatedBounds, true);
         if (!checked(forced, "force microdungeon placement") ||
             !fixture.check(forced->has_value(), "force placement ignores bounds and occupation"))
             return;
         fixture.check(facade.probes.empty(), "force does not query any candidate or tile rule");
-        check_placement(**forced, {0, 20});
+        checkPlacement(**forced, {0, 20});
 
-        facade.marked_regions.clear();
+        facade.markedRegions.clear();
         auto overflow = factory.generate(RectI::inf(), name, {std::numeric_limits<int>::max(), 22},
                                          43, 0.0f, facade, true);
-        fixture.check(!overflow && facade.probes.empty() && facade.marked_regions.empty(),
+        fixture.check(!overflow && facade.probes.empty() && facade.markedRegions.empty(),
                       "reject an unrepresentable exclusive part bound before writing");
     });
 }  // namespace

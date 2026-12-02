@@ -16,56 +16,56 @@ using namespace Star;
 
 namespace {
 
-struct unrelated {};
+struct Unrelated {};
 
-struct immobile {
-    immobile() = default;
-    immobile(immobile const&) = delete;
-    immobile(immobile&&) = delete;
+struct Immobile {
+    Immobile() = default;
+    Immobile(Immobile const&) = delete;
+    Immobile(Immobile&&) = delete;
 };
 
-struct explicit_coordinate {
+struct ExplicitCoordinate {
     int value = 0;
-    explicit_coordinate() = default;
-    explicit explicit_coordinate(explicit_coordinate const&) noexcept = default;
-    explicit explicit_coordinate(explicit_coordinate&&) noexcept = default;
+    ExplicitCoordinate() = default;
+    explicit ExplicitCoordinate(ExplicitCoordinate const&) noexcept = default;
+    explicit ExplicitCoordinate(ExplicitCoordinate&&) noexcept = default;
 };
 
-struct explicit_integer {
-    explicit_integer() = default;
-    explicit explicit_integer(int) {}
-    explicit_integer& operator=(int) noexcept {
+struct ExplicitInteger {
+    ExplicitInteger() = default;
+    explicit ExplicitInteger(int) {}
+    ExplicitInteger& operator=(int) noexcept {
         return *this;
     }
 };
 
-struct non_default {
-    non_default() = delete;
-    explicit non_default(int) {}
+struct NonDefault {
+    NonDefault() = delete;
+    explicit NonDefault(int) {}
 };
 
-struct unassignable {
-    unassignable() = default;
-    unassignable(unassignable const&) = default;
-    unassignable& operator=(unassignable const&) = delete;
+struct Unassignable {
+    Unassignable() = default;
+    Unassignable(Unassignable const&) = default;
+    Unassignable& operator=(Unassignable const&) = delete;
 };
 
-struct throwing_assignment {
+struct ThrowingAssignment {
     int value = 0;
     std::vector<int>* events = nullptr;
     bool destination = false;
-    throwing_assignment() noexcept = default;
-    throwing_assignment(throwing_assignment const&) noexcept = default;
-    throwing_assignment& operator=(throwing_assignment const& other) noexcept(false) {
+    ThrowingAssignment() noexcept = default;
+    ThrowingAssignment(ThrowingAssignment const&) noexcept = default;
+    ThrowingAssignment& operator=(ThrowingAssignment const& other) noexcept(false) {
         if (destination && events)
             events->push_back(100 + other.value);
         value = other.value;
         events = other.events;
         return *this;
     }
-    friend throwing_assignment operator+(throwing_assignment const& left,
-                                         throwing_assignment const& right) noexcept(false) {
-        throwing_assignment result;
+    friend ThrowingAssignment operator+(ThrowingAssignment const& left,
+                                        ThrowingAssignment const& right) noexcept(false) {
+        ThrowingAssignment result;
         if (left.events)
             left.events->push_back(left.value);
         result.value = left.value + right.value;
@@ -74,11 +74,11 @@ struct throwing_assignment {
     }
 };
 
-struct throwing_default {
-    throwing_default() noexcept(false) {}
+struct ThrowingDefault {
+    ThrowingDefault() noexcept(false) {}
 };
 
-struct const_lvalue_callback {
+struct ConstLvalueCallback {
     std::unique_ptr<int> calls;
     std::vector<float>* seen;
 
@@ -91,7 +91,7 @@ struct const_lvalue_callback {
     double operator()(float const&) && = delete;
 };
 
-struct mutable_lvalue_callback {
+struct MutableLvalueCallback {
     std::unique_ptr<int> calls;
     Vec3I* source;
     std::vector<int>* seen;
@@ -104,7 +104,7 @@ struct mutable_lvalue_callback {
     int operator()(int&) && = delete;
 };
 
-struct reference_callback {
+struct ReferenceCallback {
     int slot = 0;
     constexpr int& operator()(int const& value) & noexcept {
         slot = value * 3;
@@ -112,39 +112,39 @@ struct reference_callback {
     }
 };
 
-struct mutable_only_callback {
+struct MutableOnlyCallback {
     int operator()(int&) const;
 };
 
-struct rvalue_only_callback {
+struct RvalueOnlyCallback {
     int operator()(int const&) &&;
 };
 
-struct void_callback {
+struct VoidCallback {
     void operator()(int const&) const;
 };
 
-struct non_default_result_callback {
-    non_default operator()(int const&) const;
+struct NonDefaultResultCallback {
+    NonDefault operator()(int const&) const;
 };
 
-struct unassignable_result_callback {
-    unassignable const& operator()(int const&) const;
+struct UnassignableResultCallback {
+    Unassignable const& operator()(int const&) const;
 };
 
-struct nothrow_callback {
+struct NothrowCallback {
     constexpr int operator()(int const& value) & noexcept {
         return value + 1;
     }
 };
 
-struct throwing_callback {
+struct ThrowingCallback {
     int operator()(int const& value) & noexcept(false) {
         return value + 1;
     }
 };
 
-struct false_boolean_difference {
+struct FalseBooleanDifference {
     int* calls;
     explicit operator bool() const noexcept {
         return false;
@@ -208,8 +208,8 @@ concept rejects_temporary_coordinates = !requires(V&& owner) { std::move(owner).
                                         !requires(V&& owner) { std::move(owner).z(); } &&
                                         !requires(V&& owner) { std::move(owner).w(); };
 
-static_assert(rejects_temporary_coordinates<Vector<immobile, 4>>);
-static_assert(rejects_temporary_coordinates<Vector<immobile, 4> const>);
+static_assert(rejects_temporary_coordinates<Vector<Immobile, 4>>);
+static_assert(rejects_temporary_coordinates<Vector<Immobile, 4> const>);
 static_assert(rejects_temporary_coordinates<Vector<std::unique_ptr<int>, 4> const>);
 static_assert(std::same_as<decltype(std::declval<Vector<std::unique_ptr<int>, 4>&&>().w()),
                            std::unique_ptr<int>>);
@@ -217,13 +217,13 @@ static_assert(std::same_as<decltype(std::declval<Vector<std::unique_ptr<int>, 4>
 static_assert(!std::constructible_from<Vec2I, int>);
 static_assert(!std::constructible_from<Vec2I, int, int, int>);
 static_assert(!std::constructible_from<Vector<int, 0>, int>);
-static_assert(!std::constructible_from<Vec2I, int, unrelated>);
-static_assert(!std::constructible_from<Vector<explicit_integer, 1>, int>);
-static_assert(!std::constructible_from<Vector<unassignable, 1>, unassignable const&>);
-static_assert(!std::constructible_from<Vector<non_default, 1>, non_default const&>);
-static_assert(!std::constructible_from<Vec2I, Array<unrelated, 2> const&>);
-static_assert(!std::constructible_from<Vec3I, Array<unrelated, 2> const&, int>);
-static_assert(!std::constructible_from<Vec3I, Array<int, 2> const&, unrelated>);
+static_assert(!std::constructible_from<Vec2I, int, Unrelated>);
+static_assert(!std::constructible_from<Vector<ExplicitInteger, 1>, int>);
+static_assert(!std::constructible_from<Vector<Unassignable, 1>, Unassignable const&>);
+static_assert(!std::constructible_from<Vector<NonDefault, 1>, NonDefault const&>);
+static_assert(!std::constructible_from<Vec2I, Array<Unrelated, 2> const&>);
+static_assert(!std::constructible_from<Vec3I, Array<Unrelated, 2> const&, int>);
+static_assert(!std::constructible_from<Vec3I, Array<int, 2> const&, Unrelated>);
 static_assert(!std::constructible_from<Vector<int, 0>, Array<int, 0> const&, int>);
 static_assert(!can_rotate<Vec3D>);
 static_assert(!can_rotate<Vector<double, 1>>);
@@ -238,42 +238,41 @@ static_assert(!can_min<Vector<int, 0>>);
 static_assert(!can_max<Vector<int, 0>>);
 static_assert(!can_sum<Vector<int, 0>>);
 static_assert(!can_product<Vector<int, 0>>);
-static_assert(!can_add<Vector<unrelated, 2>>);
-static_assert(!can_divide<Vector<unrelated, 2>>);
-static_assert(!can_add<Vector<unrelated, 4>>);
-static_assert(can_add<Vector<throwing_assignment, 4>>);
-static_assert(!can_transformed<Vec3I, mutable_only_callback>);
-static_assert(!can_transformed<Vec3I, rvalue_only_callback>);
-static_assert(!can_transform<Vec3I, rvalue_only_callback>);
-static_assert(!can_transformed<Vec3I, void_callback>);
-static_assert(!can_transformed<Vec3I, non_default_result_callback>);
-static_assert(!can_transformed<Vec3I, unassignable_result_callback>);
+static_assert(!can_add<Vector<Unrelated, 2>>);
+static_assert(!can_divide<Vector<Unrelated, 2>>);
+static_assert(!can_add<Vector<Unrelated, 4>>);
+static_assert(can_add<Vector<ThrowingAssignment, 4>>);
+static_assert(!can_transformed<Vec3I, MutableOnlyCallback>);
+static_assert(!can_transformed<Vec3I, RvalueOnlyCallback>);
+static_assert(!can_transform<Vec3I, RvalueOnlyCallback>);
+static_assert(!can_transformed<Vec3I, VoidCallback>);
+static_assert(!can_transformed<Vec3I, NonDefaultResultCallback>);
+static_assert(!can_transformed<Vec3I, UnassignableResultCallback>);
 static_assert(std::same_as<decltype(std::declval<Vec2I&>().x()), int const&>);
 static_assert(std::same_as<decltype(std::declval<Vec2I const&>().x()), int const&>);
 static_assert(std::same_as<decltype(std::declval<Vec2I&&>().x()), int>);
 static_assert(std::same_as<decltype(std::declval<Vec2I const&&>().x()), int>);
 static_assert(std::same_as<decltype(std::declval<Vec3F const&>().transformed(
-                               std::declval<const_lvalue_callback>())),
+                               std::declval<ConstLvalueCallback>())),
                            Vec3D>);
 static_assert(
-    std::same_as<decltype(std::declval<Vec3I const&>().transformed(reference_callback{})), Vec3I>);
+    std::same_as<decltype(std::declval<Vec3I const&>().transformed(ReferenceCallback{})), Vec3I>);
 static_assert(noexcept(Vec2I{}));
 static_assert(noexcept(Vec2I(1, 2)));
 static_assert(noexcept(std::declval<Vec2I const&>().to_size<4>()));
 static_assert(noexcept(std::declval<Vec2I const&>() + std::declval<Vec2I const&>()));
 static_assert(noexcept(std::declval<Vec2I const&>() * 2));
-static_assert(noexcept(std::declval<Vec2I const&>().transformed(nothrow_callback{})));
-static_assert(noexcept(std::declval<Vec2I&>().transform(nothrow_callback{})));
-static_assert(!noexcept(Vector<throwing_default, 2>{}));
-static_assert(
-    !noexcept(Vector<throwing_assignment, 1>(std::declval<throwing_assignment const&>())));
-static_assert(!noexcept(std::declval<Vector<throwing_assignment, 2>&>().fill(
-    std::declval<throwing_assignment const&>())));
-static_assert(!noexcept(std::declval<Vector<throwing_assignment, 2> const&>().to_size<3>()));
-static_assert(!noexcept(std::declval<Vector<throwing_assignment, 2> const&>() +
-                        std::declval<Vector<throwing_assignment, 2> const&>()));
-static_assert(!noexcept(std::declval<Vec2I const&>().transformed(throwing_callback{})));
-static_assert(!noexcept(std::declval<Vec2I&>().transform(throwing_callback{})));
+static_assert(noexcept(std::declval<Vec2I const&>().transformed(NothrowCallback{})));
+static_assert(noexcept(std::declval<Vec2I&>().transform(NothrowCallback{})));
+static_assert(!noexcept(Vector<ThrowingDefault, 2>{}));
+static_assert(!noexcept(Vector<ThrowingAssignment, 1>(std::declval<ThrowingAssignment const&>())));
+static_assert(!noexcept(std::declval<Vector<ThrowingAssignment, 2>&>().fill(
+    std::declval<ThrowingAssignment const&>())));
+static_assert(!noexcept(std::declval<Vector<ThrowingAssignment, 2> const&>().to_size<3>()));
+static_assert(!noexcept(std::declval<Vector<ThrowingAssignment, 2> const&>() +
+                        std::declval<Vector<ThrowingAssignment, 2> const&>()));
+static_assert(!noexcept(std::declval<Vec2I const&>().transformed(ThrowingCallback{})));
+static_assert(!noexcept(std::declval<Vec2I&>().transform(ThrowingCallback{})));
 
 constexpr bool constexpr_construction_fill_and_resize() {
     Vec3I zero;
@@ -286,8 +285,8 @@ constexpr bool constexpr_construction_fill_and_resize() {
     Array<short, 2> prefix(3, 5);
     Vec3I extended(prefix, 8);
     Vec2I converted(prefix);
-    auto narrow_arguments = [](double first, double second) { return Vec2I(first, second); };
-    auto converted_arguments = narrow_arguments(3.75, -2.75);
+    auto narrowArguments = [](double first, double second) { return Vec2I(first, second); };
+    auto convertedArguments = narrowArguments(3.75, -2.75);
     Vector<int, 1> scalar(17);
     auto enlarged = converted.to_size<4>();
     auto shortened = extended.to_size<2>();
@@ -297,8 +296,8 @@ constexpr bool constexpr_construction_fill_and_resize() {
     return filled[0] == 9 && filled[2] == 9 && extended[0] == 3 && extended[1] == 5 &&
            extended[2] == 8 && enlarged[0] == 3 && enlarged[1] == 5 && enlarged[2] == 0 &&
            enlarged[3] == 0 && shortened[0] == 3 && shortened[1] == 5 && empty.empty() &&
-           copied[0] == 11 && copied[2] == 17 && converted_arguments[0] == 3 &&
-           converted_arguments[1] == -2 && scalar[0] == 17 && Vec2I(8, 13).x() == 8;
+           copied[0] == 11 && copied[2] == 17 && convertedArguments[0] == 3 &&
+           convertedArguments[1] == -2 && scalar[0] == 17 && Vec2I(8, 13).x() == 8;
 }
 
 constexpr bool constexpr_arithmetic_and_callbacks() {
@@ -315,8 +314,8 @@ constexpr bool constexpr_arithmetic_and_callbacks() {
     left -= right;
     left *= 2;
     left /= 2;
-    auto mapped = right.transformed(nothrow_callback{});
-    right.transform(nothrow_callback{});
+    auto mapped = right.transformed(NothrowCallback{});
+    right.transform(NothrowCallback{});
     return added[0] == 3 && added[2] == 9 && subtracted[1] == 2 && scaled[2] == 18 &&
            divided[1] == 2 && negated[2] == -3 && multiplied[2] == 18 && quotients[2] == 2 &&
            left[2] == 6 && left * Vec3I(1, 2, 3) == 28 && left.sum() == 12 &&
@@ -364,9 +363,9 @@ void expect_float4_exact(Vec4F const& actual, std::array<float, 4> const& expect
         EXPECT_EQ(actual[i], expected[i]) << "coordinate " << i;
 }
 
-template <std::floating_point T, std::size_t N>
-void expect_vector_near(Vector<T, N> const& actual, Vector<T, N> const& expected, T tolerance) {
-    for (std::size_t i = 0; i != N; ++i)
+template <std::floating_point T, std::size_t n>
+void expect_vector_near(Vector<T, n> const& actual, Vector<T, n> const& expected, T tolerance) {
+    for (std::size_t i = 0; i != n; ++i)
         EXPECT_NEAR(actual[i], expected[i], tolerance) << "coordinate " << i;
 }
 
@@ -386,39 +385,39 @@ void polar_roundtrips() {
 template <std::floating_point T>
 void ned_and_enu_axes() {
     using V = Vector<T, 3>;
-    T const half_pi = std::numbers::pi_v<T> / T(2);
+    T const halfPi = std::numbers::pi_v<T> / T(2);
     T const tolerance = T(32) * std::numeric_limits<T>::epsilon();
     V const north(1, 0, 0);
     V const east(0, 1, 0);
     V const down(0, 0, 1);
     expect_vector_near(V::from_angles(0, 0), north, tolerance);
-    expect_vector_near(V::from_angles(half_pi, 0), east, tolerance);
-    expect_vector_near(V::from_angles(0, half_pi), -down, tolerance);
-    expect_vector_near(V::from_angles(0, -half_pi), down, tolerance);
+    expect_vector_near(V::from_angles(halfPi, 0), east, tolerance);
+    expect_vector_near(V::from_angles(0, halfPi), -down, tolerance);
+    expect_vector_near(V::from_angles(0, -halfPi), down, tolerance);
     expect_vector_near(V::from_angles_enu(0, 0), east, tolerance);
-    expect_vector_near(V::from_angles_enu(half_pi, 0), north, tolerance);
-    expect_vector_near(V::from_angles_enu(0, half_pi), down, tolerance);
-    expect_vector_near(V::from_angles_enu(0, -half_pi), -down, tolerance);
+    expect_vector_near(V::from_angles_enu(halfPi, 0), north, tolerance);
+    expect_vector_near(V::from_angles_enu(0, halfPi), down, tolerance);
+    expect_vector_near(V::from_angles_enu(0, -halfPi), -down, tolerance);
     EXPECT_NEAR(north.psi(), 0, tolerance);
-    EXPECT_NEAR(east.psi(), half_pi, tolerance);
+    EXPECT_NEAR(east.psi(), halfPi, tolerance);
     EXPECT_NEAR(east.psi_enu(), 0, tolerance);
-    EXPECT_NEAR(north.psi_enu(), half_pi, tolerance);
+    EXPECT_NEAR(north.psi_enu(), halfPi, tolerance);
     for (T sign : {T(-1), T(1)}) {
         V pole(0, 0, sign * T(7));
-        EXPECT_NEAR(pole.theta(), -sign * half_pi, tolerance);
-        EXPECT_NEAR(pole.theta_enu(), sign * half_pi, tolerance);
+        EXPECT_NEAR(pole.theta(), -sign * halfPi, tolerance);
+        EXPECT_NEAR(pole.theta_enu(), sign * halfPi, tolerance);
         EXPECT_NEAR(pole.psi(), 0, tolerance);
         EXPECT_NEAR(pole.psi_enu(), 0, tolerance);
         auto eulers = pole.eulers();
         EXPECT_NEAR(eulers[0], 0, tolerance);
-        EXPECT_NEAR(eulers[1], -sign * half_pi, tolerance);
+        EXPECT_NEAR(eulers[1], -sign * halfPi, tolerance);
     }
     V source(2, 3, 5);
     EXPECT_EQ(source.ned_to_enu(), V(3, 2, -5));
     EXPECT_EQ(source.ned_to_enu().enu_to_ned(), source);
-    EXPECT_NEAR(V::angle(north, east), half_pi, tolerance);
-    EXPECT_NEAR(north.angle_between(east), half_pi, tolerance);
-    EXPECT_NEAR(north.angle_between_normalized(east), half_pi, tolerance);
+    EXPECT_NEAR(V::angle(north, east), halfPi, tolerance);
+    EXPECT_NEAR(north.angle_between(east), halfPi, tolerance);
+    EXPECT_NEAR(north.angle_between_normalized(east), halfPi, tolerance);
 }
 
 }  // namespace
@@ -476,7 +475,7 @@ TEST(VectorGeometry, ZeroNormalizationProjectionAndAnglePolicies) {
 }
 
 TEST(VectorArithmetic, Float4RuntimeComponentsRetainExactFiniteValuesAcrossMagnitudes) {
-    struct arithmetic_case {
+    struct ArithmeticCase {
         std::array<float, 4> left;
         std::array<float, 4> right;
         float scalar;
@@ -487,25 +486,25 @@ TEST(VectorArithmetic, Float4RuntimeComponentsRetainExactFiniteValuesAcrossMagni
     };
     // Dyadic inputs and normal finite outputs keep these exact under fast-math.
     // Cover the smallest normal input, large exponents and integer precision edges.
-    arithmetic_case const cases[]{{{-3.5f, 0.0f, 0x1p24f, 0x1p-60f},
-                                   {2.0f, -8.0f, -0x1p23f, 0x1p-60f},
-                                   -2.0f,
-                                   {-1.5f, -8.0f, 0x1p23f, 0x1p-59f},
-                                   {-5.5f, 8.0f, 0x1.8p24f, 0.0f},
-                                   {-7.0f, 0.0f, -0x1p47f, 0x1p-120f},
-                                   {7.0f, 0.0f, -0x1p25f, -0x1p-59f}},
-                                  {{0x1p-126f, -0x1p120f, 8388607.0f, -0.25f},
-                                   {2.0f, 0.5f, 1.0f, 0.5f},
-                                   2.0f,
-                                   {2.0f, -0x1p120f, 8388608.0f, 0.25f},
-                                   {-2.0f, -0x1p120f, 8388606.0f, -0.75f},
-                                   {0x1p-125f, -0x1p119f, 8388607.0f, -0.125f},
-                                   {0x1p-125f, -0x1p121f, 16777214.0f, -0.5f}}};
+    ArithmeticCase const cases[]{{{-3.5f, 0.0f, 0x1p24f, 0x1p-60f},
+                                  {2.0f, -8.0f, -0x1p23f, 0x1p-60f},
+                                  -2.0f,
+                                  {-1.5f, -8.0f, 0x1p23f, 0x1p-59f},
+                                  {-5.5f, 8.0f, 0x1.8p24f, 0.0f},
+                                  {-7.0f, 0.0f, -0x1p47f, 0x1p-120f},
+                                  {7.0f, 0.0f, -0x1p25f, -0x1p-59f}},
+                                 {{0x1p-126f, -0x1p120f, 8388607.0f, -0.25f},
+                                  {2.0f, 0.5f, 1.0f, 0.5f},
+                                  2.0f,
+                                  {2.0f, -0x1p120f, 8388608.0f, 0.25f},
+                                  {-2.0f, -0x1p120f, 8388606.0f, -0.75f},
+                                  {0x1p-125f, -0x1p119f, 8388607.0f, -0.125f},
+                                  {0x1p-125f, -0x1p121f, 16777214.0f, -0.5f}}};
     for (auto const& input : cases) {
         auto const left = runtime_float4(input.left);
         auto const right = runtime_float4(input.right);
-        volatile float opaque_scalar = input.scalar;
-        float const scalar = opaque_scalar;
+        volatile float opaqueScalar = input.scalar;
+        float const scalar = opaqueScalar;
         expect_float4_exact(left + right, input.sum);
         expect_float4_exact(left - right, input.difference);
         expect_float4_exact(left.piecewise_multiply(right), input.product);
@@ -516,20 +515,20 @@ TEST(VectorArithmetic, Float4RuntimeComponentsRetainExactFiniteValuesAcrossMagni
 }
 
 TEST(VectorArithmetic, FloatAlignedFloat4MembersPreserveNeighborsThroughAliasingAndChains) {
-    struct alignas(16) guarded_vector {
+    struct alignas(16) GuardedVector {
         float before;
         Vec4F value;
         float after;
     };
-    guarded_vector left{101.0f, runtime_float4({-3.0f, 5.0f, 0.0f, 8.0f}), 103.0f};
-    guarded_vector right{107.0f, runtime_float4({2.0f, -4.0f, 7.0f, 0.5f}), 109.0f};
-    guarded_vector output{113.0f, {}, 127.0f};
+    GuardedVector left{101.0f, runtime_float4({-3.0f, 5.0f, 0.0f, 8.0f}), 103.0f};
+    GuardedVector right{107.0f, runtime_float4({2.0f, -4.0f, 7.0f, 0.5f}), 109.0f};
+    GuardedVector output{113.0f, {}, 127.0f};
     for (auto const* holder : {&left, &right, &output}) {
         auto const address = reinterpret_cast<std::uintptr_t>(&holder->value);
         ASSERT_EQ(address % alignof(float), 0u);
         ASSERT_NE(address % 16, 0u);
     }
-    auto expect_guards = [&] {
+    auto expectGuards = [&] {
         EXPECT_EQ(left.before, 101.0f);
         EXPECT_EQ(left.after, 103.0f);
         EXPECT_EQ(right.before, 107.0f);
@@ -539,35 +538,35 @@ TEST(VectorArithmetic, FloatAlignedFloat4MembersPreserveNeighborsThroughAliasing
     };
     output.value = left.value + right.value;
     expect_float4_exact(output.value, {-1.0f, 1.0f, 7.0f, 8.5f});
-    expect_guards();
+    expectGuards();
     output.value = left.value - right.value;
     expect_float4_exact(output.value, {-5.0f, 9.0f, -7.0f, 7.5f});
-    expect_guards();
+    expectGuards();
     output.value = left.value.piecewise_multiply(right.value);
     expect_float4_exact(output.value, {-6.0f, -20.0f, 0.0f, 4.0f});
-    expect_guards();
+    expectGuards();
     output.value = left.value * -2.0f;
     expect_float4_exact(output.value, {6.0f, -10.0f, 0.0f, -16.0f});
-    expect_guards();
+    expectGuards();
     left.value += left.value;
     expect_float4_exact(left.value, {-6.0f, 10.0f, 0.0f, 16.0f});
-    expect_guards();
+    expectGuards();
     left.value -= left.value;
     expect_float4_exact(left.value, {0.0f, 0.0f, 0.0f, 0.0f});
-    expect_guards();
+    expectGuards();
     left.value = runtime_float4({-3.0f, 5.0f, 0.0f, 8.0f});
     left.value *= left.value[1];
     expect_float4_exact(left.value, {-15.0f, 25.0f, 0.0f, 40.0f});
-    expect_guards();
+    expectGuards();
     output.value = (left.value + right.value).piecewise_multiply(right.value) - left.value * 2.0f;
     expect_float4_exact(output.value, {4.0f, -134.0f, 49.0f, -59.75f});
     expect_float4_exact(left.value, {-15.0f, 25.0f, 0.0f, 40.0f});
     expect_float4_exact(right.value, {2.0f, -4.0f, 7.0f, 0.5f});
-    expect_guards();
+    expectGuards();
 }
 
 TEST(VectorArithmetic, CustomFloat4SizedElementsCalculateBeforeCompoundAssignment) {
-    Vector<throwing_assignment, 4> source;
+    Vector<ThrowingAssignment, 4> source;
     std::vector<int> events;
     for (std::size_t i = 0; i != 4; ++i) {
         source[i].value = static_cast<int>(2 * i + 1);
@@ -598,15 +597,15 @@ TEST(VectorCallbacks, Float4CombineRetainsOrderedStatefulByValueInvocation) {
 }
 
 TEST(VectorArithmetic, AbsRetainsWideSignedIntegersAndUnsignedIdentity) {
-    constexpr std::int64_t wide = 9007199254740993ll;
-    Vector<std::int64_t, 3> signed_values(-wide, wide, -std::numeric_limits<std::int64_t>::max());
-    auto absolute = signed_values.abs();
-    EXPECT_EQ(absolute[0], wide);
-    EXPECT_EQ(absolute[1], wide);
+    constexpr std::int64_t WIDE = 9007199254740993ll;
+    Vector<std::int64_t, 3> signedValues(-WIDE, WIDE, -std::numeric_limits<std::int64_t>::max());
+    auto absolute = signedValues.abs();
+    EXPECT_EQ(absolute[0], WIDE);
+    EXPECT_EQ(absolute[1], WIDE);
     EXPECT_EQ(absolute[2], std::numeric_limits<std::int64_t>::max());
-    Vector<std::uint64_t, 3> unsigned_values(0, static_cast<std::uint64_t>(wide),
-                                             std::numeric_limits<std::uint64_t>::max());
-    EXPECT_EQ(unsigned_values.abs(), unsigned_values);
+    Vector<std::uint64_t, 3> unsignedValues(0, static_cast<std::uint64_t>(WIDE),
+                                            std::numeric_limits<std::uint64_t>::max());
+    EXPECT_EQ(unsignedValues.abs(), unsignedValues);
     EXPECT_EQ(Vec2D(-1.25, 2.5).abs(), Vec2D(1.25, 2.5));
 }
 
@@ -629,7 +628,7 @@ TEST(VectorCoordinates, MovingTemporaryCoordinatesTransfersOwnershipWithoutBorro
 }
 
 TEST(VectorCoordinates, OwningCoordinatesSupportExplicitCopyAndMoveConstruction) {
-    Vector<explicit_coordinate, 2> source;
+    Vector<ExplicitCoordinate, 2> source;
     source[0].value = 23;
     auto moved = std::move(source).x();
     EXPECT_EQ(moved.value, 23);
@@ -641,7 +640,7 @@ TEST(VectorCoordinates, OwningCoordinatesSupportExplicitCopyAndMoveConstruction)
 TEST(VectorCallbacks, TransformedInvokesMoveOnlyTemporaryAsLvalueWithConstElements) {
     Vec3F const source(0.25f, 1.5f, -2.0f);
     std::vector<float> seen;
-    auto result = source.transformed(const_lvalue_callback{std::make_unique<int>(0), &seen});
+    auto result = source.transformed(ConstLvalueCallback{std::make_unique<int>(0), &seen});
     EXPECT_EQ(seen, (std::vector<float>{0.25f, 1.5f, -2.0f}));
     EXPECT_DOUBLE_EQ(result[0], 0.25 + 0.123456789012345);
     EXPECT_DOUBLE_EQ(result[1], 1.5 + 0.123456789012345 + 1);
@@ -652,7 +651,7 @@ TEST(VectorCallbacks, TransformedInvokesMoveOnlyTemporaryAsLvalueWithConstElemen
 TEST(VectorCallbacks, TransformInvokesMoveOnlyTemporaryWithMutableSlotsInOrder) {
     Vec3I source(10, 20, 30);
     std::vector<int> seen;
-    source.transform(mutable_lvalue_callback{std::make_unique<int>(0), &source, &seen});
+    source.transform(MutableLvalueCallback{std::make_unique<int>(0), &source, &seen});
     EXPECT_EQ(seen, (std::vector<int>{10, 20, 30}));
     EXPECT_EQ(source, Vec3I(11, 22, 33));
 }
@@ -660,7 +659,7 @@ TEST(VectorCallbacks, TransformInvokesMoveOnlyTemporaryWithMutableSlotsInOrder) 
 TEST(VectorCallbacks, ReferenceResultsOwnValuesAfterCallbackAndSourceExpire) {
     auto values = [] {
         Vec3I source(2, 5, 9);
-        return source.transformed(reference_callback{});
+        return source.transformed(ReferenceCallback{});
     }();
     EXPECT_EQ(values, Vec3I(6, 15, 27));
     Vec2I source(7, 11);
@@ -684,12 +683,12 @@ TEST(VectorCallbacks, CheckedDifferenceInvokesBaThenBcAndPreservesRawAngle) {
 }
 
 TEST(VectorCallbacks, CheckedDifferenceStopsAtFirstErrorAndRetainsItsCategory) {
-    for (int fail_on : {1, 2}) {
+    for (int failOn : {1, 2}) {
         int calls = 0;
         std::function<std::expected<Vec2D, StarException>(Vec2D, Vec2D)> difference =
             [&](Vec2D left, Vec2D right) -> std::expected<Vec2D, StarException> {
-            if (++calls == fail_on) {
-                if (fail_on == 1)
+            if (++calls == failOn) {
+                if (failOn == 1)
                     return std::unexpected(IOException("first difference", false));
                 return std::unexpected(OutOfRangeException("second difference", false));
             }
@@ -697,9 +696,9 @@ TEST(VectorCallbacks, CheckedDifferenceStopsAtFirstErrorAndRetainsItsCategory) {
         };
         auto angle = Vec2D::angle_formed_by_2(Vec2D(1, 2), Vec2D(3, 4), Vec2D(5, 6), difference);
         ASSERT_FALSE(angle);
-        EXPECT_EQ(calls, fail_on);
-        EXPECT_EQ(angle.error().is<IOException>(), fail_on == 1);
-        EXPECT_EQ(angle.error().is<OutOfRangeException>(), fail_on == 2);
+        EXPECT_EQ(calls, failOn);
+        EXPECT_EQ(angle.error().is<IOException>(), failOn == 1);
+        EXPECT_EQ(angle.error().is<OutOfRangeException>(), failOn == 2);
     }
 }
 
@@ -708,15 +707,15 @@ TEST(VectorCallbacks, CheckedDifferenceRejectsEmptyFunctionAndNullFunctionPointe
     auto missing = Vec2D::angle_formed_by_2(Vec2D(1, 2), Vec2D(3, 4), Vec2D(5, 6), empty);
     EXPECT_FALSE(missing);
     using Difference = std::expected<Vec2D, StarException> (*)(Vec2D, Vec2D);
-    Difference null_difference = nullptr;
-    auto null_result =
-        Vec2D::angle_formed_by_2(Vec2D(1, 2), Vec2D(3, 4), Vec2D(5, 6), null_difference);
-    EXPECT_FALSE(null_result);
+    Difference nullDifference = nullptr;
+    auto nullResult =
+        Vec2D::angle_formed_by_2(Vec2D(1, 2), Vec2D(3, 4), Vec2D(5, 6), nullDifference);
+    EXPECT_FALSE(nullResult);
 }
 
 TEST(VectorCallbacks, CheckedDifferenceDoesNotTreatArbitraryCallableBoolAsEmptiness) {
     int calls = 0;
-    false_boolean_difference difference{&calls};
+    FalseBooleanDifference difference{&calls};
     auto angle = Vec2D::angle_formed_by_2(Vec2D(1, -1), Vec2D(0, 0), Vec2D(1, 1), difference);
     ASSERT_TRUE(angle);
     EXPECT_EQ(calls, 2);

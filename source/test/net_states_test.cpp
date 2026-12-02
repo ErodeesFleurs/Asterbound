@@ -232,13 +232,13 @@ TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {
         std::array<NetElementUInt, 5> sent, received;
         NetElementGroup sender, receiver;
         sender.init_net_version(std::cref(version));
-        auto set_visible = [&](std::size_t index, bool visible) {
+        auto setVisible = [&](std::size_t index, bool visible) {
             auto minimum = visible ? ANY_VERSION : protocol + 1;
             sent[index].set_compatibility_version(minimum);
             received[index].set_compatibility_version(minimum);
         };
         for (std::size_t i = 0; i < sent.size(); ++i) {
-            set_visible(i, i == 1);
+            setVisible(i, i == 1);
             ASSERT_TRUE(sender.add_net_element(sent[i]));
             ASSERT_TRUE(receiver.add_net_element(received[i]));
             sent[i].set(10 + i);
@@ -251,7 +251,7 @@ TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {
         ASSERT_TRUE(receiver.read_net_delta(wire, 0.0f, rules));
         EXPECT_EQ(received[1].get(), 11u);
 
-        set_visible(1, false);
+        setVisible(1, false);
         wire.clear();
         EXPECT_EQ(sender.write_net_delta(wire, 0, rules), false);
         EXPECT_TRUE(wire.empty());
@@ -261,12 +261,12 @@ TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {
         EXPECT_EQ(wire.pos(), 0u);
 
         // Registration hasn't changed, but the second visible field is now dirty.
-        set_visible(1, true);
-        set_visible(3, true);
-        auto from_version = version.increment();
+        setVisible(1, true);
+        setVisible(3, true);
+        auto fromVersion = version.increment();
         sent[3].set(42);
         wire.clear();
-        EXPECT_EQ(sender.write_net_delta(wire, from_version, rules), true);
+        EXPECT_EQ(sender.write_net_delta(wire, fromVersion, rules), true);
         EXPECT_TRUE(std::ranges::equal(wire.span(), std::array<char, 3>{2, 42, 0}));
         ASSERT_TRUE(wire.seek(0));
         ASSERT_TRUE(receiver.read_net_delta(wire, 0.0f, rules));
@@ -354,27 +354,27 @@ TEST(NetElements, CustomCodecForwardsPendingWireValue) {
 namespace {
 
 class SharedStateBorrowTest : public testing::Test {
-    static bool check(bool passed, std::string_view message,
-                      std::source_location at = std::source_location::current()) {
+    static bool check_(bool passed, std::string_view message,
+                       std::source_location at = std::source_location::current()) {
         if (!passed)
             ADD_FAILURE_AT(at.file_name(), static_cast<int>(at.line())) << message;
         return passed;
     }
 
     struct Probe : NetElementInt {
-        std::span<char const> expected_bytes;
-        NetCompatibilityRules expected_rules;
-        std::optional<float> blank_time;
+        std::span<char const> expectedBytes;
+        NetCompatibilityRules expectedRules;
+        std::optional<float> blankTime;
 
         void check_borrow(DataStream& stream) const {
             auto borrowed = as_ref<DataStreamReader>(stream);
-            if (!check(borrowed.has_value(), "read directly through the borrowed stream"))
+            if (!check_(borrowed.has_value(), "read directly through the borrowed stream"))
                 return;
             auto const bytes = borrowed->get().span();
-            check(bytes.data() == expected_bytes.data() && bytes.size() == expected_bytes.size(),
-                  "read from the original byte storage");
-            check(stream.stream_compatibility_version() == expected_rules.version(),
-                  "propagate the peer protocol to the reader");
+            check_(bytes.data() == expectedBytes.data() && bytes.size() == expectedBytes.size(),
+                   "read from the original byte storage");
+            check_(stream.stream_compatibility_version() == expectedRules.version(),
+                   "propagate the peer protocol to the reader");
         }
 
         std::expected<void, StarException> net_load(DataStream& stream,
@@ -384,14 +384,14 @@ class SharedStateBorrowTest : public testing::Test {
         }
 
         std::expected<void, StarException> read_net_delta(DataStream& stream,
-                                                          float interpolation_time,
+                                                          float interpolationTime,
                                                           NetCompatibilityRules rules) override {
             check_borrow(stream);
-            return NetElementInt::read_net_delta(stream, interpolation_time, rules);
+            return NetElementInt::read_net_delta(stream, interpolationTime, rules);
         }
 
-        std::expected<void, StarException> blank_net_delta(float interpolation_time) override {
-            blank_time = interpolation_time;
+        std::expected<void, StarException> blank_net_delta(float interpolationTime) override {
+            blankTime = interpolationTime;
             return {};
         }
     };
@@ -402,42 +402,43 @@ class SharedStateBorrowTest : public testing::Test {
             NetElementTop<NetElementInt> sender;
             sender.set(4);
             auto const full = sender.write_net_state(0, rules);
-            if (!check(full.has_value(), "encode full state"))
+            if (!check_(full.has_value(), "encode full state"))
                 return;
             sender.set(39);
             auto const delta = sender.write_net_state(full->second, rules);
-            if (!check(delta && !delta->first.empty(), "encode nonempty delta"))
+            if (!check_(delta && !delta->first.empty(), "encode nonempty delta"))
                 return;
 
             std::array<NetElementTop<Probe>, 2> receivers;
             for (auto& receiver : receivers) {
-                receiver.expected_rules = rules;
-                if (!check(receiver.enable_net_interpolation().has_value(), "enable interpolation"))
+                receiver.expectedRules = rules;
+                if (!check_(receiver.enable_net_interpolation().has_value(),
+                            "enable interpolation"))
                     return;
-                receiver.expected_bytes = full->first.span();
-                if (!check(receiver.read_net_state(full->first, 1.0f, rules).has_value(),
-                           "apply shared full state"))
+                receiver.expectedBytes = full->first.span();
+                if (!check_(receiver.read_net_state(full->first, 1.0f, rules).has_value(),
+                            "apply shared full state"))
                     return;
-                check(receiver.get() == 4, "full state is visible immediately");
-                receiver.expected_bytes = delta->first.span();
-                if (!check(receiver.read_net_state(delta->first, 1.0f, rules).has_value(),
-                           "apply shared delta"))
+                check_(receiver.get() == 4, "full state is visible immediately");
+                receiver.expectedBytes = delta->first.span();
+                if (!check_(receiver.read_net_state(delta->first, 1.0f, rules).has_value(),
+                            "apply shared delta"))
                     return;
-                check(receiver.get() == 4, "delta is not visible until interpolation advances");
-                check(receiver.read_net_state({}, 1.25f, rules).has_value() &&
-                          receiver.blank_time == 1.25f,
-                      "dispatch an empty update with its interpolation lead");
-                if (!check(receiver.tick_net_interpolation(1.0f).has_value(),
-                           "advance interpolation"))
+                check_(receiver.get() == 4, "delta is not visible until interpolation advances");
+                check_(receiver.read_net_state({}, 1.25f, rules).has_value() &&
+                           receiver.blankTime == 1.25f,
+                       "dispatch an empty update with its interpolation lead");
+                if (!check_(receiver.tick_net_interpolation(1.0f).has_value(),
+                            "advance interpolation"))
                     return;
-                check(receiver.get() == 39,
-                      "retained decoded value becomes visible after interpolation");
+                check_(receiver.get() == 39,
+                       "retained decoded value becomes visible after interpolation");
             }
         }
     }
 };
 
-auto const shared_state_borrow_registration = [] {
+auto const SHARED_STATE_BORROW_REGISTRATION = [] {
     auto const location = std::source_location::current();
     return testing::RegisterTest("NetElements",
                                  "SharedStateBorrowsOriginalBytesAndPreservesBlankInterpolation",
@@ -1048,23 +1049,23 @@ TEST(NetElements, NetElementDynamicGroup) {
         [[nodiscard]] static std::expected<std::shared_ptr<TestElement>, StarException>
         create(int value = 0) {
             auto element = std::shared_ptr<TestElement>(new TestElement());
-            auto added = element->add_net_element(element->dataState);
+            auto added = element->add_net_element(element->dataState_);
             if (!added)
                 return std::unexpected(std::move(added.error()));
-            element->dataState.set(value);
+            element->dataState_.set(value);
             return element;
         }
 
-        void setData(int value) {
-            dataState.set(value);
+        void set_data(int value) {
+            dataState_.set(value);
         }
 
-        int getData() const {
-            return dataState.get();
+        int get_data() const {
+            return dataState_.get();
         }
     private:
         TestElement() = default;
-        NetElementInt dataState;
+        NetElementInt dataState_;
     };
 
     NetElementTop<NetElementDynamicGroup<TestElement>> masterGroup(
@@ -1100,13 +1101,13 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = masterGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1000);
+        EXPECT_EQ((*element)->get_data(), 1000);
     }
     {
         auto element = masterGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2000);
+        EXPECT_EQ((*element)->get_data(), 2000);
     }
 
     ASSERT_TRUE(sendSlaveUpdate());
@@ -1116,26 +1117,26 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = slaveGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1000);
+        EXPECT_EQ((*element)->get_data(), 1000);
     }
     {
         auto element = slaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2000);
+        EXPECT_EQ((*element)->get_data(), 2000);
     }
 
     {
         auto element = masterGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(1001);
+        (*element)->set_data(1001);
     }
     {
         auto element = masterGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(2001);
+        (*element)->set_data(2001);
     }
 
     ASSERT_TRUE(sendSlaveUpdate());
@@ -1144,26 +1145,26 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = slaveGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1001);
+        EXPECT_EQ((*element)->get_data(), 1001);
     }
     {
         auto element = slaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2001);
+        EXPECT_EQ((*element)->get_data(), 2001);
     }
 
     {
         auto element = masterGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(1002);
+        (*element)->set_data(1002);
     }
     {
         auto element = masterGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(2002);
+        (*element)->set_data(2002);
     }
 
     ASSERT_TRUE(sendSlaveUpdate());
@@ -1172,25 +1173,25 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = masterGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1002);
+        EXPECT_EQ((*element)->get_data(), 1002);
     }
     {
         auto element = masterGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2002);
+        EXPECT_EQ((*element)->get_data(), 2002);
     }
     {
         auto element = slaveGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1002);
+        EXPECT_EQ((*element)->get_data(), 1002);
     }
     {
         auto element = slaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2002);
+        EXPECT_EQ((*element)->get_data(), 2002);
     }
 
     auto element3 = TestElement::create(3001);
@@ -1206,7 +1207,7 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = slaveGroup.get_net_element(objId3);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 3001);
+        EXPECT_EQ((*element)->get_data(), 3001);
     }
 
     // Delta must be greater than MaxChangeDataSteps
@@ -1219,13 +1220,13 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = masterGroup.get_net_element(objId3);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(3002);
+        (*element)->set_data(3002);
     }
     {
         auto element = masterGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(4002);
+        (*element)->set_data(4002);
     }
 
     ASSERT_TRUE(sendSlaveUpdate());
@@ -1235,25 +1236,25 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = slaveGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1002);
+        EXPECT_EQ((*element)->get_data(), 1002);
     }
     {
         auto element = slaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2002);
+        EXPECT_EQ((*element)->get_data(), 2002);
     }
     {
         auto element = slaveGroup.get_net_element(objId3);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 3002);
+        EXPECT_EQ((*element)->get_data(), 3002);
     }
     {
         auto element = slaveGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 4002);
+        EXPECT_EQ((*element)->get_data(), 4002);
     }
 
     NetElementTop<NetElementDynamicGroup<TestElement>> forwardedSlaveGroup(
@@ -1277,25 +1278,25 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = forwardedSlaveGroup.get_net_element(objId1);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 1002);
+        EXPECT_EQ((*element)->get_data(), 1002);
     }
     {
         auto element = forwardedSlaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2002);
+        EXPECT_EQ((*element)->get_data(), 2002);
     }
     {
         auto element = forwardedSlaveGroup.get_net_element(objId3);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 3002);
+        EXPECT_EQ((*element)->get_data(), 3002);
     }
     {
         auto element = forwardedSlaveGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 4002);
+        EXPECT_EQ((*element)->get_data(), 4002);
     }
 
     masterGroup.remove_net_element(objId1);
@@ -1304,13 +1305,13 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = masterGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(2003);
+        (*element)->set_data(2003);
     }
     {
         auto element = masterGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        (*element)->setData(4003);
+        (*element)->set_data(4003);
     }
 
     ASSERT_TRUE(sendSlaveUpdate());
@@ -1331,13 +1332,13 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = slaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2003);
+        EXPECT_EQ((*element)->get_data(), 2003);
     }
     {
         auto element = slaveGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 4003);
+        EXPECT_EQ((*element)->get_data(), 4003);
     }
 
     EXPECT_EQ(forwardedSlaveGroup.net_element_ids().size(), 2u);
@@ -1345,13 +1346,13 @@ TEST(NetElements, NetElementDynamicGroup) {
         auto element = forwardedSlaveGroup.get_net_element(objId2);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 2003);
+        EXPECT_EQ((*element)->get_data(), 2003);
     }
     {
         auto element = forwardedSlaveGroup.get_net_element(objId4);
         ASSERT_TRUE(element);
         ASSERT_TRUE(*element);
-        EXPECT_EQ((*element)->getData(), 4003);
+        EXPECT_EQ((*element)->get_data(), 4003);
     }
 }
 
@@ -1359,11 +1360,11 @@ TEST(NetElements, DynamicGroupForwardsMaximumIdWithoutTerminatingDelta) {
     NetElementVersion version;
     NetElementDynamicGroup<NetElementUInt> relay, receiver;
     relay.init_net_version(std::cref(version));
-    auto loaded_version = version.increment();
-    constexpr auto max_id = std::numeric_limits<std::uint32_t>::max();
+    auto loadedVersion = version.increment();
+    constexpr auto MAX_ID = std::numeric_limits<std::uint32_t>::max();
     DataStreamBuffer full;
     ASSERT_TRUE(full.write_vlq_u(1));  // count
-    ASSERT_TRUE(full.write_vlq_u(max_id));
+    ASSERT_TRUE(full.write_vlq_u(MAX_ID));
     ASSERT_TRUE(full.write_vlq_u(1));  // child payload length
     ASSERT_TRUE(full.write_vlq_u(41));
     ASSERT_TRUE(full.seek(0));
@@ -1371,12 +1372,12 @@ TEST(NetElements, DynamicGroupForwardsMaximumIdWithoutTerminatingDelta) {
     ASSERT_TRUE(full.seek(0));
     ASSERT_TRUE(receiver.net_load(full, {}));
 
-    auto changed_version = version.increment();
-    auto child = relay.get_net_element(max_id);
+    auto changedVersion = version.increment();
+    auto child = relay.get_net_element(MAX_ID);
     ASSERT_TRUE(child);
     (*child)->set(42);
     DataStreamBuffer delta;
-    ASSERT_EQ(relay.write_net_delta(delta, changed_version), true);
+    ASSERT_EQ(relay.write_net_delta(delta, changedVersion), true);
     ASSERT_TRUE(delta.seek(0));
     ASSERT_EQ(delta.read<bool>(), false);
     EXPECT_EQ(delta.read_vlq_u(), std::uint64_t{1} << 32);
@@ -1385,21 +1386,21 @@ TEST(NetElements, DynamicGroupForwardsMaximumIdWithoutTerminatingDelta) {
     EXPECT_EQ(delta.at_end(), true);
     ASSERT_TRUE(delta.seek(0));
     ASSERT_TRUE(receiver.read_net_delta(delta));
-    auto received = receiver.get_net_element(max_id);
+    auto received = receiver.get_net_element(MAX_ID);
     ASSERT_TRUE(received);
     EXPECT_EQ((*received)->get(), 42u);
 
     // A peer starting at the full load also gets Reset/Add. The addition must
     // contain the live value, not the original payload retained by the relay.
     DataStreamBuffer backlog;
-    ASSERT_EQ(relay.write_net_delta(backlog, loaded_version), true);
+    ASSERT_EQ(relay.write_net_delta(backlog, loadedVersion), true);
     ASSERT_TRUE(backlog.seek(0));
     ASSERT_EQ(backlog.read<bool>(), false);
     ASSERT_EQ(backlog.read_vlq_u(), 1u);
     ASSERT_EQ(backlog.read<std::uint8_t>(), 0u);
     ASSERT_EQ(backlog.read_vlq_u(), 1u);
     ASSERT_EQ(backlog.read<std::uint8_t>(), 2u);
-    ASSERT_EQ(backlog.read<std::uint32_t>(), max_id);
+    ASSERT_EQ(backlog.read<std::uint32_t>(), MAX_ID);
     ASSERT_EQ(backlog.read_vlq_u(), 1u);
     EXPECT_EQ(backlog.read_vlq_u(), 42u);
 }
@@ -1439,10 +1440,10 @@ TEST(NetElements, DynamicGroupHistoryRetainsVersionsAndSkipsRemovedAdditions) {
 
 TEST(NetElements, DynamicGroupClearLogsReentrantChangesInRemovalOrder) {
     struct ReentrantElement : NetElementGroup {
-        std::function<void()> on_destroy;
+        std::function<void()> onDestroy;
         ~ReentrantElement() override {
-            if (on_destroy)
-                on_destroy();
+            if (onDestroy)
+                onDestroy();
         }
     };
     NetElementTop<NetElementDynamicGroup<ReentrantElement>> group;
@@ -1451,7 +1452,7 @@ TEST(NetElements, DynamicGroupClearLogsReentrantChangesInRemovalOrder) {
     ASSERT_EQ(group.add_net_element(std::make_shared<ReentrantElement>()), 2u);
     auto baseline = group.write_net_state();
     ASSERT_TRUE(baseline);
-    first->on_destroy = [&group] {
+    first->onDestroy = [&group] {
         EXPECT_FALSE(group.get_net_element(1));
         EXPECT_EQ(group.add_net_element(std::make_shared<ReentrantElement>()), 3u);
     };
@@ -1460,13 +1461,13 @@ TEST(NetElements, DynamicGroupClearLogsReentrantChangesInRemovalOrder) {
     ASSERT_TRUE(group.get_net_element(3));
     auto delta = group.write_net_state(baseline->second);
     ASSERT_TRUE(delta);
-    constexpr std::array<char, 22> expected{0, 0,  // frame, inner delta
+    constexpr std::array<char, 22> EXPECTED{0, 0,  // frame, inner delta
                                             1, 2, 0, 0, 0, 3,
                                             0,  // destructor added id 3 with empty payload
                                             1, 1, 0, 0, 0, 1,  // completed removal of id 1
                                             1, 1, 0, 0, 0, 2,  // completed removal of id 2
                                             0};
-    EXPECT_TRUE(std::ranges::equal(delta->first.span(), expected));
+    EXPECT_TRUE(std::ranges::equal(delta->first.span(), EXPECTED));
 }
 
 TEST(NetElements, DynamicGroupBorrowedQueriesFollowIdOrder) {
@@ -1510,10 +1511,10 @@ TEST(NetElements, DynamicGroupBorrowedQueriesFollowIdOrder) {
     EXPECT_EQ(visited, (List<std::uint64_t>{11, 7, 41}));
     auto missing = group.get_net_element_ref(7);
     ASSERT_FALSE(missing);
-    auto missing_owner = group.get_net_element(7);
-    ASSERT_FALSE(missing_owner);
+    auto missingOwner = group.get_net_element(7);
+    ASSERT_FALSE(missingOwner);
     EXPECT_EQ(missing.error().diagnostic_summary()->reason,
-              missing_owner.error().diagnostic_summary()->reason);
+              missingOwner.error().diagnostic_summary()->reason);
 }
 
 TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
@@ -1521,10 +1522,10 @@ TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
     Group sender;
     Group receiver;
     EXPECT_FALSE(sender.last_net_element());
-    auto empty_owner = sender.last_net_element_owner();
-    ASSERT_FALSE(empty_owner);
-    EXPECT_TRUE(empty_owner.error().is<OutOfRangeException>());
-    EXPECT_EQ(empty_owner.error().diagnostic_summary()->reason, "last() called on empty list");
+    auto emptyOwner = sender.last_net_element_owner();
+    ASSERT_FALSE(emptyOwner);
+    EXPECT_TRUE(emptyOwner.error().is<OutOfRangeException>());
+    EXPECT_EQ(emptyOwner.error().diagnostic_summary()->reason, "last() called on empty list");
     auto first = std::make_shared<NetElementGroup>();
     auto last = std::make_shared<NetElementGroup>();
     ASSERT_EQ(sender.add_net_element(first), 1u);
@@ -1534,9 +1535,9 @@ TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
         ASSERT_TRUE(selected);
         EXPECT_EQ(std::addressof(selected->get()), last.get());
     }
-    auto selected_owner = sender.last_net_element_owner();
-    ASSERT_TRUE(selected_owner);
-    EXPECT_EQ(*selected_owner, last);
+    auto selectedOwner = sender.last_net_element_owner();
+    ASSERT_TRUE(selectedOwner);
+    EXPECT_EQ(*selectedOwner, last);
     std::weak_ptr<NetElementGroup> previous = last;
     last.reset();
     auto baseline = sender.write_net_state();
@@ -1561,13 +1562,13 @@ TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
     EXPECT_EQ(std::addressof(replaced->get()), candidate.get());
     EXPECT_EQ(sender.net_element_ids(), List<std::uint32_t>{3u});
     EXPECT_FALSE(previous.expired());
-    selected_owner->reset();
+    selectedOwner->reset();
     EXPECT_TRUE(previous.expired());
     auto delta = sender.write_net_state(unchanged->second);
     ASSERT_TRUE(delta);
-    constexpr std::array<char, 22> expected{0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0,
+    constexpr std::array<char, 22> EXPECTED{0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0,
                                             0, 0, 2, 1, 2, 0, 0, 0, 3, 0, 0};
-    EXPECT_TRUE(std::ranges::equal(delta->first.span(), expected));
+    EXPECT_TRUE(std::ranges::equal(delta->first.span(), EXPECTED));
     ASSERT_TRUE(receiver.read_net_state(delta->first));
     EXPECT_EQ(receiver.net_element_ids(), List<std::uint32_t>{3u});
 }
@@ -1599,14 +1600,14 @@ TEST(NetElements, DynamicGroupForwardsNestedFieldsWithPeerProtocol) {
     auto full = sender.write_net_state();
     ASSERT_TRUE(full);
     ASSERT_TRUE(relay.read_net_state(full->first));
-    auto legacy_full = relay.write_net_state(0, legacy);
-    ASSERT_TRUE(legacy_full);
+    auto legacyFull = relay.write_net_state(0, legacy);
+    ASSERT_TRUE(legacyFull);
     // Full frame, count, id, payload length, one-byte legacy value.
-    EXPECT_TRUE(std::ranges::equal(legacy_full->first.span(), std::array<char, 5>{1, 1, 1, 1, 41}));
-    ASSERT_TRUE(receiver.read_net_state(legacy_full->first, 0.0f, legacy));
-    auto received_first = receiver.get_net_element(1);
-    ASSERT_TRUE(received_first);
-    EXPECT_EQ((*received_first)->get(), 41u);
+    EXPECT_TRUE(std::ranges::equal(legacyFull->first.span(), std::array<char, 5>{1, 1, 1, 1, 41}));
+    ASSERT_TRUE(receiver.read_net_state(legacyFull->first, 0.0f, legacy));
+    auto receivedFirst = receiver.get_net_element(1);
+    ASSERT_TRUE(receivedFirst);
+    EXPECT_EQ((*receivedFirst)->get(), 41u);
 
     auto second = std::make_shared<VersionedField>();
     second->set(42);
@@ -1614,42 +1615,42 @@ TEST(NetElements, DynamicGroupForwardsNestedFieldsWithPeerProtocol) {
     auto delta = sender.write_net_state(full->second);
     ASSERT_TRUE(delta);
     ASSERT_TRUE(relay.read_net_state(delta->first));
-    auto legacy_delta = relay.write_net_state(legacy_full->second, legacy);
-    ASSERT_TRUE(legacy_delta);
+    auto legacyDelta = relay.write_net_state(legacyFull->second, legacy);
+    ASSERT_TRUE(legacyDelta);
     // Frame/inner delta flags, change code, add tag, uint32 id, length, value, terminator.
-    EXPECT_TRUE(std::ranges::equal(legacy_delta->first.span(),
+    EXPECT_TRUE(std::ranges::equal(legacyDelta->first.span(),
                                    std::array<char, 11>{0, 0, 1, 2, 0, 0, 0, 2, 1, 42, 0}));
-    ASSERT_TRUE(receiver.read_net_state(legacy_delta->first, 0.0f, legacy));
-    auto received_second = receiver.get_net_element(2);
-    ASSERT_TRUE(received_second);
-    EXPECT_EQ((*received_second)->get(), 42u);
+    ASSERT_TRUE(receiver.read_net_state(legacyDelta->first, 0.0f, legacy));
+    auto receivedSecond = receiver.get_net_element(2);
+    ASSERT_TRUE(receivedSecond);
+    EXPECT_EQ((*receivedSecond)->get(), 42u);
 }
 
 TEST(NetElements, DynamicGroupClearSendsOrderedRemovalsAndRetainsCursor) {
     using Group = NetElementTop<NetElementDynamicGroup<NetElementGroup>>;
     Group cleared;
-    Group individually_removed;
+    Group individuallyRemoved;
     for (std::uint32_t id = 1; id <= 3; ++id) {
-        for (Group& group : {std::ref(cleared), std::ref(individually_removed)}) {
+        for (Group& group : {std::ref(cleared), std::ref(individuallyRemoved)}) {
             auto added = group.add_net_element(std::make_shared<NetElementGroup>());
             ASSERT_TRUE(added);
             ASSERT_EQ(*added, id);
         }
     }
-    auto clear_baseline = cleared.write_net_state(0);
-    auto individual_baseline = individually_removed.write_net_state(0);
-    ASSERT_TRUE(clear_baseline);
-    ASSERT_TRUE(individual_baseline);
+    auto clearBaseline = cleared.write_net_state(0);
+    auto individualBaseline = individuallyRemoved.write_net_state(0);
+    ASSERT_TRUE(clearBaseline);
+    ASSERT_TRUE(individualBaseline);
     cleared.clear_net_elements();
     for (std::uint32_t id = 1; id <= 3; ++id)
-        individually_removed.remove_net_element(id);
+        individuallyRemoved.remove_net_element(id);
     EXPECT_TRUE(cleared.net_element_ids().empty());
-    auto clear_delta = cleared.write_net_state(clear_baseline->second);
-    auto individual_delta = individually_removed.write_net_state(individual_baseline->second);
-    ASSERT_TRUE(clear_delta);
-    ASSERT_TRUE(individual_delta);
-    EXPECT_FALSE(clear_delta->first.empty());
-    EXPECT_EQ(clear_delta->first, individual_delta->first);
+    auto clearDelta = cleared.write_net_state(clearBaseline->second);
+    auto individualDelta = individuallyRemoved.write_net_state(individualBaseline->second);
+    ASSERT_TRUE(clearDelta);
+    ASSERT_TRUE(individualDelta);
+    EXPECT_FALSE(clearDelta->first.empty());
+    EXPECT_EQ(clearDelta->first, individualDelta->first);
     auto next = cleared.add_net_element(std::make_shared<NetElementGroup>());
     ASSERT_TRUE(next);
     EXPECT_EQ(*next, 4u);

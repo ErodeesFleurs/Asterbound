@@ -9,7 +9,7 @@ class DesktopService {
 public:
     ~DesktopService() = default;
 
-    virtual void openUrl(String const& url) = 0;
+    virtual void open_url(String const& url) = 0;
 };
 
 }  // namespace Star

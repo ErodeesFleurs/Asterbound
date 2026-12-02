@@ -25,8 +25,8 @@ TEST(TickRateTest, FractionalResetAndColdStart) {
     monitor.reset();
     EXPECT_GT(monitor.rate(), 0);
     EXPECT_DOUBLE_EQ(monitor.spare_time(0.03125), 32);
-    volatile std::uint64_t nan_bits = 0x7ff8000000000001ULL;
-    EXPECT_FALSE(valid_tick_interval(std::bit_cast<double>(std::uint64_t(nan_bits))));
+    volatile std::uint64_t nanBits = 0x7ff8000000000001ULL;
+    EXPECT_FALSE(valid_tick_interval(std::bit_cast<double>(std::uint64_t(nanBits))));
     EXPECT_FALSE(valid_tick_interval(-0.0));
 }
 
@@ -98,7 +98,7 @@ static_assert(!noexcept(std::declval<Periodic&>().tick([] {})));
 }  // namespace
 
 TEST(PeriodicTest, CallbackRunsAsLvalueOnlyOnDueTicks) {
-    constexpr auto count_calls = [] {
+    constexpr auto COUNT_CALLS = [] {
         unsigned calls = 0;
         Periodic periodic(2);
         periodic.tick(LvalueCallback{calls});
@@ -109,8 +109,8 @@ TEST(PeriodicTest, CallbackRunsAsLvalueOnlyOnDueTicks) {
         periodic.tick(callback);
         return calls;
     };
-    static_assert(count_calls() == 2);
-    EXPECT_EQ(count_calls(), 2u);
+    static_assert(COUNT_CALLS() == 2);
+    EXPECT_EQ(COUNT_CALLS(), 2u);
 }
 
 TEST(PeriodicFunctionTest, LargeDeltaAdvancesOneHalfCycle) {
@@ -176,9 +176,9 @@ TEST(PeriodicFunctionTest, InvalidParametersDoNotAdvanceRandomStream) {
     EXPECT_FALSE(Wave::create(random, 0.0f));
     EXPECT_FALSE(Wave::create(random, 1.0f, 0.0f, 1.0f, -0.25f));
     EXPECT_FALSE(Wave::create(random, 1.0f, 0.0f, 1.0f, 0.0f, -0.25f));
-    constexpr float largest = std::numeric_limits<float>::max();
-    EXPECT_FALSE(Wave::create(random, 1.0f, largest, 0.0f, 0.0f, largest));
-    EXPECT_FALSE(Wave::create(random, 1.0f, 0.0f, -largest, 0.0f, largest));
+    constexpr float LARGEST = std::numeric_limits<float>::max();
+    EXPECT_FALSE(Wave::create(random, 1.0f, LARGEST, 0.0f, 0.0f, LARGEST));
+    EXPECT_FALSE(Wave::create(random, 1.0f, 0.0f, -LARGEST, 0.0f, LARGEST));
     // Materialize the IEEE input at runtime; a fast-math call to infinity()
     // need not even store the value in the caller's argument slot.
     for (auto bits : {0x7f800000u, 0xff800000u, 0x7fc00001u}) {

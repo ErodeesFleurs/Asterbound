@@ -32,11 +32,11 @@ double reference_length(double t, unsigned frame) {
         return 3 * std::hypot(s * s + 10 * s * u + 4 * u * u,
                               y * s * s - 2 * (1 + y) * s * u + 4 * u * u);
     };
-    constexpr int intervals = 1024;
+    constexpr int INTERVALS = 1024;
     double sum = speed(0) + speed(t);
-    for (int i = 1; i < intervals; ++i)
-        sum += (i % 2 ? 4 : 2) * speed(t * i / intervals);
-    return sum * t / (3 * intervals);
+    for (int i = 1; i < INTERVALS; ++i)
+        sum += (i % 2 ? 4 : 2) * speed(t * i / INTERVALS);
+    return sum * t / (3 * INTERVALS);
 }
 #pragma float_control(pop)
 
@@ -89,16 +89,16 @@ void changing_frame(benchmark::State& state) {
 void inverse_batch(benchmark::State& state) {
     CSplineF curve;
     Star::SplineArcLengthTable<float, 100> table;
-    constexpr unsigned count = 16;
-    std::array<std::array<float, count>, 2> parameters;
+    constexpr unsigned COUNT = 16;
+    std::array<std::array<float, COUNT>, 2> parameters;
     for (auto _ : state) {
         for (unsigned frame = 0; frame < parameters.size(); ++frame) {
             set_frame(curve, frame);
             benchmark::ClobberMemory();
             curve.sample_arc_lengths(table);
             std::size_t cursor = 0;
-            for (unsigned i = 0; i < count; ++i) {
-                float u = static_cast<float>(i + 1) / (count + 1);
+            for (unsigned i = 0; i < COUNT; ++i) {
+                float u = static_cast<float>(i + 1) / (COUNT + 1);
                 parameters[frame][i] = table.parameter_at_length_fraction(u, cursor);
             }
         }
@@ -107,15 +107,15 @@ void inverse_batch(benchmark::State& state) {
     double error = 0;
     for (unsigned frame = 0; frame < parameters.size(); ++frame) {
         double total = reference_length(1, frame);
-        for (unsigned i = 0; i < count; ++i) {
-            float u = static_cast<float>(i + 1) / (count + 1);
+        for (unsigned i = 0; i < COUNT; ++i) {
+            float u = static_cast<float>(i + 1) / (COUNT + 1);
             error = std::max(error,
                              std::abs(reference_length(parameters[frame][i], frame) - u * total));
         }
     }
     state.counters["frame0_t_at_8_of_17"] = parameters[0][7];
     state.counters["max_inverse_length_error"] = error;
-    state.SetItemsProcessed(2 * count * state.iterations());
+    state.SetItemsProcessed(2 * COUNT * state.iterations());
 }
 }  // namespace
 

@@ -185,17 +185,17 @@ TEST(StringTest, SuffixByteComparisonRetainsCodepointsAndEagerErrors) {
     EXPECT_EQ(String(std::string_view("x\0a", 3))
                   .ends_with(String(std::string_view("\0A", 2)), String::CaseInsensitive),
               true);
-    String invalid_source(std::string("a\xff", 2));
-    EXPECT_EQ(invalid_source.ends_with(""), true);
-    auto invalid = invalid_source.ends_with("z");
+    String invalidSource(std::string("a\xff", 2));
+    EXPECT_EQ(invalidSource.ends_with(""), true);
+    auto invalid = invalidSource.ends_with("z");
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<UnicodeException>());
-    String invalid_suffix(std::string("z\xc2", 2));
-    auto expected = invalid_suffix.size();
-    auto suffix_first = invalid_source.ends_with(invalid_suffix);
+    String invalidSuffix(std::string("z\xc2", 2));
+    auto expected = invalidSuffix.size();
+    auto suffixFirst = invalidSource.ends_with(invalidSuffix);
     ASSERT_FALSE(expected);
-    ASSERT_FALSE(suffix_first);
-    EXPECT_EQ(suffix_first.error().what(), expected.error().what());
+    ASSERT_FALSE(suffixFirst);
+    EXPECT_EQ(suffixFirst.error().what(), expected.error().what());
 }
 
 TEST(StringTest, starts_with) {
@@ -247,19 +247,19 @@ TEST(StringTest, TrimKeepsBinaryInteriorAndValidatesSourceBeforeLazyDelimiters) 
     EXPECT_EQ(source.trim_begin(delimiters), String(std::string_view("a\0b日\0", 7)));
     EXPECT_EQ(source.trim_end(delimiters), String(std::string_view("日\0日a\0b", 10)));
 
-    String malformed_set(std::string_view("日\xc3", 4));
-    EXPECT_EQ(String("日日").trim(malformed_set), "");
-    EXPECT_EQ(String().trim(malformed_set), "");
-    auto missing = String("日a日").trim(malformed_set);
+    String malformedSet(std::string_view("日\xc3", 4));
+    EXPECT_EQ(String("日日").trim(malformedSet), "");
+    EXPECT_EQ(String().trim(malformedSet), "");
+    auto missing = String("日a日").trim(malformedSet);
     ASSERT_FALSE(missing);
     EXPECT_TRUE(missing.error().is<UnicodeException>());
 
-    String malformed_source(std::string_view("a\xff", 2));
-    auto source_error = malformed_source.size();
-    auto result = malformed_source.trim(malformed_set);
-    ASSERT_FALSE(source_error);
+    String malformedSource(std::string_view("a\xff", 2));
+    auto sourceError = malformedSource.size();
+    auto result = malformedSource.trim(malformedSet);
+    ASSERT_FALSE(sourceError);
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().what(), source_error.error().what());
+    EXPECT_EQ(result.error().what(), sourceError.error().what());
 }
 
 TEST(StringTest, ExtractionCommitsOnlyTokenAndRemainderInScanDirection) {
@@ -291,40 +291,40 @@ TEST(StringTest, ExtractionPreservesDelimiterOnlyOwnersIncludingSelfAliases) {
     EXPECT_TRUE(reverse.error().is<OutOfRangeException>());
     EXPECT_EQ(all, "日,日");
 
-    String malformed_set(std::string_view("日,\xff", 5));
-    EXPECT_EQ(all.extract(malformed_set), "");
+    String malformedSet(std::string_view("日,\xff", 5));
+    EXPECT_EQ(all.extract(malformedSet), "");
     EXPECT_EQ(all, "日,日");
-    auto no_token = all.rextract(malformed_set);
-    ASSERT_FALSE(no_token);
-    EXPECT_TRUE(no_token.error().is<OutOfRangeException>());
+    auto noToken = all.rextract(malformedSet);
+    ASSERT_FALSE(noToken);
+    EXPECT_TRUE(noToken.error().is<OutOfRangeException>());
     EXPECT_EQ(all, "日,日");
     String empty;
-    EXPECT_EQ(empty.extract(malformed_set), "");
-    EXPECT_EQ(empty.rextract(malformed_set), "");
+    EXPECT_EQ(empty.extract(malformedSet), "");
+    EXPECT_EQ(empty.rextract(malformedSet), "");
 }
 
 TEST(StringTest, ExtractionRetainsDirectionalErrorPriorityWithoutMutatingSource) {
-    String malformed_set(std::string_view(",\xc0\x80", 3));
+    String malformedSet(std::string_view(",\xc0\x80", 3));
     String original(std::string_view("x\xff\xc3!", 4));
     String source = original;
-    auto delimiter_error = malformed_set.size();
-    auto reverse_error = original.reverse();
-    ASSERT_FALSE(delimiter_error);
-    ASSERT_FALSE(reverse_error);
-    auto forward = source.extract(malformed_set);
+    auto delimiterError = malformedSet.size();
+    auto reverseError = original.reverse();
+    ASSERT_FALSE(delimiterError);
+    ASSERT_FALSE(reverseError);
+    auto forward = source.extract(malformedSet);
     ASSERT_FALSE(forward);
-    EXPECT_EQ(forward.error().what(), delimiter_error.error().what());
+    EXPECT_EQ(forward.error().what(), delimiterError.error().what());
     EXPECT_EQ(source, original);
-    auto reverse = source.rextract(malformed_set);
+    auto reverse = source.rextract(malformedSet);
     ASSERT_FALSE(reverse);
-    EXPECT_EQ(reverse.error().what(), reverse_error.error().what());
+    EXPECT_EQ(reverse.error().what(), reverseError.error().what());
     EXPECT_EQ(source, original);
 
-    String late_error(std::string_view("a,b,\xff", 5));
-    auto invalid_remainder = late_error.extract(",");
-    ASSERT_FALSE(invalid_remainder);
-    EXPECT_TRUE(invalid_remainder.error().is<UnicodeException>());
-    EXPECT_EQ(late_error, String(std::string_view("a,b,\xff", 5)));
+    String lateError(std::string_view("a,b,\xff", 5));
+    auto invalidRemainder = lateError.extract(",");
+    ASSERT_FALSE(invalidRemainder);
+    EXPECT_TRUE(invalidRemainder.error().is<UnicodeException>());
+    EXPECT_EQ(lateError, String(std::string_view("a,b,\xff", 5)));
 }
 
 TEST(StringTest, FoldedReplaceKeepsSurrogateSpellingsAndRetriesPartialMatches) {
@@ -356,8 +356,8 @@ TEST(StringTest, format) {
 
 TEST(StringTest, CompileTimeFormattingPreservesByteLengths) {
     EXPECT_EQ(Star::format("{1}:{0:04x}", 42, String("日")), "日:002a");
-    constexpr std::string_view withNull("x\0{}", 4);
-    EXPECT_EQ(Star::format(withNull, "y"), std::string("x\0y", 3));
+    constexpr std::string_view WITH_NULL("x\0{}", 4);
+    EXPECT_EQ(Star::format(WITH_NULL, "y"), std::string("x\0y", 3));
 }
 
 TEST(StringTest, CheckedConsoleOutputPreservesBinaryTextAndNewlines) {
@@ -504,14 +504,14 @@ TEST(StringTest, SliceCopiesCodepointRangesIncludingNul) {
 
 TEST(StringTest, SliceValidatesMalformedSuffixEvenForEmptyResults) {
     String malformed("水!\xf0\x9f");
-    auto expect_unicode_error = [](std::expected<String, StarException> const& result) {
+    auto expectUnicodeError = [](std::expected<String, StarException> const& result) {
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().is<UnicodeException>());
     };
-    expect_unicode_error(malformed.slice(0, 1));
-    expect_unicode_error(malformed.slice(1, 1));
-    expect_unicode_error(malformed.slice(0, 1, 0));
-    expect_unicode_error(malformed.slice(1, std::nullopt, -1));
+    expectUnicodeError(malformed.slice(0, 1));
+    expectUnicodeError(malformed.slice(1, 1));
+    expectUnicodeError(malformed.slice(0, 1, 0));
+    expectUnicodeError(malformed.slice(1, std::nullopt, -1));
 }
 
 TEST(StringTest, StringListSliceReturnsAnIndependentList) {
@@ -582,9 +582,9 @@ TEST(StringTest, tags) {
 }
 
 TEST(StringTest, OwningTagLookupPreservesBinaryFragmentsAndFirstFailure) {
-    constexpr char inputBytes[] = "前\0<one><two>後\0<unfinished";
-    constexpr char outputBytes[] = "前\0x\0y後\0<unfinished";
-    String source(std::string_view(inputBytes, sizeof(inputBytes) - 1));
+    constexpr char INPUT_BYTES[] = "前\0<one><two>後\0<unfinished";
+    constexpr char OUTPUT_BYTES[] = "前\0x\0y後\0<unfinished";
+    String source(std::string_view(INPUT_BYTES, sizeof(INPUT_BYTES) - 1));
     StringList visited;
     auto result =
         source.lookup_tags([&](String const& key) -> std::expected<String, StarException> {
@@ -596,7 +596,7 @@ TEST(StringTest, OwningTagLookupPreservesBinaryFragmentsAndFirstFailure) {
             return std::unexpected(StarException("Unexpected lookup of an unfinished tag", false));
         });
     ASSERT_TRUE(result) << result.error().what();
-    EXPECT_EQ(result->utf8(), std::string_view(outputBytes, sizeof(outputBytes) - 1));
+    EXPECT_EQ(result->utf8(), std::string_view(OUTPUT_BYTES, sizeof(OUTPUT_BYTES) - 1));
     EXPECT_EQ(visited, (StringList{"one", "two"}));
 
     visited.clear();
@@ -719,19 +719,19 @@ TEST(StringTest, DynamicEnumMapKeepsCanonicalSpellingAndValidatedReverseMutation
     EXPECT_EQ(spelling->get(), "Esc中");
     auto address = reinterpret_cast<std::uintptr_t>(std::addressof(spelling->get()));
     Names names(std::move(*parsed));
-    auto moved_spelling = names.get_right(Key::Escape);
-    ASSERT_TRUE(moved_spelling);
-    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(std::addressof(moved_spelling->get())), address);
+    auto movedSpelling = names.get_right(Key::Escape);
+    ASSERT_TRUE(movedSpelling);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(std::addressof(movedSpelling->get())), address);
 
     String malformed(std::string_view("esc中\xff"));
-    auto expect_unicode_error = [](auto const& result) {
+    auto expectUnicodeError = [](auto const& result) {
         ASSERT_FALSE(result);
         EXPECT_TRUE(result.error().template is<UnicodeException>());
     };
-    expect_unicode_error(names.find_left_ref(StringView(malformed)));
-    expect_unicode_error(names.try_extract_left(malformed));
-    expect_unicode_error(names.extract_left(malformed));
-    expect_unicode_error(names.erase_right(malformed));
+    expectUnicodeError(names.find_left_ref(StringView(malformed)));
+    expectUnicodeError(names.try_extract_left(malformed));
+    expectUnicodeError(names.extract_left(malformed));
+    expectUnicodeError(names.erase_right(malformed));
     auto absent = names.try_extract_left("esc文");
     ASSERT_TRUE(absent);
     EXPECT_FALSE(*absent);
@@ -754,14 +754,14 @@ TEST(StringTest, DynamicEnumMapKeepsCanonicalSpellingAndValidatedReverseMutation
 }
 
 TEST(StringTest, FixedEnumNamesPreserveCaseInsensitiveLookupAndCanonicalNames) {
-    auto roundTrip = []<auto const & Names>() {
-        for (auto const& [value, spelling] : Names) {
+    auto roundTrip = []<auto const & names>() {
+        for (auto const& [value, spelling] : names) {
             auto lower = String(spelling).to_lower();
             ASSERT_TRUE(lower);
-            auto parsed = enum_value<Names>(*lower);
+            auto parsed = enum_value<names>(*lower);
             ASSERT_TRUE(parsed);
             EXPECT_EQ(*parsed, value);
-            auto canonical = enum_name<Names>(*parsed);
+            auto canonical = enum_name<names>(*parsed);
             ASSERT_TRUE(canonical);
             EXPECT_EQ(*canonical, spelling);
         }
@@ -853,19 +853,19 @@ TEST(StringTest, CompactUtf8FailuresPreserveOutputsAndCursorState) {
                                    "\xe0"
                                    "A\x80",
                                    "\xc0\x80", "\xf4\x90\x80\x80", "\xf8"}) {
-        auto expect_error = [&](auto const& result) {
+        auto expectError = [&](auto const& result) {
             ASSERT_FALSE(result);
             EXPECT_TRUE(result.error().template is<UnicodeException>());
         };
         Utf32Type point = U'Z';
-        expect_error(utf8_decode_char(bytes, point));
+        expectError(utf8_decode_char(bytes, point));
         EXPECT_EQ(point, U'Z');
-        expect_error(utf8_length(bytes));
+        expectError(utf8_length(bytes));
         Utf8Cursor cursor(bytes);
-        expect_error(cursor.read());
-        expect_error(cursor.advance());
+        expectError(cursor.read());
+        expectError(cursor.advance());
         EXPECT_EQ(cursor.offset(), 0u);
-        expect_error(cursor.read());
+        expectError(cursor.read());
     }
 
     Utf32Type point = U'Z';
@@ -878,16 +878,16 @@ TEST(StringTest, CompactUtf8FailuresPreserveOutputsAndCursorState) {
     EXPECT_EQ(utf8_length(std::string_view(nullptr, 0)), 0u);
     EXPECT_EQ(utf8_length("a\0b"), 1u);
     EXPECT_EQ(utf8_length(std::string_view("a\0b", 3)), 3u);
-    constexpr char without_terminator[]{'a', 'b'};
-    EXPECT_EQ(utf8_length(without_terminator), 2u);
-    constexpr char incomplete[]{static_cast<char>(0xe0)};
-    EXPECT_FALSE(utf8_decode_char(incomplete, point));
+    constexpr char WITHOUT_TERMINATOR[]{'a', 'b'};
+    EXPECT_EQ(utf8_length(WITHOUT_TERMINATOR), 2u);
+    constexpr char INCOMPLETE[]{static_cast<char>(0xe0)};
+    EXPECT_FALSE(utf8_decode_char(INCOMPLETE, point));
 
     point = U'Z';
     auto terminated = utf8_decode_char("\xe0\0\x80", point);
     ASSERT_FALSE(terminated);
-    auto explicit_nul = utf8_decode_char(std::string_view("\xe0\0\x80", 3), point);
-    ASSERT_FALSE(explicit_nul);
+    auto explicitNul = utf8_decode_char(std::string_view("\xe0\0\x80", 3), point);
+    ASSERT_FALSE(explicitNul);
     EXPECT_EQ(point, U'Z');
 }
 
@@ -901,18 +901,18 @@ TEST(StringTest, CompactUtf8DecodeKeepsSurrogatePermissivenessAndCursorState) {
         ASSERT_TRUE(cursor.advance());
     }
     EXPECT_TRUE(cursor.at_end());
-    auto past_end = cursor.read();
-    ASSERT_FALSE(past_end);
-    EXPECT_TRUE(past_end.error().is<UnicodeException>());
+    auto pastEnd = cursor.read();
+    ASSERT_FALSE(pastEnd);
+    EXPECT_TRUE(pastEnd.error().is<UnicodeException>());
     EXPECT_FALSE(cursor.advance());
     EXPECT_EQ(cursor.offset(), bytes.size());
     for (Utf32Type expected : {Utf32Type(0x10ffff), Utf32Type(0xd800), U'\0', U'a'}) {
         ASSERT_TRUE(cursor.retreat());
         EXPECT_EQ(cursor.read(), expected);
     }
-    auto before_begin = cursor.retreat();
-    ASSERT_FALSE(before_begin);
-    EXPECT_TRUE(before_begin.error().is<UnicodeException>());
+    auto beforeBegin = cursor.retreat();
+    ASSERT_FALSE(beforeBegin);
+    EXPECT_TRUE(beforeBegin.error().is<UnicodeException>());
     EXPECT_EQ(cursor.offset(), 0u);
 
     char encoded[4] = {};
@@ -922,18 +922,18 @@ TEST(StringTest, CompactUtf8DecodeKeepsSurrogatePermissivenessAndCursorState) {
 
 TEST(StringTest, CompactUtf8RetreatFailuresLeaveTheCursorUnchanged) {
     auto malformed = Utf8Cursor::end(std::string_view("a\xff", 2));
-    auto decode_error = malformed.retreat();
-    ASSERT_FALSE(decode_error);
-    EXPECT_TRUE(decode_error.error().is<UnicodeException>());
+    auto decodeError = malformed.retreat();
+    ASSERT_FALSE(decodeError);
+    EXPECT_TRUE(decodeError.error().is<UnicodeException>());
     EXPECT_EQ(malformed.offset(), 2u);
 
-    auto bad_boundary = Utf8Cursor::end(std::string_view("a\xe0"
-                                                         "A\x80",
-                                                         4));
-    auto boundary_error = bad_boundary.retreat();
-    ASSERT_FALSE(boundary_error);
-    EXPECT_TRUE(boundary_error.error().is<UnicodeException>());
-    EXPECT_EQ(bad_boundary.offset(), 4u);
+    auto badBoundary = Utf8Cursor::end(std::string_view("a\xe0"
+                                                        "A\x80",
+                                                        4));
+    auto boundaryError = badBoundary.retreat();
+    ASSERT_FALSE(boundaryError);
+    EXPECT_TRUE(boundaryError.error().is<UnicodeException>());
+    EXPECT_EQ(badBoundary.offset(), 4u);
 }
 
 TEST(StringTest, Utf8LengthScansBoundedUnalignedAsciiAndEmbeddedNul) {
@@ -1001,9 +1001,9 @@ TEST(StringTest, GenericUnicodeHexPreservesPermissiveByteDecoding) {
     EXPECT_TRUE(oversized.error().is<UnicodeException>());
     EXPECT_EQ(hex_string_to_utf32("dc00", Utf32Type(0xd800)), Utf32Type(0x10000));
     EXPECT_EQ(hex_string_to_utf32("0041", U'A'), U'A');
-    auto invalid_pair = hex_string_to_utf32("0041", Utf32Type(0xd800));
-    ASSERT_FALSE(invalid_pair);
-    EXPECT_TRUE(invalid_pair.error().is<UnicodeException>());
+    auto invalidPair = hex_string_to_utf32("0041", Utf32Type(0xd800));
+    ASSERT_FALSE(invalidPair);
+    EXPECT_TRUE(invalidPair.error().is<UnicodeException>());
 }
 
 TEST(StringTest, Utf8ReverseMalformedTailsPreservePositionAndRecovery) {
@@ -1136,12 +1136,12 @@ TEST(StringTest, ForwardSplitSpansKeepLimitsAndLazyDelimiterErrors) {
     EXPECT_EQ(String(std::string_view("\0a\0\0b\0", 6))
                   .split_any(String(std::string_view("\0", 1)), 1),
               (StringList{"a", String(std::string_view("b\0", 2))}));
-    String invalid_pattern(std::string(",\xff", 2));
-    EXPECT_EQ(String(",,,").split_any(invalid_pattern), StringList());
-    EXPECT_FALSE(String("a").split_any(invalid_pattern, 0));
-    auto invalid_remainder = String(std::string("a,\xff", 3)).split_any(",", 1);
-    ASSERT_FALSE(invalid_remainder);
-    EXPECT_TRUE(invalid_remainder.error().is<UnicodeException>());
+    String invalidPattern(std::string(",\xff", 2));
+    EXPECT_EQ(String(",,,").split_any(invalidPattern), StringList());
+    EXPECT_FALSE(String("a").split_any(invalidPattern, 0));
+    auto invalidRemainder = String(std::string("a,\xff", 3)).split_any(",", 1);
+    ASSERT_FALSE(invalidRemainder);
+    EXPECT_TRUE(invalidRemainder.error().is<UnicodeException>());
 }
 
 TEST(StringTest, ReplaceDenseMultibyteBinaryPatternsWithoutRescanningReplacement) {
@@ -1328,8 +1328,8 @@ TEST(TextTest, CommandBoundariesAndStyleRollback) {
 }
 
 TEST(StringTest, EscapeProcessingPreservesBinaryFragmentsAndFirstCallbackError) {
-    constexpr char input[] = "a;\0^red;b\x1breset;c";
-    StringView text(std::string_view(input, sizeof(input) - 1));
+    constexpr char INPUT[] = "a;\0^red;b\x1breset;c";
+    StringView text(std::string_view(INPUT, sizeof(INPUT) - 1));
     std::vector<std::string> fragments;
     std::vector<std::string> commands;
     auto processed = text::process_text(

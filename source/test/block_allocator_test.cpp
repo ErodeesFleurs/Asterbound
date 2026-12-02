@@ -25,32 +25,32 @@ concept block_test_value = allocator_value<T> && requires(unsigned char value, T
     { object.value } -> std::convertible_to<unsigned char>;
 };
 
-template <block_test_value T, std::size_t BlockSize = 4>
-requires allocator_block_size<BlockSize>
+template <block_test_value T, std::size_t blockSize = 4>
+requires allocator_block_size<blockSize>
 void exercise_block_reuse() {
-    using allocator_type = BlockAllocator<T, BlockSize>;
-    using traits = std::allocator_traits<allocator_type>;
+    using allocator_type = BlockAllocator<T, blockSize>;
+    using Traits = std::allocator_traits<allocator_type>;
     allocator_type allocator;
-    auto shared_allocator = allocator;
-    auto release = [&shared_allocator](T* allocation) {
-        traits::destroy(shared_allocator, allocation);
-        traits::deallocate(shared_allocator, allocation, 1);
+    auto sharedAllocator = allocator;
+    auto release = [&sharedAllocator](T* allocation) {
+        Traits::destroy(sharedAllocator, allocation);
+        Traits::deallocate(sharedAllocator, allocation, 1);
     };
-    using owner = std::unique_ptr<T, decltype(release)>;
-    std::vector<owner> values;
-    auto count = std::max(std::size_t(160), BlockSize + 2);
+    using Owner = std::unique_ptr<T, decltype(release)>;
+    std::vector<Owner> values;
+    auto count = std::max(std::size_t(160), blockSize + 2);
     values.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
-        owner allocation(traits::allocate(allocator, 1), release);
-        traits::construct(allocator, allocation.get(), T{static_cast<unsigned char>(i)});
+        Owner allocation(Traits::allocate(allocator, 1), release);
+        Traits::construct(allocator, allocation.get(), T{static_cast<unsigned char>(i)});
         EXPECT_EQ(reinterpret_cast<std::uintptr_t>(allocation.get()) % alignof(T), 0u);
         values.push_back(std::move(allocation));
     }
     for (std::size_t i = 1; i < count; i += 2)
         values[i].reset();
     for (std::size_t i = 1; i < count; i += 2) {
-        owner allocation(traits::allocate(allocator, 1), release);
-        traits::construct(allocator, allocation.get(), T{static_cast<unsigned char>(i)});
+        Owner allocation(Traits::allocate(allocator, 1), release);
+        Traits::construct(allocator, allocation.get(), T{static_cast<unsigned char>(i)});
         values[i].reset(allocation.release());
     }
     for (std::size_t i = 0; i < count; ++i)
@@ -67,8 +67,8 @@ void exercise_block_reuse() {
     }
     for (auto index : order)
         values[index].reset();
-    owner reused(traits::allocate(allocator, 1), release);
-    traits::construct(allocator, reused.get(), T{42});
+    Owner reused(Traits::allocate(allocator, 1), release);
+    Traits::construct(allocator, reused.get(), T{42});
     EXPECT_EQ(reused->value, 42);
 }
 }  // namespace
@@ -93,51 +93,51 @@ TEST(BlockAllocatorTest, ChunkStrideAndBlockLookup) {
 
 TEST(BlockAllocatorTest, MultipleElementFallback) {
     using allocator_type = BlockAllocator<int, 4>;
-    using traits = std::allocator_traits<allocator_type>;
+    using Traits = std::allocator_traits<allocator_type>;
     allocator_type allocator;
     auto release = [&allocator](int* allocation) {
         std::destroy_n(allocation, 3);
-        traits::deallocate(allocator, allocation, 3);
+        Traits::deallocate(allocator, allocation, 3);
     };
-    std::unique_ptr<int[], decltype(release)> elements(traits::allocate(allocator, 3), release);
+    std::unique_ptr<int[], decltype(release)> elements(Traits::allocate(allocator, 3), release);
     for (int i = 0; i < 3; ++i)
-        traits::construct(allocator, elements.get() + i, i + 10);
+        Traits::construct(allocator, elements.get() + i, i + 10);
     for (int i = 0; i < 3; ++i)
         EXPECT_EQ(elements[i], i + 10);
 }
 
 TEST(BlockAllocatorTest, RebindingPreservesFamilyAndInterchangeableDeallocation) {
     using allocator_type = BlockAllocator<int, 4>;
-    using traits = std::allocator_traits<allocator_type>;
+    using Traits = std::allocator_traits<allocator_type>;
     allocator_type original;
-    auto copied_before_allocation = original;
+    auto copiedBeforeAllocation = original;
     BlockAllocator<std::byte, 4> rebound(original);
-    allocator_type round_trip(rebound);
+    allocator_type roundTrip(rebound);
     allocator_type separate;
-    EXPECT_EQ(original, copied_before_allocation);
-    EXPECT_EQ(original, round_trip);
+    EXPECT_EQ(original, copiedBeforeAllocation);
+    EXPECT_EQ(original, roundTrip);
     EXPECT_NE(original, separate);
-    auto release = [&round_trip](int* allocation) {
-        traits::destroy(round_trip, allocation);
-        traits::deallocate(round_trip, allocation, 1);
+    auto release = [&roundTrip](int* allocation) {
+        Traits::destroy(roundTrip, allocation);
+        Traits::deallocate(roundTrip, allocation, 1);
     };
-    std::unique_ptr<int, decltype(release)> value(traits::allocate(copied_before_allocation, 1),
+    std::unique_ptr<int, decltype(release)> value(Traits::allocate(copiedBeforeAllocation, 1),
                                                   release);
-    traits::construct(original, value.get(), 73);
+    Traits::construct(original, value.get(), 73);
     EXPECT_EQ(*value, 73);
     auto address = reinterpret_cast<std::uintptr_t>(value.get());
     value.reset();
-    value.reset(traits::allocate(original, 1));
-    traits::construct(round_trip, value.get(), 91);
+    value.reset(Traits::allocate(original, 1));
+    Traits::construct(roundTrip, value.get(), 91);
     EXPECT_EQ(reinterpret_cast<std::uintptr_t>(value.get()), address);
     EXPECT_EQ(*value, 91);
 }
 
 TEST(BlockAllocatorTest, MovedListSourceRemainsUsableAfterDestinationDestruction) {
-    using list_type = std::list<int, BlockAllocator<int, 4>>;
-    list_type source{1, 2, 3, 4, 5, 6};
+    using ListType = std::list<int, BlockAllocator<int, 4>>;
+    ListType source{1, 2, 3, 4, 5, 6};
     {
-        list_type destination(std::move(source));
+        ListType destination(std::move(source));
         EXPECT_TRUE(source.empty());
         source.push_back(71);
         EXPECT_EQ(std::vector<int>(destination.begin(), destination.end()),
@@ -151,14 +151,14 @@ TEST(BlockAllocatorTest, MovedListSourceRemainsUsableAfterDestinationDestruction
 }
 
 TEST(BlockAllocatorTest, MoveAssignmentAndSwapPreserveAllocationOwnership) {
-    using list_type = std::list<int, BlockAllocator<int, 4>>;
-    list_type source{1, 2, 3, 4, 5};
+    using ListType = std::list<int, BlockAllocator<int, 4>>;
+    ListType source{1, 2, 3, 4, 5};
     {
-        list_type destination{91, 92};
+        ListType destination{91, 92};
         destination = std::move(source);
         EXPECT_TRUE(source.empty());
         source.push_back(61);
-        list_type separate{81, 82};
+        ListType separate{81, 82};
         destination.swap(separate);
         EXPECT_EQ(std::vector<int>(destination.begin(), destination.end()),
                   (std::vector<int>{81, 82}));
@@ -171,29 +171,29 @@ TEST(BlockAllocatorTest, MoveAssignmentAndSwapPreserveAllocationOwnership) {
 
 TEST(BlockAllocatorTest, CopiedMovedSourceSharesFreshFamilyBeforeAllocation) {
     using allocator_type = BlockAllocator<int, 4>;
-    using traits = std::allocator_traits<allocator_type>;
+    using Traits = std::allocator_traits<allocator_type>;
     allocator_type source;
     {
         allocator_type destination(std::move(source));
         auto release = [&destination](int* allocation) {
-            traits::destroy(destination, allocation);
-            traits::deallocate(destination, allocation, 1);
+            Traits::destroy(destination, allocation);
+            Traits::deallocate(destination, allocation, 1);
         };
-        std::unique_ptr<int, decltype(release)> value(traits::allocate(destination, 1), release);
-        traits::construct(destination, value.get(), 13);
+        std::unique_ptr<int, decltype(release)> value(Traits::allocate(destination, 1), release);
+        Traits::construct(destination, value.get(), 13);
         EXPECT_EQ(*value, 13);
     }
     allocator_type copied(source);
     EXPECT_EQ(source, copied);
     auto release = [&source](int* allocation) {
-        traits::destroy(source, allocation);
-        traits::deallocate(source, allocation, 1);
+        Traits::destroy(source, allocation);
+        Traits::deallocate(source, allocation, 1);
     };
-    std::unique_ptr<int, decltype(release)> value(traits::allocate(copied, 1), release);
-    traits::construct(copied, value.get(), 97);
+    std::unique_ptr<int, decltype(release)> value(Traits::allocate(copied, 1), release);
+    Traits::construct(copied, value.get(), 97);
     EXPECT_EQ(*value, 97);
     value.reset();
-    value.reset(traits::allocate(source, 1));
-    traits::construct(copied, value.get(), 101);
+    value.reset(Traits::allocate(source, 1));
+    Traits::construct(copied, value.get(), 101);
     EXPECT_EQ(*value, 101);
 }

@@ -264,7 +264,7 @@ TitleScreen::~TitleScreen() {
 std::expected<void, StarException> TitleScreen::close() {
     if (updateState_ == StandaloneUpdateState::Preparing) {
         if (auto const& controller = guiContext_.application_controller())
-            controller->cancelStandaloneUpdate();
+            controller->cancel_standalone_update();
         updateState_ = StandaloneUpdateState::Unsupported;
     }
     if (auto menu = optionsMenu_.lock())
@@ -435,7 +435,7 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
     if (auto r = renderer_->flush(); !r)
         return std::unexpected(std::move(r.error()));
     renderer_->render(
-        renderFlatRect(RectF(0, 0, screenSize[0], screenSize[1]), skyBackdropDarken_, 0.0f));
+        render_flat_rect(RectF(0, 0, screenSize[0], screenSize[1]), skyBackdropDarken_, 0.0f));
     if (auto r = renderer_->flush(); !r)
         return std::unexpected(std::move(r.error()));
     auto interfaceSize = guiContext_.window_interface_size();
@@ -483,7 +483,7 @@ std::expected<void, StarException> TitleScreen::update(float dt) {
     auto const& controller = guiContext_.application_controller();
     if (releaseCheck_.poll() ||
         (updateButton_ && releaseCheck_.state() == ReleaseCheck::State::Available && controller &&
-         updateState_ != controller->standaloneUpdateState()))
+         updateState_ != controller->standalone_update_state()))
         refresh_update_button_();
     auto size = guiContext_.window_size();
     if (!size)
@@ -756,12 +756,12 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
         if (releaseCheck_.state() == ReleaseCheck::State::Available) {
             auto const& controller = guiContext_.application_controller();
             if (controller &&
-                controller->standaloneUpdateState() != StandaloneUpdateState::Unsupported) {
-                controller->startStandaloneUpdate(releaseCheck_.latest_version());
+                controller->standalone_update_state() != StandaloneUpdateState::Unsupported) {
+                controller->start_standalone_update(releaseCheck_.latest_version());
                 refresh_update_button_();
                 return {};
             }
-            refresh_update_button_(!controller || !controller->openReleasePage());
+            refresh_update_button_(!controller || !controller->open_release_page());
             return {};
         }
         if (releaseCheck_.state() != ReleaseCheck::State::Checking)
@@ -878,7 +878,7 @@ void TitleScreen::refresh_update_button_(bool openFailed) {
         case ReleaseCheck::State::Available:
             {
                 auto const& controller = guiContext_.application_controller();
-                updateState_ = controller ? controller->standaloneUpdateState()
+                updateState_ = controller ? controller->standalone_update_state()
                                           : StandaloneUpdateState::Unsupported;
                 switch (updateState_) {
                     case StandaloneUpdateState::Unsupported:
@@ -1331,7 +1331,7 @@ std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleSt
     // helper receives EOF, not COMMIT, while the client stays interactive.
     if (titleState != TitleState::Main && updateState_ == StandaloneUpdateState::Preparing)
         if (auto const& controller = guiContext_.application_controller())
-            controller->cancelStandaloneUpdate();
+            controller->cancel_standalone_update();
     // Leaving the multiplayer menus forgets the skipped connection screen.
     if (titleState_ < TitleState::MultiPlayerSelectCharacter ||
         titleState_ > TitleState::MultiPlayerConnect)

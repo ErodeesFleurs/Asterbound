@@ -45,7 +45,7 @@ using Trace = std::vector<Event>;
 
 class TickEntity : public Entity {
 public:
-    TickEntity(Root& root, Trace& trace, TeamType team) : Entity(root), trace(trace) {
+    TickEntity(Root& root, Trace& trace, TeamType team) : Entity(root), trace_(trace) {
         set_team(EntityDamageTeam(team));
         set_persistent(false);
     }
@@ -66,22 +66,22 @@ public:
 
     std::expected<std::optional<HitType>, StarException>
     query_hit(DamageSource const& source) const override {
-        trace.emplace_back(Phase::Query, entity_id(), source.sourceEntityId);
+        trace_.emplace_back(Phase::Query, entity_id(), source.sourceEntityId);
         return HitType::StrongHit;
     }
 
-    std::expected<void, StarException> hit_other(EntityId target_id,
+    std::expected<void, StarException> hit_other(EntityId targetId,
                                                  DamageRequest const& request) override {
-        trace.emplace_back(Phase::Hit, entity_id(), target_id);
+        trace_.emplace_back(Phase::Hit, entity_id(), targetId);
         EXPECT_EQ(request.hitType, HitType::StrongHit);
-        if (on_hit)
-            return on_hit(target_id);
+        if (onHit)
+            return onHit(targetId);
         return {};
     }
 
     std::expected<List<DamageNotification>, StarException>
     apply_damage(DamageRequest const& request) override {
-        trace.emplace_back(Phase::Damage, entity_id(), request.sourceEntityId);
+        trace_.emplace_back(Phase::Damage, entity_id(), request.sourceEntityId);
         return List<DamageNotification>{{request.sourceEntityId, entity_id(), position(),
                                          request.damage, request.damage, request.hitType,
                                          request.damageSourceKind, "flesh"}};
@@ -89,14 +89,14 @@ public:
 
     std::expected<void, StarException>
     damaged_other(DamageNotification const& notification) override {
-        trace.emplace_back(Phase::Notify, entity_id(), notification.targetEntityId);
+        trace_.emplace_back(Phase::Notify, entity_id(), notification.targetEntityId);
         return {};
     }
 
     List<DamageSource> sources;
-    std::function<std::expected<void, StarException>(EntityId)> on_hit;
+    std::function<std::expected<void, StarException>(EntityId)> onHit;
 private:
-    Trace& trace;
+    Trace& trace_;
 };
 
 std::expected<std::shared_ptr<WorldServer>, StarException> damage_world(Root& root) {
@@ -121,7 +121,7 @@ DamageSource damage_source(EntityId origin) {
     return source;
 }
 
-const GameTestRegistration callback_removal(
+const GameTestRegistration CALLBACK_REMOVAL(
     "DamageManagerTest", "DispatchSkipsRemovedTargetEvenWhenIdIsReused", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
         ASSERT_TRUE(world) << world.error().what();
@@ -139,17 +139,17 @@ const GameTestRegistration callback_removal(
         auto first = add(102, TeamType::Enemy);
         auto second = add(103, TeamType::Enemy);
         causing->sources.push_back(damage_source(origin->entity_id()));
-        causing->on_hit = [&](EntityId target_id) -> std::expected<void, StarException> {
+        causing->onHit = [&](EntityId targetId) -> std::expected<void, StarException> {
             // EntityMap's candidate order is intentionally unspecified. Remove the
             // other candidate, not the one that happens to have a larger ID.
-            auto removed_id =
-                target_id == first->entity_id() ? second->entity_id() : first->entity_id();
-            auto removed = (*world)->remove_entity(removed_id, false);
+            auto removedId =
+                targetId == first->entity_id() ? second->entity_id() : first->entity_id();
+            auto removed = (*world)->remove_entity(removedId, false);
             if (!removed)
                 return removed;
             return (*world)->add_entity(std::make_shared<TickEntity>(fixture.root(), trace,
                                                                      TeamType::Enemy),
-                                        removed_id);
+                                        removedId);
         };
         auto result = manager.update(0);
         ASSERT_TRUE(result) << result.error().what();
@@ -180,7 +180,7 @@ const GameTestRegistration callback_removal(
         // Keep one victim. NoDamage still hits; a failed hit never applies damage
         // or publishes a notification. Advance exactly to the cooldown boundary.
         ASSERT_TRUE((*world)->remove_entity(other, false));
-        causing->on_hit = {};
+        causing->onHit = {};
         causing->sources.front().damageType = NoDamage;
         trace.clear();
         ASSERT_TRUE(manager.update(1));
@@ -188,7 +188,7 @@ const GameTestRegistration callback_removal(
         EXPECT_TRUE(manager.pull_pending_notifications().empty());
         trace.clear();
         causing->sources.front().damageType = DamageType::Damage;
-        causing->on_hit = [](EntityId) -> std::expected<void, StarException> {
+        causing->onHit = [](EntityId) -> std::expected<void, StarException> {
             return std::unexpected(StarException("intentional hit failure"));
         };
         auto failed = manager.update(1);
@@ -200,7 +200,7 @@ const GameTestRegistration callback_removal(
         EXPECT_TRUE(manager.pull_remote_damage_notifications().empty());
     });
 
-const GameTestRegistration cooldown_identity(
+const GameTestRegistration COOLDOWN_IDENTITY(
     "DamageManagerTest", "ExpiredAndRemovedEntityKeysLeaveLiveStringGroups", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
         ASSERT_TRUE(world) << world.error().what();
@@ -214,15 +214,15 @@ const GameTestRegistration cooldown_identity(
 
         auto implicit = damage_source(101);
         implicit.damageRepeatTimeout = 10;
-        auto long_group = implicit;
-        long_group.damageRepeatGroup = "long";
-        auto short_group = implicit;
-        short_group.damageRepeatGroup = "short";
-        short_group.damageRepeatTimeout = 1;
+        auto longGroup = implicit;
+        longGroup.damageRepeatGroup = "long";
+        auto shortGroup = implicit;
+        shortGroup.damageRepeatGroup = "short";
+        shortGroup.damageRepeatTimeout = 1;
         implicit.damageSourceKind = "implicit";
-        long_group.damageSourceKind = "long";
-        short_group.damageSourceKind = "short";
-        causing->sources = {implicit, long_group, short_group, long_group};
+        longGroup.damageSourceKind = "long";
+        shortGroup.damageSourceKind = "short";
+        causing->sources = {implicit, longGroup, shortGroup, longGroup};
         auto delivered = [&] {
             std::vector<String> kinds;
             for (auto& event : manager.pull_pending_notifications())
@@ -241,7 +241,7 @@ const GameTestRegistration cooldown_identity(
         EXPECT_EQ(delivered(), (std::vector<String>{"short"}));
     });
 
-const GameTestRegistration remote_payloads(
+const GameTestRegistration REMOTE_PAYLOADS(
     "DamageManagerTest", "RemoteHitAndDamagePreserveOwnersOrderAndPayload", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
         ASSERT_TRUE(world) << world.error().what();
@@ -252,15 +252,15 @@ const GameTestRegistration remote_payloads(
         auto defending = connection_entity_space(MIN_CLIENT_CONNECTION_ID + 1);
         ASSERT_TRUE(attacking);
         ASSERT_TRUE(defending);
-        EntityId const causing_id = attacking->first;
-        EntityId const origin_id = 100;
+        EntityId const causingId = attacking->first;
+        EntityId const originId = 100;
         auto causing = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
-        ASSERT_TRUE((*world)->add_entity(causing, causing_id));
+        ASSERT_TRUE((*world)->add_entity(causing, causingId));
         for (EntityId id : {defending->first, defending->first + 1})
             ASSERT_TRUE((*world)->add_entity(std::make_shared<TickEntity>(fixture.root(), trace,
                                                                           TeamType::Enemy),
                                              id));
-        auto source = damage_source(origin_id);
+        auto source = damage_source(originId);
         source.statusEffects = {{"slow", 2.5f}, {"burning", 5.0f}};
         causing->sources.push_back(source);
         auto tick = manager.update(0);
@@ -271,16 +271,19 @@ const GameTestRegistration remote_payloads(
         ASSERT_EQ(damage.size(), 2u);
         ASSERT_EQ(trace.size(), 2u);
         for (std::size_t i = 0; i < hits.size(); ++i) {
-            auto target_id = std::get<1>(trace[i]);
-            EXPECT_EQ(trace[i], (Event{Phase::Query, target_id, origin_id}));
+            auto targetId = std::get<1>(trace[i]);
+            EXPECT_EQ(trace[i], (Event{Phase::Query, targetId, originId}));
             EXPECT_EQ(hits[i].destination_connection(), MIN_CLIENT_CONNECTION_ID);
             EXPECT_EQ(damage[i].destination_connection(), MIN_CLIENT_CONNECTION_ID + 1);
-            DamageRequest expected{HitType::StrongHit,  DamageType::Damage,
-                                   source.damage,       {},
-                                   origin_id,           source.damageSourceKind,
+            DamageRequest expected{HitType::StrongHit,
+                                   DamageType::Damage,
+                                   source.damage,
+                                   {},
+                                   originId,
+                                   source.damageSourceKind,
                                    source.statusEffects};
             DataStreamBuffer legacy;
-            ASSERT_TRUE(legacy << causing_id << target_id << expected);
+            ASSERT_TRUE(legacy << causingId << targetId << expected);
             EXPECT_EQ(DataStreamBuffer::serialize(hits[i]), legacy.data());
             EXPECT_EQ(DataStreamBuffer::serialize(damage[i]), legacy.data());
             EXPECT_FALSE(manager.push_remote_hit_request(hits[i]));
@@ -307,32 +310,32 @@ public:
     std::expected<void, StarException> log(std::string_view message, LogLevel) override {
         if (message.contains("WorldClient: Error presenting damage notification") ||
             message.contains("WorldClient: Error expiring damage number")) {
-            std::lock_guard lock(m_mutex);
-            m_messages.emplace_back(message);
+            std::lock_guard lock(mutex_);
+            messages_.emplace_back(message);
         }
         return {};
     }
 
     std::vector<std::string> messages() const {
-        std::lock_guard lock(m_mutex);
-        return m_messages;
+        std::lock_guard lock(mutex_);
+        return messages_;
     }
 private:
-    mutable std::mutex m_mutex;
-    std::vector<std::string> m_messages;
+    mutable std::mutex mutex_;
+    std::vector<std::string> messages_;
 };
 
-constexpr float feedback_y = 64.f;
-constexpr float feedback_sound_range = 17.f;
-constexpr EntityId feedback_source = 1000;
-constexpr float feedback_tick = 1.f / 60.f;
+constexpr float FEEDBACK_Y = 64.f;
+constexpr float FEEDBACK_SOUND_RANGE = 17.f;
+constexpr EntityId FEEDBACK_SOURCE = 1000;
+constexpr float FEEDBACK_TICK = 1.f / 60.f;
 
 DamageNotification feedback_event(HitType hit, float const& amount, int marker,
-                                  String material = {}, EntityId source = feedback_source,
+                                  String material = {}, EntityId source = FEEDBACK_SOURCE,
                                   std::optional<EntityId> target = std::nullopt) {
     return {source,
             target.value_or(2000 + marker),
-            {static_cast<float>(marker), feedback_y},
+            {static_cast<float>(marker), FEEDBACK_Y},
             amount,
             0.25f,
             hit,
@@ -368,13 +371,13 @@ struct FeedbackFixture {
         if (!check_feedback_result(File::create_directories(File::relative_to(overlay, "damage")),
                                    "create damage asset overlay"))
             return false;
-        auto write_asset = [&](String const& path, std::string_view contents) {
+        auto writeAsset = [&](String const& path, std::string_view contents) {
             return check_feedback_result(File::write_file(String(contents),
                                                           File::relative_to(overlay, path)),
                                          path.utf8());
         };
-        if (!write_asset("client.config.patch", R"({"damageNotificationBatchDuration":0})") ||
-            !write_asset("damage/elementaltypes.config.patch", R"([
+        if (!writeAsset("client.config.patch", R"({"damageNotificationBatchDuration":0})") ||
+            !writeAsset("damage/elementaltypes.config.patch", R"([
           {"op":"add","path":"/DamageFeedbackProbe","value":{
             "resistanceStat":"proberesistance",
             "damageNumberParticles":{
@@ -383,13 +386,13 @@ struct FeedbackFixture {
             }
           }}
         ])") ||
-            !write_asset("df-probe-normal.particle", R"({
+            !writeAsset("df-probe-normal.particle", R"({
           "kind":"df-probe-normal","definition":{"type":"text","text":"df:normal:$dmg$","timeToLive":10,"collidesForeground":false}
         })") ||
-            !write_asset("df-probe-strong.particle", R"({
+            !writeAsset("df-probe-strong.particle", R"({
           "kind":"df-probe-strong","definition":{"type":"text","text":"df:strong:$dmg$","timeToLive":10,"collidesForeground":false}
         })") ||
-            !write_asset("df-probe.damage", R"({
+            !writeAsset("df-probe.damage", R"({
           "kind":"DamageFeedbackProbe","elementalType":"DamageFeedbackProbe","effects":{
             "fallback":{
               "Hit":{
@@ -415,7 +418,7 @@ struct FeedbackFixture {
         })"))
             return false;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.assetsSettings.missingAudio.reset();
         settings.storageDirectory = File::relative_to(directory, "storage");
@@ -435,7 +438,7 @@ struct FeedbackFixture {
         if (!check_feedback_result(connected, "connect a real TestUniverse client"))
             return false;
         universe = std::move(*connected);
-        world = universe->worldClient();
+        world = universe->world_client();
         return GameTest::check(world && !world->is_headless(),
                                "use the connected graphical WorldClient") &&
                enter_world(128);
@@ -444,23 +447,23 @@ struct FeedbackFixture {
     bool enter_world(unsigned width) const {
         // Drive the connected client synchronously with real world packets, not
         // the background server's packet timing or the ship's ambient effects.
-        auto world_template = WorldTemplate::create(*root, Vec2U(width, 128));
-        if (!check_feedback_result(world_template, "create empty feedback world"))
+        auto worldTemplate = WorldTemplate::create(*root, Vec2U(width, 128));
+        if (!check_feedback_result(worldTemplate, "create empty feedback world"))
             return false;
-        auto template_data = (*world_template)->store();
-        auto sky = Sky::create(*root, (*world_template)->sky_parameters(), false);
-        if (!check_feedback_result(template_data, "encode feedback world") ||
+        auto templateData = (*worldTemplate)->store();
+        auto sky = Sky::create(*root, (*worldTemplate)->sky_parameters(), false);
+        if (!check_feedback_result(templateData, "encode feedback world") ||
             !check_feedback_result(sky, "create feedback world sky"))
             return false;
-        auto sky_update = (*sky)->write_update();
+        auto skyUpdate = (*sky)->write_update();
         auto context = universe->client()->client_context();
-        if (!check_feedback_result(sky_update, "encode feedback sky") ||
+        if (!check_feedback_result(skyUpdate, "encode feedback sky") ||
             !GameTest::check(bool(context), "reuse the authenticated client connection"))
             return false;
         auto start = std::make_shared<WorldStartPacket>();
         start->clientId = context->connection_id();
-        start->templateData = std::move(*template_data);
-        start->skyData = std::move(sky_update->first);
+        start->templateData = std::move(*templateData);
+        start->skyData = std::move(skyUpdate->first);
         start->playerStart = start->playerRespawn = {64, 64};
         start->respawnInWorld = true;
         start->worldProperties = JsonObject{};
@@ -483,7 +486,7 @@ struct FeedbackFixture {
     }
 
     bool tick(std::source_location at = std::source_location::current()) const {
-        return check_feedback_result(world->update(feedback_tick), "tick the WorldClient", at);
+        return check_feedback_result(world->update(FEEDBACK_TICK), "tick the WorldClient", at);
     }
 
     void expect_particles(std::vector<FeedbackParticle> expected, bool unordered = false,
@@ -496,7 +499,7 @@ struct FeedbackFixture {
         for (auto const& particle : frame.particles) {
             if (particle.type == Particle::Type::Text &&
                 particle.string.utf8().starts_with("df:")) {
-                GameTest::check(particle.position[1] == feedback_y,
+                GameTest::check(particle.position[1] == FEEDBACK_Y,
                                 "feedback particle is placed at the hit position", at);
                 actual.emplace_back(particle.position[0], particle.string.utf8());
             }
@@ -523,12 +526,12 @@ struct FeedbackFixture {
                       std::source_location at = std::source_location::current()) const {
         std::vector<float> actual;
         for (auto const& sample : world->pull_pending_audio()) {
-            if (sample->range_multiplier() != feedback_sound_range)
+            if (sample->range_multiplier() != FEEDBACK_SOUND_RANGE)
                 continue;
             auto position = sample->position();
             auto duration = sample->total_time();
             GameTest::check(duration && *duration > 0, "feedback owns a decoded audio sample", at);
-            if (GameTest::check(position && (*position)[1] == feedback_y,
+            if (GameTest::check(position && (*position)[1] == FEEDBACK_Y,
                                 "feedback audio is placed at the hit position", at))
                 actual.push_back((*position)[0]);
         }
@@ -537,15 +540,15 @@ struct FeedbackFixture {
     }
 };
 
-const GameTestRegistration feedback_delivery(
+const GameTestRegistration FEEDBACK_DELIVERY(
     "DamageFeedbackTest", "ContinuesAfterEachFailureWithoutReplayingEffects",
     [](GameTest& fixture) {
         FeedbackFixture feedback;
         if (!feedback.initialize(fixture))
             return;
-        auto unknown_kind = feedback_event(HitType::Hit, 3.f, 51);
-        unknown_kind.damageSourceKind = "df-probe-unknown-kind";
-        if (!feedback.enqueue({feedback_event(HitType::Kill, 2.f, 50, "fallback"), unknown_kind,
+        auto unknownKind = feedback_event(HitType::Hit, 3.f, 51);
+        unknownKind.damageSourceKind = "df-probe-unknown-kind";
+        if (!feedback.enqueue({feedback_event(HitType::Kill, 2.f, 50, "fallback"), unknownKind,
                                feedback_event(HitType::StrongHit, 4.f, 52, "fallback"),
                                feedback_event(HitType::Hit, 5.f, 53, "broken-particles"),
                                feedback_event(HitType::Hit, 6.f, 54, "unknown-material"),
@@ -599,33 +602,33 @@ const GameTestRegistration feedback_delivery(
                         "neither rejected records nor their partial effects replay");
     });
 
-const GameTestRegistration feedback_numbers(
+const GameTestRegistration FEEDBACK_NUMBERS(
     "DamageFeedbackTest", "BatchesExactNumberKeysAndClearsThemOnWorldStop", [](GameTest& fixture) {
         FeedbackFixture feedback;
         if (!feedback.initialize(fixture))
             return;
-        constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-        constexpr float infinity = std::numeric_limits<float>::infinity();
-        constexpr float huge = 2147483648.f;
-        constexpr float large = 1500000000.f;
-        constexpr EntityId unroutable = std::numeric_limits<EntityId>::min();
+        constexpr float NAN = std::numeric_limits<float>::quiet_NaN();
+        constexpr float INFINITY = std::numeric_limits<float>::infinity();
+        constexpr float HUGE = 2147483648.f;
+        constexpr float LARGE = 1500000000.f;
+        constexpr EntityId UNROUTABLE = std::numeric_limits<EntityId>::min();
         if (!feedback.enqueue(
-                {feedback_event(HitType::Hit, 3.f, 60, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Hit, -1.f, 61, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::StrongHit, 9.f, 62, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Kill, nan, 63, "fallback", NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Kill, infinity, 63, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Kill, huge, 63, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Hit, 7.f, 64, {}, feedback_source, unroutable),
+                {feedback_event(HitType::Hit, 3.f, 60, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Hit, -1.f, 61, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::StrongHit, 9.f, 62, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Kill, NAN, 63, "fallback", NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Kill, INFINITY, 63, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Kill, HUGE, 63, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Hit, 7.f, 64, {}, FEEDBACK_SOURCE, UNROUTABLE),
                  feedback_event(HitType::Hit, 8.f, 65, {}, NULL_ENTITY_ID, 101),
-                 feedback_event(HitType::Kill, 2.f, 66, {}, NULL_ENTITY_ID, unroutable),
-                 feedback_event(HitType::Hit, 1.0625f, 67, {}, feedback_source, 102),
-                 feedback_event(HitType::Hit, 0.0625f, 74, {}, feedback_source, 102),
-                 feedback_event(HitType::Hit, large, 68, {}, feedback_source, 103),
-                 feedback_event(HitType::Hit, large, 69, {}, feedback_source, 103),
-                 feedback_event(HitType::Hit, large, 70, {}, feedback_source, 104),
-                 feedback_event(HitType::Kill, large, 71, {}, feedback_source, 104),
-                 feedback_event(HitType::Kill, 3.f, 72, {}, feedback_source, 104),
+                 feedback_event(HitType::Kill, 2.f, 66, {}, NULL_ENTITY_ID, UNROUTABLE),
+                 feedback_event(HitType::Hit, 1.0625f, 67, {}, FEEDBACK_SOURCE, 102),
+                 feedback_event(HitType::Hit, 0.0625f, 74, {}, FEEDBACK_SOURCE, 102),
+                 feedback_event(HitType::Hit, LARGE, 68, {}, FEEDBACK_SOURCE, 103),
+                 feedback_event(HitType::Hit, LARGE, 69, {}, FEEDBACK_SOURCE, 103),
+                 feedback_event(HitType::Hit, LARGE, 70, {}, FEEDBACK_SOURCE, 104),
+                 feedback_event(HitType::Kill, LARGE, 71, {}, FEEDBACK_SOURCE, 104),
+                 feedback_event(HitType::Kill, 3.f, 72, {}, FEEDBACK_SOURCE, 104),
                  feedback_event(HitType::ShieldHit, 12.f, 73),
                  feedback_event(HitType::Hit, 0.05f, 75),
                  feedback_event(HitType::Kill, -1.f, 75)}) ||
@@ -664,7 +667,7 @@ const GameTestRegistration feedback_numbers(
                         "a failed number expiry is diagnosed once and does not block the tick");
 
         if (!feedback.enqueue(
-                {feedback_event(HitType::Hit, 27.f, 77, {}, NULL_ENTITY_ID, unroutable)}) ||
+                {feedback_event(HitType::Hit, 27.f, 77, {}, NULL_ENTITY_ID, UNROUTABLE)}) ||
             !feedback.tick())
             return;
         feedback.expect_particles(published, true);
@@ -683,7 +686,7 @@ const GameTestRegistration feedback_numbers(
         feedback.expect_particles({});
         if (!feedback.enter_world(192) ||
             !feedback.enqueue(
-                {feedback_event(HitType::Kill, 6.f, 79, {}, NULL_ENTITY_ID, unroutable)}) ||
+                {feedback_event(HitType::Kill, 6.f, 79, {}, NULL_ENTITY_ID, UNROUTABLE)}) ||
             !feedback.tick())
             return;
         feedback.expect_particles({{79, "df:normal:6"}});

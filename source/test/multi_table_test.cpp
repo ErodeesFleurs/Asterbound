@@ -92,9 +92,9 @@ TEST(MultiArrayTest, ViewsPreserveLayoutConstnessAndCheckedOwnerAccess) {
     EXPECT_FALSE(bits.set({2, 0}, true));
 }
 
-template <std::size_t Rank>
+template <std::size_t rank>
 void test_view_interpolation() {
-    using Table = MultiTable<double, double, Rank>;
+    using Table = MultiTable<double, double, rank>;
     Table table;
     typename Table::RangeArray ranges;
     typename Table::PositionArray coordinate;
@@ -102,7 +102,7 @@ void test_view_interpolation() {
     double steppedExpected = 0;
     double clampedExpected = 0;
     double factor = 1;
-    for (std::size_t dim = 0; dim < Rank; ++dim) {
+    for (std::size_t dim = 0; dim < rank; ++dim) {
         for (std::size_t i = 0; i < dim + 4; ++i)
             ranges[dim].push_back(static_cast<double>(i));
         coordinate[dim] = static_cast<double>(dim) + 0.25;
@@ -115,7 +115,7 @@ void test_view_interpolation() {
     table.eval([](typename Table::PositionArray const& point) {
         double value = 0;
         double factor = 1;
-        for (std::size_t dim = 0; dim < Rank; ++dim) {
+        for (std::size_t dim = 0; dim < rank; ++dim) {
             value += point[dim] * factor;
             factor *= 10;
         }
@@ -202,18 +202,18 @@ TEST(MultiArrayTest, InterpolationConstraintsRetainScalarAndVectorResults) {
 // An axis-by-axis scalar reference uses two taps on nonperiodic short axes and
 // modular cubic polynomial samples on periodic short axes, independently of the
 // tensor implementation's four-tap layout.
-template <std::size_t Rank>
-double tensor_reference(MultiArray<double, Rank> const& array, Array<double, Rank> const& point,
-                        BoundMode bound_mode, InterpolationMode mode,
-                        Array<std::size_t, Rank> index = {}, std::size_t dim = 0) {
-    if (dim == Rank)
+template <std::size_t rank>
+double tensor_reference(MultiArray<double, rank> const& array, Array<double, rank> const& point,
+                        BoundMode boundMode, InterpolationMode mode,
+                        Array<std::size_t, rank> index = {}, std::size_t dim = 0) {
+    if (dim == rank)
         return array(index);
     std::vector<double> samples(array.extent(dim));
     for (std::size_t i = 0; i < samples.size(); ++i) {
         index[dim] = i;
-        samples[i] = tensor_reference(array, point, bound_mode, mode, index, dim + 1);
+        samples[i] = tensor_reference(array, point, boundMode, mode, index, dim + 1);
     }
-    if (mode == InterpolationMode::Cubic && bound_mode == BoundMode::Wrap && samples.size() > 1 &&
+    if (mode == InterpolationMode::Cubic && boundMode == BoundMode::Wrap && samples.size() > 1 &&
         samples.size() < 4) {
         double wrapped = std::fmod(point[dim], static_cast<double>(samples.size()));
         if (wrapped < 0)
@@ -225,22 +225,22 @@ double tensor_reference(MultiArray<double, Rank> const& array, Array<double, Ran
     }
     if (mode == InterpolationMode::Cubic && samples.size() >= 4)
         return list_interpolate4(samples, point[dim], Cubic4WeightOperator<double>(true),
-                                 bound_mode);
-    return list_interpolate2(samples, point[dim], LinearWeightOperator<double>{}, bound_mode);
+                                 boundMode);
+    return list_interpolate2(samples, point[dim], LinearWeightOperator<double>{}, boundMode);
 }
 
-template <std::size_t Rank>
-void test_tensor_reference(Array<std::size_t, Rank> const& shape) {
-    using Table = MultiTable<double, double, Rank>;
+template <std::size_t rank>
+void test_tensor_reference(Array<std::size_t, rank> const& shape) {
+    using Table = MultiTable<double, double, rank>;
     Table table;
     typename Table::RangeArray ranges;
-    for (std::size_t dim = 0; dim < Rank; ++dim)
+    for (std::size_t dim = 0; dim < rank; ++dim)
         for (std::size_t i = 0; i < shape[dim]; ++i)
             ranges[dim].push_back(static_cast<double>(i * i + i * (dim + 1)));
     ASSERT_TRUE(table.set_ranges(ranges));
     table.eval([](typename Table::PositionArray const& point) {
         double value = 1;
-        for (std::size_t dim = 0; dim < Rank; ++dim) {
+        for (std::size_t dim = 0; dim < rank; ++dim) {
             value += (dim + 1) * point[dim] * point[dim];
             if (dim != 0)
                 value += point[dim - 1] * point[dim] * point[dim];
@@ -248,19 +248,19 @@ void test_tensor_reference(Array<std::size_t, Rank> const& shape) {
         return value;
     });
 
-    for (auto bound_mode : {BoundMode::Clamp, BoundMode::Wrap, BoundMode::Extrapolate}) {
-        table.set_bound_mode(bound_mode);
+    for (auto boundMode : {BoundMode::Clamp, BoundMode::Wrap, BoundMode::Extrapolate}) {
+        table.set_bound_mode(boundMode);
         for (auto mode : {InterpolationMode::Linear, InterpolationMode::Cubic}) {
             table.set_interpolation_mode(mode);
             for (std::size_t sample = 0; sample < 4; ++sample) {
-                typename Table::PositionArray index_point;
+                typename Table::PositionArray indexPoint;
                 typename Table::PositionArray point;
-                for (std::size_t dim = 0; dim < Rank; ++dim) {
+                for (std::size_t dim = 0; dim < rank; ++dim) {
                     double x = sample == 0   ? 0.35 + dim * 0.11
                                : sample == 1 ? -0.35 - dim * 0.11
                                : sample == 2 ? shape[dim] - 0.25
                                              : shape[dim] + 0.4;
-                    index_point[dim] = x;
+                    indexPoint[dim] = x;
                     if (shape[dim] == 1) {
                         point[dim] = ranges[dim][0] + x;
                     } else {
@@ -270,20 +270,20 @@ void test_tensor_reference(Array<std::size_t, Rank> const& shape) {
                                      (x - lower) * (ranges[dim][lower + 1] - ranges[dim][lower]);
                     }
                 }
-                double expected = tensor_reference(table.array(), index_point, bound_mode, mode);
+                double expected = tensor_reference(table.array(), indexPoint, boundMode, mode);
                 double tolerance = 1e-9 * std::max(1.0, std::abs(expected));
                 auto actual = table.interpolate(point);
                 ASSERT_TRUE(actual);
                 EXPECT_NEAR(*actual, expected, tolerance);
                 if (mode == InterpolationMode::Cubic) {
                     MultiArrayInterpolator4<typename Table::MultiArray, double>
-                        interpolator(Cubic4WeightOperator<double>(true), bound_mode);
-                    EXPECT_NEAR(interpolator.interpolate(table.array(), index_point), expected,
+                        interpolator(Cubic4WeightOperator<double>(true), boundMode);
+                    EXPECT_NEAR(interpolator.interpolate(table.array(), indexPoint), expected,
                                 tolerance);
                 } else {
                     MultiArrayInterpolator2<typename Table::MultiArray, double>
-                        interpolator(LinearWeightOperator<double>{}, bound_mode);
-                    EXPECT_NEAR(interpolator.interpolate(table.array(), index_point), expected,
+                        interpolator(LinearWeightOperator<double>{}, boundMode);
+                    EXPECT_NEAR(interpolator.interpolate(table.array(), indexPoint), expected,
                                 tolerance);
                 }
             }
@@ -303,9 +303,9 @@ TEST(MultiTableTest, NonAffineReferencePreservesRegularAndMixedShortAxes) {
     test_tensor_reference<4>({3, 4, 2, 4});
 }
 
-template <std::size_t Rank>
+template <std::size_t rank>
 void test_empty_axis_recovery() {
-    using Table = MultiTable<double, double, Rank>;
+    using Table = MultiTable<double, double, rank>;
     Table table;
     auto point = Table::PositionArray::filled(0.25);
     EXPECT_FALSE(table.interpolate(point));
@@ -313,7 +313,7 @@ void test_empty_axis_recovery() {
     for (auto& range : ranges)
         range = {0, 1, 2, 3};
     ASSERT_TRUE(table.set_ranges(ranges));
-    for (std::size_t dim = 0; dim < Rank; ++dim) {
+    for (std::size_t dim = 0; dim < rank; ++dim) {
         ASSERT_TRUE(table.set_range(dim, {}));
         for (auto mode :
              {InterpolationMode::Linear, InterpolationMode::Cubic, InterpolationMode::HalfStep}) {
@@ -348,11 +348,11 @@ TEST(MultiTableTest, EmptyAxesFailCheckedInterpolationAndRecoverAfterReconfigura
     test_empty_axis_recovery<4>();
 }
 
-template <std::size_t Rank>
-concept has_array_rank = requires { typename MultiArray<int, Rank>; };
+template <std::size_t rank>
+concept has_array_rank = requires { typename MultiArray<int, rank>; };
 
-template <std::size_t Rank>
-concept has_table_rank = requires { typename MultiTable<int, double, Rank>; };
+template <std::size_t rank>
+concept has_table_rank = requires { typename MultiTable<int, double, rank>; };
 
 template <typename Array>
 concept has_temporary_elements = requires(Array&& array) { std::move(array).elements(); };
@@ -548,10 +548,10 @@ TEST(MultiArrayTest, ProxyStorageSupportsIndexingTraversalAndRegionCopies) {
         value = (index[0] + index[1]) % 2 != 0;
     });
     EXPECT_EQ(visits, 12u);
-    std::size_t true_values = 0;
+    std::size_t trueValues = 0;
     std::as_const(bits).for_each(
-        [&](auto const&, auto value) { true_values += static_cast<bool>(value); });
-    EXPECT_EQ(true_values, 6u);
+        [&](auto const&, auto value) { trueValues += static_cast<bool>(value); });
+    EXPECT_EQ(trueValues, 6u);
     MultiArray<bool, 2> copied(3, 4);
     ASSERT_TRUE(copied.copy_region(bits, {1, 1}, {3, 4}, {0, 0}));
     for (std::size_t x = 0; x < 3; ++x)
@@ -623,15 +623,15 @@ TEST(MultiTableTest, OwnerIsConstWhileBoundedBorrowsWriteThrough) {
     ASSERT_TRUE(checked);
     checked->get() = 23;
     EXPECT_EQ((std::as_const(table)[{1, 2}]), 23);
-    auto const_checked = std::as_const(table).at({1, 2});
-    ASSERT_TRUE(const_checked);
-    static_assert(std::same_as<decltype(const_checked->get()), double const&>);
+    auto constChecked = std::as_const(table).at({1, 2});
+    ASSERT_TRUE(constChecked);
+    static_assert(std::same_as<decltype(constChecked->get()), double const&>);
     EXPECT_FALSE(table.at({2, 0}));
     EXPECT_FALSE(table.set({0, 3}, 99));
     auto view = table.view();
-    auto const_view = std::as_const(table).view();
+    auto constView = std::as_const(table).view();
     static_assert(std::same_as<decltype(view[0, 0]), double&>);
-    static_assert(std::same_as<decltype(const_view[0, 0]), double const&>);
+    static_assert(std::same_as<decltype(constView[0, 0]), double const&>);
     view[0, 1] = 31;
     table.elements()[0] = 7;
     EXPECT_EQ((table[{0, 1}]), 31);
@@ -661,13 +661,13 @@ TEST(MultiTableTest, InvalidConfigurationPreservesAxesDataAndInterpolation) {
     unchanged();
     EXPECT_FALSE(table.set_ranges({MultiTable2D::Range{0, 1, 2}, MultiTable2D::Range{1, 0}}));
     unchanged();
-    MultiArray2D wrong_shape(2, 3);
+    MultiArray2D wrongShape(2, 3);
     EXPECT_FALSE(table.assign({MultiTable2D::Range{0, 2}, MultiTable2D::Range{0, 4}},
-                              std::move(wrong_shape)));
+                              std::move(wrongShape)));
     unchanged();
-    MultiArray2D unsorted_data(2, 2);
+    MultiArray2D unsortedData(2, 2);
     EXPECT_FALSE(table.assign({MultiTable2D::Range{2, 0}, MultiTable2D::Range{0, 4}},
-                              std::move(unsorted_data)));
+                              std::move(unsortedData)));
     unchanged();
     ASSERT_TRUE(table.set_range(0, {0, 2, 5}));
     EXPECT_EQ(table.array().extents(), (Array2S{3, 2}));
@@ -684,11 +684,11 @@ TEST(MultiTableTest, InvalidConfigurationPreservesAxesDataAndInterpolation) {
 TEST(MultiTableTest, AssignAdoptsStorageAndClearAndMovesPreserveShapeInvariant) {
     MultiArray2D data(2, 3);
     data.for_each([](Array2S const& index, double& value) { value = index[0] + index[1] * 10; });
-    auto original_elements = data.elements();
+    auto originalElements = data.elements();
     MultiTable2D table;
     ASSERT_TRUE(
         table.assign({MultiTable2D::Range{0, 1}, MultiTable2D::Range{0, 1, 2}}, std::move(data)));
-    EXPECT_EQ(std::addressof(table.elements()[0]), std::addressof(original_elements[0]));
+    EXPECT_EQ(std::addressof(table.elements()[0]), std::addressof(originalElements[0]));
     EXPECT_TRUE(data.empty());
     EXPECT_EQ(data.extents(), Array2S::filled(0));
     auto value = table.interpolate({0.5, 1.5});
@@ -716,11 +716,11 @@ TEST(MultiTableTest, AssignAdoptsStorageAndClearAndMovesPreserveShapeInvariant) 
     EXPECT_DOUBLE_EQ(*recovered, 7);
 
     using OwnedTable = MultiTable<std::unique_ptr<int>, double, 1>;
-    OwnedTable::MultiArray owned_data(2);
-    owned_data[1] = std::make_unique<int>(37);
+    OwnedTable::MultiArray ownedData(2);
+    ownedData[1] = std::make_unique<int>(37);
     OwnedTable owners;
     ASSERT_TRUE(
-        owners.assign(OwnedTable::RangeArray{OwnedTable::Range{0, 1}}, std::move(owned_data)));
+        owners.assign(OwnedTable::RangeArray{OwnedTable::Range{0, 1}}, std::move(ownedData)));
     ASSERT_TRUE((owners[OwnedTable::IndexArray{1}]));
     EXPECT_EQ((*owners[OwnedTable::IndexArray{1}]), 37);
     owners.clear();
@@ -842,13 +842,13 @@ TEST(MultiArrayTest, NonzeroSubregionVisitsExactLexicographicCoordinates) {
             for (std::size_t z = 0; z < 6; ++z)
                 EXPECT_EQ(array(x, y, z),
                           x >= 1 && x < 3 && y >= 2 && y < 4 && z >= 3 && z < 5 ? 37 : 0);
-    std::vector<Array3S> const_visited;
+    std::vector<Array3S> constVisited;
     std::as_const(array).for_each({1, 2, 3}, {2, 2, 2},
                                   [&](Array3S const& index, int const& value) {
-                                      const_visited.push_back(index);
+                                      constVisited.push_back(index);
                                       EXPECT_EQ(value, 37);
                                   });
-    EXPECT_EQ(const_visited, visited);
+    EXPECT_EQ(constVisited, visited);
 }
 
 struct NonDefaultArrayValue {
@@ -903,12 +903,12 @@ TEST(MultiArrayTest, ConstOwningGetSupportsCopyOnlyValuesAndFallbacks) {
     auto first = std::as_const(array).get(Array<std::size_t, 1>{0});
     auto second = std::as_const(array).get(Array<std::size_t, 1>{1}, CopyOnlyArrayValue{99});
     auto defaulted = std::as_const(array).get(Array<std::size_t, 1>{2});
-    auto explicit_fallback =
+    auto explicitFallback =
         std::as_const(array).get(Array<std::size_t, 1>{2}, CopyOnlyArrayValue{99});
     EXPECT_EQ(first.value, 7);
     EXPECT_EQ(second.value, 17);
     EXPECT_EQ(defaulted.value, 0);
-    EXPECT_EQ(explicit_fallback.value, 99);
+    EXPECT_EQ(explicitFallback.value, 99);
     first.value = 42;
     EXPECT_EQ(array(0).value, 7);
 }

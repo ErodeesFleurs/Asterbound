@@ -46,10 +46,10 @@ TEST(BiMapTest, DuplicateEitherSideLeavesBothIndexesConsistent) {
         MapType map;
         ASSERT_TRUE(map.add(1, 11));
         ASSERT_TRUE(map.add(2, 22));
-        auto duplicate_right = map.insert(typename MapType::value_type{3, 22});
-        EXPECT_FALSE(duplicate_right.second);
-        EXPECT_EQ((*duplicate_right.first).first, 2);
-        EXPECT_EQ((*duplicate_right.first).second, 22);
+        auto duplicateRight = map.insert(typename MapType::value_type{3, 22});
+        EXPECT_FALSE(duplicateRight.second);
+        EXPECT_EQ((*duplicateRight.first).first, 2);
+        EXPECT_EQ((*duplicateRight.first).second, 22);
         auto both = map.insert(typename MapType::value_type{1, 22});
         ASSERT_FALSE(both.second);
         EXPECT_EQ((*both.first).first, 1);
@@ -99,15 +99,15 @@ TEST(BiMapTest, CopiesOwnTheirCrossIndexesAndSelfAssignmentRetainsBorrows) {
             auto right = map.find_right_ref(1);
             ASSERT_TRUE(left);
             ASSERT_TRUE(right);
-            auto left_address = object_address(left->get());
-            auto right_address = object_address(right->get());
+            auto leftAddress = object_address(left->get());
+            auto rightAddress = object_address(right->get());
             map = std::as_const(map);
-            EXPECT_EQ(object_address(map.find_left_ref(11)->get()), left_address);
-            EXPECT_EQ(object_address(map.find_right_ref(1)->get()), right_address);
+            EXPECT_EQ(object_address(map.find_left_ref(11)->get()), leftAddress);
+            EXPECT_EQ(object_address(map.find_right_ref(1)->get()), rightAddress);
             for (int value = 4; value != 256; ++value)
                 ASSERT_TRUE(map.add(value, value + 1000));
-            EXPECT_EQ(object_address(map.find_left_ref(11)->get()), left_address);
-            EXPECT_EQ(object_address(map.find_right_ref(1)->get()), right_address);
+            EXPECT_EQ(object_address(map.find_left_ref(11)->get()), leftAddress);
+            EXPECT_EQ(object_address(map.find_right_ref(1)->get()), rightAddress);
             EXPECT_TRUE(map.erase_right(22));
             EXPECT_FALSE(map.contains_left(2));
             auto taken = map.extract_right(1);
@@ -130,39 +130,39 @@ TEST(BiMapTest, AliasedOverwriteAndErasePreserveSurvivingNodeAddresses) {
         auto right = map.find_right_ref(2);
         ASSERT_TRUE(left);
         ASSERT_TRUE(right);
-        auto left_address = object_address(left->get());
-        auto right_address = object_address(right->get());
+        auto leftAddress = object_address(left->get());
+        auto rightAddress = object_address(right->get());
         map.overwrite(left->get(), right->get());
         EXPECT_EQ(map.size(), 2u);
         EXPECT_EQ(map.maybe_right(1), 22);
         EXPECT_EQ(map.maybe_left(22), 1);
         EXPECT_FALSE(map.contains_left(2));
         EXPECT_FALSE(map.contains_right(11));
-        ASSERT_EQ(object_address(map.find_left_ref(22)->get()), left_address);
-        ASSERT_EQ(object_address(map.find_right_ref(1)->get()), right_address);
+        ASSERT_EQ(object_address(map.find_left_ref(22)->get()), leftAddress);
+        ASSERT_EQ(object_address(map.find_right_ref(1)->get()), rightAddress);
         map.overwrite(left->get(), right->get());
-        ASSERT_EQ(object_address(map.find_left_ref(22)->get()), left_address);
-        ASSERT_EQ(object_address(map.find_right_ref(1)->get()), right_address);
+        ASSERT_EQ(object_address(map.find_left_ref(22)->get()), leftAddress);
+        ASSERT_EQ(object_address(map.find_right_ref(1)->get()), rightAddress);
         map.overwrite(left->get(), 44);
-        EXPECT_EQ(object_address(map.find_left_ref(44)->get()), left_address);
+        EXPECT_EQ(object_address(map.find_left_ref(44)->get()), leftAddress);
         EXPECT_FALSE(map.contains_right(22));
-        auto surviving_right = map.find_right_ref(1);
-        ASSERT_TRUE(surviving_right);
-        auto surviving_address = object_address(surviving_right->get());
-        map.overwrite(5, surviving_right->get());
-        EXPECT_EQ(object_address(map.find_right_ref(5)->get()), surviving_address);
+        auto survivingRight = map.find_right_ref(1);
+        ASSERT_TRUE(survivingRight);
+        auto survivingAddress = object_address(survivingRight->get());
+        map.overwrite(5, survivingRight->get());
+        EXPECT_EQ(object_address(map.find_right_ref(5)->get()), survivingAddress);
         EXPECT_FALSE(map.contains_left(1));
         // Arguments may borrow the opposite index, which is erased first.
         ASSERT_TRUE(map.add(6, 6));
-        auto aliased_left = map.find_right_ref(6);
-        ASSERT_TRUE(aliased_left);
-        EXPECT_TRUE(map.erase_left(aliased_left->get()));
+        auto aliasedLeft = map.find_right_ref(6);
+        ASSERT_TRUE(aliasedLeft);
+        EXPECT_TRUE(map.erase_left(aliasedLeft->get()));
         EXPECT_FALSE(map.contains_left(6));
         EXPECT_FALSE(map.contains_right(6));
         ASSERT_TRUE(map.add(7, 7));
-        auto aliased_right = map.find_left_ref(7);
-        ASSERT_TRUE(aliased_right);
-        EXPECT_TRUE(map.erase_right(aliased_right->get()));
+        auto aliasedRight = map.find_left_ref(7);
+        ASSERT_TRUE(aliasedRight);
+        EXPECT_TRUE(map.erase_right(aliasedRight->get()));
         EXPECT_FALSE(map.contains_left(7));
         EXPECT_FALSE(map.contains_right(7));
         EXPECT_EQ(map.maybe_right(3), 33);
@@ -174,10 +174,10 @@ TEST(BiMapTest, AliasedOverwriteAndErasePreserveSurvivingNodeAddresses) {
 
 namespace {
 
-bool bimap_reverse_order = false;
+bool gBimapReverseOrder = false;
 
 struct BiMapStatefulOrder {
-    bool reverse = bimap_reverse_order;
+    bool reverse = gBimapReverseOrder;
 
     bool operator()(int left, int right) const {
         return reverse ? left > right : left < right;
@@ -186,24 +186,24 @@ struct BiMapStatefulOrder {
 
 struct BiMapKey {
     int value;
-    static inline int copies = 0;
-    static inline int moves = 0;
+    static inline int gCopies = 0;
+    static inline int gMoves = 0;
 
     explicit BiMapKey(int value) : value(value) {}
     BiMapKey(BiMapKey const& other) : value(other.value) {
-        ++copies;
+        ++gCopies;
     }
     BiMapKey(BiMapKey&& other) noexcept : value(other.value) {
-        ++moves;
+        ++gMoves;
     }
     BiMapKey& operator=(BiMapKey const& other) {
         value = other.value;
-        ++copies;
+        ++gCopies;
         return *this;
     }
     BiMapKey& operator=(BiMapKey&& other) noexcept {
         value = other.value;
-        ++moves;
+        ++gMoves;
         return *this;
     }
     auto operator<=>(BiMapKey const&) const = default;
@@ -221,10 +221,10 @@ template <typename T>
 struct BiMapAllocator : std::allocator<T> {
     using propagate_on_container_move_assignment = std::false_type;
     using is_always_equal = std::false_type;
-    static inline std::size_t next_identity = 0;
+    static inline std::size_t gNextIdentity = 0;
     std::size_t identity;
 
-    BiMapAllocator() : identity(++next_identity) {}
+    BiMapAllocator() : identity(++gNextIdentity) {}
     template <typename U>
     BiMapAllocator(BiMapAllocator<U> const& other) noexcept : identity(other.identity) {}
     template <typename U>
@@ -239,51 +239,51 @@ concept counted_key_bimap =
 
 void check_bimap_move(counted_key_bimap auto& source) {
     using MapType = std::remove_reference_t<decltype(source)>;
-    BiMapKey const left(1), right(11), other_left(2), other_right(22);
-    BiMapKey::copies = BiMapKey::moves = 0;
+    BiMapKey const left(1), right(11), otherLeft(2), otherRight(22);
+    BiMapKey::gCopies = BiMapKey::gMoves = 0;
     ASSERT_TRUE(source.insert(left, right));
-    EXPECT_EQ(BiMapKey::copies, 2);
-    EXPECT_EQ(BiMapKey::moves, 0);
-    auto left_node = source.find_left_ref(right);
-    auto right_node = source.find_right_ref(left);
-    ASSERT_TRUE(left_node);
-    ASSERT_TRUE(right_node);
-    auto left_address = object_address(left_node->get());
-    auto right_address = object_address(right_node->get());
-    auto check_transfer = [&](MapType const& destination) {
-        auto found_left = destination.find_left_ref(right);
-        auto found_right = destination.find_right_ref(left);
-        ASSERT_TRUE(found_left);
-        ASSERT_TRUE(found_right);
-        EXPECT_EQ(object_address(found_left->get()), left_address);
-        EXPECT_EQ(object_address(found_right->get()), right_address);
-        EXPECT_EQ(BiMapKey::copies, 0);
-        EXPECT_EQ(BiMapKey::moves, 0);
+    EXPECT_EQ(BiMapKey::gCopies, 2);
+    EXPECT_EQ(BiMapKey::gMoves, 0);
+    auto leftNode = source.find_left_ref(right);
+    auto rightNode = source.find_right_ref(left);
+    ASSERT_TRUE(leftNode);
+    ASSERT_TRUE(rightNode);
+    auto leftAddress = object_address(leftNode->get());
+    auto rightAddress = object_address(rightNode->get());
+    auto checkTransfer = [&](MapType const& destination) {
+        auto foundLeft = destination.find_left_ref(right);
+        auto foundRight = destination.find_right_ref(left);
+        ASSERT_TRUE(foundLeft);
+        ASSERT_TRUE(foundRight);
+        EXPECT_EQ(object_address(foundLeft->get()), leftAddress);
+        EXPECT_EQ(object_address(foundRight->get()), rightAddress);
+        EXPECT_EQ(BiMapKey::gCopies, 0);
+        EXPECT_EQ(BiMapKey::gMoves, 0);
     };
-    BiMapKey::copies = BiMapKey::moves = 0;
+    BiMapKey::gCopies = BiMapKey::gMoves = 0;
     MapType moved(std::move(source));
-    ASSERT_NO_FATAL_FAILURE(check_transfer(moved));
-    ASSERT_TRUE(source.insert(other_left, other_right));
-    ASSERT_TRUE(source.find_right_ref(other_left));
+    ASSERT_NO_FATAL_FAILURE(checkTransfer(moved));
+    ASSERT_TRUE(source.insert(otherLeft, otherRight));
+    ASSERT_TRUE(source.find_right_ref(otherLeft));
     MapType assigned;
-    ASSERT_TRUE(assigned.insert(other_left, other_right));
-    BiMapKey::copies = BiMapKey::moves = 0;
+    ASSERT_TRUE(assigned.insert(otherLeft, otherRight));
+    BiMapKey::gCopies = BiMapKey::gMoves = 0;
     assigned = std::move(moved);
-    ASSERT_NO_FATAL_FAILURE(check_transfer(assigned));
-    EXPECT_FALSE(assigned.contains_left(other_left));
+    ASSERT_NO_FATAL_FAILURE(checkTransfer(assigned));
+    EXPECT_FALSE(assigned.contains_left(otherLeft));
     ASSERT_TRUE(moved.insert(BiMapKey(3), BiMapKey(33)));
     EXPECT_TRUE(moved.contains_right(BiMapKey(33)));
 
     // The counterpart key may only be moved after its node leaves the index.
-    BiMapKey::copies = 0;
+    BiMapKey::gCopies = 0;
     auto taken = assigned.try_extract_right(left);
     ASSERT_TRUE(taken);
     EXPECT_EQ(*taken, right);
     EXPECT_TRUE(assigned.empty());
-    auto reverse = source.try_extract_left(other_right);
+    auto reverse = source.try_extract_left(otherRight);
     ASSERT_TRUE(reverse);
-    EXPECT_EQ(*reverse, other_left);
-    EXPECT_EQ(BiMapKey::copies, 0);
+    EXPECT_EQ(*reverse, otherLeft);
+    EXPECT_EQ(BiMapKey::gCopies, 0);
 }
 
 }  // namespace
@@ -305,11 +305,11 @@ TEST(BiMapTest, CopyPreservesSourceIndexComparisonPolicies) {
     MapType original;
     ASSERT_TRUE(original.add(1, 11));
     ASSERT_TRUE(original.add(2, 22));
-    bimap_reverse_order = true;
+    gBimapReverseOrder = true;
     MapType copied(original);
     MapType assigned;
     assigned = original;
-    bimap_reverse_order = false;
+    gBimapReverseOrder = false;
     EXPECT_EQ(copied.left_values(), (List<int>{1, 2}));
     EXPECT_EQ(copied.right_values(), (List<int>{11, 22}));
     EXPECT_EQ(assigned.left_values(), (List<int>{1, 2}));

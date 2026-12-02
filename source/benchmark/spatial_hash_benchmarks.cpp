@@ -9,8 +9,8 @@ namespace {
 
 using Index = Star::SpatialHash2D<int, float, int>;
 using Rect = Index::Rect;
-constexpr int count = 256;
-constexpr int probes = 64;
+constexpr int COUNT = 256;
+constexpr int PROBES = 64;
 
 Rect bounds(int id, float offset) {
     float x = static_cast<float>((id % 32 - 16) * 32) + offset;
@@ -19,7 +19,7 @@ Rect bounds(int id, float offset) {
 }
 
 bool populate(benchmark::State& state, Index& index) {
-    for (int id = 0; id != count; ++id) {
+    for (int id = 0; id != COUNT; ++id) {
         std::array rects{bounds(id, 2.5f)};
         auto inserted = index.set(id, rects, id);
         if (!inserted) {
@@ -34,8 +34,8 @@ void movement(benchmark::State& state, float displacement) {
     Index index(std::integral_constant<int, 16>{});
     if (!populate(state, index))
         return;
-    std::array<std::array<Rect, 1>, count> original, moved;
-    for (int id = 0; id != count; ++id) {
+    std::array<std::array<Rect, 1>, COUNT> original, moved;
+    for (int id = 0; id != COUNT; ++id) {
         original[id] = {bounds(id, 2.5f)};
         moved[id] = {bounds(id, 2.5f + displacement)};
     }
@@ -44,7 +44,7 @@ void movement(benchmark::State& state, float displacement) {
         (void)_;
         forward = !forward;
         auto const& positions = forward ? moved : original;
-        for (int id = 0; id != count; ++id) {
+        for (int id = 0; id != COUNT; ++id) {
             auto changed = index.set(id, positions[id]);
             if (!changed) {
                 state.SkipWithError(changed.error().what());
@@ -54,14 +54,14 @@ void movement(benchmark::State& state, float displacement) {
         benchmark::ClobberMemory();
     }
     auto const& positions = forward ? moved : original;
-    for (int id = 0; id != count; ++id) {
+    for (int id = 0; id != COUNT; ++id) {
         auto found = index.query_values(positions[id]);
         if (!found || found->size() != 1 || found->front() != id) {
             state.SkipWithError("movement did not preserve query membership");
             return;
         }
     }
-    state.SetItemsProcessed(state.iterations() * count);
+    state.SetItemsProcessed(state.iterations() * COUNT);
 }
 
 enum class Shape { Point, Boundary, Local, Sparse, Broad, Split };
@@ -70,9 +70,9 @@ void query(benchmark::State& state, Shape shape) {
     Index index(std::integral_constant<int, 16>{});
     if (!populate(state, index))
         return;
-    std::array<std::array<Rect, 2>, probes> regions;
-    for (int i = 0; i != probes; ++i) {
-        int id = (i * 73) % count;
+    std::array<std::array<Rect, 2>, PROBES> regions;
+    for (int i = 0; i != PROBES; ++i) {
+        int id = (i * 73) % COUNT;
         auto r = bounds(id, 2.5f);
         float x = r.x_min(), y = r.y_min();
         if (shape == Shape::Boundary) {
@@ -104,16 +104,16 @@ void query(benchmark::State& state, Shape shape) {
                 regions[i][0] = r;
                 break;
         }
-        regions[i][1] = bounds((id + 17) % count, 2.5f);
+        regions[i][1] = bounds((id + 17) % COUNT, 2.5f);
     }
     auto width = shape == Shape::Split ? 2u : 1u;
-    std::uint64_t expected_hits = 0, expected_sum = 0;
+    std::uint64_t expectedHits = 0, expectedSum = 0;
     for (auto const& region : regions) {
         for (auto const& [key, entry] : index.entries()) {
             for (auto const& area : std::span(region).first(width)) {
                 if (entry.rects.front().intersects(area)) {
-                    ++expected_hits;
-                    expected_sum += key;
+                    ++expectedHits;
+                    expectedSum += key;
                     break;
                 }
             }
@@ -139,9 +139,9 @@ void query(benchmark::State& state, Shape shape) {
         benchmark::DoNotOptimize(sum);
     }
     state.counters["hits_per_batch"] = static_cast<double>(hits);
-    if (expected_hits != hits || expected_sum != sum)
+    if (expectedHits != hits || expectedSum != sum)
         state.SkipWithError("query differs from inclusive brute-force membership");
-    state.SetItemsProcessed(state.iterations() * probes);
+    state.SetItemsProcessed(state.iterations() * PROBES);
 }
 
 }  // namespace

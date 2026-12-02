@@ -35,7 +35,7 @@ import star.vector;
 using namespace Star;
 
 namespace {
-const GameTestRegistration persistence(
+const GameTestRegistration PERSISTENCE(
     "CelestialDatabase", "PublishesPersistenceOnlyWithBackingStorage", [](GameTest& fixture) {
         auto& root = fixture.root();
         Vec2I const chunk{0, 0};
@@ -72,7 +72,7 @@ const GameTestRegistration persistence(
         check(**reopened, true);
     });
 
-const GameTestRegistration replace_incompatible(
+const GameTestRegistration REPLACE_INCOMPATIBLE(
     "CelestialDatabase", "ReplacesIncompatibleStorageOnlyOnce", [](GameTest& fixture) {
         auto& root = fixture.root();
         for (auto const& identifier : std::array{String("Celestial1"), String("Celestial2")}) {
@@ -100,12 +100,12 @@ const GameTestRegistration replace_incompatible(
             auto entries = File::directory_entries(*directory);
             ASSERT_TRUE(entries);
             ASSERT_EQ(entries->size(), 2u);
-            auto const& backup_name =
+            auto const& backupName =
                 (*entries)[(*entries)[0].first == "universe.chunks" ? 1 : 0].first;
-            ASSERT_TRUE(backup_name.utf8().ends_with(".fail"));
+            ASSERT_TRUE(backupName.utf8().ends_with(".fail"));
             {
                 BTreeDatabase backup(root.logger());
-                auto file = File::open(File::relative_to(*directory, backup_name), IOMode::Read);
+                auto file = File::open(File::relative_to(*directory, backupName), IOMode::Read);
                 ASSERT_TRUE(file);
                 ASSERT_TRUE(backup.set_io_device(std::move(*file)));
                 ASSERT_TRUE(backup.open());
@@ -132,16 +132,16 @@ const GameTestRegistration replace_incompatible(
             auto response = (*reopened)->respond_to_request(make_left(Vec2I(0, 0)));
             ASSERT_TRUE(response && response->is_left());
             EXPECT_TRUE(response->left_ref().persistent);
-            auto final_entries = File::directory_entries(*directory);
-            ASSERT_TRUE(final_entries);
-            EXPECT_EQ(final_entries->size(), 2u);
-            auto backup_exists = File::exists(File::relative_to(*directory, backup_name));
-            ASSERT_TRUE(backup_exists);
-            EXPECT_TRUE(*backup_exists);
+            auto finalEntries = File::directory_entries(*directory);
+            ASSERT_TRUE(finalEntries);
+            EXPECT_EQ(finalEntries->size(), 2u);
+            auto backupExists = File::exists(File::relative_to(*directory, backupName));
+            ASSERT_TRUE(backupExists);
+            EXPECT_TRUE(*backupExists);
         }
     });
 
-const GameTestRegistration mixed_queue(
+const GameTestRegistration MIXED_QUEUE(
     "CelestialDatabase", "ServerDeliversMapDataAfterOneChunkFails", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
@@ -152,7 +152,7 @@ const GameTestRegistration mixed_queue(
         ASSERT_TRUE(
             File::write_file(String(R"([{"op":"replace","path":"/requestTimeout","value":300}])"),
                              File::relative_to(overlay, "celestial.config.patch")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -166,7 +166,7 @@ const GameTestRegistration mixed_queue(
 
         // Only this record in the test-owned save is unreadable. All requests,
         // including the failing one, are ordinary native client map scans.
-        Vec2I const bad_index(7, -11);
+        Vec2I const badIndex(7, -11);
         auto chunks = File::relative_to(*directory, "damaged.chunks");
         {
             BTreeSha256Database saved((*root)->logger());
@@ -175,7 +175,7 @@ const GameTestRegistration mixed_queue(
             ASSERT_TRUE(file) << file.error().what();
             ASSERT_TRUE(saved.set_io_device(std::move(*file)));
             ASSERT_TRUE(saved.open());
-            auto key = DataStreamBuffer::serialize(bad_index);
+            auto key = DataStreamBuffer::serialize(badIndex);
             ASSERT_TRUE(key) << key.error().what();
             ASSERT_TRUE(saved.insert(*key, ByteArray(2, 'x')));
             ASSERT_TRUE(saved.close(true));
@@ -206,12 +206,12 @@ const GameTestRegistration mixed_queue(
         int size = master->base_information().chunkSize;
         ASSERT_GT(size, 0);
         ASSERT_LE(size, std::numeric_limits<int>::max() / 11);
-        Vec2I origin = bad_index * size;
+        Vec2I origin = badIndex * size;
         RectI batch = RectI::with_size(origin, {3 * size, size});
         RectI good = RectI::with_size(origin + Vec2I(size, 0), {2 * size, size});
         ASSERT_FALSE(slave->scan_region_fully_loaded(batch).value());
         ASSERT_FALSE(slave->scan_region_fully_loaded(good).value());
-        auto wait_for = [&](auto&& ready) -> testing::AssertionResult {
+        auto waitFor = [&](auto&& ready) -> testing::AssertionResult {
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             do {
                 auto updated = (*universe)->update();
@@ -223,7 +223,7 @@ const GameTestRegistration mixed_queue(
             return testing::AssertionFailure()
                    << "Celestial queue did not deliver the expected result";
         };
-        ASSERT_TRUE(wait_for([&] {
+        ASSERT_TRUE(waitFor([&] {
             return diagnostics->dropped.load() && slave->scan_region_fully_loaded(good).value();
         }));
         auto systems = slave->scan_systems(good).value();
@@ -234,18 +234,18 @@ const GameTestRegistration mixed_queue(
         // must still bring real orbital data back through the same player's queue.
         auto const& system = systems.front();
         ASSERT_FALSE(slave->has_children(system).value().has_value());
-        ASSERT_TRUE(wait_for([&] { return slave->has_children(system).value().has_value(); }));
+        ASSERT_TRUE(waitFor([&] { return slave->has_children(system).value().has_value(); }));
         EXPECT_EQ(slave->child_orbits(system).value(), master->child_orbits(system).value());
         EXPECT_EQ(diagnostics->dropped.load(), 1u);
     });
 
 #if defined(STAR_SYSTEM_LINUX) && GTEST_HAS_DEATH_TEST
 const GameTestRegistration
-    retry("CelestialDatabase", "RetriesPersistenceAfterFileGrowthFails", [](GameTest& fixture) {
-        auto old_style = GTEST_FLAG_GET(death_test_style);
+    RETRY("CelestialDatabase", "RetriesPersistenceAfterFileGrowthFails", [](GameTest& fixture) {
+        auto oldStyle = GTEST_FLAG_GET(death_test_style);
         GTEST_FLAG_SET(death_test_style, "threadsafe");
-        auto restore_style =
-            make_scope_exit([&] { GTEST_FLAG_SET(death_test_style, std::move(old_style)); });
+        auto restoreStyle =
+            make_scope_exit([&] { GTEST_FLAG_SET(death_test_style, std::move(oldStyle)); });
         // Re-exec: neither SIGXFSZ nor the soft file size limit affects the test runner.
         auto exercise = [&] {
             auto& root = fixture.root();
@@ -272,8 +272,8 @@ const GameTestRegistration
                 }
             }
             ASSERT_TRUE(planet);
-            auto old_name = (*disk)->name(*planet);
-            ASSERT_TRUE(old_name && *old_name);
+            auto oldName = (*disk)->name(*planet);
+            ASSERT_TRUE(oldName && *oldName);
             auto replacement =
                 CelestialParameters::create(root, *planet, 1, "Updated", JsonObject{});
             ASSERT_TRUE(replacement);
@@ -284,13 +284,13 @@ const GameTestRegistration
             ASSERT_NE(::signal(SIGXFSZ, SIG_IGN), SIG_ERR);
             ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &limited), 0);
             auto failed = (*disk)->mark_persistent(coord);
-            auto failed_update = (*disk)->update_parameters(*planet, *replacement);
+            auto failedUpdate = (*disk)->update_parameters(*planet, *replacement);
             ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &original), 0);
             ASSERT_FALSE(failed);
-            EXPECT_FALSE(failed_update);
-            auto retained_name = (*disk)->name(*planet);
-            ASSERT_TRUE(retained_name);
-            EXPECT_EQ(*retained_name, *old_name);
+            EXPECT_FALSE(failedUpdate);
+            auto retainedName = (*disk)->name(*planet);
+            ASSERT_TRUE(retainedName);
+            EXPECT_EQ(*retainedName, *oldName);
             auto unchanged = (*disk)->respond_to_request(make_left(chunk));
             ASSERT_TRUE(unchanged);
             EXPECT_FALSE(unchanged->left_ref().persistent);
@@ -300,9 +300,9 @@ const GameTestRegistration
             ASSERT_TRUE(committed);
             EXPECT_TRUE(committed->left_ref().persistent);
             ASSERT_TRUE((*disk)->update_parameters(*planet, *replacement));
-            auto updated_name = (*disk)->name(*planet);
-            ASSERT_TRUE(updated_name);
-            EXPECT_EQ(*updated_name, std::optional<String>("Updated"));
+            auto updatedName = (*disk)->name(*planet);
+            ASSERT_TRUE(updatedName);
+            EXPECT_EQ(*updatedName, std::optional<String>("Updated"));
         };
         EXPECT_EXIT((exercise(), std::_Exit(testing::Test::HasFailure() ? 1 : 0)),
                     testing::ExitedWithCode(0), "");

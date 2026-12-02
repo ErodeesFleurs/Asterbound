@@ -1187,14 +1187,14 @@ WidgetParser::label_handler(String const& name, Json const& config) {
     auto vertical = config.get_string("vAnchor", "bottom");
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
-    if (!HorizontalAnchorNames)
-        return std::unexpected(HorizontalAnchorNames.error());
-    auto hAnchor = HorizontalAnchorNames->get_left(*horizontal);
+    if (!HORIZONTAL_ANCHOR_NAMES)
+        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
+    auto hAnchor = HORIZONTAL_ANCHOR_NAMES->get_left(*horizontal);
     if (!hAnchor)
         return std::unexpected(std::move(hAnchor.error()));
-    if (!VerticalAnchorNames)
-        return std::unexpected(VerticalAnchorNames.error());
-    auto vAnchor = VerticalAnchorNames->get_left(*vertical);
+    if (!VERTICAL_ANCHOR_NAMES)
+        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
+    auto vAnchor = VERTICAL_ANCHOR_NAMES->get_left(*vertical);
     if (!vAnchor)
         return std::unexpected(std::move(vAnchor.error()));
     auto labelResult = LabelWidget::create(context, *text, color, hAnchor->get(), vAnchor->get());
@@ -1737,14 +1737,14 @@ WidgetParser::layout_handler(String const& name, Json const& config) {
         auto vName = config.get_string("vAnchor", "top");
         if (!vName)
             return std::unexpected(std::move(vName.error()));
-        if (!HorizontalAnchorNames)
-            return std::unexpected(HorizontalAnchorNames.error());
-        auto hAnchor = HorizontalAnchorNames->get_left(*hName);
+        if (!HORIZONTAL_ANCHOR_NAMES)
+            return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
+        auto hAnchor = HORIZONTAL_ANCHOR_NAMES->get_left(*hName);
         if (!hAnchor)
             return std::unexpected(std::move(hAnchor.error()));
-        if (!VerticalAnchorNames)
-            return std::unexpected(VerticalAnchorNames.error());
-        auto vAnchor = VerticalAnchorNames->get_left(*vName);
+        if (!VERTICAL_ANCHOR_NAMES)
+            return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
+        auto vAnchor = VERTICAL_ANCHOR_NAMES->get_left(*vName);
         if (!vAnchor)
             return std::unexpected(std::move(vAnchor.error()));
         vert->set_horizontal_anchor(hAnchor->get());

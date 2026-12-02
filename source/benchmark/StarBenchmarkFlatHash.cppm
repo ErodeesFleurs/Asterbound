@@ -6,7 +6,7 @@ export module star.benchmark_flat_hash;
 
 import std;
 
-export namespace BenchmarkFixtures {
+export namespace benchmark_fixtures {
 
 template <class Map, class Entries>
 concept emplace_entry_range =
@@ -33,15 +33,15 @@ concept owning_map_fill =
 
 // The caller keeps this returned owner and its full destruction inside its
 // original timing boundary. Input owners stay borrowed and are never copied.
-template <class Map, bool Reserved, class Fill>
+template <class Map, bool reserved, class Fill>
 requires owning_map_fill<Map, Fill>
 Map make_filled_map(std::size_t count, Fill&& fill) {
     Map result;
-    if constexpr (Reserved)
+    if constexpr (reserved)
         result.reserve(count);
     auto inserted = std::invoke(fill, result);
     benchmark::DoNotOptimize(inserted);
     return result;
 }
 
-}  // namespace BenchmarkFixtures
+}  // namespace benchmark_fixtures

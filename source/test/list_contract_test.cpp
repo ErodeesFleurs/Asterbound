@@ -58,26 +58,26 @@ struct SequenceAllocator {
 };
 
 template <typename S>
-constexpr bool end_borrow_contract =
+constexpr bool END_BORROW_CONTRACT =
     can_borrow_first<S&> && can_borrow_last<S&> && !can_borrow_first<S&&> && !can_borrow_last<S&&>;
 
 template <typename S>
-constexpr bool indexed_borrow_contract =
+constexpr bool INDEXED_BORROW_CONTRACT =
     can_borrow_at<S&> && can_borrow_wrap<S&> && !can_borrow_at<S&&> && !can_borrow_wrap<S&&>;
 
 template <typename S>
-constexpr bool list_borrow_contract =
-    end_borrow_contract<S> && end_borrow_contract<S const> && indexed_borrow_contract<S> &&
-    indexed_borrow_contract<S const>;
+constexpr bool LIST_BORROW_CONTRACT =
+    END_BORROW_CONTRACT<S> && END_BORROW_CONTRACT<S const> && INDEXED_BORROW_CONTRACT<S> &&
+    INDEXED_BORROW_CONTRACT<S const>;
 
-static_assert(list_borrow_contract<List<int>>);
-static_assert(list_borrow_contract<SmallList<int, 4>>);
-static_assert(list_borrow_contract<StaticList<int, 4>>);
-static_assert(list_borrow_contract<Deque<int>>);
-static_assert(end_borrow_contract<LinkedList<int>> && end_borrow_contract<LinkedList<int> const>);
+static_assert(LIST_BORROW_CONTRACT<List<int>>);
+static_assert(LIST_BORROW_CONTRACT<SmallList<int, 4>>);
+static_assert(LIST_BORROW_CONTRACT<StaticList<int, 4>>);
+static_assert(LIST_BORROW_CONTRACT<Deque<int>>);
+static_assert(END_BORROW_CONTRACT<LinkedList<int>> && END_BORROW_CONTRACT<LinkedList<int> const>);
 static_assert(!can_borrow_first<List<bool>&> && !can_borrow_last<List<bool>&>);
 static_assert(!can_borrow_at<List<bool>&> && !can_borrow_wrap<List<bool>&>);
-static_assert(end_borrow_contract<Deque<bool>>);
+static_assert(END_BORROW_CONTRACT<Deque<bool>>);
 static_assert(!accepts_invalid_emplace<List<int>>);
 static_assert(!accepts_invalid_emplace<SmallList<int, 4>>);
 static_assert(!accepts_invalid_emplace<StaticList<int, 4>>);
@@ -148,12 +148,12 @@ void expect_range_and_callback_contract() {
 TEST(ListContract, EndpointsBorrowTheStoredElementsOrReportEmpty) {
     auto check = []<typename Sequence>(Sequence& values) {
         Sequence empty{};
-        auto missing_first = empty.first();
-        auto missing_last = empty.last();
-        ASSERT_FALSE(missing_first);
-        ASSERT_FALSE(missing_last);
-        EXPECT_TRUE(missing_first.error().template is<OutOfRangeException>());
-        EXPECT_TRUE(missing_last.error().template is<OutOfRangeException>());
+        auto missingFirst = empty.first();
+        auto missingLast = empty.last();
+        ASSERT_FALSE(missingFirst);
+        ASSERT_FALSE(missingLast);
+        EXPECT_TRUE(missingFirst.error().template is<OutOfRangeException>());
+        EXPECT_TRUE(missingLast.error().template is<OutOfRangeException>());
 
         auto first = values.first();
         auto last = values.last();
@@ -162,17 +162,17 @@ TEST(ListContract, EndpointsBorrowTheStoredElementsOrReportEmpty) {
         EXPECT_EQ(&first->get(), &*values.begin());
         EXPECT_EQ(&last->get(), &*std::next(values.begin()));
     };
-    auto check_both = [&](auto&& values) {
+    auto checkBoth = [&](auto&& values) {
         check(values);
         check(std::as_const(values));
     };
-    check_both(List<int>{1, 2});
-    check_both(SmallList<int, 2>{1, 2});
+    checkBoth(List<int>{1, 2});
+    checkBoth(SmallList<int, 2>{1, 2});
     auto bounded = StaticList<int, 2>::create({1, 2});
     ASSERT_TRUE(bounded);
-    check_both(*bounded);
-    check_both(Deque<int>{1, 2});
-    check_both(LinkedList<int>{1, 2});
+    checkBoth(*bounded);
+    checkBoth(Deque<int>{1, 2});
+    checkBoth(LinkedList<int>{1, 2});
 }
 
 TEST(ListContract, EndpointValuesKeepCopiesAndDistinguishFalseFromEmpty) {
@@ -245,18 +245,18 @@ TEST(ListContract, FrontRemovalTransfersOwnershipInFifoOrder) {
     auto check = [](auto&& queue) {
         std::array owners{std::make_unique<int>(1), std::make_unique<int>(2),
                           std::make_unique<int>(3)};
-        auto first_object = owners.front().get();
-        auto third_object = owners.back().get();
+        auto firstObject = owners.front().get();
+        auto thirdObject = owners.back().get();
         for (auto& owner : owners)
             queue.push_back(std::move(owner));
 
         auto first = queue.take_front();
         ASSERT_TRUE(first);
-        EXPECT_EQ(first->get(), first_object);
+        EXPECT_EQ(first->get(), firstObject);
         ASSERT_TRUE(queue.pop_front_checked());
         auto third = queue.take_front();
         ASSERT_TRUE(third);
-        EXPECT_EQ(third->get(), third_object);
+        EXPECT_EQ(third->get(), thirdObject);
         ASSERT_TRUE(queue.empty());
 
         auto pop = queue.pop_front_checked();
@@ -409,12 +409,12 @@ TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
     auto check = []<typename Sequence>(Sequence& values) {
         Sequence empty{};
-        auto empty_at = empty.at(0);
-        auto empty_wrap = empty.wrap(0);
-        ASSERT_FALSE(empty_at);
-        ASSERT_FALSE(empty_wrap);
-        EXPECT_TRUE(empty_at.error().template is<OutOfRangeException>());
-        EXPECT_TRUE(empty_wrap.error().template is<OutOfRangeException>());
+        auto emptyAt = empty.at(0);
+        auto emptyWrap = empty.wrap(0);
+        ASSERT_FALSE(emptyAt);
+        ASSERT_FALSE(emptyWrap);
+        EXPECT_TRUE(emptyAt.error().template is<OutOfRangeException>());
+        EXPECT_TRUE(emptyWrap.error().template is<OutOfRangeException>());
 
         for (auto n : {3u, 4u}) {
             auto outside = values.at(n);
@@ -428,16 +428,16 @@ TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
         EXPECT_EQ(&indexed->get(), &values[2]);
         EXPECT_EQ(&wrapped->get(), &values[1]);
     };
-    auto check_both = [&](auto&& values) {
+    auto checkBoth = [&](auto&& values) {
         check(values);
         check(std::as_const(values));
     };
-    check_both(List<int>{10, 20, 30});
-    check_both(SmallList<int, 3>{10, 20, 30});
+    checkBoth(List<int>{10, 20, 30});
+    checkBoth(SmallList<int, 3>{10, 20, 30});
     auto bounded = StaticList<int, 3>::create({10, 20, 30});
     ASSERT_TRUE(bounded);
-    check_both(*bounded);
-    check_both(Deque<int>{10, 20, 30});
+    checkBoth(*bounded);
+    checkBoth(Deque<int>{10, 20, 30});
 }
 
 TEST(ListContract, LinkedSortedCopyPreservesEquivalentKeyOrderAndSource) {
@@ -681,24 +681,24 @@ TEST(ListContract, RangeOperationsRetainStatefulAllocatorOwnership) {
 }
 
 TEST(ListContract, NontrivialAppendConstructorsObserveOrderedDestinationGrowth) {
-    struct observed_value {
-        observed_value(int value, std::function<std::size_t()> const& size)
+    struct ObservedValue {
+        ObservedValue(int value, std::function<std::size_t()> const& size)
             : value(value),
               size(&size) {}
-        observed_value(observed_value const& other)
+        ObservedValue(ObservedValue const& other)
             : value(other.value + static_cast<int>((*other.size)())),
               size(other.size) {}
-        observed_value(observed_value&&) noexcept = default;
-        observed_value& operator=(observed_value const&) = default;
-        observed_value& operator=(observed_value&&) = default;
+        ObservedValue(ObservedValue&&) noexcept = default;
+        ObservedValue& operator=(ObservedValue const&) = default;
+        ObservedValue& operator=(ObservedValue&&) = default;
         int value;
         std::function<std::size_t()> const* size;
     };
 
-    List<observed_value> destination;
+    List<ObservedValue> destination;
     std::function<std::size_t()> size = [&] { return destination.size(); };
-    std::array<observed_value, 3> source{observed_value(10, size), observed_value(20, size),
-                                         observed_value(30, size)};
+    std::array<ObservedValue, 3> source{ObservedValue(10, size), ObservedValue(20, size),
+                                        ObservedValue(30, size)};
     destination.append_range(source);
     ASSERT_EQ(destination.size(), 3u);
     EXPECT_EQ(destination[0].value, 10);

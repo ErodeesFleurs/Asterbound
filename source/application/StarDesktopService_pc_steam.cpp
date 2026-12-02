@@ -21,9 +21,9 @@ import star.desktop_service_pc_steam;
 namespace Star {
 
 SteamDesktopService::SteamDesktopService(std::shared_ptr<PcPlatformServicesState> state)
-    : m_state(std::move(state)) {}
+    : state_(std::move(state)) {}
 
-void SteamDesktopService::openUrl(String const& url) {
+void SteamDesktopService::open_url(String const& url) {
     SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage(
         SteamAPI_SteamFriends(), url.utf8().c_str(), k_EActivateGameOverlayToWebPageMode_Default);
 }

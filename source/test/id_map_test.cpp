@@ -91,22 +91,22 @@ TEST(IdMapTest, ExplicitIdsOutsideRangeRemainValidAndDoNotConsumeCursor) {
 
 TEST(IdMapTest, FullWidthSignedAndUnsignedEndpointsWrapSafely) {
     auto check = []<std::integral Id>() {
-        constexpr auto min_id = std::numeric_limits<Id>::lowest();
-        constexpr auto max_id = std::numeric_limits<Id>::max();
+        constexpr auto MIN_ID = std::numeric_limits<Id>::lowest();
+        constexpr auto MAX_ID = std::numeric_limits<Id>::max();
         IdMap<Id, std::uint8_t> map;
         auto first = map.next_id();
         ASSERT_TRUE(first);
-        EXPECT_EQ(*first, min_id);
+        EXPECT_EQ(*first, MIN_ID);
         auto advanced = map.next_id();
         ASSERT_TRUE(advanced);
-        EXPECT_EQ(*advanced, min_id + 1);
+        EXPECT_EQ(*advanced, MIN_ID + 1);
 
         DataStreamBuffer stream;
-        Map<Id, std::uint8_t> entries{{min_id, 7}};
+        Map<Id, std::uint8_t> entries{{MIN_ID, 7}};
         ASSERT_TRUE(stream.write_map_container(entries));
-        ASSERT_TRUE(stream.write(min_id));
-        ASSERT_TRUE(stream.write(max_id));
-        ASSERT_TRUE(stream.write(max_id));
+        ASSERT_TRUE(stream.write(MIN_ID));
+        ASSERT_TRUE(stream.write(MAX_ID));
+        ASSERT_TRUE(stream.write(MAX_ID));
         ASSERT_TRUE(stream.write<std::uint8_t>(0xa5));
         ASSERT_TRUE(stream.seek(0));
         ASSERT_TRUE(stream >> map);
@@ -115,10 +115,10 @@ TEST(IdMapTest, FullWidthSignedAndUnsignedEndpointsWrapSafely) {
         EXPECT_EQ(*sentinel, 0xa5);
         auto last = map.emplace(8);
         ASSERT_TRUE(last);
-        EXPECT_EQ(*last, max_id);
+        EXPECT_EQ(*last, MAX_ID);
         auto wrapped = map.emplace(9);
         ASSERT_TRUE(wrapped);
-        EXPECT_EQ(*wrapped, min_id + 1);
+        EXPECT_EQ(*wrapped, MIN_ID + 1);
     };
     check.template operator()<std::int64_t>();
     check.template operator()<std::uint64_t>();
@@ -127,35 +127,35 @@ TEST(IdMapTest, FullWidthSignedAndUnsignedEndpointsWrapSafely) {
 TEST(IdMapTest, DenseOccupiedEndpointsWrapToFirstGapInNumericOrder) {
     auto check = []<typename Store>() {
         using Id = typename Store::key_type;
-        constexpr auto low = std::numeric_limits<Id>::lowest();
-        constexpr auto high = std::numeric_limits<Id>::max();
+        constexpr auto LOW = std::numeric_limits<Id>::lowest();
+        constexpr auto HIGH = std::numeric_limits<Id>::max();
         Map<Id, int> entries;
         for (int offset = 0; offset < 32; ++offset) {
-            entries.try_emplace(high - offset, offset);
-            entries.try_emplace(low + offset, offset);
+            entries.try_emplace(HIGH - offset, offset);
+            entries.try_emplace(LOW + offset, offset);
         }
-        entries.try_emplace(low + 33, 0);
+        entries.try_emplace(LOW + 33, 0);
         DataStreamBuffer stream;
         ASSERT_TRUE(stream.write_map_container(entries));
-        ASSERT_TRUE(stream.write(low));
-        ASSERT_TRUE(stream.write(high));
-        ASSERT_TRUE(stream.write<Id>(high - 31));
+        ASSERT_TRUE(stream.write(LOW));
+        ASSERT_TRUE(stream.write(HIGH));
+        ASSERT_TRUE(stream.write<Id>(HIGH - 31));
         Store map;
         ASSERT_TRUE(stream.seek(0));
         ASSERT_TRUE(stream >> map);
-        auto first_gap = map.next_id();
-        ASSERT_TRUE(first_gap);
-        EXPECT_EQ(*first_gap, low + 32);
-        EXPECT_FALSE(map.contains(*first_gap));
+        auto firstGap = map.next_id();
+        ASSERT_TRUE(firstGap);
+        EXPECT_EQ(*firstGap, LOW + 32);
+        EXPECT_FALSE(map.contains(*firstGap));
         ASSERT_TRUE(stream.seek(0));
         ASSERT_TRUE(stream >> map);
         auto inserted = map.emplace(41);
         ASSERT_TRUE(inserted);
-        EXPECT_EQ(*inserted, low + 32);
+        EXPECT_EQ(*inserted, LOW + 32);
         EXPECT_EQ(map.value(*inserted), 41);
         auto following = map.next_id();
         ASSERT_TRUE(following);
-        EXPECT_EQ(*following, low + 34);
+        EXPECT_EQ(*following, LOW + 34);
     };
     check.template operator()<IdMap<std::int64_t, int>>();
     check.template operator()<IdMap<std::uint64_t, int>>();
@@ -203,12 +203,12 @@ TEST(IdMapTest, EqualityComparesEntriesAndRangeButNotCursor) {
         ASSERT_TRUE(right.try_emplace(9, 17));
         ASSERT_TRUE(left.next_id());
         EXPECT_EQ(left, right);
-        auto different_min = Store::template with_range<0, 3>();
-        auto different_max = Store::template with_range<1, 4>();
-        ASSERT_TRUE(different_min.try_emplace(9, 17));
-        ASSERT_TRUE(different_max.try_emplace(9, 17));
-        EXPECT_NE(left, different_min);
-        EXPECT_NE(left, different_max);
+        auto differentMin = Store::template with_range<0, 3>();
+        auto differentMax = Store::template with_range<1, 4>();
+        ASSERT_TRUE(differentMin.try_emplace(9, 17));
+        ASSERT_TRUE(differentMax.try_emplace(9, 17));
+        EXPECT_NE(left, differentMin);
+        EXPECT_NE(left, differentMax);
         ASSERT_TRUE(right.try_emplace(1, 17));
         EXPECT_NE(left, right);
     };
@@ -240,12 +240,12 @@ TEST(IdMapTest, WireOrderAndLegacyEntriesPreserveFollowingSentinel) {
     ASSERT_TRUE(duplicates >> decoded);
     EXPECT_EQ(decoded.size(), 1u);
     EXPECT_EQ(decoded.value(9), 0x11);
-    auto legacy_cursor = decoded.next_id();
-    ASSERT_TRUE(legacy_cursor);
-    EXPECT_EQ(*legacy_cursor, 3);
-    auto duplicate_sentinel = duplicates.read<std::uint8_t>();
-    ASSERT_TRUE(duplicate_sentinel);
-    EXPECT_EQ(*duplicate_sentinel, 0xa5);
+    auto legacyCursor = decoded.next_id();
+    ASSERT_TRUE(legacyCursor);
+    EXPECT_EQ(*legacyCursor, 3);
+    auto duplicateSentinel = duplicates.read<std::uint8_t>();
+    ASSERT_TRUE(duplicateSentinel);
+    EXPECT_EQ(*duplicateSentinel, 0xa5);
 }
 
 TEST(IdMapTest, MalformedDecodeRetainsExistingEntriesRangeAndCursor) {

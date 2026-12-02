@@ -15,13 +15,13 @@ namespace {
 // Independent small-image reference. Its test positions and scale products
 // are far below the range where binary64 could obscure a half-integer.
 #pragma float_control(precise, on, push)
-[[gnu::noinline]] int scalarNearestIndex(unsigned position, float scale) {
+[[gnu::noinline]] int scalar_nearest_index(unsigned position, float scale) {
     return static_cast<int>(std::round(static_cast<double>(position) / static_cast<double>(scale)));
 }
 #pragma float_control(pop)
 
 // Preserve the original byte-oriented get/set behavior without vector division.
-std::expected<Image, StarException> scalarNearest(Image const& source, Vec2F const& scale) {
+std::expected<Image, StarException> scalar_nearest(Image const& source, Vec2F const& scale) {
     Vec2U size;
     for (unsigned axis = 0; axis < 2; ++axis)
         size[axis] = std::max(static_cast<unsigned>(std::round(
@@ -31,7 +31,7 @@ std::expected<Image, StarException> scalarNearest(Image const& source, Vec2F con
     for (unsigned y = 0; y < size[1]; ++y) {
         for (unsigned x = 0; x < size[0]; ++x) {
             auto pixel = source.clamp(
-                Vec2I(scalarNearestIndex(x, scale[0]), scalarNearestIndex(y, scale[1])));
+                Vec2I(scalar_nearest_index(x, scale[0]), scalar_nearest_index(y, scale[1])));
             auto assigned = result.set(x, y, pixel);
             if (!assigned)
                 return std::unexpected(std::move(assigned.error()));
@@ -40,7 +40,7 @@ std::expected<Image, StarException> scalarNearest(Image const& source, Vec2F con
     return result;
 }
 
-Image patternedImage(Vec2U size, PixelFormat format) {
+Image patterned_image(Vec2U size, PixelFormat format) {
     Image image(size, format);
     for (unsigned y = 0; y < size[1]; ++y) {
         for (unsigned x = 0; x < size[0]; ++x) {
@@ -54,14 +54,14 @@ Image patternedImage(Vec2U size, PixelFormat format) {
     return image;
 }
 
-void expectSameImage(Image const& actual, Image const& expected) {
+void expect_same_image(Image const& actual, Image const& expected) {
     ASSERT_EQ(actual.size(), expected.size());
     ASSERT_EQ(actual.pixel_format(), expected.pixel_format());
     ASSERT_EQ(actual.span().size(), expected.span().size());
     EXPECT_TRUE(std::equal(actual.span().begin(), actual.span().end(), expected.span().begin()));
 }
 
-void expectCroppedMatchesFull(Image const& source, Vec2F const& scale) {
+void expect_cropped_matches_full(Image const& source, Vec2F const& scale) {
     for (bool nearest : {true, false}) {
         auto full = nearest ? scale_nearest(source, scale) : scale_bilinear(source, scale);
         ASSERT_TRUE(full);
@@ -85,7 +85,7 @@ void expectCroppedMatchesFull(Image const& source, Vec2F const& scale) {
                                   : scale_bilinear_cropped(source, scale, window);
             ASSERT_TRUE(expected);
             ASSERT_TRUE(actual);
-            expectSameImage(*actual, *expected);
+            expect_same_image(*actual, *expected);
         }
     }
 }
@@ -107,19 +107,19 @@ TEST(ImageScalingTest, ExtentsRoundExactBinaryFactorsBeforeCheckingRange) {
 
     // (2^32 - 2^23 + 1) * (1 - 2^-24)
     // = 4286578433.5 - 2^-24. A binary64 product already rounds to the tie.
-    auto below_half = scaled_image_size(Vec2U(4286578689u, 1), Vec2F(0x1.fffffep-1f, 1));
-    ASSERT_TRUE(below_half);
-    EXPECT_EQ(*below_half, Vec2U(4286578433u, 1));
+    auto belowHalf = scaled_image_size(Vec2U(4286578689u, 1), Vec2F(0x1.fffffep-1f, 1));
+    ASSERT_TRUE(belowHalf);
+    EXPECT_EQ(*belowHalf, Vec2U(4286578433u, 1));
 
     auto tiny = std::bit_cast<float>(0x00000001u);
-    auto zero_extent = scaled_image_size(Vec2U(max, max), Vec2F(tiny, -0.0f));
-    ASSERT_TRUE(zero_extent);
-    EXPECT_EQ(*zero_extent, Vec2U(1, 1));
+    auto zeroExtent = scaled_image_size(Vec2U(max, max), Vec2F(tiny, -0.0f));
+    ASSERT_TRUE(zeroExtent);
+    EXPECT_EQ(*zeroExtent, Vec2U(1, 1));
     EXPECT_FALSE(scaled_image_size(Vec2U(1, 1), Vec2F(std::bit_cast<float>(0x80000001u), 1)));
 }
 
 TEST(ImageScalingTest, DirectivesRetainBinary32ExtentsForScaleAndCrop) {
-    auto source = patternedImage(Vec2U(3, 1), PixelFormat::RGB24);
+    auto source = patterned_image(Vec2U(3, 1), PixelFormat::RGB24);
     // The exact binary-factor product is below 2.5, but the historical
     // binary32 product is 2.5. Textual crops can name that third column.
     auto exact = scale_nearest(source, Vec2F(0.8333333f, 1));
@@ -139,7 +139,7 @@ TEST(ImageScalingTest, DirectivesRetainBinary32ExtentsForScaleAndCrop) {
         ASSERT_TRUE(cropped);
         auto expected = scaled->sub_image(Vec2U(2, 0), Vec2U(1, 1));
         ASSERT_TRUE(expected);
-        expectSameImage(*cropped, *expected);
+        expect_same_image(*cropped, *expected);
 
         DirectivesGroup overshoot{String(scale + "?crop=2;0;4;1")};
         auto rejected = overshoot.apply_new_image(source);
@@ -149,25 +149,25 @@ TEST(ImageScalingTest, DirectivesRetainBinary32ExtentsForScaleAndCrop) {
 }
 
 TEST(ImageScalingTest, DirectiveExtentPolicyKeepsAdjacentLargeCoordinatesExact) {
-    constexpr auto legacy = ImageScaleExtent::LegacyDirective;
+    constexpr auto LEGACY = ImageScaleExtent::LegacyDirective;
     // The first axis must not round the input; the second must not round the
     // product (3 * 5592405.5 = 16777216.5) before taking its half-up extent.
-    auto size = scaled_image_size(Vec2U(16777217, 3), Vec2F(1, 5592405.5f), legacy);
+    auto size = scaled_image_size(Vec2U(16777217, 3), Vec2F(1, 5592405.5f), LEGACY);
     ASSERT_TRUE(size);
     EXPECT_EQ(*size, Vec2U(16777217, 16777217));
 
-    auto source = patternedImage(Vec2U(3, 1), PixelFormat::RGBA32);
+    auto source = patterned_image(Vec2U(3, 1), PixelFormat::RGBA32);
     Vec2F scale(5592409, 1);
     // The exact extent is 16777227, not the binary32 product 16777228.
     RectI last(16777226, 0, 16777227, 1);
-    ASSERT_TRUE(scaled_crop_fits(source, scale, last, legacy));
-    auto cropped = scale_nearest_cropped(source, scale, last, legacy);
+    ASSERT_TRUE(scaled_crop_fits(source, scale, last, LEGACY));
+    auto cropped = scale_nearest_cropped(source, scale, last, LEGACY);
     ASSERT_TRUE(cropped);
     EXPECT_EQ(cropped->get32(0, 0), source.get32(2, 0));
     RectI overshoot(16777227, 0, 16777228, 1);
-    EXPECT_FALSE(scaled_crop_fits(source, scale, overshoot, legacy));
-    EXPECT_FALSE(scale_bilinear_cropped(source, scale, overshoot, legacy));
-    EXPECT_FALSE(scaled_image_size(Vec2U(2, 1), Vec2F(2147483648.0f, 1), legacy));
+    EXPECT_FALSE(scaled_crop_fits(source, scale, overshoot, LEGACY));
+    EXPECT_FALSE(scale_bilinear_cropped(source, scale, overshoot, LEGACY));
+    EXPECT_FALSE(scaled_image_size(Vec2U(2, 1), Vec2F(2147483648.0f, 1), LEGACY));
 }
 
 TEST(ImageScalingTest, DirectiveCropPreservesAdjacentLargeEndpointsAndFractionalTruncation) {
@@ -205,15 +205,15 @@ TEST(ImageScalingTest, NearestMatchesScalarReferenceAcrossByteFormatsAndSizes) {
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
         for (auto size :
              {Vec2U(1, 1), Vec2U(1, 7), Vec2U(7, 1), Vec2U(2, 3), Vec2U(7, 5), Vec2U(31, 17)}) {
-            Image source = patternedImage(size, format);
+            Image source = patterned_image(size, format);
             for (auto scale :
                  {Vec2F(1, 1), Vec2F(2, 2), Vec2F(0.5f, 0.75f), Vec2F(1.5f, 2.5f),
                   Vec2F(0.15384616f, 0.15384616f), Vec2F(2.0f / 3.0f, 1.125f), Vec2F(0.01f, 3)}) {
-                auto expected = scalarNearest(source, scale);
+                auto expected = scalar_nearest(source, scale);
                 auto actual = scale_nearest(source, scale);
                 ASSERT_TRUE(expected);
                 ASSERT_TRUE(actual);
-                expectSameImage(*actual, *expected);
+                expect_same_image(*actual, *expected);
             }
         }
     }
@@ -222,15 +222,15 @@ TEST(ImageScalingTest, NearestMatchesScalarReferenceAcrossByteFormatsAndSizes) {
 TEST(ImageScalingTest, NearestRoundsHalfUpAndClampsLastPixel) {
     for (auto format :
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
-        Image source = patternedImage(Vec2U(3, 3), format);
+        Image source = patterned_image(Vec2U(3, 3), format);
         auto actual = scale_nearest(source, Vec2F(2, 2));
         ASSERT_TRUE(actual);
         ASSERT_EQ(actual->size(), Vec2U(6, 6));
-        constexpr std::array<unsigned, 6> indices{0, 1, 1, 2, 2, 2};
+        constexpr std::array<unsigned, 6> INDICES{0, 1, 1, 2, 2, 2};
         for (unsigned y = 0; y < 6; ++y) {
             for (unsigned x = 0; x < 6; ++x) {
                 auto pixel = actual->get_rgb(x, y);
-                auto expected = source.get_rgb(indices[x], indices[y]);
+                auto expected = source.get_rgb(INDICES[x], INDICES[y]);
                 ASSERT_TRUE(pixel);
                 ASSERT_TRUE(expected);
                 EXPECT_EQ(*pixel, *expected) << "pixel " << x << "," << y;
@@ -247,17 +247,17 @@ TEST(ImageScalingTest, DirectiveNearestRetainsLegacyDivisionHalfBoundary) {
     // directive rounds the binary32 quotient of 19.5 up to source index 20.
     for (auto format :
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
-        Image source = patternedImage(Vec2U(27, 27), format);
-        auto expected = scalarNearest(source, Vec2F(0.15384616f, 0.15384616f));
+        Image source = patterned_image(Vec2U(27, 27), format);
+        auto expected = scalar_nearest(source, Vec2F(0.15384616f, 0.15384616f));
         ASSERT_TRUE(expected);
         auto direct = scale_nearest(source, Vec2F(0.15384616f, 0.15384616f));
         ASSERT_TRUE(direct);
-        expectSameImage(*direct, *expected);
+        expect_same_image(*direct, *expected);
         ASSERT_EQ(direct->size(), Vec2U(4, 4));
-        constexpr std::array<unsigned, 4> indices{0, 6, 13, 19};
-        for (unsigned y = 0; y < indices.size(); ++y) {
-            for (unsigned x = 0; x < indices.size(); ++x) {
-                auto selected = source.get_rgb(indices[x], indices[y]);
+        constexpr std::array<unsigned, 4> INDICES{0, 6, 13, 19};
+        for (unsigned y = 0; y < INDICES.size(); ++y) {
+            for (unsigned x = 0; x < INDICES.size(); ++x) {
+                auto selected = source.get_rgb(INDICES[x], INDICES[y]);
                 auto actual = direct->get_rgb(x, y);
                 ASSERT_TRUE(selected);
                 ASSERT_TRUE(actual);
@@ -268,11 +268,11 @@ TEST(ImageScalingTest, DirectiveNearestRetainsLegacyDivisionHalfBoundary) {
         DirectivesGroup directives(String("?scalenearest=0.15384616;0.15384616"));
         auto processed = directives.apply_new_image(source);
         ASSERT_TRUE(processed);
-        constexpr std::array<unsigned, 4> legacy_indices{0, 6, 13, 20};
+        constexpr std::array<unsigned, 4> LEGACY_INDICES{0, 6, 13, 20};
         ASSERT_EQ(processed->size(), Vec2U(4, 4));
-        for (unsigned y = 0; y < legacy_indices.size(); ++y) {
-            for (unsigned x = 0; x < legacy_indices.size(); ++x) {
-                auto selected = source.get_rgb(legacy_indices[x], legacy_indices[y]);
+        for (unsigned y = 0; y < LEGACY_INDICES.size(); ++y) {
+            for (unsigned x = 0; x < LEGACY_INDICES.size(); ++x) {
+                auto selected = source.get_rgb(LEGACY_INDICES[x], LEGACY_INDICES[y]);
                 auto actual = processed->get_rgb(x, y);
                 ASSERT_TRUE(selected);
                 ASSERT_TRUE(actual);
@@ -284,7 +284,7 @@ TEST(ImageScalingTest, DirectiveNearestRetainsLegacyDivisionHalfBoundary) {
         auto last = processed->sub_image(Vec2U(3, 3), Vec2U(1, 1));
         ASSERT_TRUE(cropped);
         ASSERT_TRUE(last);
-        expectSameImage(*cropped, *last);
+        expect_same_image(*cropped, *last);
     }
 }
 
@@ -313,11 +313,11 @@ TEST(ImageScalingTest, NearestEmptyAxesProduceZeroedMinimumDimensions) {
 }
 
 TEST(ImageScalingTest, NearestZeroScaleKeepsFirstSourceCoordinate) {
-    constexpr std::array<unsigned, 6> columns{0, 1, 1, 2, 2, 2};
-    constexpr std::array<unsigned, 8> rows{0, 1, 1, 2, 2, 3, 3, 3};
+    constexpr std::array<unsigned, 6> COLUMNS{0, 1, 1, 2, 2, 2};
+    constexpr std::array<unsigned, 8> ROWS{0, 1, 1, 2, 2, 3, 3, 3};
     for (auto format :
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
-        Image source = patternedImage(Vec2U(3, 4), format);
+        Image source = patterned_image(Vec2U(3, 4), format);
         for (auto scale : {Vec2F(0, 2), Vec2F(2, 0), Vec2F(0, 0)}) {
             auto actual = scale_nearest(source, scale);
             ASSERT_TRUE(actual);
@@ -327,7 +327,7 @@ TEST(ImageScalingTest, NearestZeroScaleKeepsFirstSourceCoordinate) {
                 for (unsigned x = 0; x < actual->width(); ++x) {
                     auto pixel = actual->get(x, y);
                     auto expected =
-                        source.get(scale[0] == 0 ? 0 : columns[x], scale[1] == 0 ? 0 : rows[y]);
+                        source.get(scale[0] == 0 ? 0 : COLUMNS[x], scale[1] == 0 ? 0 : ROWS[y]);
                     ASSERT_TRUE(pixel);
                     ASSERT_TRUE(expected);
                     EXPECT_EQ(*pixel, *expected);
@@ -340,16 +340,16 @@ TEST(ImageScalingTest, NearestZeroScaleKeepsFirstSourceCoordinate) {
 TEST(ImageScalingTest, NearestFloatFormatsRetainLegacyByteSetterBehavior) {
     for (auto format : {PixelFormat::RGB_F, PixelFormat::RGBA_F}) {
         Image source(3, 2, format);
-        constexpr std::array<float, 4> pixel{0.125f, 0.25f, 0.75f, 0.5f};
+        constexpr std::array<float, 4> PIXEL{0.125f, 0.25f, 0.75f, 0.5f};
         for (std::size_t offset = 0; offset < source.span().size();
              offset += source.bytes_per_pixel())
-            std::memcpy(source.span().data() + offset, pixel.data(), source.bytes_per_pixel());
+            std::memcpy(source.span().data() + offset, PIXEL.data(), source.bytes_per_pixel());
         for (auto scale : {Vec2F(1, 1), Vec2F(2, 1.5f), Vec2F(0.5f, 0.75f)}) {
-            auto expected = scalarNearest(source, scale);
+            auto expected = scalar_nearest(source, scale);
             auto actual = scale_nearest(source, scale);
             ASSERT_TRUE(expected);
             ASSERT_TRUE(actual);
-            expectSameImage(*actual, *expected);
+            expect_same_image(*actual, *expected);
             // Image::set(Vec4B) currently leaves float storage zeroed; copying the
             // raw float pixels here would silently introduce different semantics.
             EXPECT_TRUE(std::all_of(actual->span().begin(), actual->span().end(),
@@ -362,11 +362,11 @@ TEST(ImageScalingTest, CroppedScalesMatchFullScaleThenSubImageAcrossByteFormats)
     for (auto format :
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
         for (auto size : {Vec2U(1, 1), Vec2U(1, 7), Vec2U(7, 1), Vec2U(2, 3), Vec2U(27, 27)}) {
-            auto source = patternedImage(size, format);
+            auto source = patterned_image(size, format);
             for (auto scale :
                  {Vec2F(1, 1), Vec2F(2, 2), Vec2F(0.5f, 0.75f), Vec2F(1.5f, 2.5f),
                   Vec2F(0.15384616f, 0.15384616f), Vec2F(2.0f / 3.0f, 1.125f), Vec2F(0.01f, 3)})
-                expectCroppedMatchesFull(source, scale);
+                expect_cropped_matches_full(source, scale);
         }
     }
 }
@@ -374,7 +374,7 @@ TEST(ImageScalingTest, CroppedScalesMatchFullScaleThenSubImageAcrossByteFormats)
 TEST(ImageScalingTest, CroppedNearestRetainsAbsoluteDivisionHalfBoundary) {
     for (auto format :
          {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
-        auto source = patternedImage(Vec2U(27, 27), format);
+        auto source = patterned_image(Vec2U(27, 27), format);
         auto scale = Vec2F(0.15384616f, 0.15384616f);
         auto full = scale_nearest(source, scale);
         ASSERT_TRUE(full);
@@ -383,7 +383,7 @@ TEST(ImageScalingTest, CroppedNearestRetainsAbsoluteDivisionHalfBoundary) {
         auto expected = full->sub_image(Vec2U(2, 2), Vec2U(2, 2));
         ASSERT_TRUE(cropped);
         ASSERT_TRUE(expected);
-        expectSameImage(*cropped, *expected);
+        expect_same_image(*cropped, *expected);
         auto selected = source.get(19, 19);
         auto pixel = cropped->get(1, 1);
         ASSERT_TRUE(selected);
@@ -398,17 +398,17 @@ TEST(ImageScalingTest, CroppedScalesRetainEmptyZeroAndFloatBehavior) {
         for (auto size : {Vec2U(0, 0), Vec2U(0, 3), Vec2U(4, 0), Vec2U(3, 2)}) {
             Image source(size, format);
             if (source.bytes_per_pixel() > 4) {
-                constexpr std::array<float, 4> pixel{0.125f, 0.25f, 0.75f, 0.5f};
+                constexpr std::array<float, 4> PIXEL{0.125f, 0.25f, 0.75f, 0.5f};
                 for (std::size_t offset = 0; offset < source.span().size();
                      offset += source.bytes_per_pixel())
-                    std::memcpy(source.span().data() + offset, pixel.data(),
+                    std::memcpy(source.span().data() + offset, PIXEL.data(),
                                 source.bytes_per_pixel());
             } else {
-                source = patternedImage(size, format);
+                source = patterned_image(size, format);
             }
             for (auto scale : {Vec2F(1, 1), Vec2F(2, 1.5f), Vec2F(0.5f, 0.75f), Vec2F(0, 2),
                                Vec2F(2, 0), Vec2F(0, 0)})
-                expectCroppedMatchesFull(source, scale);
+                expect_cropped_matches_full(source, scale);
         }
     }
 }
@@ -424,7 +424,7 @@ TEST(ImageScalingTest, CroppedBilinearPreservesUnpremultipliedAlphaAndHiddenRgb)
         ASSERT_TRUE(cropped);
         auto expected = full->sub_image(Vec2U(), Vec2U(2, 1));
         ASSERT_TRUE(expected);
-        expectSameImage(*cropped, *expected);
+        expect_same_image(*cropped, *expected);
         auto hidden = cropped->get_rgb(0, 0);
         auto interpolated = cropped->get_rgb(1, 0);
         ASSERT_TRUE(hidden);
@@ -451,7 +451,7 @@ TEST(ImageScalingTest, BilinearCombinesBothRationalWeightsBeforeTruncating) {
 }
 
 TEST(ImageScalingTest, DirectiveBilinearCropUsesTheSameSamplesAsFullScale) {
-    auto source = patternedImage(Vec2U(7, 5), PixelFormat::RGBA32);
+    auto source = patterned_image(Vec2U(7, 5), PixelFormat::RGBA32);
     DirectivesGroup full(String("?scalebilinear=1.5;1.25"));
     auto scaled = full.apply_new_image(source);
     ASSERT_TRUE(scaled);
@@ -460,17 +460,17 @@ TEST(ImageScalingTest, DirectiveBilinearCropUsesTheSameSamplesAsFullScale) {
     auto expected = scaled->sub_image(Vec2U(1, 1), Vec2U(8, 4));
     ASSERT_TRUE(cropped);
     ASSERT_TRUE(expected);
-    expectSameImage(*cropped, *expected);
+    expect_same_image(*cropped, *expected);
 }
 
 TEST(ImageScalingTest, BicubicRetainsShiftedTapsSignedOvershootAndChannelIndependence) {
     Image source(4, 4, PixelFormat::BGRA32);
-    constexpr std::array<std::uint8_t, 4> overshoot{255, 0, 0, 255};
+    constexpr std::array<std::uint8_t, 4> OVERSHOOT{255, 0, 0, 255};
     for (unsigned y = 0; y < 4; ++y)
         for (unsigned x = 0; x < 4; ++x)
             source.set32(x, y,
-                         Vec4B(overshoot[x], 255 - overshoot[x], 5 + 10 * x + 20 * y + 4 * x * y,
-                               overshoot[y]));
+                         Vec4B(OVERSHOOT[x], 255 - OVERSHOOT[x], 5 + 10 * x + 20 * y + 4 * x * y,
+                               OVERSHOOT[y]));
 
     auto scaled = scale_bicubic(source, Vec2F(2, 2));
     ASSERT_TRUE(scaled);
@@ -488,18 +488,18 @@ TEST(ImageScalingTest, CroppedSamplingResolvesAdjacentPositionsAboveBinary32Rang
     source.set32(0, 0, Vec4B(255, 51, 0, 0));
     source.set32(1, 0, Vec4B(100, 50, 10, 100));
     source.set32(2, 0, Vec4B(99, 1, 11, 255));
-    constexpr int factor = 100000000;
-    Vec2F scale(factor, 1);
-    RectI nearest_window(factor / 2 - 1, 0, factor / 2 + 2, 1);
-    auto nearest = scale_nearest_cropped(source, scale, nearest_window);
+    constexpr int FACTOR = 100000000;
+    Vec2F scale(FACTOR, 1);
+    RectI nearestWindow(FACTOR / 2 - 1, 0, FACTOR / 2 + 2, 1);
+    auto nearest = scale_nearest_cropped(source, scale, nearestWindow);
     ASSERT_TRUE(nearest);
     ASSERT_EQ(nearest->size(), Vec2U(3, 1));
     EXPECT_EQ(nearest->get32(0, 0), source.get32(0, 0));
     EXPECT_EQ(nearest->get32(1, 0), source.get32(1, 0));
     EXPECT_EQ(nearest->get32(2, 0), source.get32(1, 0));
 
-    RectI linear_window(factor - 1, 0, factor + 2, 1);
-    auto linear = scale_bilinear_cropped(source, scale, linear_window);
+    RectI linearWindow(FACTOR - 1, 0, FACTOR + 2, 1);
+    auto linear = scale_bilinear_cropped(source, scale, linearWindow);
     ASSERT_TRUE(linear);
     ASSERT_EQ(linear->size(), Vec2U(3, 1));
     // The outer samples differ from index 1 by exactly 1/factor, so
@@ -510,7 +510,7 @@ TEST(ImageScalingTest, CroppedSamplingResolvesAdjacentPositionsAboveBinary32Rang
 }
 
 TEST(ImageScalingTest, CroppedScaleComputesSmallWindowOfLargeOutput) {
-    auto source = patternedImage(Vec2U(2, 2), PixelFormat::RGBA32);
+    auto source = patterned_image(Vec2U(2, 2), PixelFormat::RGBA32);
     auto scale = Vec2F(256, 256);
     RectI window(Vec2I(101, 222), Vec2I(225, 227));
     for (bool nearest : {true, false}) {
@@ -521,7 +521,7 @@ TEST(ImageScalingTest, CroppedScaleComputesSmallWindowOfLargeOutput) {
         ASSERT_TRUE(cropped);
         auto expected = full->sub_image(Vec2U(window.min()), Vec2U(window.size()));
         ASSERT_TRUE(expected);
-        expectSameImage(*cropped, *expected);
+        expect_same_image(*cropped, *expected);
     }
 
     // The hypothetical full image here would occupy 160 petabytes. The cropped
@@ -534,7 +534,7 @@ TEST(ImageScalingTest, CroppedScaleComputesSmallWindowOfLargeOutput) {
         auto cropped = nearest ? scale_nearest_cropped(source, scale, window)
                                : scale_bilinear_cropped(source, scale, window);
         ASSERT_TRUE(cropped);
-        expectSameImage(*cropped, Image::filled(Vec2U(2, 3), Vec4B(73, 129, 211, 0)));
+        expect_same_image(*cropped, Image::filled(Vec2U(2, 3), Vec4B(73, 129, 211, 0)));
     }
 }
 

@@ -67,56 +67,58 @@ std::expected<Star::ByteArray, Star::StarException> whole_metadata_digest(Star::
     return digest.compute();
 }
 
-using BenchmarkFixtures::AssetKind;
+using benchmark_fixtures::AssetKind;
 
 void enumerate_paths(benchmark::State& state, AssetKind kind) {
     auto count = static_cast<std::size_t>(state.range(0));
-    BenchmarkFixtures::with_asset_provider(state, kind, count, "enumeration", "Wrong path count",
-                                           [&](auto const& source, auto const& paths, auto const&) {
-                                               // Commutative because providers need not enumerate in the same order.
-                                               auto fingerprint = [](Star::String const& path) {
-                                                   std::size_t hash = 0;
-                                                   for (unsigned char byte : path.utf8())
-                                                       hash = hash * 31 + byte;
-                                                   return hash;
-                                               };
-                                               std::size_t expected = 0;
-                                               for (auto const& path : paths)
-                                                   expected += fingerprint(path);
-                                               for (auto _ : state) {
-                                                   std::size_t total = 0, seen = 0;
-                                                   auto visit = [&](Star::String const& path)
-                                                       -> std::expected<void, Star::StarException> {
-                                                       total += fingerprint(path);
-                                                       ++seen;
-                                                       return {};
-                                                   };
-                                                   auto result = source->for_each_path(visit);
-                                                   if (!result || total != expected ||
-                                                       seen != count) {
-                                                       state.SkipWithError(
-                                                           !result ? result.error().what()
-                                                                   : "Wrong path enumeration");
-                                                       break;
-                                                   }
-                                               }
-                                               state.SetItemsProcessed(state.iterations() * count);
-                                           });
+    benchmark_fixtures::with_asset_provider(state, kind, count, "enumeration", "Wrong path count",
+                                            [&](auto const& source, auto const& paths,
+                                                auto const&) {
+                                                // Commutative because providers need not enumerate in the same order.
+                                                auto fingerprint = [](Star::String const& path) {
+                                                    std::size_t hash = 0;
+                                                    for (unsigned char byte : path.utf8())
+                                                        hash = hash * 31 + byte;
+                                                    return hash;
+                                                };
+                                                std::size_t expected = 0;
+                                                for (auto const& path : paths)
+                                                    expected += fingerprint(path);
+                                                for (auto _ : state) {
+                                                    std::size_t total = 0, seen = 0;
+                                                    auto visit = [&](Star::String const& path)
+                                                        -> std::expected<void,
+                                                                         Star::StarException> {
+                                                        total += fingerprint(path);
+                                                        ++seen;
+                                                        return {};
+                                                    };
+                                                    auto result = source->for_each_path(visit);
+                                                    if (!result || total != expected ||
+                                                        seen != count) {
+                                                        state.SkipWithError(
+                                                            !result ? result.error().what()
+                                                                    : "Wrong path enumeration");
+                                                        break;
+                                                    }
+                                                }
+                                                state.SetItemsProcessed(state.iterations() * count);
+                                            });
 }
 
 BENCHMARK_CAPTURE(enumerate_paths, Directory, AssetKind::directory)->Arg(4096)->UseRealTime();
 BENCHMARK_CAPTURE(enumerate_paths, Packed, AssetKind::packed)->Arg(4096)->UseRealTime();
 BENCHMARK_CAPTURE(enumerate_paths, Memory, AssetKind::memory)->Arg(4096)->UseRealTime();
 
-void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool digest_workload) {
+void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool digestWorkload) {
     auto count = static_cast<std::size_t>(state.range(0));
-    BenchmarkFixtures::
+    benchmark_fixtures::
         with_asset_provider(state, kind, count, "batch-benchmark",
                             "Batch fixture indexed an incorrect number of files",
                             [&](auto const& source, auto const& paths, auto const& payloads) {
                                 std::vector<std::reference_wrapper<Star::String const>> requests;
                                 requests.reserve(count);
-                                Star::Sha256Hasher reader_digest;
+                                Star::Sha256Hasher readerDigest;
                                 // Paths are already in canonical lowercase sorted order. Validate real reader
                                 // sizes and payloads, then use their serialized bytes as the digest oracle.
                                 for (std::size_t i = 0; i != count; ++i) {
@@ -145,11 +147,11 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
                                         state.SkipWithError(serialized.error().what());
                                         return;
                                     }
-                                    reader_digest.push(paths[i]);
-                                    reader_digest.push(*serialized);
+                                    readerDigest.push(paths[i]);
+                                    readerDigest.push(*serialized);
                                 }
-                                auto expected_digest = reader_digest.compute();
-                                auto validate_sizes =
+                                auto expectedDigest = readerDigest.compute();
+                                auto validateSizes =
                                     [&](SizeResults const& sizes) -> std::optional<std::string> {
                                     if (sizes.size() != count)
                                         return "Batch query returned an incorrect result count";
@@ -163,15 +165,15 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
                                     }
                                     return {};
                                 };
-                                for (bool use_batch : {false, true}) {
-                                    auto sizes = use_batch ? batch_size_query(*source, requests)
-                                                           : scalar_size_query(*source, requests);
-                                    if (auto error = validate_sizes(sizes)) {
+                                for (bool useBatch : {false, true}) {
+                                    auto sizes = useBatch ? batch_size_query(*source, requests)
+                                                          : scalar_size_query(*source, requests);
+                                    if (auto error = validateSizes(sizes)) {
                                         state.SkipWithError(*error);
                                         return;
                                     }
-                                    auto digest = whole_metadata_digest(*source, use_batch);
-                                    if (!digest || *digest != expected_digest) {
+                                    auto digest = whole_metadata_digest(*source, useBatch);
+                                    if (!digest || *digest != expectedDigest) {
                                         state.SkipWithError(!digest ? digest.error().what()
                                                                     : "Metadata digest differs "
                                                                       "from reader-size oracle");
@@ -180,11 +182,11 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
                                 }
                                 for (auto _ : state) {
                                     (void)_;
-                                    if (digest_workload) {
+                                    if (digestWorkload) {
                                         auto digest = whole_metadata_digest(*source, batch);
                                         benchmark::DoNotOptimize(digest);
                                         state.PauseTiming();
-                                        bool valid = digest && *digest == expected_digest;
+                                        bool valid = digest && *digest == expectedDigest;
                                         if (!valid)
                                             state.SkipWithError(
                                                 !digest
@@ -198,7 +200,7 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
                                                            : scalar_size_query(*source, requests);
                                         benchmark::DoNotOptimize(sizes);
                                         state.PauseTiming();
-                                        auto error = validate_sizes(sizes);
+                                        auto error = validateSizes(sizes);
                                         if (error)
                                             state.SkipWithError(*error);
                                         state.ResumeTiming();
@@ -209,7 +211,7 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
                                 state.SetItemsProcessed(state.iterations() *
                                                         static_cast<std::int64_t>(count));
                                 state.SetLabel(
-                                    digest_workload
+                                    digestWorkload
                                         ? "whole single-provider metadata digest: "
                                           "enumerate/lower/sort + queries + DataStream lengths + "
                                           "SHA256; not "
@@ -222,11 +224,11 @@ void asset_batch(benchmark::State& state, AssetKind kind, bool batch, bool diges
 // Measure the real Assets factory, not a second implementation of its regex
 // loop. Fixture construction is excluded; index, digest and shutdown costs
 // are included for both versions.
-void filtered_directory(benchmark::State& state, bool scan_only) {
+void filtered_directory(benchmark::State& state, bool scanOnly) {
     Star::RandomService random{0x415353455453};
     Star::Logger logger;
     logger.remove_stdout_sink();
-    Star::LogMap log_map;
+    Star::LogMap logMap;
     auto directory = Star::File::temporary_directory(random);
     if (!directory) {
         state.SkipWithError(directory.error().what());
@@ -237,7 +239,7 @@ void filtered_directory(benchmark::State& state, bool scan_only) {
             state.SkipWithError(result.error().what());
     });
     Star::Sha256Hasher oracle;
-    auto add_file = [&](Star::String const& name, Star::String const& content, bool included) {
+    auto addFile = [&](Star::String const& name, Star::String const& content, bool included) {
         auto result = Star::File::write_file(content, Star::File::relative_to(*directory, name));
         if (result && included) {
             auto size = Star::DataStreamBuffer::serialize(
@@ -250,22 +252,22 @@ void filtered_directory(benchmark::State& state, bool scan_only) {
         }
         return result;
     };
-    constexpr std::array<std::string_view, 4> extensions{"png", "object", "wav", "config"};
+    constexpr std::array<std::string_view, 4> EXTENSIONS{"png", "object", "wav", "config"};
     auto count = state.range(0);
     for (std::int64_t i = 0; i < count; ++i) {
-        auto type = static_cast<std::size_t>(i % extensions.size());
-        auto name = Star::format("asset-{:05}.{}", i, extensions[type]);
-        if (auto added = add_file(name, "{}", type % 2 == 1); !added) {
+        auto type = static_cast<std::size_t>(i % EXTENSIONS.size());
+        auto name = Star::format("asset-{:05}.{}", i, EXTENSIONS[type]);
+        if (auto added = addFile(name, "{}", type % 2 == 1); !added) {
             state.SkipWithError(added.error().what());
             return;
         }
     }
-    if (auto added = add_file("preload.config", "[]", true); !added) {
+    if (auto added = addFile("preload.config", "[]", true); !added) {
         state.SkipWithError(added.error().what());
         return;
     }
     auto expected = oracle.compute();
-    if (scan_only) {
+    if (scanOnly) {
         Star::StringList patterns{R"(^/interface/)", R"(\.(png|frames)$)", R"(\.(ogg|wav)$)"};
         for (auto _ : state) {
             auto index = Star::DirectoryAssetSource::create(logger, *directory, patterns);
@@ -284,7 +286,7 @@ void filtered_directory(benchmark::State& state, bool scan_only) {
     settings.digestIgnore = {R"(^/interface/)", R"(\.(png|frames)$)", R"(\.(ogg|wav)$)"};
     Star::StringList sources{*directory};
     for (auto _ : state) {
-        auto assets = Star::Assets::create(logger, random, log_map, settings, sources);
+        auto assets = Star::Assets::create(logger, random, logMap, settings, sources);
         if (!assets || (*assets)->digest() != expected) {
             state.SkipWithError(!assets ? assets.error().what()
                                         : "Filtered Assets digest differs from independent oracle");

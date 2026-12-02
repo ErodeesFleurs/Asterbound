@@ -2,7 +2,7 @@ export module star.benchmark_byte_fingerprint;
 
 import std;
 
-export namespace BenchmarkFixtures {
+export namespace benchmark_fixtures {
 
 inline std::uint64_t fingerprint(std::span<std::byte const> bytes) {
     std::uint64_t hash = 14695981039346656037ull;
@@ -15,4 +15,4 @@ inline std::uint64_t fingerprint(std::span<char const> bytes) {
     return fingerprint(std::as_bytes(bytes));
 }
 
-}  // namespace BenchmarkFixtures
+}  // namespace benchmark_fixtures

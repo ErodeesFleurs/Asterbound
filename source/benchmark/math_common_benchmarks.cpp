@@ -42,13 +42,13 @@ struct Input {
 
 template <std::floating_point T>
 std::array<Input<T>, 64> make_input() {
-    constexpr std::array<long double, 16> values{-1024.75L, -32.5L, -12.25L, -6.5L,   -1.75L, -1.0L,
+    constexpr std::array<long double, 16> VALUES{-1024.75L, -32.5L, -12.25L, -6.5L,   -1.75L, -1.0L,
                                                  -0.125L,   -0.0L,  0.0L,    0.125L,  0.5L,   1.0L,
                                                  1.75L,     6.5L,   32.25L,  1024.75L};
     std::array<Input<T>, 64> result;
     for (std::size_t i = 0; i < result.size(); ++i)
-        result[i] = {static_cast<T>(values[i % values.size()]),
-                     static_cast<T>(values[(i * 7 + 3) % values.size()]),
+        result[i] = {static_cast<T>(VALUES[i % VALUES.size()]),
+                     static_cast<T>(VALUES[(i * 7 + 3) % VALUES.size()]),
                      static_cast<T>(i % 4 == 3   ? 0
                                     : i % 4 == 0 ? 8
                                     : i % 4 == 1 ? 10
@@ -56,19 +56,19 @@ std::array<Input<T>, 64> make_input() {
     return result;
 }
 
-template <Operation Op, std::floating_point T>
+template <Operation op, std::floating_point T>
 T evaluate(Input<T> const& input) {
-    if constexpr (Op == Operation::Fraction)
+    if constexpr (op == Operation::Fraction)
         return Star::fractional_part(input.value);
-    else if constexpr (Op == Operation::Modulo)
+    else if constexpr (op == Operation::Modulo)
         return Star::positive_mod(input.value, input.period);
-    else if constexpr (Op == Operation::Wrap)
+    else if constexpr (op == Operation::Wrap)
         return Star::wrap_difference(input.value, input.other, input.period);
-    else if constexpr (Op == Operation::Normalize)
+    else if constexpr (op == Operation::Normalize)
         return Star::normalize_angle(input.value);
-    else if constexpr (Op == Operation::Difference)
+    else if constexpr (op == Operation::Difference)
         return Star::angle_difference(input.value, input.other);
-    else if constexpr (Op == Operation::Approach)
+    else if constexpr (op == Operation::Approach)
         return Star::approach_angle(input.other, input.value, T(0.125));
     else
         return static_cast<T>(Star::near_equal(input.value, input.other, 2)) +
@@ -87,30 +87,30 @@ long double reference_mod(long double value, long double period) {
 }
 
 long double reference_angle(long double value) {
-    constexpr auto pi = 3.141592653589793238462643383279502884L;
-    auto result = std::remainder(value, 2 * pi);
-    return result >= pi ? result - 2 * pi : result;
+    constexpr auto PI = 3.141592653589793238462643383279502884L;
+    auto result = std::remainder(value, 2 * PI);
+    return result >= PI ? result - 2 * PI : result;
 }
 
-template <Operation Op, std::floating_point T>
+template <Operation op, std::floating_point T>
 bool validate(Input<T> const& input, T actual) {
     long double value = input.value, other = input.other, period = input.period;
     long double expected;
-    if constexpr (Op == Operation::Fraction)
+    if constexpr (op == Operation::Fraction)
         expected = value - std::floor(value);
-    else if constexpr (Op == Operation::Modulo)
+    else if constexpr (op == Operation::Modulo)
         expected = reference_mod(value, period);
-    else if constexpr (Op == Operation::Wrap) {
+    else if constexpr (op == Operation::Wrap) {
         expected = reference_mod(value, period) - reference_mod(other, period);
         if (expected > period / 2)
             expected -= period;
         else if (expected < -period / 2)
             expected += period;
-    } else if constexpr (Op == Operation::Normalize)
+    } else if constexpr (op == Operation::Normalize)
         expected = reference_angle(value);
-    else if constexpr (Op == Operation::Difference)
+    else if constexpr (op == Operation::Difference)
         expected = reference_angle(other - value);
-    else if constexpr (Op == Operation::Approach) {
+    else if constexpr (op == Operation::Approach) {
         auto delta = reference_angle(other - value);
         expected = reference_angle(value + std::clamp(delta, -0.125L, 0.125L));
     } else {
@@ -124,38 +124,38 @@ bool validate(Input<T> const& input, T actual) {
     // interval violations or long-double downcasts.
     auto tolerance =
         static_cast<long double>(std::numeric_limits<T>::epsilon()) *
-        (Op == Operation::Normalize || Op == Operation::Difference || Op == Operation::Approach
+        (op == Operation::Normalize || op == Operation::Difference || op == Operation::Approach
              ? 32
              : 8);
     return std::abs(static_cast<long double>(actual) - expected) <= tolerance;
 }
 #pragma float_control(pop)
-template <Operation Op, std::floating_point T>
+template <Operation op, std::floating_point T>
 void numeric(benchmark::State& state) {
     auto input = make_input<T>();
-    if constexpr (Op == Operation::Near) {
-        constexpr auto minimum = std::numeric_limits<T>::min();
-        constexpr auto epsilon = std::numeric_limits<T>::epsilon();
-        input[0] = {T(1), T(1) + epsilon, T(0)};
-        input[1] = {T(1), T(1) + T(4) * epsilon, T(0)};
-        input[2] = {minimum, T(0), T(0)};
-        input[3] = {T(3) * minimum, T(0), T(0)};
-        input[4] = {-minimum, T(0), T(0)};
+    if constexpr (op == Operation::Near) {
+        constexpr auto MINIMUM = std::numeric_limits<T>::min();
+        constexpr auto EPSILON = std::numeric_limits<T>::epsilon();
+        input[0] = {T(1), T(1) + EPSILON, T(0)};
+        input[1] = {T(1), T(1) + T(4) * EPSILON, T(0)};
+        input[2] = {MINIMUM, T(0), T(0)};
+        input[3] = {T(3) * MINIMUM, T(0), T(0)};
+        input[4] = {-MINIMUM, T(0), T(0)};
     }
-    if constexpr (Op == Operation::Normalize || Op == Operation::Difference ||
-                  Op == Operation::Approach)
+    if constexpr (op == Operation::Normalize || op == Operation::Difference ||
+                  op == Operation::Approach)
         for (auto& item : input) {
             item.value /= T(128);
             item.other /= T(128);
         }
-    if constexpr (Op == Operation::Wrap) {
+    if constexpr (op == Operation::Wrap) {
         input[0] = {T(4), T(0), T(8)};
         input[1] = {T(0), T(4), T(8)};
     }
     auto count = static_cast<std::size_t>(state.range(0));
     std::array<T, 64> output{};
     for (auto const& item : input)
-        if (!validate<Op>(item, evaluate<Op>(item))) {
+        if (!validate<op>(item, evaluate<op>(item))) {
             state.SkipWithError("complete independent numeric output differs");
             return;
         }
@@ -163,13 +163,13 @@ void numeric(benchmark::State& state) {
         (void)_;
         benchmark::ClobberMemory();
         for (std::size_t i = 0; i < count; ++i)
-            output[i] = evaluate<Op>(input[i]);
+            output[i] = evaluate<op>(input[i]);
         benchmark::DoNotOptimize(output);
         benchmark::ClobberMemory();
     }
     Fingerprints fingerprints;
     for (std::size_t i = 0; i < count; ++i) {
-        if (!validate<Op>(input[i], output[i])) {
+        if (!validate<op>(input[i], output[i])) {
             state.SkipWithError("actual timed numeric output differs from independent oracle");
             return;
         }
@@ -179,10 +179,10 @@ void numeric(benchmark::State& state) {
         Fingerprints::add(fingerprints.output, Fingerprints::bits(output[i]));
     }
     state.SetLabel(fingerprints.label(
-        Op == Operation::Normalize || Op == Operation::Difference || Op == Operation::Approach
+        op == Operation::Normalize || op == Operation::Difference || op == Operation::Approach
             ? "one result/item; independent numerical oracle; angle output bits may differ by "
               "version"
-        : Op == Operation::Near ? "two predicates/item; normal-threshold and epsilon boundaries"
+        : op == Operation::Near ? "two predicates/item; normal-threshold and epsilon boundaries"
                                 : "one scalar result/item; shared finite valid domain"));
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
@@ -300,10 +300,10 @@ void byte_quantization(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-template <Operation Op, std::floating_point T>
+template <Operation op, std::floating_point T>
 void register_numeric(std::string_view type, std::string_view operation) {
     auto name = std::format("MathCommon/{}/{}", type, operation);
-    benchmark::RegisterBenchmark(name.c_str(), numeric<Op, T>)->Arg(1)->Arg(64);
+    benchmark::RegisterBenchmark(name.c_str(), numeric<op, T>)->Arg(1)->Arg(64);
 }
 
 template <std::floating_point T>

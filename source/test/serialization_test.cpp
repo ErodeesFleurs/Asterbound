@@ -107,8 +107,8 @@ TEST(DataStreamTest, MatrixRowMajorWireBytesAndDefaultReadFactory) {
 }
 
 TEST(DataStreamTest, ColorRetainsFourFloatChannelsInBothByteOrders) {
-    std::array<std::uint8_t, 16> const big_endian{0x3f, 0x80, 0, 0, 0x3f, 0,    0, 0,
-                                                  0,    0,    0, 0, 0x3e, 0x80, 0, 0};
+    std::array<std::uint8_t, 16> const bigEndian{0x3f, 0x80, 0, 0, 0x3f, 0,    0, 0,
+                                                 0,    0,    0, 0, 0x3e, 0x80, 0, 0};
     auto const color = Color::rgba_f(1.0f, 0.5f, 0.0f, 0.25f);
     for (auto order : {ByteOrder::BigEndian, ByteOrder::LittleEndian}) {
         DataStreamBuffer stream;
@@ -116,9 +116,9 @@ TEST(DataStreamTest, ColorRetainsFourFloatChannelsInBothByteOrders) {
         ASSERT_TRUE(stream << color);
         ASSERT_TRUE(stream << std::uint8_t{0x7e});
         ASSERT_EQ(stream.size(), 17u);
-        for (std::size_t i = 0; i < big_endian.size(); ++i)
+        for (std::size_t i = 0; i < bigEndian.size(); ++i)
             EXPECT_EQ(static_cast<std::uint8_t>(stream.data()[i]),
-                      big_endian[order == ByteOrder::BigEndian ? i : i ^ 3u]);
+                      bigEndian[order == ByteOrder::BigEndian ? i : i ^ 3u]);
         ASSERT_TRUE(stream.seek(0));
         auto decoded = stream.read<Color>();
         ASSERT_TRUE(decoded);
@@ -149,7 +149,7 @@ TEST(DataStreamTest, MatrixTruncationKeepsCompletedRowPrefixAndReportsFailure) {
 }
 
 template <typename T>
-void testMap(T const& map) {
+void test_map(T const& map) {
     auto byteArray = DataStreamBuffer::serialize_map_container(map);
     ASSERT_TRUE(byteArray);
     auto mapOut = DataStreamBuffer::deserialize_map_container<T>(byteArray->span());
@@ -172,9 +172,9 @@ TEST(DataStreamTest, All) {
 
     Map<String, int> map3 = {};
 
-    testMap(map1);
-    testMap(map2);
-    testMap(map3);
+    test_map(map1);
+    test_map(map2);
+    test_map(map3);
 }
 
 TEST(DataStreamTest, SequenceWireBytesAndTruncatedPrefix) {

@@ -14,7 +14,7 @@ import star.root_loader;
 
 using namespace Star;
 
-void removeCommonPrefix(StringList& a, StringList& b) {
+void remove_common_prefix(StringList& a, StringList& b) {
     while (!a.empty() && !b.empty() && a[0] == b[0]) {
         a.erase_at(0);
         b.erase_at(0);
@@ -22,7 +22,7 @@ void removeCommonPrefix(StringList& a, StringList& b) {
 }
 
 [[nodiscard]]
-std::expected<String, StarException> createRelativePath(String fromFile, String toFile) {
+std::expected<String, StarException> create_relative_path(String fromFile, String toFile) {
     auto fromDirectory = File::is_directory(fromFile);
     if (!fromDirectory)
         return std::unexpected(std::move(fromDirectory.error()));
@@ -40,7 +40,7 @@ std::expected<String, StarException> createRelativePath(String fromFile, String 
     auto toParts = toPath->split_any("/\\");
     if (!toParts)
         return std::unexpected(std::move(toParts.error()));
-    removeCommonPrefix(*fromParts, *toParts);
+    remove_common_prefix(*fromParts, *toParts);
     StringList relativeParts;
     for (std::size_t i = 0; i < fromParts->size(); ++i)
         relativeParts.push_back("..");
@@ -49,8 +49,8 @@ std::expected<String, StarException> createRelativePath(String fromFile, String 
 }
 
 [[nodiscard]]
-std::expected<std::optional<Json>, StarException> repairTileset(Json tileset, String const& mapPath,
-                                                                String const& tilesetPath) {
+std::expected<std::optional<Json>, StarException>
+repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
     auto external = tileset.contains("source");
     if (!external)
         return std::unexpected(std::move(external.error()));
@@ -69,7 +69,7 @@ std::expected<std::optional<Json>, StarException> repairTileset(Json tileset, St
     if (!*exists)
         return std::unexpected(
             StarException::format("Tileset {} does not exist. Can't repair {}", filename, mapPath));
-    auto relativePath = createRelativePath(mapPath, filename);
+    auto relativePath = create_relative_path(mapPath, filename);
     if (!relativePath)
         return std::unexpected(std::move(relativePath.error()));
     return std::optional<Json>{
@@ -84,7 +84,7 @@ std::expected<std::optional<Json>, StarException> repair(Json mapJson, String co
         return std::unexpected(std::move(tilesets.error()));
     bool changed = false;
     for (auto& tileset : *tilesets) {
-        auto fixed = repairTileset(tileset, mapPath, tilesetPath);
+        auto fixed = repair_tileset(tileset, mapPath, tilesetPath);
         if (!fixed)
             return std::unexpected(std::move(fixed.error()));
         if (*fixed) {
@@ -101,7 +101,7 @@ std::expected<std::optional<Json>, StarException> repair(Json mapJson, String co
 }
 
 [[nodiscard]]
-std::expected<void, StarException> forEachRecursiveFileMatch(
+std::expected<void, StarException> for_each_recursive_file_match(
     Logger& logger, String const& dirName, String const& filenameSuffix,
     std::function<std::expected<void, StarException>(String const&)> const& func) {
     auto entries = File::directory_entries(dirName);
@@ -124,7 +124,7 @@ std::expected<void, StarException> forEachRecursiveFileMatch(
             }
         }
         if (entry.second) {
-            auto visited = forEachRecursiveFileMatch(logger, entryPath, filenameSuffix, func);
+            auto visited = for_each_recursive_file_match(logger, entryPath, filenameSuffix, func);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
         } else {
@@ -142,36 +142,40 @@ std::expected<void, StarException> forEachRecursiveFileMatch(
 }
 
 [[nodiscard]]
-std::expected<void, StarException> fixEmbeddedTilesets(Logger& logger, String const& searchRoot,
-                                                       String const& tilesetPath) {
-    return forEachRecursiveFileMatch(logger, searchRoot, ".json",
-                                     [&](String const& path) -> std::expected<void, StarException> {
-                                         auto contents = File::read_file_string(path);
-                                         if (!contents)
-                                             return std::unexpected(std::move(contents.error()));
-                                         auto json = Json::parse_json(*contents);
-                                         if (!json)
-                                             return std::unexpected(std::move(json.error()));
-                                         auto hasTilesets = json->contains("tilesets");
-                                         if (!hasTilesets)
-                                             return std::unexpected(std::move(hasTilesets.error()));
-                                         if (!*hasTilesets)
-                                             return {};
-                                         auto fixed = repair(std::move(*json), path, tilesetPath);
-                                         if (!fixed)
-                                             return std::unexpected(std::move(fixed.error()));
-                                         if (!*fixed)
-                                             return {};
-                                         auto text = (**fixed).repr(2, true);
-                                         if (!text)
-                                             return std::unexpected(std::move(text.error()));
-                                         // Finish validation and serialization before replacing the original file.
-                                         auto written =
-                                             File::overwrite_file_with_rename(*text, path);
-                                         if (!written)
-                                             return std::unexpected(std::move(written.error()));
-                                         return logger.info("Repaired {}", path);
-                                     });
+std::expected<void, StarException> fix_embedded_tilesets(Logger& logger, String const& searchRoot,
+                                                         String const& tilesetPath) {
+    return for_each_recursive_file_match(logger, searchRoot, ".json",
+                                         [&](String const& path)
+                                             -> std::expected<void, StarException> {
+                                             auto contents = File::read_file_string(path);
+                                             if (!contents)
+                                                 return std::unexpected(
+                                                     std::move(contents.error()));
+                                             auto json = Json::parse_json(*contents);
+                                             if (!json)
+                                                 return std::unexpected(std::move(json.error()));
+                                             auto hasTilesets = json->contains("tilesets");
+                                             if (!hasTilesets)
+                                                 return std::unexpected(
+                                                     std::move(hasTilesets.error()));
+                                             if (!*hasTilesets)
+                                                 return {};
+                                             auto fixed =
+                                                 repair(std::move(*json), path, tilesetPath);
+                                             if (!fixed)
+                                                 return std::unexpected(std::move(fixed.error()));
+                                             if (!*fixed)
+                                                 return {};
+                                             auto text = (**fixed).repr(2, true);
+                                             if (!text)
+                                                 return std::unexpected(std::move(text.error()));
+                                             // Finish validation and serialization before replacing the original file.
+                                             auto written =
+                                                 File::overwrite_file_with_rename(*text, path);
+                                             if (!written)
+                                                 return std::unexpected(std::move(written.error()));
+                                             return logger.info("Repaired {}", path);
+                                         });
 }
 
 int main(int argc, char* argv[]) {
@@ -179,20 +183,20 @@ int main(int argc, char* argv[]) {
         auto nativeRuntime = NativeRuntime::create();
         if (!nativeRuntime)
             return std::unexpected(std::move(nativeRuntime.error()));
-        auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Info, false, {}});
-        if (!root_loader)
-            return std::unexpected(std::move(root_loader.error()));
-        root_loader->set_summary(
+        auto rootLoader = RootLoader::create({{}, {}, {}, LogLevel::Info, false, {}});
+        if (!rootLoader)
+            return std::unexpected(std::move(rootLoader.error()));
+        rootLoader->set_summary(
             "Replaces embedded tilesets in Tiled JSON files with references to external tilesets. "
             "Assumes tilesets are available in the packed assets.");
-        root_loader->add_argument("searchRoot", OptionParser::Required);
-        root_loader->add_argument("tilesetsPath", OptionParser::Required);
-        auto initialized = root_loader->command_init_or_die(native_arguments(argc, argv));
+        rootLoader->add_argument("searchRoot", OptionParser::Required);
+        rootLoader->add_argument("tilesetsPath", OptionParser::Required);
+        auto initialized = rootLoader->command_init_or_die(native_arguments(argc, argv));
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto const& options = initialized->second;
-        auto fixed = fixEmbeddedTilesets(initialized->first->logger(), options.arguments[0],
-                                         options.arguments[1]);
+        auto fixed = fix_embedded_tilesets(initialized->first->logger(), options.arguments[0],
+                                           options.arguments[1]);
         if (!fixed)
             return std::unexpected(std::move(fixed.error()));
         return 0;

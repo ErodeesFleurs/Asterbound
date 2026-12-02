@@ -90,47 +90,47 @@ struct Graph {
     std::vector<Edge> edges;
     std::map<int, double> heuristic;
     int goal = 9;
-    std::vector<int> heuristic_goals;
+    std::vector<int> heuristicGoals;
     std::vector<int> examined;
     std::vector<int> expanded;
     std::vector<int> validated;
-    std::vector<int> rejected_ends;
-    std::array<unsigned, 4> callback_calls{};
+    std::vector<int> rejectedEnds;
+    std::array<unsigned, 4> callbackCalls{};
     Failure failure = Failure::None;
-    StarException callback_error = OutOfRangeException("astar-callback-payload", false);
+    StarException callbackError = OutOfRangeException("astar-callback-payload", false);
 };
 
 // Each callback owns its graph; no fixture or Search callback retains a raw
 // borrow of a stack-local graph, node, edge, or another Search's metadata.
-Search make_search(std::shared_ptr<Graph> graph, bool return_best = false,
-                   std::optional<double> max_f_score = {},
-                   std::optional<unsigned> max_nodes_to_search = {}, bool validate_end = false) {
+Search make_search(std::shared_ptr<Graph> graph, bool returnBest = false,
+                   std::optional<double> maxFScore = {},
+                   std::optional<unsigned> maxNodesToSearch = {}, bool validateEnd = false) {
     std::optional<Search::ValidateEndFunction> validator;
-    if (validate_end) {
+    if (validateEnd) {
         validator = [graph](Edge const& edge) -> std::expected<bool, StarException> {
-            ++graph->callback_calls[3];
+            ++graph->callbackCalls[3];
             graph->validated.push_back(edge.target.id);
             if (graph->failure == Failure::Validator)
-                return std::unexpected(graph->callback_error);
-            return std::ranges::find(graph->rejected_ends, edge.target.id) ==
-                   graph->rejected_ends.end();
+                return std::unexpected(graph->callbackError);
+            return std::ranges::find(graph->rejectedEnds, edge.target.id) ==
+                   graph->rejectedEnds.end();
         };
     }
     return Search(
         [graph](Node const& node, Node const& goal) -> std::expected<double, StarException> {
-            ++graph->callback_calls[0];
-            graph->heuristic_goals.push_back(goal.id);
+            ++graph->callbackCalls[0];
+            graph->heuristicGoals.push_back(goal.id);
             if ((graph->failure == Failure::StartHeuristic && node.id == 0) ||
                 (graph->failure == Failure::NeighborHeuristic && node.id == 1))
-                return std::unexpected(graph->callback_error);
+                return std::unexpected(graph->callbackError);
             auto found = graph->heuristic.find(node.id);
             return found == graph->heuristic.end() ? 0.0 : found->second;
         },
         [graph](Node const& node, List<Edge>& neighbors) -> std::expected<void, StarException> {
-            ++graph->callback_calls[1];
+            ++graph->callbackCalls[1];
             graph->expanded.push_back(node.id);
             if (graph->failure == Failure::Neighbors)
-                return std::unexpected(graph->callback_error);
+                return std::unexpected(graph->callbackError);
             for (auto const& edge : graph->edges) {
                 if (edge.source == node)
                     neighbors.push_back(edge);
@@ -138,13 +138,13 @@ Search make_search(std::shared_ptr<Graph> graph, bool return_best = false,
             return {};
         },
         [graph](Node const& node) -> std::expected<bool, StarException> {
-            ++graph->callback_calls[2];
+            ++graph->callbackCalls[2];
             graph->examined.push_back(node.id);
             if (graph->failure == Failure::Goal)
-                return std::unexpected(graph->callback_error);
+                return std::unexpected(graph->callbackError);
             return node.id == graph->goal;
         },
-        return_best, std::move(validator), max_f_score, max_nodes_to_search);
+        returnBest, std::move(validator), maxFScore, maxNodesToSearch);
 }
 
 std::shared_ptr<Graph> rediscovery_graph() {
@@ -210,10 +210,10 @@ TEST(AStar, StaleQueuedCandidatesConsumeBudgetWithoutExpandingTwice) {
         ASSERT_FALSE(graph->examined.empty());
         EXPECT_EQ(graph->examined.back(), candidate);
     }
-    auto before_stale = graph->callback_calls;
+    auto beforeStale = graph->callbackCalls;
     expect_status(search, std::nullopt, 0);
     expect_status(search, std::nullopt, 1);  // obsolete A=100, not C=150
-    EXPECT_EQ(graph->callback_calls, before_stale);
+    EXPECT_EQ(graph->callbackCalls, beforeStale);
     expect_status(search, false, 1);
     EXPECT_EQ(graph->examined, (std::vector<int>{0, 2, 1, 3}));
     EXPECT_EQ(graph->expanded, graph->examined);
@@ -235,9 +235,9 @@ TEST(AStar, DisplacedAndImprovedEarlyCandidatesResumeWithTinyBudgets) {
     EXPECT_EQ(graph->examined, (std::vector<int>{0, 1}));
     expect_status(search, std::nullopt, 1);
     EXPECT_EQ(graph->examined, (std::vector<int>{0, 1, 2}));
-    auto before_stale = graph->callback_calls;
+    auto beforeStale = graph->callbackCalls;
     expect_status(search, std::nullopt, 1);  // displaced A8
-    EXPECT_EQ(graph->callback_calls, before_stale);
+    EXPECT_EQ(graph->callbackCalls, beforeStale);
     expect_status(search, false, 1);
     EXPECT_EQ(graph->expanded, (std::vector<int>{0, 1, 2, 3}));
     expect_path(search, {1}, 0.5);
@@ -265,7 +265,7 @@ TEST(AStar, ClosestPartialFailureAndExtractionNeverTurnIntoSuccess) {
     ASSERT_TRUE(search.start(Node(0), Node(9)));
     expect_status(search, false);
     expect_path(search, {1}, 2);
-    auto calls = graph->callback_calls;
+    auto calls = graph->callbackCalls;
     expect_status(search, false, 0);
     expect_status(search, false);
     auto extracted = search.extract_result();
@@ -275,23 +275,23 @@ TEST(AStar, ClosestPartialFailureAndExtractionNeverTurnIntoSuccess) {
     EXPECT_FALSE(search.extract_result());
     expect_status(search, false, 0);
     expect_status(search, false);
-    EXPECT_EQ(graph->callback_calls, calls);
+    EXPECT_EQ(graph->callbackCalls, calls);
 }
 
 TEST(AStar, ClosestFallbackUsesNodeOrderForEqualHeuristicsAndFiltersInvalidEnds) {
-    for (bool reject_first_tie : {false, true}) {
+    for (bool rejectFirstTie : {false, true}) {
         auto graph = std::make_shared<Graph>();
         graph->heuristic = {{0, 10}, {1, 2}, {2, 2}, {3, 1}};
         graph->edges = {{1, Node(0), Node(2)}, {20, Node(0), Node(1)}, {1, Node(0), Node(3)}};
-        graph->rejected_ends = reject_first_tie ? std::vector<int>{1, 3} : std::vector<int>{3};
+        graph->rejectedEnds = rejectFirstTie ? std::vector<int>{1, 3} : std::vector<int>{3};
         auto search = make_search(graph, true, {}, {}, true);
         ASSERT_TRUE(search.start(Node(0), Node(9)));
         expect_status(search, false);
-        expect_path(search, {reject_first_tie ? 2 : 1}, reject_first_tie ? 1 : 20);
+        expect_path(search, {rejectFirstTie ? 2 : 1}, rejectFirstTie ? 1 : 20);
         EXPECT_EQ(graph->validated, (std::vector<int>{1, 2, 3}));
-        auto calls = graph->callback_calls;
+        auto calls = graph->callbackCalls;
         expect_status(search, false);
-        EXPECT_EQ(graph->callback_calls, calls);
+        EXPECT_EQ(graph->callbackCalls, calls);
     }
 }
 
@@ -328,10 +328,10 @@ TEST(AStar, ZeroBudgetDoesNotEvaluateEvenAnImmediatelySuccessfulStart) {
     graph->goal = 0;
     auto search = make_search(graph);
     ASSERT_TRUE(search.start(Node(0), Node(0)));
-    auto calls = graph->callback_calls;
+    auto calls = graph->callbackCalls;
     expect_status(search, std::nullopt, 0);
     expect_status(search, std::nullopt, 0);
-    EXPECT_EQ(graph->callback_calls, calls);
+    EXPECT_EQ(graph->callbackCalls, calls);
     EXPECT_FALSE(search.result());
     expect_status(search, true, 1);
     ASSERT_TRUE(search.result());
@@ -341,10 +341,10 @@ TEST(AStar, ZeroBudgetDoesNotEvaluateEvenAnImmediatelySuccessfulStart) {
     EXPECT_TRUE(extracted->empty());
     EXPECT_FALSE(search.result());
     EXPECT_FALSE(search.extract_result());
-    calls = graph->callback_calls;
+    calls = graph->callbackCalls;
     expect_status(search, true, 0);
     expect_status(search, true);
-    EXPECT_EQ(graph->callback_calls, calls);
+    EXPECT_EQ(graph->callbackCalls, calls);
     graph->goal = 9;
     ASSERT_TRUE(search.start(Node(0), Node(9)));
     expect_status(search, false);
@@ -358,7 +358,7 @@ TEST(AStar, RestartAndFindPathReplaceOldGoalsResultsAndActiveFrontiers) {
     expect_status(search, std::nullopt, 1);
     graph->goal = 2;
     ASSERT_TRUE(search.start(Node(0), Node(2)));
-    EXPECT_EQ(graph->heuristic_goals.back(), 2);
+    EXPECT_EQ(graph->heuristicGoals.back(), 2);
     EXPECT_FALSE(search.result());
     expect_status(search, true);
     expect_path(search, {2}, 1);
@@ -367,16 +367,16 @@ TEST(AStar, RestartAndFindPathReplaceOldGoalsResultsAndActiveFrontiers) {
     ASSERT_TRUE(found);
     ASSERT_TRUE(found->get());
     EXPECT_EQ(path_targets(*found->get()), (std::vector<int>{2, 1}));
-    EXPECT_EQ(graph->heuristic_goals.back(), 1);
+    EXPECT_EQ(graph->heuristicGoals.back(), 1);
     graph->goal = 99;
     ASSERT_TRUE(search.start(Node(2), Node(99)));
-    EXPECT_EQ(graph->heuristic_goals.back(), 99);
+    EXPECT_EQ(graph->heuristicGoals.back(), 99);
     EXPECT_FALSE(search.result());
     expect_status(search, false);
     EXPECT_FALSE(search.result());
     graph->goal = 9;
     ASSERT_TRUE(search.start(Node(0), Node(9)));
-    EXPECT_EQ(graph->heuristic_goals.back(), 9);
+    EXPECT_EQ(graph->heuristicGoals.back(), 9);
     expect_status(search, true);
     expect_path(search, {2, 1, 9}, 3);
 }
@@ -414,21 +414,21 @@ TEST(AStar, ActiveMovesAndSelfMoveKeepEarlyAndQueuedStateUsable) {
     auto destination = make_search(std::make_shared<Graph>());
     destination = std::move(moved);
     EXPECT_FALSE(moved.result());
-    auto& same_search = destination;
-    destination = std::move(same_search);
+    auto& sameSearch = destination;
+    destination = std::move(sameSearch);
     expect_status(destination, true, 3);
     expect_path(destination, {2, 1, 9}, 3);
     auto completed = std::move(destination);
     EXPECT_FALSE(destination.result());
     expect_path(completed, {2, 1, 9}, 3);
-    auto completed_assignment = make_search(std::make_shared<Graph>());
-    completed_assignment = std::move(completed);
+    auto completedAssignment = make_search(std::make_shared<Graph>());
+    completedAssignment = std::move(completed);
     EXPECT_FALSE(completed.result());
-    expect_path(completed_assignment, {2, 1, 9}, 3);
-    auto& same_completed = completed_assignment;
-    completed_assignment = std::move(same_completed);
-    expect_status(completed_assignment, true, 0);
-    expect_path(completed_assignment, {2, 1, 9}, 3);
+    expect_path(completedAssignment, {2, 1, 9}, 3);
+    auto& sameCompleted = completedAssignment;
+    completedAssignment = std::move(sameCompleted);
+    expect_status(completedAssignment, true, 0);
+    expect_path(completedAssignment, {2, 1, 9}, 3);
 }
 
 TEST(AStar, CallbacksAndSearchStateOutliveTheirConstructionScope) {
@@ -458,15 +458,15 @@ TEST(AStar, CallbackFailuresKeepTheirTypedPayloadUntilRestart) {
             ASSERT_FALSE(started);
             EXPECT_TRUE(started.error().is<OutOfRangeException>());
             EXPECT_EQ(std::string(started.error().what()),
-                      std::string(graph->callback_error.what()));
+                      std::string(graph->callbackError.what()));
         } else {
             ASSERT_TRUE(started);
         }
         auto failed = search.explore();
         ASSERT_FALSE(failed);
         EXPECT_TRUE(failed.error().is<OutOfRangeException>());
-        EXPECT_EQ(std::string(failed.error().what()), std::string(graph->callback_error.what()));
-        auto calls = graph->callback_calls;
+        EXPECT_EQ(std::string(failed.error().what()), std::string(graph->callbackError.what()));
+        auto calls = graph->callbackCalls;
         graph->failure = Failure::None;
         for (std::optional<unsigned> budget :
              {std::optional<unsigned>{0}, std::optional<unsigned>{1}, std::optional<unsigned>{}}) {
@@ -474,11 +474,11 @@ TEST(AStar, CallbackFailuresKeepTheirTypedPayloadUntilRestart) {
             ASSERT_FALSE(repeated);
             EXPECT_TRUE(repeated.error().is<OutOfRangeException>());
             EXPECT_EQ(std::string(repeated.error().what()),
-                      std::string(graph->callback_error.what()));
+                      std::string(graph->callbackError.what()));
         }
         EXPECT_FALSE(search.result());
         EXPECT_FALSE(search.extract_result());
-        EXPECT_EQ(graph->callback_calls, calls);
+        EXPECT_EQ(graph->callbackCalls, calls);
         graph->goal = 1;
         ASSERT_TRUE(search.start(Node(0), Node(1)));
         expect_status(search, true);

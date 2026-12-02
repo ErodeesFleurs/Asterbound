@@ -25,10 +25,10 @@ int main(int argc, char** argv) {
         auto nativeRuntime = NativeRuntime::create();
         if (!nativeRuntime)
             return std::unexpected(std::move(nativeRuntime.error()));
-        auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
-        if (!root_loader)
-            return std::unexpected(std::move(root_loader.error()));
-        auto initialized = root_loader->command_init_or_die(native_arguments(argc, argv));
+        auto rootLoader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
+        if (!rootLoader)
+            return std::unexpected(std::move(rootLoader.error()));
+        auto initialized = rootLoader->command_init_or_die(native_arguments(argc, argv));
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto& root = initialized->first;
@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
         String code;
         bool continuation = false;
         while (!std::feof(stdin)) {
-            auto read_line = []() -> std::expected<String, StarException> {
+            auto readLine = []() -> std::expected<String, StarException> {
                 std::string line;
                 for (int byte; (byte = std::fgetc(stdin)) != EOF && byte != '\n';)
                     line.push_back(static_cast<char>(byte));
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
             auto prompted = Star::print("{}", continuation ? ">> " : "> ");
             if (!prompted)
                 return std::unexpected(std::move(prompted.error()));
-            auto line = read_line();
+            auto line = readLine();
             if (!line)
                 return std::unexpected(std::move(line.error()));
             if (continuation)

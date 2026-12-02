@@ -91,7 +91,7 @@ struct BenchmarkSession {
     }
 };
 
-namespace PlatformerBenchmarks {
+namespace platformer_benchmarks {
 
 struct Fixture {
     std::shared_ptr<WorldServer> world;
@@ -101,7 +101,7 @@ struct Fixture {
     unsigned steps;
     unsigned budget;
     bool flying;
-    MaterialId floor_material;
+    MaterialId floorMaterial;
 };
 
 void fingerprint(std::uint64_t& value, std::uint64_t word) {
@@ -141,7 +141,7 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
         if (!gravity)
             return std::unexpected(std::move(gravity.error()));
     }
-    MaterialId floor_material = EMPTY_MATERIAL_ID;
+    MaterialId floorMaterial = EMPTY_MATERIAL_ID;
     if (!flying) {
         auto materials = root.material_database();
         if (!materials)
@@ -149,7 +149,7 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
         auto dirt = (*materials)->material_id("dirt");
         if (!dirt)
             return std::unexpected(std::move(dirt.error()));
-        floor_material = *dirt;
+        floorMaterial = *dirt;
         for (int x = 1018; x < 1066; ++x) {
             Vec2I position(x, 1024);
             auto tile = world->modify_server_tile(position, true);
@@ -161,7 +161,7 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
             (*tile)->get().background = STRUCTURE_MATERIAL_ID;
             auto placed = world->force_modify_tile(position,
                                                    PlaceMaterial{TileLayer::Foreground,
-                                                                 floor_material, MaterialHue(0),
+                                                                 floorMaterial, MaterialHue(0),
                                                                  TileCollisionOverride::Block},
                                                    true);
             if (!placed)
@@ -194,7 +194,7 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
                    steps,
                    budget,
                    flying,
-                   floor_material};
+                   floorMaterial};
 }
 
 std::expected<void, StarException> validate_world(Fixture const& fixture) {
@@ -244,12 +244,12 @@ std::uint64_t input_fingerprint(Fixture const& fixture) {
     fingerprint(value, fixture.steps);
     fingerprint(value, fixture.budget);
     fingerprint(value, fixture.flying);
-    fingerprint(value, fixture.floor_material);
+    fingerprint(value, fixture.floorMaterial);
     fingerprint_float(value, fixture.flying ? 0.0f : 60.0f);
     return value;
 }
 
-std::expected<void, StarException> run_search(Fixture const& fixture, bool check_output,
+std::expected<void, StarException> run_search(Fixture const& fixture, bool checkOutput,
                                               std::uint64_t& output) {
     auto target = fixture.start + Vec2F(static_cast<float>(fixture.steps), 0.0f);
     auto finder = platformer_a_star::PathFinder::create(*fixture.world, fixture.start, target,
@@ -268,7 +268,7 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
                 StarException("Platformer benchmark failed to find its unobstructed route"));
         auto const& path = (*finder)->result();
         benchmark::DoNotOptimize(path);
-        if (!check_output)
+        if (!checkOutput)
             return {};
         if (!path || path->size() != fixture.steps)
             return std::unexpected(StarException(
@@ -279,13 +279,13 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         platformer_a_star::Node previous{fixture.start, {}};
         for (unsigned index = 0; index < fixture.steps; ++index) {
             auto const& edge = (*path)[index];
-            platformer_a_star::Node expected_target{fixture.start +
-                                                        Vec2F(static_cast<float>(index + 1), 0.0f),
-                                                    {}};
-            auto expected_action =
+            platformer_a_star::Node expectedTarget{fixture.start +
+                                                       Vec2F(static_cast<float>(index + 1), 0.0f),
+                                                   {}};
+            auto expectedAction =
                 fixture.flying ? platformer_a_star::Action::Fly : platformer_a_star::Action::Walk;
-            if (edge.source != previous || edge.target != expected_target ||
-                edge.action != expected_action || edge.cost != 1.0f ||
+            if (edge.source != previous || edge.target != expectedTarget ||
+                edge.action != expectedAction || edge.cost != 1.0f ||
                 edge.jumpVelocity != Vec2F(0.0f, 0.0f))
                 return std::unexpected(StarException(
                     "Platformer complete edge differs from independent straight-line oracle"));
@@ -317,7 +317,7 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
         session.fail(state, world.error());
         return;
     }
-    auto close_world = make_scope_exit([&] {
+    auto closeWorld = make_scope_exit([&] {
         if (auto closed = (*world)->close(); !closed)
             session.fail(state, closed.error());
     });
@@ -347,16 +347,16 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
     // platformer neighbor/arc solver is duplicated in this benchmark.
     for (auto _ : state) {
         (void)_;
-        std::uint64_t unused_output = 0;
-        if (auto result = run_search(*fixture, false, unused_output); !result) {
+        std::uint64_t unusedOutput = 0;
+        if (auto result = run_search(*fixture, false, unusedOutput); !result) {
             session.fail(state, result.error());
             return;
         }
     }
-    std::uint64_t checked_output = 14695981039346656037ULL;
-    if (auto checked = run_search(*fixture, true, checked_output); !checked)
+    std::uint64_t checkedOutput = 14695981039346656037ULL;
+    if (auto checked = run_search(*fixture, true, checkedOutput); !checked)
         session.fail(state, checked.error());
-    else if (checked_output != output || input_fingerprint(*fixture) != input)
+    else if (checkedOutput != output || input_fingerprint(*fixture) != input)
         session.fail(state,
                      "Platformer fixture or complete output fingerprint changed after timing");
     if (auto checked = validate_world(*fixture); !checked)
@@ -364,9 +364,9 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
     state.SetItemsProcessed(state.iterations());
 }
 
-}  // namespace PlatformerBenchmarks
+}  // namespace platformer_benchmarks
 
-std::expected<void, StarException> requirePrivateStorage(String const& storage) {
+std::expected<void, StarException> require_private_storage(String const& storage) {
     // A benchmark bootconfig must point at private storage, never a save tree.
     for (std::string_view name : {"player", "universe"}) {
         auto exists = File::exists(File::relative_to(storage, name));
@@ -386,7 +386,7 @@ struct ObjectFixture {
     std::string label;
 };
 
-std::expected<ObjectFixture, StarException> prepareObjects(Root& root) {
+std::expected<ObjectFixture, StarException> prepare_objects(Root& root) {
     auto database = ObjectDatabase::create(root);
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -433,10 +433,10 @@ std::expected<ObjectFixture, StarException> prepareObjects(Root& root) {
     return fixture;
 }
 
-void objectColdParse(benchmark::State& state, BenchmarkSession& session) {
+void object_cold_parse(benchmark::State& state, BenchmarkSession& session) {
     // Validation warms the shared Assets JSON/image caches. Each measured batch
     // has a fresh ObjectDatabase config cache, not cold disk or cold Assets.
-    auto fixture = prepareObjects(session.root);
+    auto fixture = prepare_objects(session.root);
     if (!fixture) {
         session.fail(state, fixture.error());
         return;
@@ -470,8 +470,8 @@ void objectColdParse(benchmark::State& state, BenchmarkSession& session) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(fixture->names.size()));
 }
 
-void objectWarmLookup(benchmark::State& state, BenchmarkSession& session) {
-    auto fixture = prepareObjects(session.root);
+void object_warm_lookup(benchmark::State& state, BenchmarkSession& session) {
+    auto fixture = prepare_objects(session.root);
     if (!fixture) {
         session.fail(state, fixture.error());
         return;
@@ -491,7 +491,7 @@ void objectWarmLookup(benchmark::State& state, BenchmarkSession& session) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(fixture->names.size()));
 }
 
-void projectileColdCatalogParse(benchmark::State& state, BenchmarkSession& session) {
+void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& session) {
     // readConfig is private and construction eagerly parses the entire catalog.
     // Measure the honest public factory, not projectileConfig's cached JSON copy.
     auto reference = ProjectileDatabase::create(session.root);
@@ -562,8 +562,8 @@ void projectileColdCatalogParse(benchmark::State& state, BenchmarkSession& sessi
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(names.size()));
 }
 
-std::expected<String, StarException> chooseWorldKey(Json const& config, String const& group,
-                                                    String const& preferred) {
+std::expected<String, StarException> choose_world_key(Json const& config, String const& group,
+                                                      String const& preferred) {
     auto entries = config.get_object(group);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
@@ -578,7 +578,7 @@ std::expected<String, StarException> chooseWorldKey(Json const& config, String c
     return keys[0];
 }
 
-void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
+void world_layout_to_json(benchmark::State& state, BenchmarkSession& session) {
     auto assets = session.root.assets();
     if (!assets) {
         session.fail(state, assets.error());
@@ -589,21 +589,21 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
         session.fail(state, catalog.error());
         return;
     }
-    auto type = chooseWorldKey(*catalog, "planetTypes", "garden");
-    auto size = chooseWorldKey(*catalog, "planetSizes", "small");
+    auto type = choose_world_key(*catalog, "planetTypes", "garden");
+    auto size = choose_world_key(*catalog, "planetSizes", "small");
     if (!type || !size) {
         session.fail(state, !type ? type.error() : size.error());
         return;
     }
-    constexpr std::uint64_t seed = 0x4f534242454e4348ULL;
-    auto parameters = generate_terrestrial_world_parameters(session.root, *type, *size, seed);
+    constexpr std::uint64_t SEED = 0x4f534242454e4348ULL;
+    auto parameters = generate_terrestrial_world_parameters(session.root, *type, *size, SEED);
     if (!parameters) {
         session.fail(state, parameters.error());
         return;
     }
     // Generate only an in-memory layout. No WorldServer, save file or universe
     // is opened, and generation/round-trip checks are outside the timed loop.
-    auto layout = WorldLayout::build_terrestrial_layout(session.root, **parameters, seed);
+    auto layout = WorldLayout::build_terrestrial_layout(session.root, **parameters, SEED);
     if (!layout) {
         session.fail(state, layout.error());
         return;
@@ -636,7 +636,7 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
         }
     }
     state.SetLabel(
-        Star::format("{}/{}; seed={}; toJson only, no text encoding", *type, *size, seed));
+        Star::format("{}/{}; seed={}; toJson only, no text encoding", *type, *size, SEED));
     for (auto _ : state) {
         (void)_;
         auto stored = layout->to_json();
@@ -649,7 +649,7 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
     state.SetItemsProcessed(state.iterations());
 }
 
-String nestedProfileProgram() {
+String nested_profile_program() {
     std::string source;
     for (unsigned branch = 0; branch != 8; ++branch) {
         for (unsigned leaf = 0; leaf != 8; ++leaf) {
@@ -669,8 +669,8 @@ String nestedProfileProgram() {
     return String(std::move(source));
 }
 
-std::expected<std::shared_ptr<LuaRoot>, StarException> prepareProfile(Root& root,
-                                                                      String const& program) {
+std::expected<std::shared_ptr<LuaRoot>, StarException> prepare_profile(Root& root,
+                                                                       String const& program) {
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
@@ -706,8 +706,8 @@ struct ProfileShape {
     std::array<bool, 64> leaves{};
 };
 
-std::expected<void, StarException> inspectProfile(Json const& entries, std::size_t depth,
-                                                  ProfileShape& shape) {
+std::expected<void, StarException> inspect_profile(Json const& entries, std::size_t depth,
+                                                   ProfileShape& shape) {
     auto array = entries.iterate_array();
     if (!array)
         return std::unexpected(std::move(array.error()));
@@ -738,13 +738,13 @@ std::expected<void, StarException> inspectProfile(Json const& entries, std::size
                     shape.leaves[branch * 8 + leaf] = true;
             }
         }
-        if (auto inspected = inspectProfile(*calls, depth + 1, shape); !inspected)
+        if (auto inspected = inspect_profile(*calls, depth + 1, shape); !inspected)
             return std::unexpected(std::move(inspected.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> requireEmptyProfileDirectory(String const& directory) {
+std::expected<void, StarException> require_empty_profile_directory(String const& directory) {
     auto link = File::is_symlink(directory);
     if (!link)
         return std::unexpected(std::move(link.error()));
@@ -767,7 +767,7 @@ std::expected<void, StarException> requireEmptyProfileDirectory(String const& di
     return {};
 }
 
-std::expected<void, StarException> consumeProfiles(String const& directory, bool validate) {
+std::expected<void, StarException> consume_profiles(String const& directory, bool validate) {
     auto entries = File::directory_entries(directory);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
@@ -792,7 +792,7 @@ std::expected<void, StarException> consumeProfiles(String const& directory, bool
                 if (!json)
                     return std::unexpected(std::move(json.error()));
                 ProfileShape shape;
-                if (auto inspected = inspectProfile(*json, 1, shape); !inspected)
+                if (auto inspected = inspect_profile(*json, 1, shape); !inspected)
                     return std::unexpected(std::move(inspected.error()));
                 if (shape.depth < 3 || shape.nodes < 73 ||
                     !std::ranges::all_of(shape.leaves, [](bool present) { return present; }))
@@ -816,20 +816,20 @@ std::expected<void, StarException> consumeProfiles(String const& directory, bool
     return {};
 }
 
-void luaNestedProfileExport(benchmark::State& state, BenchmarkSession& session) {
+void lua_nested_profile_export(benchmark::State& state, BenchmarkSession& session) {
     auto directory = session.root.to_storage_path("lua");
-    if (auto empty = requireEmptyProfileDirectory(directory); !empty) {
+    if (auto empty = require_empty_profile_directory(directory); !empty) {
         session.fail(state, empty.error());
         return;
     }
-    auto program = nestedProfileProgram();
+    auto program = nested_profile_program();
     auto validate = [&]() -> std::expected<void, StarException> {
-        auto lua = prepareProfile(session.root, program);
+        auto lua = prepare_profile(session.root, program);
         if (!lua)
             return std::unexpected(std::move(lua.error()));
         return (*lua)->shutdown();
     }();
-    auto consumed = consumeProfiles(directory, static_cast<bool>(validate));
+    auto consumed = consume_profiles(directory, static_cast<bool>(validate));
     if (!validate || !consumed) {
         session.fail(state, !validate ? validate.error() : consumed.error());
         return;
@@ -839,10 +839,10 @@ void luaNestedProfileExport(benchmark::State& state, BenchmarkSession& session) 
     for (auto _ : state) {
         (void)_;
         state.PauseTiming();
-        auto lua = prepareProfile(session.root, program);
+        auto lua = prepare_profile(session.root, program);
         if (!lua) {
             session.fail(state, lua.error());
-            if (auto cleaned = consumeProfiles(directory, false); !cleaned)
+            if (auto cleaned = consume_profiles(directory, false); !cleaned)
                 session.fail(state, cleaned.error());
             break;
         }
@@ -851,7 +851,7 @@ void luaNestedProfileExport(benchmark::State& state, BenchmarkSession& session) 
         benchmark::DoNotOptimize(stopped.has_value());
         state.PauseTiming();
         lua->reset();
-        auto exported = consumeProfiles(directory, static_cast<bool>(stopped));
+        auto exported = consume_profiles(directory, static_cast<bool>(stopped));
         if (!stopped || !exported) {
             session.fail(state, !stopped ? stopped.error() : exported.error());
             break;
@@ -1078,7 +1078,7 @@ int main(int argc, char** argv) {
     }
     // Recognized Google Benchmark flags are removed first. Remaining -bootconfig
     // and RootLoader flags retain their normal parser and error handling.
-    Star::BenchmarkLifetime benchmark_lifetime(argc, argv);
+    Star::BenchmarkLifetime benchmarkLifetime(argc, argv);
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
     if (!loader) {
         if (!Star::print(*stderr, "{}\n", loader.error().what()))
@@ -1092,7 +1092,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto& settings = parsed->first;
-    if (auto storage = requirePrivateStorage(settings.storageDirectory); !storage) {
+    if (auto storage = require_private_storage(settings.storageDirectory); !storage) {
         if (!Star::print(*stderr, "{}\n", storage.error().what()))
             return 1;
         return 1;
@@ -1439,17 +1439,17 @@ int main(int argc, char** argv) {
                                          std::ranges::sort(leaves);
                                          if (stems->empty())
                                              return session.fail(state, "No tree stems");
-                                         JsonArray stem_names, leaf_names{""};
+                                         JsonArray stemNames, leafNames{""};
                                          for (auto const& stem : *stems | std::views::take(8))
-                                             stem_names.emplace_back(stem);
+                                             stemNames.emplace_back(stem);
                                          for (auto const& leaf : leaves | std::views::take(8))
-                                             leaf_names.emplace_back(leaf);
+                                             leafNames.emplace_back(leaf);
                                          bool const random = scenario == "RandomSample128";
                                          Json config =
                                              JsonObject{{"type", "tree"},
                                                         {"variants", 16},
-                                                        {"treeStemList", std::move(stem_names)},
-                                                        {"treeFoliageList", std::move(leaf_names)},
+                                                        {"treeStemList", std::move(stemNames)},
+                                                        {"treeFoliageList", std::move(leafNames)},
                                                         {"treeStemHueShiftMax", 90},
                                                         {"treeFoliageHueShiftMax", 60},
                                                         {"distribution",
@@ -1460,9 +1460,9 @@ int main(int argc, char** argv) {
                                                                              {"modulus", 3},
                                                                              {"modulusVariance",
                                                                               0.5}}}};
-                                         constexpr std::uint64_t seed = 0xfedcba9876543210ULL;
+                                         constexpr std::uint64_t SEED = 0xfedcba9876543210ULL;
                                          auto built = BiomeItemDistribution::create(session.root,
-                                                                                    config, seed);
+                                                                                    config, SEED);
                                          if (!built)
                                              return session.fail(state, built.error());
                                          BiomePlaceables placeables;
@@ -1473,7 +1473,7 @@ int main(int argc, char** argv) {
                                          auto mix = [&](std::uint32_t value) {
                                              hash = (hash ^ value) * 1099511628211ull;
                                          };
-                                         auto mix_tree = [&](TreeVariant const& tree) {
+                                         auto mixTree = [&](TreeVariant const& tree) {
                                              for (auto const& name :
                                                   {std::cref(tree.stemName),
                                                    std::cref(tree.foliageName)}) {
@@ -1506,8 +1506,8 @@ int main(int argc, char** argv) {
                                              if (!item)
                                                  return session.fail(state, item.error());
                                              auto const& trees = std::get<TreePair>(*item);
-                                             mix_tree(trees.first);
-                                             mix_tree(trees.second);
+                                             mixTree(trees.first);
+                                             mixTree(trees.second);
                                          }
                                          for (int x = -64; x < 64; ++x) {
                                              auto item = distribution.item_at(x, 17);
@@ -1515,7 +1515,7 @@ int main(int argc, char** argv) {
                                                  return session.fail(state, item.error());
                                              mix(item->has_value());
                                              if (*item)
-                                                 mix_tree(std::get<TreePair>((*item)->get()).first);
+                                                 mixTree(std::get<TreePair>((*item)->get()).first);
                                          }
                                          state.SetLabel(std::to_string(hash));
                                          for (auto _ : state) {
@@ -1525,7 +1525,7 @@ int main(int argc, char** argv) {
                                              } else if (scenario == "Build16") {
                                                  auto result =
                                                      BiomeItemDistribution::create(session.root,
-                                                                                   config, seed);
+                                                                                   config, SEED);
                                                  if (!result)
                                                      return session.fail(state, result.error());
                                                  benchmark::DoNotOptimize(*result);
@@ -1727,63 +1727,67 @@ int main(int argc, char** argv) {
         }
     });
     benchmark::RegisterBenchmark("ObjectDatabase/ColdConfigParse_WarmAssets",
-                                 [&](benchmark::State& state) { objectColdParse(state, session); })
+                                 [&](benchmark::State& state) {
+                                     object_cold_parse(state, session);
+                                 })
         ->Iterations(8)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("ObjectDatabase/WarmConfigLookup",
-                                 [&](benchmark::State& state) { objectWarmLookup(state, session); })
+                                 [&](benchmark::State& state) {
+                                     object_warm_lookup(state, session);
+                                 })
         ->MinTime(0.1)
         ->UseRealTime();
     benchmark::RegisterBenchmark("ProjectileDatabase/ColdEntireCatalogParse_WarmAssets",
                                  [&](benchmark::State& state) {
-                                     projectileColdCatalogParse(state, session);
+                                     projectile_cold_catalog_parse(state, session);
                                  })
         ->Iterations(3)
         ->UseRealTime()
         ->Unit(benchmark::kMillisecond);
     benchmark::RegisterBenchmark("WorldLayout/GeneratedTerrestrialToJson",
                                  [&](benchmark::State& state) {
-                                     worldLayoutToJson(state, session);
+                                     world_layout_to_json(state, session);
                                  })
         ->Iterations(64)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("LuaRoot/NestedProfileShutdownAndExport",
                                  [&](benchmark::State& state) {
-                                     luaNestedProfileExport(state, session);
+                                     lua_nested_profile_export(state, session);
                                  })
         ->Iterations(8)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/flat_walk8",
                                  [&](benchmark::State& state) {
-                                     PlatformerBenchmarks::benchmark_platformer(state, session,
-                                                                                false, 8, 0);
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 false, 8, 0);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/flat_walk32_budget4",
                                  [&](benchmark::State& state) {
-                                     PlatformerBenchmarks::benchmark_platformer(state, session,
-                                                                                false, 32, 4);
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 false, 32, 4);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/fly8",
                                  [&](benchmark::State& state) {
-                                     PlatformerBenchmarks::benchmark_platformer(state, session,
-                                                                                true, 8, 0);
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 true, 8, 0);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Game/AStar/fly32_budget4",
                                  [&](benchmark::State& state) {
-                                     PlatformerBenchmarks::benchmark_platformer(state, session,
-                                                                                true, 32, 4);
+                                     platformer_benchmarks::benchmark_platformer(state, session,
+                                                                                 true, 32, 4);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()

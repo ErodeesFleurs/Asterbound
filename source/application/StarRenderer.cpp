@@ -15,7 +15,7 @@ import star.vector;
 import star.rect;
 namespace Star {
 
-std::uint64_t legacyShaderSourceFingerprint(std::string_view source) noexcept {
+std::uint64_t legacy_shader_source_fingerprint(std::string_view source) noexcept {
     std::uint64_t fingerprint = 14695981039346656037ull;
     for (std::size_t i = 0; i < source.size(); ++i) {
         auto byte = static_cast<unsigned char>(source[i]);
@@ -29,7 +29,7 @@ std::uint64_t legacyShaderSourceFingerprint(std::string_view source) noexcept {
 
 namespace {
 template <std::floating_point T>
-std::expected<void, StarException> validateOutputLevels(T exposure, T paperWhite, T peak) {
+std::expected<void, StarException> validate_output_levels(T exposure, T paperWhite, T peak) {
     if (!is_finite(exposure) || exposure < -10 || exposure > 10)
         return std::unexpected(
             RendererException("renderExposure must be finite and between -10 and 10 EV"));
@@ -44,23 +44,23 @@ std::expected<void, StarException> validateOutputLevels(T exposure, T paperWhite
 }  // namespace
 
 std::expected<void, StarException>
-validateRenderOutputSettings(RenderOutputSettings const& settings) {
+validate_render_output_settings(RenderOutputSettings const& settings) {
     switch (settings.mode) {
         case RenderOutputMode::Legacy:
         case RenderOutputMode::Sdr:
         case RenderOutputMode::Hdr10:
-            return validateOutputLevels(settings.exposure, settings.paperWhiteNits,
-                                        settings.peakNits);
+            return validate_output_levels(settings.exposure, settings.paperWhiteNits,
+                                          settings.peakNits);
     }
     return std::unexpected(RendererException("renderOutput must be legacy, sdr or hdr10"));
 }
 
 std::expected<RenderOutputSettings, StarException>
-renderOutputSettingsFromJson(Json const& config) {
+render_output_settings_from_json(Json const& config) {
     auto name = config.get_string("renderOutput");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto mode = enum_value<RenderOutputModeNames>(*name);
+    auto mode = enum_value<RENDER_OUTPUT_MODE_NAMES>(*name);
     if (!mode)
         return std::unexpected(RendererException("renderOutput must be legacy, sdr or hdr10"));
     auto exposure = config.get_double("renderExposure");
@@ -72,13 +72,13 @@ renderOutputSettingsFromJson(Json const& config) {
     auto peak = config.get_double("hdrPeakLuminance");
     if (!peak)
         return std::unexpected(std::move(peak.error()));
-    if (auto result = validateOutputLevels(*exposure, *paperWhite, *peak); !result)
+    if (auto result = validate_output_levels(*exposure, *paperWhite, *peak); !result)
         return std::unexpected(std::move(result.error()));
     return RenderOutputSettings{*mode, static_cast<float>(*exposure),
                                 static_cast<float>(*paperWhite), static_cast<float>(*peak)};
 }
 
-std::expected<double, StarException> validatedRenderFpsLimit(Json const& value) {
+std::expected<double, StarException> validated_render_fps_limit(Json const& value) {
     auto rate = value.to_double();
     if (!rate)
         return std::unexpected(std::move(rate.error()));
@@ -94,16 +94,16 @@ RenderPreferences::observe(Json const& config) {
     if (!snapshot)
         return std::unexpected(std::move(snapshot.error()));
     List<std::string_view> rejected;
-    if (*snapshot == m_observed)
+    if (*snapshot == observed_)
         return rejected;
 
     auto changed = [&](std::string_view key) {
-        if (!m_observed)
+        if (!observed_)
             return true;
         auto current = (*snapshot)->find(key);
-        auto old = m_observed->find(key);
-        if (current == (*snapshot)->end() || old == m_observed->end())
-            return (current == (*snapshot)->end()) != (old == m_observed->end());
+        auto old = observed_->find(key);
+        if (current == (*snapshot)->end() || old == observed_->end())
+            return (current == (*snapshot)->end()) != (old == observed_->end());
         auto const& value = current->second;
         if (value.type() != old->second.type())
             return true;
@@ -124,14 +124,14 @@ RenderPreferences::observe(Json const& config) {
     };
     if (changed("renderOutput") || changed("renderExposure") || changed("hdrPaperWhite") ||
         changed("hdrPeakLuminance")) {
-        auto requested = renderOutputSettingsFromJson(config);
+        auto requested = render_output_settings_from_json(config);
         if (requested)
             outputNotice.clear();
         accept("renderOutput/renderExposure/hdrPaperWhite/hdrPeakLuminance", std::move(requested),
                output);
     }
     if (changed("renderFpsLimit"))
-        accept("renderFpsLimit", config.get("renderFpsLimit").and_then(validatedRenderFpsLimit),
+        accept("renderFpsLimit", config.get("renderFpsLimit").and_then(validated_render_fps_limit),
                fpsLimit);
     if (changed("vsync"))
         accept("vsync", config.get_bool("vsync"), vsync);
@@ -159,22 +159,22 @@ RenderPreferences::observe(Json const& config) {
     scale("interfaceScale", 0, 0.25, 64, interfaceScale, true);
     scale("zoomLevel", 3, 0.25, 1000000, zoomLevel);
     scale("cameraSpeedFactor", 1, 0.01, 30, cameraSpeedFactor);
-    m_observed = std::move(*snapshot);
+    observed_ = std::move(*snapshot);
     return rejected;
 }
 
 std::expected<void, StarException>
-RenderPreferences::applyOutput(Renderer& renderer, RenderOutputSettings const& requested) {
-    if (m_appliedOutput != requested) {
-        if (auto result = renderer.setOutputSettings(requested); !result) {
+RenderPreferences::apply_output(Renderer& renderer, RenderOutputSettings const& requested) {
+    if (appliedOutput_ != requested) {
+        if (auto result = renderer.set_output_settings(requested); !result) {
             if (result.error().is<OutputPreferenceRejected>()) {
-                output = m_appliedOutput.value_or(RenderOutputSettings{});
-                m_appliedOutput = output;
+                output = appliedOutput_.value_or(RenderOutputSettings{});
+                appliedOutput_ = output;
                 outputNotice = String(result.error().what());
             }
             return std::unexpected(std::move(result.error()));
         }
-        m_appliedOutput = requested;
+        appliedOutput_ = requested;
         outputNotice.clear();
     }
     if (&output != &requested)
@@ -268,21 +268,21 @@ RenderTriangle::RenderTriangle(TexturePtr tex, Vec2F posA, Vec2F uvA, Vec2F posB
     c = {posC, uvC, color, param1};
 }
 
-RenderQuad renderTexturedRect(TexturePtr texture, Vec2F minPosition, float textureScale,
-                              Vec4B color, float param1) {
+RenderQuad render_textured_rect(TexturePtr texture, Vec2F minPosition, float textureScale,
+                                Vec4B color, float param1) {
     return RenderQuad(std::move(texture), minPosition, textureScale, color, param1);
 }
 
-RenderQuad renderTexturedRect(TexturePtr texture, RectF const& screenCoords, Vec4B color,
-                              float param1) {
+RenderQuad render_textured_rect(TexturePtr texture, RectF const& screenCoords, Vec4B color,
+                                float param1) {
     return RenderQuad(std::move(texture), screenCoords, color, param1);
 }
 
-RenderQuad renderFlatRect(RectF const& rect, Vec4B color, float param1) {
+RenderQuad render_flat_rect(RectF const& rect, Vec4B color, float param1) {
     return RenderQuad(rect, color, param1);
 }
 
-RenderPoly renderFlatPoly(PolyF const& poly, Vec4B color, float param1) {
+RenderPoly render_flat_poly(PolyF const& poly, Vec4B color, float param1) {
     return RenderPoly(poly.vertices(), color, param1);
 }
 

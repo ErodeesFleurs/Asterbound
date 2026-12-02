@@ -22,14 +22,14 @@ namespace cache_api = Star;
 #endif
 using Star::String;
 
-struct payload {
+struct Payload {
     String name;
     std::array<std::uint64_t, 8> words;
-    bool operator==(payload const&) const = default;
+    bool operator==(Payload const&) const = default;
 };
-using owned_value = std::shared_ptr<payload const>;
+using OwnedValue = std::shared_ptr<Payload const>;
 
-struct fingerprint {
+struct Fingerprint {
     std::uint64_t value = 14695981039346656037ull;
     void add(std::uint64_t number) {
         for (unsigned shift = 0; shift != 64; shift += 8)
@@ -40,31 +40,31 @@ struct fingerprint {
         for (unsigned char byte : text.utf8())
             value = (value ^ byte) * 1099511628211ull;
     }
-    void add(payload const& object) {
+    void add(Payload const& object) {
         add(object.name);
         for (auto word : object.words)
             add(word);
     }
 };
 
-struct entry {
+struct Entry {
     String key;
-    owned_value value;
-    owned_value replacement;
+    OwnedValue value;
+    OwnedValue replacement;
 };
 
-struct fixture {
-    std::vector<entry> entries;
+struct Fixture {
+    std::vector<Entry> entries;
     std::vector<std::size_t> permutation;
-    fingerprint hash;
+    Fingerprint hash;
 
-    explicit fixture(std::size_t capacity) {
+    explicit Fixture(std::size_t capacity) {
         entries.reserve(capacity * 2);
         permutation.reserve(capacity);
         for (std::size_t i = 0; i != capacity * 2; ++i) {
             String key(std::format("statistics/event/{:08}/persistent-name", i));
-            payload original{key, {}};
-            payload replacement{String(std::format("updated/event/{:08}/persistent-name", i)), {}};
+            Payload original{key, {}};
+            Payload replacement{String(std::format("updated/event/{:08}/persistent-name", i)), {}};
             for (std::size_t word = 0; word != original.words.size(); ++word) {
                 original.words[word] =
                     (i + 1) * 0x9e3779b97f4a7c15ull ^ (word + 7) * 0xd6e8feb86659fd93ull;
@@ -73,8 +73,8 @@ struct fixture {
             hash.add(key);
             hash.add(original);
             hash.add(replacement);
-            entries.push_back({std::move(key), std::make_shared<payload const>(std::move(original)),
-                               std::make_shared<payload const>(std::move(replacement))});
+            entries.push_back({std::move(key), std::make_shared<Payload const>(std::move(original)),
+                               std::make_shared<Payload const>(std::move(replacement))});
         }
         // 17 is coprime to every registered capacity, including 1000 and 20000.
         for (std::size_t i = 0; i != capacity; ++i) {
@@ -84,20 +84,20 @@ struct fixture {
     }
 };
 
-enum class operation { hit, peek, full_miss, assign, insert_trim, shrink };
+enum class Operation { hit, peek, full_miss, assign, insert_trim, shrink };
 
-template <bool Hashed>
-using lru_cache = std::conditional_t<Hashed, cache_api::HashLruCache<String, owned_value>,
-                                     cache_api::LruCache<String, owned_value>>;
+template <bool hashed>
+using LruCache = std::conditional_t<hashed, cache_api::HashLruCache<String, OwnedValue>,
+                                    cache_api::LruCache<String, OwnedValue>>;
 
 // No payload allocation is hidden in the producer: fixtures own immutable
 // objects before timing. Cache node/key allocation and shared ownership copies
 // remain inside the measured operation, using the production BlockAllocator.
 template <typename Cache>
 concept fixture_cache = requires(Cache& cache, Cache const& observed, String const& key,
-                                 owned_value value, std::size_t capacity) {
+                                 OwnedValue value, std::size_t capacity) {
     requires std::same_as<typename Cache::key_type, String>;
-    requires std::same_as<typename Cache::mapped_type, owned_value>;
+    requires std::same_as<typename Cache::mapped_type, OwnedValue>;
     cache.clear();
     cache.set_capacity(capacity);
     cache.insert_or_assign(key, value);
@@ -105,22 +105,22 @@ concept fixture_cache = requires(Cache& cache, Cache const& observed, String con
     { observed.size() } -> std::same_as<std::size_t>;
     {
         observed.find_ref(key)
-    } -> std::same_as<std::optional<std::reference_wrapper<owned_value const>>>;
+    } -> std::same_as<std::optional<std::reference_wrapper<OwnedValue const>>>;
 };
 
-template <operation Op>
+template <Operation op>
 concept lru_workload =
-    Op == operation::hit || Op == operation::peek || Op == operation::full_miss ||
-    Op == operation::assign || Op == operation::insert_trim || Op == operation::shrink;
+    op == Operation::hit || op == Operation::peek || op == Operation::full_miss ||
+    op == Operation::assign || op == Operation::insert_trim || op == Operation::shrink;
 
-void consume(owned_value const& value) {
+void consume(OwnedValue const& value) {
     auto returned = value;
     benchmark::DoNotOptimize(returned);
     benchmark::DoNotOptimize(returned->words[3]);
 }
 
 template <fixture_cache Cache>
-bool fill(Cache& cache, fixture const& input, std::size_t capacity) {
+bool fill(Cache& cache, Fixture const& input, std::size_t capacity) {
     cache.clear();
     cache.set_capacity(capacity);
     for (std::size_t i = 0; i != capacity; ++i) {
@@ -139,8 +139,8 @@ bool fill(Cache& cache, fixture const& input, std::size_t capacity) {
 // Expected order comes from the workload's complete sweeps, not another LRU.
 // TTL timestamps are deliberately excluded: they are not consumer-visible data.
 template <fixture_cache Cache>
-bool validate(Cache const& cache, fixture const& input, std::span<std::size_t const> expected,
-              bool replacement, fingerprint& content) {
+bool validate(Cache const& cache, Fixture const& input, std::span<std::size_t const> expected,
+              bool replacement, Fingerprint& content) {
     auto keys = cache.keys();
     if (cache.size() != expected.size() || keys.size() != expected.size())
         return false;
@@ -159,7 +159,7 @@ bool validate(Cache const& cache, fixture const& input, std::span<std::size_t co
     return true;
 }
 
-void label(benchmark::State& state, fixture const& input, fingerprint content,
+void label(benchmark::State& state, Fixture const& input, Fingerprint content,
            std::size_t operations, std::string_view detail) {
     state.SetLabel(std::format("fixture-fnv1a={:016x}; complete-content-fnv1a={:016x}; batch={}; "
                                "ns/batch (divide by batch for amortized "
@@ -172,19 +172,19 @@ void label(benchmark::State& state, fixture const& input, fingerprint content,
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(operations));
 }
 
-template <operation Op, fixture_cache Cache>
-requires lru_workload<Op>
-bool apply(Cache& cache, fixture const& input, std::size_t capacity, std::size_t window,
+template <Operation op, fixture_cache Cache>
+requires lru_workload<op>
+bool apply(Cache& cache, Fixture const& input, std::size_t capacity, std::size_t window,
            std::uint64_t& produced) {
-    if constexpr (Op == operation::shrink) {
+    if constexpr (op == Operation::shrink) {
         cache.set_capacity(capacity / 2);
     } else {
         for (std::size_t i = 0; i != capacity; ++i) {
-            auto index = (Op == operation::hit || Op == operation::assign || Op == operation::peek)
+            auto index = (op == Operation::hit || op == Operation::assign || op == Operation::peek)
                              ? input.permutation[i]
                              : window * capacity + i;
             auto const& item = input.entries[index];
-            if constexpr (Op == operation::hit || Op == operation::full_miss) {
+            if constexpr (op == Operation::hit || op == Operation::full_miss) {
                 auto result = cache.get(item.key, [&](String const&) {
                     ++produced;
                     return item.value;
@@ -192,18 +192,18 @@ bool apply(Cache& cache, fixture const& input, std::size_t capacity, std::size_t
                 if (!result)
                     return false;
                 consume(result->get());
-            } else if constexpr (Op == operation::peek) {
+            } else if constexpr (op == Operation::peek) {
                 auto result = std::as_const(cache).find_ref(item.key);
                 if (!result)
                     return false;
                 consume(result->get());
-            } else if constexpr (Op == operation::assign) {
+            } else if constexpr (op == Operation::assign) {
                 cache.insert_or_assign(item.key, item.replacement);
-            } else if constexpr (Op == operation::insert_trim) {
+            } else if constexpr (op == Operation::insert_trim) {
                 cache.insert_or_assign(item.key, item.value);
             }
         }
-        if constexpr (Op == operation::insert_trim)
+        if constexpr (op == Operation::insert_trim)
             cache.set_capacity(capacity);  // set is deliberately not a hard limit.
     }
     benchmark::DoNotOptimize(cache);
@@ -211,49 +211,49 @@ bool apply(Cache& cache, fixture const& input, std::size_t capacity, std::size_t
     return true;
 }
 
-template <operation Op>
-requires lru_workload<Op>
-std::vector<std::size_t> expected_order(fixture const& input, std::size_t capacity,
+template <Operation op>
+requires lru_workload<op>
+std::vector<std::size_t> expected_order(Fixture const& input, std::size_t capacity,
                                         std::size_t window) {
-    if constexpr (Op == operation::hit || Op == operation::assign)
+    if constexpr (op == Operation::hit || op == Operation::assign)
         return input.permutation;
     std::vector<std::size_t> result;
-    auto start = Op == operation::shrink ? capacity / 2 : window * capacity;
-    auto count = Op == operation::shrink ? capacity / 2 : capacity;
+    auto start = op == Operation::shrink ? capacity / 2 : window * capacity;
+    auto count = op == Operation::shrink ? capacity / 2 : capacity;
     for (std::size_t i = 0; i != count; ++i)
         result.push_back(start + i);
     return result;
 }
 
-template <bool Hashed, operation Op>
-requires lru_workload<Op>
-void BM_Lru(benchmark::State& state) {
+template <bool hashed, Operation op>
+requires lru_workload<op>
+void bm_lru(benchmark::State& state) {
     auto runtime = Star::NativeRuntime::create();
     if (!runtime) {
         state.SkipWithError(runtime.error().what());
         return;
     }
     auto capacity = static_cast<std::size_t>(state.range(0));
-    fixture input(capacity);
-    lru_cache<Hashed> cache(capacity);
+    Fixture input(capacity);
+    LruCache<hashed> cache(capacity);
     if (!fill(cache, input, capacity)) {
         state.SkipWithError("LRU fixture fill failed");
         return;
     }
-    constexpr bool alternating = Op == operation::full_miss || Op == operation::insert_trim;
-    std::size_t window = alternating ? 1 : 0;
+    constexpr bool ALTERNATING = op == Operation::full_miss || op == Operation::insert_trim;
+    std::size_t window = ALTERNATING ? 1 : 0;
     std::uint64_t produced = 0;
     auto check = [&] {
-        fingerprint content;
-        auto expected = expected_order<Op>(input, capacity, window);
-        if (!validate(std::as_const(cache), input, expected, Op == operation::assign, content)) {
+        Fingerprint content;
+        auto expected = expected_order<op>(input, capacity, window);
+        if (!validate(std::as_const(cache), input, expected, op == Operation::assign, content)) {
             state.SkipWithError("Complete LRU content/order differs from sweep contract");
             return false;
         }
         return true;
     };
-    if (!apply<Op>(cache, input, capacity, window, produced) || !check() ||
-        produced != (Op == operation::full_miss ? capacity : 0)) {
+    if (!apply<op>(cache, input, capacity, window, produced) || !check() ||
+        produced != (op == Operation::full_miss ? capacity : 0)) {
         state.SkipWithError("LRU untimed sweep or producer count failed");
         return;
     }
@@ -265,7 +265,7 @@ void BM_Lru(benchmark::State& state) {
     window = 0;
     for (auto _ : state) {
         (void)_;
-        if constexpr (Op == operation::shrink) {
+        if constexpr (op == Operation::shrink) {
             state.PauseTiming();
             bool ready = fill(cache, input, capacity);
             state.ResumeTiming();
@@ -274,98 +274,97 @@ void BM_Lru(benchmark::State& state) {
                 return;
             }
         }
-        if constexpr (alternating)
+        if constexpr (ALTERNATING)
             window ^= 1;
-        if (!apply<Op>(cache, input, capacity, window, produced)) {
+        if (!apply<op>(cache, input, capacity, window, produced)) {
             state.SkipWithError("LRU timed sweep failed");
             return;
         }
     }
     if (!check())
         return;
-    auto expected_produced = Op == operation::full_miss ? state.iterations() * capacity : 0;
-    if (produced != expected_produced) {
+    auto expectedProduced = op == Operation::full_miss ? state.iterations() * capacity : 0;
+    if (produced != expectedProduced) {
         state.SkipWithError("LRU timed producer count differs");
         return;
     }
     // Calibration chooses different iteration counts before/after. Validate the
     // actual timed state above, then canonicalize alternating rows OFF the clock
     // so the reported complete-content hash is directly comparable across runs.
-    if constexpr (alternating) {
+    if constexpr (ALTERNATING) {
         if (window == 0) {
             window = 1;
-            if (!apply<Op>(cache, input, capacity, window, produced)) {
+            if (!apply<op>(cache, input, capacity, window, produced)) {
                 state.SkipWithError("LRU untimed canonical sweep failed");
                 return;
             }
         }
     }
-    fingerprint content;
-    auto expected = expected_order<Op>(input, capacity, window);
-    if (!validate(std::as_const(cache), input, expected, Op == operation::assign, content)) {
+    Fingerprint content;
+    auto expected = expected_order<op>(input, capacity, window);
+    if (!validate(std::as_const(cache), input, expected, op == Operation::assign, content)) {
         state.SkipWithError("LRU final complete validation failed");
         return;
     }
-    label(state, input, content, Op == operation::shrink ? capacity / 2 : capacity,
-          Op == operation::insert_trim ? "batch inserts capacity entries then one explicit trim"
-          : Op == operation::shrink
+    label(state, input, content, op == Operation::shrink ? capacity / 2 : capacity,
+          op == Operation::insert_trim ? "batch inserts capacity entries then one explicit trim"
+          : op == Operation::shrink
               ? "one set_capacity call; batch counts evicted entries; untimed refill"
               : "one complete capacity sweep; hits/assign use a coprime permutation");
 }
 
-enum class ttl_operation { hit_no_refresh, hit_refresh, cleanup_keep, cleanup_drop };
+enum class TtlOperation { hit_no_refresh, hit_refresh, cleanup_keep, cleanup_drop };
 
-template <ttl_operation Op>
-concept ttl_workload = Op == ttl_operation::hit_no_refresh || Op == ttl_operation::hit_refresh ||
-                       Op == ttl_operation::cleanup_keep || Op == ttl_operation::cleanup_drop;
+template <TtlOperation op>
+concept ttl_workload = op == TtlOperation::hit_no_refresh || op == TtlOperation::hit_refresh ||
+                       op == TtlOperation::cleanup_keep || op == TtlOperation::cleanup_drop;
 
-template <ttl_operation Op>
-requires ttl_workload<Op>
-void BM_Ttl(benchmark::State& state) {
+template <TtlOperation op>
+requires ttl_workload<op>
+void bm_ttl(benchmark::State& state) {
     auto runtime = Star::NativeRuntime::create();
     if (!runtime) {
         state.SkipWithError(runtime.error().what());
         return;
     }
     auto capacity = static_cast<std::size_t>(state.range(0));
-    fixture input(capacity);
+    Fixture input(capacity);
     Star::RandomService random(0x5a17);
-    constexpr bool cleanup = Op == ttl_operation::cleanup_keep || Op == ttl_operation::cleanup_drop;
-    cache_api::HashTtlCache<String, owned_value> cache(random,
-                                                       cleanup
-                                                           ? std::chrono::milliseconds(-1)
-                                                           : std::chrono::milliseconds(86400000),
-                                                       std::chrono::milliseconds(cleanup ? 0 : 17),
-                                                       capacity, Op == ttl_operation::hit_refresh);
+    constexpr bool CLEANUP = op == TtlOperation::cleanup_keep || op == TtlOperation::cleanup_drop;
+    cache_api::HashTtlCache<String, OwnedValue> cache(random,
+                                                      CLEANUP ? std::chrono::milliseconds(-1)
+                                                              : std::chrono::milliseconds(86400000),
+                                                      std::chrono::milliseconds(CLEANUP ? 0 : 17),
+                                                      capacity, op == TtlOperation::hit_refresh);
     if (!fill(cache, input, capacity)) {
         state.SkipWithError("TTL fixture fill failed");
         return;
     }
     std::uint64_t produced = 0;
     auto sweep = [&] {
-        if constexpr (Op == ttl_operation::cleanup_keep) {
-            cache.cleanup([](String const&, owned_value const&) { return true; });
-        } else if constexpr (Op == ttl_operation::cleanup_drop) {
+        if constexpr (op == TtlOperation::cleanup_keep) {
+            cache.cleanup([](String const&, OwnedValue const&) { return true; });
+        } else if constexpr (op == TtlOperation::cleanup_drop) {
             cache.cleanup();
         } else {
-            return apply<operation::hit>(cache, input, capacity, 0, produced);
+            return apply<Operation::hit>(cache, input, capacity, 0, produced);
         }
         return true;
     };
     std::vector<std::size_t> expected;
-    if constexpr (!cleanup)
+    if constexpr (!CLEANUP)
         expected = input.permutation;
-    else if constexpr (Op == ttl_operation::cleanup_keep)
+    else if constexpr (op == TtlOperation::cleanup_keep)
         for (std::size_t i = 0; i != capacity; ++i)
             expected.push_back(i);
-    auto check = [&](fingerprint& content) {
+    auto check = [&](Fingerprint& content) {
         if (produced != 0 || !validate(std::as_const(cache), input, expected, false, content)) {
             state.SkipWithError("Complete TTL content/order or hit producer count differs");
             return false;
         }
         return true;
     };
-    fingerprint preflight;
+    Fingerprint preflight;
     if (!sweep() || !check(preflight))
         return;
     if (!fill(cache, input, capacity)) {
@@ -374,7 +373,7 @@ void BM_Ttl(benchmark::State& state) {
     }
     for (auto _ : state) {
         (void)_;
-        if constexpr (Op == ttl_operation::cleanup_drop) {
+        if constexpr (op == TtlOperation::cleanup_drop) {
             state.PauseTiming();
             bool ready = fill(cache, input, capacity);
             state.ResumeTiming();
@@ -390,18 +389,18 @@ void BM_Ttl(benchmark::State& state) {
         benchmark::DoNotOptimize(cache);
         benchmark::ClobberMemory();
     }
-    fingerprint content;
+    Fingerprint content;
     if (!check(content))
         return;
     label(state, input, content, capacity,
-          cleanup ? "TTL seed=23063; smear=0ms; ttl=-1ms; one cleanup call/batch; refresh-filter "
+          CLEANUP ? "TTL seed=23063; smear=0ms; ttl=-1ms; one cleanup call/batch; refresh-filter "
                     "keep or no-filter erase"
                   : "TTL seed=23063; smear=17ms; ttl=24h; refresh on/off named in row; no "
                     "read-time expiry");
 }
 
 #define LRU_CASE(HASHED, OP, NAME)                                                                 \
-    BENCHMARK_TEMPLATE(BM_Lru, HASHED, operation::OP)                                              \
+    BENCHMARK_TEMPLATE(bm_lru, HASHED, Operation::OP)                                              \
         ->Name("Lru/" NAME)                                                                        \
         ->Arg(64)                                                                                  \
         ->Arg(256)                                                                                 \
@@ -420,14 +419,14 @@ LRU_FAMILY(true, "Hash");
 #undef LRU_FAMILY
 #undef LRU_CASE
 
-BENCHMARK_TEMPLATE(BM_Ttl, ttl_operation::hit_no_refresh)->Name("Ttl/Hash/HitRefreshOff")->Arg(256);
-BENCHMARK_TEMPLATE(BM_Ttl, ttl_operation::hit_refresh)->Name("Ttl/Hash/HitRefreshOn")->Arg(256);
-BENCHMARK_TEMPLATE(BM_Ttl, ttl_operation::cleanup_keep)->Name("Ttl/Hash/CleanupKeep")->Arg(256);
-BENCHMARK_TEMPLATE(BM_Ttl, ttl_operation::cleanup_drop)->Name("Ttl/Hash/CleanupDrop")->Arg(256);
+BENCHMARK_TEMPLATE(bm_ttl, TtlOperation::hit_no_refresh)->Name("Ttl/Hash/HitRefreshOff")->Arg(256);
+BENCHMARK_TEMPLATE(bm_ttl, TtlOperation::hit_refresh)->Name("Ttl/Hash/HitRefreshOn")->Arg(256);
+BENCHMARK_TEMPLATE(bm_ttl, TtlOperation::cleanup_keep)->Name("Ttl/Hash/CleanupKeep")->Arg(256);
+BENCHMARK_TEMPLATE(bm_ttl, TtlOperation::cleanup_drop)->Name("Ttl/Hash/CleanupDrop")->Arg(256);
 }  // namespace
 
 int main(int argc, char** argv) {
     // Retain this family's default reporter and historical non-fatal skips.
     return Star::run_benchmarks(argc, argv,
-                                {.require_matches = false, .check_benchmark_errors = false});
+                                {.requireMatches = false, .checkBenchmarkErrors = false});
 }

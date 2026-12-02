@@ -243,19 +243,19 @@ namespace {
 ByteArray stored_frame(ByteArray const& payload, bool gzip) {
     ByteArray frame =
         gzip ? ByteArray({"\x1f\x8b\x08\0\0\0\0\0\0\xff", 10}) : ByteArray({"\x78\x01", 2});
-    auto append_little = [&](std::uint32_t value, unsigned bytes) {
+    auto appendLittle = [&](std::uint32_t value, unsigned bytes) {
         for (unsigned i = 0; i < bytes; ++i)
             frame.push_back(static_cast<char>(value >> (8 * i)));
     };
     frame.push_back(1);
-    append_little(payload.size(), 2);
-    append_little(static_cast<std::uint16_t>(~payload.size()), 2);
+    appendLittle(payload.size(), 2);
+    appendLittle(static_cast<std::uint16_t>(~payload.size()), 2);
     frame.append(payload);
     if (gzip) {
         auto crc = zng_crc32(0, reinterpret_cast<std::uint8_t const*>(payload.span().data()),
                              payload.size());
-        append_little(crc, 4);
-        append_little(payload.size(), 4);
+        appendLittle(crc, 4);
+        appendLittle(payload.size(), 4);
     } else {
         auto adler = zng_adler32(1, reinterpret_cast<std::uint8_t const*>(payload.span().data()),
                                  payload.size());
@@ -343,18 +343,18 @@ TEST(CompressionTest, InflateFailuresPublishOnlyPreviouslyAcceptedCodecCalls) {
         EXPECT_EQ(output, payload);
 
         auto corrupt = frame;
-        auto checksum_offset = corrupt.size() - (gzip ? 8 : 4);
-        corrupt[checksum_offset] ^= 1;
-        auto checksum_failure = decode(corrupt, output);
-        ASSERT_FALSE(checksum_failure);
-        EXPECT_TRUE(checksum_failure.error().is<IOException>());
+        auto checksumOffset = corrupt.size() - (gzip ? 8 : 4);
+        corrupt[checksumOffset] ^= 1;
+        auto checksumFailure = decode(corrupt, output);
+        ASSERT_FALSE(checksumFailure);
+        EXPECT_TRUE(checksumFailure.error().is<IOException>());
         EXPECT_EQ(output, ByteArray(32768, 'p'));
 
         auto truncated = frame;
-        truncated.resize(checksum_offset);
-        auto truncated_failure = decode(truncated, output);
-        ASSERT_FALSE(truncated_failure);
-        EXPECT_TRUE(truncated_failure.error().is<IOException>());
+        truncated.resize(checksumOffset);
+        auto truncatedFailure = decode(truncated, output);
+        ASSERT_FALSE(truncatedFailure);
+        EXPECT_TRUE(truncatedFailure.error().is<IOException>());
         EXPECT_EQ(output, payload);
 
         auto malformed = ByteArray::from_string("not compressed");
@@ -399,9 +399,9 @@ TEST(CompressionTest, ZstdOneShotAndStreamErrorsPreserveExistingOutput) {
 
     auto decoder = DecompressionStream::create();
     ASSERT_TRUE(decoder) << decoder.error().what();
-    auto followed_by_invalid_frame = *compressed;
-    followed_by_invalid_frame.append(malformed);
-    EXPECT_FALSE(decoder->decompress(followed_by_invalid_frame, output));
+    auto followedByInvalidFrame = *compressed;
+    followedByInvalidFrame.append(malformed);
+    EXPECT_FALSE(decoder->decompress(followedByInvalidFrame, output));
     EXPECT_EQ(output, original);
 }
 
@@ -416,22 +416,22 @@ TEST(CompressionTest, OwningSmallResultsCompactScratchSlackButReusableOutputsKee
     EXPECT_LE(decoded->capacity() - decoded->size(), decoded->size());
 
     auto gzip = stored_frame(input, true);
-    auto gzip_decoded = decompress_gzip(gzip);
-    ASSERT_TRUE(gzip_decoded) << gzip_decoded.error().what();
-    EXPECT_EQ(*gzip_decoded, input);
-    EXPECT_LE(gzip_decoded->capacity() - gzip_decoded->size(), gzip_decoded->size());
+    auto gzipDecoded = decompress_gzip(gzip);
+    ASSERT_TRUE(gzipDecoded) << gzipDecoded.error().what();
+    EXPECT_EQ(*gzipDecoded, input);
+    EXPECT_LE(gzipDecoded->capacity() - gzipDecoded->size(), gzipDecoded->size());
 
     ByteArray reusable = ByteArray::with_reserve(100000);
-    auto reusable_capacity = reusable.capacity();
+    auto reusableCapacity = reusable.capacity();
     ASSERT_TRUE(compress(input, reusable));
     EXPECT_EQ(reusable, *compressed);
-    EXPECT_EQ(reusable.capacity(), reusable_capacity);
+    EXPECT_EQ(reusable.capacity(), reusableCapacity);
     ASSERT_TRUE(decompress(*compressed, reusable));
     EXPECT_EQ(reusable, input);
-    EXPECT_EQ(reusable.capacity(), reusable_capacity);
+    EXPECT_EQ(reusable.capacity(), reusableCapacity);
     ASSERT_TRUE(decompress_gzip(gzip, reusable));
     EXPECT_EQ(reusable, input);
-    EXPECT_EQ(reusable.capacity(), reusable_capacity);
+    EXPECT_EQ(reusable.capacity(), reusableCapacity);
 }
 
 TEST(CompressionTest, HighRatioOwningResultsRetainOnlyResultSizedMemory) {
@@ -457,9 +457,9 @@ TEST(CompressionTest, CompressionStagesOnlyOverlappingInputBeforeClearingOrGrowi
         SCOPED_TRACE(level);
         auto expected = compress(input, level);
         ASSERT_TRUE(expected) << expected.error().what();
-        auto same_buffer = input;
-        ASSERT_TRUE(compress(same_buffer, same_buffer, level));
-        EXPECT_EQ(same_buffer, *expected);
+        auto sameBuffer = input;
+        ASSERT_TRUE(compress(sameBuffer, sameBuffer, level));
+        EXPECT_EQ(sameBuffer, *expected);
 
         auto sliced = ByteArray::from_string("ignored prefix");
         auto offset = sliced.size();
@@ -480,9 +480,9 @@ TEST(CompressionTest, InflateAliasesPreserveSuccessAndAcceptedErrorPrefixes) {
             return gzip ? decompress_gzip(input, output) : decompress(input, output);
         };
         auto frame = stored_frame(payload, gzip);
-        auto same_buffer = frame;
-        ASSERT_TRUE(decode(same_buffer, same_buffer));
-        EXPECT_EQ(same_buffer, payload);
+        auto sameBuffer = frame;
+        ASSERT_TRUE(decode(sameBuffer, sameBuffer));
+        EXPECT_EQ(sameBuffer, payload);
 
         auto sliced = ByteArray::from_string("ignored prefix");
         auto offset = sliced.size();
@@ -577,11 +577,11 @@ TEST(CompressionTest, ZstdStreamSpansSupportFragmentationBackpressureAndLiveMove
     output.append(std::span<char const>(buffer).first(initial->produced));
     std::size_t consumed = initial->consumed;
     bool pending = initial->produced == buffer.size();
-    auto moved_decoder = std::move(*decoder);
+    auto movedDecoder = std::move(*decoder);
     while (consumed != encoded->size() || pending) {
         auto input =
             encoded->span().subspan(consumed, std::min(std::size_t(1), encoded->size() - consumed));
-        auto step = moved_decoder.decompress(input, std::span(buffer));
+        auto step = movedDecoder.decompress(input, std::span(buffer));
         ASSERT_TRUE(step) << step.error().what();
         consumed += step->consumed;
         output.append(std::span<char const>(buffer).first(step->produced));
@@ -589,10 +589,10 @@ TEST(CompressionTest, ZstdStreamSpansSupportFragmentationBackpressureAndLiveMove
         ASSERT_TRUE(step->consumed || step->produced || consumed == encoded->size());
     }
     EXPECT_EQ(output, original);
-    auto moved_encoder = std::move(*encoder);
-    auto continuation = moved_encoder.compress(original);
+    auto movedEncoder = std::move(*encoder);
+    auto continuation = movedEncoder.compress(original);
     ASSERT_TRUE(continuation);
-    auto decoded = moved_decoder.decompress(*continuation, original.size());
+    auto decoded = movedDecoder.decompress(*continuation, original.size());
     ASSERT_TRUE(decoded) << decoded.error().what();
     EXPECT_EQ(*decoded, original);
 }
@@ -606,7 +606,7 @@ TEST(CompressionTest, ZstdStreamsStageAliasedInputBeforeAppending) {
     auto buffer = input;
     ASSERT_TRUE(encoder->compress(buffer, buffer));
     auto encoded = buffer.substr(input.size(), buffer.size() - input.size());
-    auto frame_size = encoded.size();
+    auto frameSize = encoded.size();
     ASSERT_TRUE(decoder->decompress(encoded, encoded, input.size()));
-    EXPECT_EQ(encoded.substr(frame_size, input.size()), input);
+    EXPECT_EQ(encoded.substr(frameSize, input.size()), input);
 }

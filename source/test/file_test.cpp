@@ -126,16 +126,16 @@ TEST(BufferTest, ClonesRetainIndependentCursorsAndBackingContracts) {
 }
 
 namespace {
-std::filesystem::path fsPath(String const& path) {
+std::filesystem::path fs_path(String const& path) {
     return std::filesystem::path(
         std::u8string_view(reinterpret_cast<char8_t const*>(path.utf8().data()), path.utf8_size()));
 }
 
 // Never follows symlinks, so it is safe even when the removal under test
 // misbehaves.
-void removeTree(String const& path) {
+void remove_tree(String const& path) {
     std::error_code ignored;
-    std::filesystem::remove_all(fsPath(path), ignored);
+    std::filesystem::remove_all(fs_path(path), ignored);
 }
 }  // namespace
 
@@ -160,13 +160,13 @@ TEST(LockFileTest, MoveReleasesTargetAndTransfersExclusiveOwnership) {
         EXPECT_TRUE(source.owns_lock());
         EXPECT_EQ(source.lock(), true);
 
-        auto other_path = path + ".other";
-        LockFile target(other_path);
+        auto otherPath = path + ".other";
+        LockFile target(otherPath);
         ASSERT_EQ(target.lock(), true);
         target = std::move(source);
         EXPECT_FALSE(source.owns_lock());
         EXPECT_TRUE(target.owns_lock());
-        EXPECT_EQ(LockFile(other_path).lock(), true);
+        EXPECT_EQ(LockFile(otherPath).lock(), true);
         auto busy = LockFile::try_acquire(path, 0);
         ASSERT_TRUE(busy);
         EXPECT_FALSE(busy->has_value());
@@ -181,12 +181,12 @@ TEST(LockFileTest, BusyTimeoutsAreDistinctFromOpenErrors) {
     in_lock_directory([](String const& path) {
         LockFile owner(path), contender(path);
         ASSERT_EQ(owner.lock(), true);
-        for (int timeout_ms : {0, 1, 3, 30}) {
-            SCOPED_TRACE(timeout_ms);
+        for (int timeoutMs : {0, 1, 3, 30}) {
+            SCOPED_TRACE(timeoutMs);
             auto start = std::chrono::steady_clock::now();
-            ASSERT_EQ(contender.lock(timeout_ms), false);
+            ASSERT_EQ(contender.lock(timeoutMs), false);
             EXPECT_GE(std::chrono::steady_clock::now() - start,
-                      std::chrono::milliseconds(timeout_ms));
+                      std::chrono::milliseconds(timeoutMs));
             EXPECT_FALSE(contender.owns_lock());
         }
         auto invalid = LockFile::try_acquire(path + ".missing/child", 30);
@@ -216,7 +216,7 @@ public:
             ::close(channel);
         if (pid > 0) {
             ::kill(pid, SIGKILL);
-            reap(0);
+            reap_(0);
         }
     }
 
@@ -243,13 +243,12 @@ public:
         return ::poll(&event, 1, 5000) > 0 && ::read(channel, &byte, 1) == 1 && byte == expected;
     }
 
-    bool finish(int expected_signal = 0) {
+    bool finish(int expectedSignal = 0) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (std::chrono::steady_clock::now() < deadline) {
-            if (auto status = reap(WNOHANG))
-                return expected_signal
-                           ? WIFSIGNALED(*status) && WTERMSIG(*status) == expected_signal
-                           : WIFEXITED(*status) && WEXITSTATUS(*status) == 0;
+            if (auto status = reap_(WNOHANG))
+                return expectedSignal ? WIFSIGNALED(*status) && WTERMSIG(*status) == expectedSignal
+                                      : WIFEXITED(*status) && WEXITSTATUS(*status) == 0;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return false;
@@ -258,7 +257,7 @@ public:
     pid_t pid = -1;
     int channel = -1;
 private:
-    std::optional<int> reap(int options) {
+    std::optional<int> reap_(int options) {
         int status;
         pid_t result;
         do {
@@ -290,7 +289,7 @@ TEST(LockFileTest, ThreeProcessesKeepOneInodeAcrossHandoff) {
         // still lock its descriptor; C must not acquire a newly created inode.
         int waiter = ::open(path.utf8().c_str(), O_RDONLY | O_CLOEXEC);
         ASSERT_GE(waiter, 0);
-        auto close_waiter = make_scope_exit([&] { ::close(waiter); });
+        auto closeWaiter = make_scope_exit([&] { ::close(waiter); });
         struct stat original{};
         ASSERT_EQ(::fstat(waiter, &original), 0);
         ASSERT_EQ(::flock(waiter, LOCK_EX | LOCK_NB), -1);
@@ -388,10 +387,10 @@ bool queued_for_flock(pid_t pid) {
     } while (std::chrono::steady_clock::now() < deadline);
     return false;
 }
-volatile sig_atomic_t signal_channel = -1;
+volatile sig_atomic_t gSignalChannel = -1;
 void report_interrupt(int) {
     int saved = errno;
-    (void)::write(signal_channel, "I", 1);
+    (void)::write(gSignalChannel, "I", 1);
     errno = saved;
 }
 }  // namespace
@@ -400,12 +399,12 @@ TEST(LockFileTest, BlockingFlockRetriesAfterRealSignalInterruption) {
     isolated_lock_scenario([](String const& path) {
         int holder = ::open(path.utf8().c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
         ASSERT_GE(holder, 0);
-        auto close_holder = make_scope_exit([&] { ::close(holder); });
+        auto closeHolder = make_scope_exit([&] { ::close(holder); });
         ASSERT_EQ(::flock(holder, LOCK_EX | LOCK_NB), 0);
         LockPeer waiter;
         ASSERT_TRUE(waiter.start([&](int channel) {
             ASSERT_EQ(::close(holder), 0);
-            signal_channel = channel;
+            gSignalChannel = channel;
             struct sigaction action{};
             action.sa_handler = report_interrupt;  // deliberately no SA_RESTART
             ASSERT_EQ(::sigemptyset(&action.sa_mask), 0);
@@ -434,7 +433,7 @@ TEST(FileTest, LogSinkRotatesAtTheBoundaryAndRetainsOnlyNewestBackups) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "active.log");
     auto backupDirectory = File::relative_to(*directory, "logs");
     ASSERT_TRUE(File::create_directory(backupDirectory));
@@ -491,7 +490,7 @@ TEST(FileTest, LogSinkKeepsOversizedMultilineRecordsWhole) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "oversized.log");
     auto sink = FileLogSink::create(path, LogLevel::Info, true, 1, 2);
     ASSERT_TRUE(sink);
@@ -502,15 +501,15 @@ TEST(FileTest, LogSinkKeepsOversizedMultilineRecordsWhole) {
     ASSERT_TRUE((*sink)->log(message, LogLevel::Info));
     auto first = File::read_file_string(path);
     ASSERT_TRUE(first);
-    constexpr auto info_framing = std::string_view("[00:00:00.000] [Info] \n").size();
-    EXPECT_EQ(first->utf8_size(), info_framing + message.size());
+    constexpr auto INFO_FRAMING = std::string_view("[00:00:00.000] [Info] \n").size();
+    EXPECT_EQ(first->utf8_size(), INFO_FRAMING + message.size());
     EXPECT_TRUE(first->utf8().ends_with(message + "\n"));
     EXPECT_EQ(File::exists(path + ".1"), false);
     ASSERT_TRUE((*sink)->log("next", LogLevel::Info));
     EXPECT_EQ(File::read_file_string(path + ".1"), *first);
     auto second = File::read_file_string(path);
     ASSERT_TRUE(second);
-    EXPECT_EQ(second->utf8_size(), info_framing + std::string_view("next").size());
+    EXPECT_EQ(second->utf8_size(), INFO_FRAMING + std::string_view("next").size());
     EXPECT_TRUE(second->utf8().ends_with("next\n"));
     ASSERT_TRUE((*sink)->log("last", LogLevel::Info));
     EXPECT_EQ(File::read_file_string(path + ".2"), *first);
@@ -525,7 +524,7 @@ TEST(FileTest, LogSinkAppendsExistingBytesBeforeRotating) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "existing.log");
     String existing("existing bytes without a newline");
     ASSERT_TRUE(File::write_file(existing, path));
@@ -544,7 +543,7 @@ TEST(FileTest, LogSinkTruncationDoesNotCountReplacedBytes) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "truncated.log");
     ASSERT_TRUE(File::write_file(String(std::string(1024, '#')), path));
     auto sink = FileLogSink::create(path, LogLevel::Info, true, 1, 1);
@@ -563,7 +562,7 @@ TEST(FileTest, LogSinkZeroLimitDisablesRotationAndZeroBackupsDiscardsOldRecords)
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     for (bool disabled : {false, true}) {
         SCOPED_TRACE(disabled);
         auto path = File::relative_to(*directory,
@@ -590,7 +589,7 @@ TEST(FileTest, LogSinkRotationPropagatesBackupFailureWithoutLosingCurrentRecords
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&] { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "failure.log");
     auto sink = FileLogSink::create(path, LogLevel::Info, true, 1, 1);
     ASSERT_TRUE(sink);
@@ -618,7 +617,7 @@ TEST(FileTest, DirectoryOpenFailsWithoutPreventingSubsequentFileReads) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
 
     auto opened = File::open(*directory, IOMode::Read);
     ASSERT_FALSE(opened);
@@ -638,7 +637,7 @@ TEST(FileTest, ClonePreservesTruncatedFileAndIndependentPosition) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "clone");
     auto opened = File::open(path, IOMode::ReadWrite | IOMode::Truncate | IOMode::Append);
     ASSERT_TRUE(opened);
@@ -672,7 +671,7 @@ TEST(FileTest, CloneDoesNotRecreateAnUnlinkedOriginal) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "unlinked");
     auto opened = File::open(path, IOMode::ReadWrite);
     ASSERT_TRUE(opened);
@@ -702,7 +701,7 @@ TEST(FileTest, WholeReadsPreserveEmptyBinaryLargeAndUtf8Contents) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "whole");
     for (std::size_t size : {std::size_t(0), std::size_t(1), std::size_t(1024), std::size_t(4095),
                              std::size_t(4096), std::size_t(4097), std::size_t(65536),
@@ -788,7 +787,7 @@ TEST(FileTest, ClosedResizeDoesNotOpenOrAlterAFile) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "closed");
     ASSERT_TRUE(File::write_file(String("unchanged"), path));
     File file(path);
@@ -861,7 +860,7 @@ TEST(FileTest, CopyOverwritesBinaryFilesAndRotatesBackups) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto source = File::relative_to(*directory, "source-日");
     auto target = File::relative_to(*directory, "target-日");
     std::string bytes(8193, '\0');
@@ -892,7 +891,7 @@ TEST(FileTest, CopyErrorsDoNotTruncateSourceOrExistingTarget) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto source = File::relative_to(*directory, "source");
     auto target = File::relative_to(*directory, "target");
     ASSERT_TRUE(File::write_file(String("source bytes"), source));
@@ -919,7 +918,7 @@ TEST(FileTest, DirectoryHelpersPreserveFailureBoundaries) {
     ASSERT_TRUE(randomResult);
     auto directory = File::temporary_directory(**randomResult);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto child = File::relative_to(*directory, "nested/child");
     ASSERT_TRUE(File::create_directories(child));
     EXPECT_TRUE(File::create_directories(child));
@@ -964,7 +963,7 @@ TEST(FileTest, CurrentDirectoryChangesAndReportsErrors) {
     ASSERT_TRUE(randomResult);
     auto directory = File::temporary_directory(**randomResult);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto restore = make_scope_exit([&]() { EXPECT_TRUE(File::change_directory(*original)); });
     auto child = File::relative_to(*directory, "目录-é");
     ASSERT_TRUE(File::create_directory(child));
@@ -985,7 +984,7 @@ TEST(FileTest, DirectoryListingPreservesDotsAndUtf8Names) {
     ASSERT_TRUE(randomResult);
     auto directory = File::temporary_directory(**randomResult);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     String child = "目录-é";
     String file = "данные.txt";
     ASSERT_TRUE(File::create_directory(File::relative_to(*directory, child)));
@@ -1017,7 +1016,7 @@ TEST(FileTest, FullPathRequiresExistingTargetsAndResolvesSymlinks) {
     ASSERT_TRUE(randomResult);
     auto directory = File::temporary_directory(**randomResult);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto real = File::relative_to(*directory, "real");
     ASSERT_TRUE(File::create_directory(real));
     auto resolved = File::full_path(real + "/../real/");
@@ -1029,7 +1028,7 @@ TEST(FileTest, FullPathRequiresExistingTargetsAndResolvesSymlinks) {
 
     auto link = File::relative_to(*directory, "link");
     std::error_code error;
-    std::filesystem::create_directory_symlink(fsPath(real), fsPath(link), error);
+    std::filesystem::create_directory_symlink(fs_path(real), fs_path(link), error);
     if (error)
         GTEST_SKIP() << "cannot create directory symlinks here: " << error.message();
     auto linked = File::full_path(link);
@@ -1040,8 +1039,8 @@ TEST(FileTest, FullPathRequiresExistingTargetsAndResolvesSymlinks) {
     EXPECT_EQ(File::is_directory(link), true);
 
     auto broken = File::relative_to(*directory, "broken");
-    std::filesystem::create_symlink(fsPath(File::relative_to(*directory, "missing")),
-                                    fsPath(broken), error);
+    std::filesystem::create_symlink(fs_path(File::relative_to(*directory, "missing")),
+                                    fs_path(broken), error);
     ASSERT_FALSE(error) << error.message();
     EXPECT_EQ(File::is_symlink(broken), true);
     EXPECT_EQ(File::exists(broken), false);
@@ -1064,18 +1063,18 @@ TEST(FileTest, RemoveDirectoryRecursiveKeepsSymlinkTargets) {
     ASSERT_TRUE(outsideResult);
     auto outside = std::move(*outsideResult);
     auto finallyGuard = make_scope_exit([&dir, &outside]() {
-        removeTree(dir);
-        removeTree(outside);
+        remove_tree(dir);
+        remove_tree(outside);
     });
 
     std::error_code ec;
-    std::filesystem::create_directories(fsPath(File::relative_to(outside, "real")), ec);
+    std::filesystem::create_directories(fs_path(File::relative_to(outside, "real")), ec);
     ASSERT_TRUE(
         File::write_file(String("kept"),
                          File::relative_to(File::relative_to(outside, "real"), "keep.txt")));
     ASSERT_TRUE(File::write_file(String("doomed"), File::relative_to(dir, "file.txt")));
-    std::filesystem::create_directory_symlink(fsPath(File::relative_to(outside, "real")),
-                                              fsPath(File::relative_to(dir, "link")), ec);
+    std::filesystem::create_directory_symlink(fs_path(File::relative_to(outside, "real")),
+                                              fs_path(File::relative_to(dir, "link")), ec);
     if (ec)
         GTEST_SKIP() << "cannot create directory symlinks here: " << ec.message();
 
@@ -1091,8 +1090,8 @@ TEST(FileTest, RemoveDirectoryRecursiveKeepsSymlinkTargets) {
 
     // The root itself can be a link, with or without a trailing separator.
     for (std::string_view suffix : {"", "/"}) {
-        std::filesystem::create_directory_symlink(fsPath(File::relative_to(outside, "real")),
-                                                  fsPath(dir), ec);
+        std::filesystem::create_directory_symlink(fs_path(File::relative_to(outside, "real")),
+                                                  fs_path(dir), ec);
         ASSERT_FALSE(ec) << ec.message();
         EXPECT_TRUE(File::remove_all(dir + suffix));
         EXPECT_EQ(File::is_symlink(dir), false);
@@ -1112,13 +1111,13 @@ TEST(FileTest, RemoveDirectoryRecursiveHandlesSymlinkLoops) {
     auto dirResult = File::temporary_directory(random);
     ASSERT_TRUE(dirResult);
     auto dir = std::move(*dirResult);
-    auto finallyGuard = make_scope_exit([&dir]() { removeTree(dir); });
+    auto finallyGuard = make_scope_exit([&dir]() { remove_tree(dir); });
 
     std::error_code ec;
-    std::filesystem::create_directories(fsPath(File::relative_to(dir, "real")), ec);
+    std::filesystem::create_directories(fs_path(File::relative_to(dir, "real")), ec);
     ASSERT_TRUE(File::write_file(String("doomed"),
                                  File::relative_to(File::relative_to(dir, "real"), "file.txt")));
-    std::filesystem::create_directory_symlink(fsPath(dir), fsPath(File::relative_to(dir, "loop")),
+    std::filesystem::create_directory_symlink(fs_path(dir), fs_path(File::relative_to(dir, "loop")),
                                               ec);
     if (ec)
         GTEST_SKIP() << "cannot create directory symlinks here: " << ec.message();
@@ -1129,9 +1128,9 @@ TEST(FileTest, RemoveDirectoryRecursiveHandlesSymlinkLoops) {
 
 TEST(FileTest, OggDeviceCallbacksReadAndSeek) {
     Buffer device(ByteArray::from_string("abcdef"));
-    auto adapter_result = IODeviceCallbacks::create(device);
-    ASSERT_TRUE(adapter_result);
-    auto adapter = std::move(*adapter_result);
+    auto adapterResult = IODeviceCallbacks::create(device);
+    ASSERT_TRUE(adapterResult);
+    auto adapter = std::move(*adapterResult);
     auto callbacks = IODeviceCallbacks::callbacks();
 
     char output[4]{};
@@ -1217,33 +1216,33 @@ TEST(FileTest, WholeReadsConsumeStreamsWhoseMetadataSizeIsZero) {
     ASSERT_TRUE(random);
     auto directory = File::temporary_directory(**random);
     ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(*directory); });
     auto path = File::relative_to(*directory, "whole-read-pipe");
     ASSERT_EQ(::mkfifo(path.utf8().c_str(), 0600), 0);
     std::string bytes(4096, '\0');
     for (std::size_t i = 0; i < bytes.size(); ++i)
         bytes[i] = static_cast<char>(i % 251);
     auto payload = ByteArray(std::span<char const>(bytes));
-    for (bool as_text : {false, true}) {
-        std::atomic<bool> writer_failed = false;
+    for (bool asText : {false, true}) {
+        std::atomic<bool> writerFailed = false;
         std::jthread writer([&]() {
             // The initial write-only open waits for the reader. The ReadWrite handle
             // then keeps a read endpoint alive even if a broken reader returns early,
             // so this regression cannot terminate the process with SIGPIPE.
             File initial(path);
             if (!initial.open(IOMode::Write)) {
-                writer_failed = true;
+                writerFailed = true;
                 return;
             }
             File stream(path);
             if (!stream.open(IOMode::ReadWrite)) {
-                writer_failed = true;
+                writerFailed = true;
                 return;
             }
             if (!initial.close() || !stream.write_full(payload.span()) || !stream.close())
-                writer_failed = true;
+                writerFailed = true;
         });
-        if (as_text) {
+        if (asText) {
             auto contents = File::read_file_string(path);
             ASSERT_TRUE(contents);
             EXPECT_EQ(contents->utf8(), bytes);
@@ -1253,16 +1252,16 @@ TEST(FileTest, WholeReadsConsumeStreamsWhoseMetadataSizeIsZero) {
             EXPECT_EQ(*contents, payload);
         }
         writer.join();
-        EXPECT_FALSE(writer_failed);
+        EXPECT_FALSE(writerFailed);
     }
 }
 
 namespace {
-int descriptorForFile(String const& path) {
+int descriptor_for_file(String const& path) {
     for (auto const& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
         std::error_code ec;
         auto target = std::filesystem::read_symlink(entry.path(), ec);
-        if (!ec && target == fsPath(path))
+        if (!ec && target == fs_path(path))
             return std::stoi(entry.path().filename().string());
     }
     return -1;
@@ -1277,7 +1276,7 @@ TEST(FileTest, AppendSeekFailureReleasesDescriptor) {
     auto dirResult = File::temporary_directory(random);
     ASSERT_TRUE(dirResult);
     auto dir = std::move(*dirResult);
-    auto cleanup = make_scope_exit([&]() { removeTree(dir); });
+    auto cleanup = make_scope_exit([&]() { remove_tree(dir); });
     auto path = File::relative_to(dir, "pipe");
     ASSERT_EQ(::mkfifo(path.utf8().c_str(), 0600), 0);
     // Exception symbolization may cache ELF descriptors; only this FIFO is owned here.
@@ -1285,7 +1284,7 @@ TEST(FileTest, AppendSeekFailureReleasesDescriptor) {
         auto opened = File::open(path, IOMode::ReadWrite | IOMode::Append);
         ASSERT_FALSE(opened);
         EXPECT_TRUE(opened.error().is<IOException>());
-        EXPECT_LT(descriptorForFile(path), 0);
+        EXPECT_LT(descriptor_for_file(path), 0);
     }
 }
 
@@ -1298,7 +1297,7 @@ TEST(FileTest, FailedCloseConsumesDescriptorOwnership) {
     auto file = std::move(*fileResult);
     auto path = file->file_name();
     auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(File::remove(path)); });
-    int descriptor = descriptorForFile(path);
+    int descriptor = descriptor_for_file(path);
     ASSERT_GE(descriptor, 0);
     ASSERT_EQ(::close(descriptor), 0);
 
@@ -1320,7 +1319,7 @@ TEST(FileTest, DestructorReportsCloseFailureWithoutTerminating) {
     auto file = std::move(*fileResult);
     auto path = file->file_name();
     auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(File::remove(path)); });
-    int descriptor = descriptorForFile(path);
+    int descriptor = descriptor_for_file(path);
     ASSERT_GE(descriptor, 0);
     ASSERT_EQ(::close(descriptor), 0);
     file.reset();

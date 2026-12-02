@@ -17,7 +17,7 @@ import star.root_loader;
 using namespace Star;
 
 [[nodiscard]]
-std::expected<int, StarException> countWords(String const& text) {
+std::expected<int, StarException> count_words(String const& text) {
     auto words = text.split(" ");
     if (!words)
         return std::unexpected(std::move(words.error()));
@@ -32,7 +32,7 @@ std::expected<int, StarException> count_fields(Json const& json,
         auto text = json.get_string(field, "");
         if (!text)
             return std::unexpected(std::move(text.error()));
-        auto words = countWords(*text);
+        auto words = count_words(*text);
         if (!words)
             return std::unexpected(std::move(words.error()));
         count += *words;
@@ -41,14 +41,14 @@ std::expected<int, StarException> count_fields(Json const& json,
 }
 
 [[nodiscard]]
-std::expected<int, StarException> countOnlyStrings(Json const& json) {
+std::expected<int, StarException> count_only_strings(Json const& json) {
     int count = 0;
     if (json.is_type(Json::Type::Object)) {
         auto entries = json.iterate_object();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& entry : *entries) {
-            auto words = countOnlyStrings(entry.second);
+            auto words = count_only_strings(entry.second);
             if (!words)
                 return std::unexpected(std::move(words.error()));
             count += *words;
@@ -58,7 +58,7 @@ std::expected<int, StarException> countOnlyStrings(Json const& json) {
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         for (auto const& entry : *entries) {
-            auto words = countOnlyStrings(entry);
+            auto words = count_only_strings(entry);
             if (!words)
                 return std::unexpected(std::move(words.error()));
             count += *words;
@@ -71,7 +71,7 @@ std::expected<int, StarException> countOnlyStrings(Json const& json) {
         if (!assetPath)
             return std::unexpected(std::move(assetPath.error()));
         if (!*assetPath)
-            return countWords(*text);
+            return count_words(*text);
     }
     return count;
 }
@@ -81,12 +81,12 @@ int main(int argc, char** argv) {
         auto nativeRuntime = NativeRuntime::create();
         if (!nativeRuntime)
             return std::unexpected(std::move(nativeRuntime.error()));
-        auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
-        if (!root_loader)
-            return std::unexpected(std::move(root_loader.error()));
-        root_loader->set_summary(
+        auto rootLoader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
+        if (!rootLoader)
+            return std::unexpected(std::move(rootLoader.error()));
+        rootLoader->set_summary(
             "Calculate a (very approximate) word count of user-facing text in assets");
-        auto initialized = root_loader->command_init_or_die(native_arguments(argc, argv));
+        auto initialized = rootLoader->command_init_or_die(native_arguments(argc, argv));
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto& root = initialized->first;
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
                     auto text = page.to_string();
                     if (!text)
                         return std::unexpected(std::move(text.error()));
-                    auto words = countWords(*text);
+                    auto words = count_words(*text);
                     if (!words)
                         return std::unexpected(std::move(words.error()));
                     *count += *words;
@@ -200,7 +200,7 @@ int main(int argc, char** argv) {
         FilterFunction dialogFilter = [](String const& path) {
             return path.starts_with("/dialog/");
         };
-        counted = countWordsInType("config", countOnlyStrings, dialogFilter,
+        counted = countWordsInType("config", count_only_strings, dialogFilter,
                                    String("NPC dialog (.config files)"));
         if (!counted)
             return std::unexpected(std::move(counted.error()));
@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
                 auto dialog = config->get("dialog", Json());
                 if (!dialog)
                     return std::unexpected(std::move(dialog.error()));
-                return countOnlyStrings(*dialog);
+                return count_only_strings(*dialog);
             },
             {}, String("NPC dialog (.npctype files)"));
         if (!counted)
@@ -233,7 +233,7 @@ int main(int argc, char** argv) {
                                            auto text = config->get("generatedText", Json());
                                            if (!text)
                                                return std::unexpected(std::move(text.error()));
-                                           auto words = countOnlyStrings(*text);
+                                           auto words = count_only_strings(*text);
                                            if (!words)
                                                return std::unexpected(std::move(words.error()));
                                            *count += *words;
@@ -282,7 +282,7 @@ int main(int argc, char** argv) {
                                      if (!backerNames)
                                          return std::unexpected(std::move(backerNames.error()));
                                      if (!*backerNames) {
-                                         auto words = countWords(**text);
+                                         auto words = count_words(**text);
                                          if (!words)
                                              return std::unexpected(std::move(words.error()));
                                          count += *words;
@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
             auto descriptions = cockpit->get(field);
             if (!descriptions)
                 return std::unexpected(std::move(descriptions.error()));
-            auto words = countOnlyStrings(*descriptions);
+            auto words = count_only_strings(*descriptions);
             if (!words)
                 return std::unexpected(std::move(words.error()));
             cockpitCount += *words;

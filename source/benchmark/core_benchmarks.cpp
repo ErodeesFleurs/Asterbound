@@ -62,7 +62,7 @@ BENCHMARK(read_stopped)->Name("Clock/ReadStopped");
 BENCHMARK(restart_timer)->Name("Clock/RestartTimer");
 }  // namespace
 
-namespace ListenerBenchmarks {
+namespace listener_benchmarks {
 using namespace Star;
 
 void idle_consume(benchmark::State& state) {
@@ -90,21 +90,21 @@ void trigger_consume(benchmark::State& state) {
 // Model dispatch after cancellation: both the disconnected handles and their
 // listeners remain alive, so weak-pointer expiration cannot clean them up.
 void dispatch(benchmark::State& state, int disconnected, bool resubscribe) {
-    constexpr int live = 64;
+    constexpr int LIVE = 64;
     std::int64_t calls = 0;
     ListenerGroup group;
     std::vector<std::shared_ptr<CallbackListener>> listeners;
     std::vector<ListenerSubscription> subscriptions;
-    listeners.reserve(live + disconnected);
-    subscriptions.reserve(live + disconnected);
-    for (int i = 0; i < live + disconnected; ++i) {
+    listeners.reserve(LIVE + disconnected);
+    subscriptions.reserve(LIVE + disconnected);
+    for (int i = 0; i < LIVE + disconnected; ++i) {
         auto& listener = listeners.emplace_back(
             std::make_shared<CallbackListener>([&calls]() -> std::expected<void, StarException> {
                 ++calls;
                 return {};
             }));
         auto& subscription = subscriptions.emplace_back(group.subscribe(listener));
-        if (i >= live)
+        if (i >= LIVE)
             subscription.disconnect();
     }
     for (auto _ : state) {
@@ -117,7 +117,7 @@ void dispatch(benchmark::State& state, int disconnected, bool resubscribe) {
             return;
         }
     }
-    if (calls != live * state.iterations())
+    if (calls != LIVE * state.iterations())
         state.SkipWithError("Unexpected number of listener invocations");
     state.SetItemsProcessed(calls);
 }
@@ -128,9 +128,9 @@ BENCHMARK_CAPTURE(dispatch, Live, 0, false)->Name("Core/Listener/Dispatch64");
 BENCHMARK_CAPTURE(dispatch, Retained, 256, false)
     ->Name("Core/Listener/Dispatch64RetainedDisconnected256");
 BENCHMARK_CAPTURE(dispatch, Churn, 0, true)->Name("Core/Listener/Dispatch64ResubscribeEachTime");
-}  // namespace ListenerBenchmarks
+}  // namespace listener_benchmarks
 
-namespace IdMapBenchmarks {
+namespace id_map_benchmarks {
 
 using Ordered = Star::IdMap<int, int>;
 using Hashed = Star::IdHashMap<int, int>;
@@ -140,13 +140,13 @@ concept benchmark_id_map = std::same_as<Map, Ordered> || std::same_as<Map, Hashe
 
 template <benchmark_id_map Map>
 void sparse_insert(benchmark::State& state) {
-    constexpr int batch = 256;
+    constexpr int BATCH = 256;
     auto ids = Map::template with_range<0, 65535>();
-    while (state.KeepRunningBatch(batch)) {
+    while (state.KeepRunningBatch(BATCH)) {
         state.PauseTiming();
         ids.clear();
         state.ResumeTiming();
-        for (int id = 0; id < batch; ++id) {
+        for (int id = 0; id < BATCH; ++id) {
             auto result = ids.emplace(id);
             if (!result || *result != id) {
                 state.SkipWithError("Unexpected sparse ID");
@@ -160,19 +160,19 @@ void sparse_insert(benchmark::State& state) {
 
 template <benchmark_id_map Map, bool insert>
 void occupied_run(benchmark::State& state) {
-    constexpr int stride = 257;
-    constexpr int batch = 16;
-    auto ids = Map::template with_range<0, stride * batch - 1>();
-    for (int id = 0; id < stride * batch; ++id) {
-        if ((id + 1) % stride != 0 && !ids.try_emplace(id, id)) {
+    constexpr int STRIDE = 257;
+    constexpr int BATCH = 16;
+    auto ids = Map::template with_range<0, STRIDE * BATCH - 1>();
+    for (int id = 0; id < STRIDE * BATCH; ++id) {
+        if ((id + 1) % STRIDE != 0 && !ids.try_emplace(id, id)) {
             state.SkipWithError("Failed to populate occupied ID run");
             return;
         }
     }
     // The last hole wraps the cursor to zero: every measured call starts at
     // the first of 256 occupied keys, including the first call of each batch.
-    while (state.KeepRunningBatch(batch)) {
-        for (int hole = stride - 1; hole < stride * batch; hole += stride) {
+    while (state.KeepRunningBatch(BATCH)) {
+        for (int hole = STRIDE - 1; hole < STRIDE * BATCH; hole += STRIDE) {
             auto result = [&] {
                 if constexpr (insert)
                     return ids.emplace(hole);
@@ -187,7 +187,7 @@ void occupied_run(benchmark::State& state) {
         }
         if constexpr (insert) {
             state.PauseTiming();
-            for (int hole = stride - 1; hole < stride * batch; hole += stride)
+            for (int hole = STRIDE - 1; hole < STRIDE * BATCH; hole += STRIDE)
                 ids.remove(hole);
             state.ResumeTiming();
         }
@@ -222,17 +222,17 @@ BENCHMARK_TEMPLATE(occupied_run, Hashed, true)->Name("Core/IdMap/Hash/InsertAfte
 BENCHMARK_TEMPLATE(explicit_duplicate, Ordered)->Name("Core/IdMap/Ordered/ExplicitDuplicate");
 BENCHMARK_TEMPLATE(explicit_duplicate, Hashed)->Name("Core/IdMap/Hash/ExplicitDuplicate");
 
-}  // namespace IdMapBenchmarks
+}  // namespace id_map_benchmarks
 
-namespace HostBenchmarks {
+namespace host_benchmarks {
 using namespace Star;
 
-constexpr std::array<std::uint8_t, 4> ipv4{192, 0, 2, 255};
-constexpr std::array<std::uint8_t, 16> ipv6{0xfd, 0, 0x80, 1, 2,    3,    4,    5,
+constexpr std::array<std::uint8_t, 4> IPV4{192, 0, 2, 255};
+constexpr std::array<std::uint8_t, 16> IPV6{0xfd, 0, 0x80, 1, 2,    3,    4,    5,
                                             6,    7, 8,    9, 0xaa, 0xbb, 0xcc, 0xff};
 
 HostAddress fixture(bool v6) {
-    return v6 ? HostAddress(std::span{ipv6}) : HostAddress(std::span{ipv4});
+    return v6 ? HostAddress(std::span{IPV6}) : HostAddress(std::span{IPV4});
 }
 
 void parse_endpoint(benchmark::State& state, bool v6) {
@@ -267,7 +267,7 @@ void format_address(benchmark::State& state, bool v6) {
 void hash_address(benchmark::State& state) {
     auto address = fixture(true);
     std::size_t expected = 0;
-    for (auto byte : ipv6)
+    for (auto byte : IPV6)
         expected = expected * 101 + byte;
     if (ValueHash<HostAddress>{}(address) != expected) {
         state.SkipWithError("Address hash differs from unsigned fixture");
@@ -306,14 +306,14 @@ BENCHMARK_CAPTURE(format_address, V6, true)->Name("Core/HostAddress/Format6");
 BENCHMARK(hash_address)->Name("Core/HostAddress/HashHighBit6");
 BENCHMARK_CAPTURE(native_round_trip, V4, false)->Name("Core/HostAddress/NativeRoundTrip4");
 BENCHMARK_CAPTURE(native_round_trip, V6, true)->Name("Core/HostAddress/NativeRoundTrip6");
-}  // namespace HostBenchmarks
+}  // namespace host_benchmarks
 
-namespace RpcBenchmarks {
+namespace rpc_benchmarks {
 
 using namespace Star;
 
-constexpr int chain_depth = 256;
-constexpr int payload = 41;
+constexpr int CHAIN_DEPTH = 256;
+constexpr int PAYLOAD = 41;
 
 template <typename Outcome>
 concept diagnostic_outcome = requires(Outcome const& value) {
@@ -352,7 +352,7 @@ std::expected<RpcPromise<int>, StarException> make_chain(int depth) {
             return std::unexpected(std::move(linked.error()));
         tail = std::move(keeper);
     }
-    if (auto terminal = tail.fulfill(payload); !terminal)
+    if (auto terminal = tail.fulfill(PAYLOAD); !terminal)
         return std::unexpected(std::move(terminal.error()));
     return root;
 }
@@ -374,12 +374,12 @@ void measure_status(benchmark::State& state, RpcPromise<int> const& promise, int
 void chain_status(benchmark::State& state, int depth) {
     auto promise = make_chain(depth);
     if (checked(state, promise))
-        measure_status(state, *promise, payload);
+        measure_status(state, *promise, PAYLOAD);
 }
 
 void cached_wrapper_status(benchmark::State& state) {
     int calls = 0;
-    auto source = RpcPromise<int>::make_fulfilled(payload);
+    auto source = RpcPromise<int>::make_fulfilled(PAYLOAD);
     auto wrapped = source.wrap([&](int value) -> std::expected<int, StarException> {
         ++calls;
         return value + 1;
@@ -387,19 +387,19 @@ void cached_wrapper_status(benchmark::State& state) {
     if (!checked(state, wrapped))
         return;
     // measure_status validates (and therefore primes the cache) before timing.
-    measure_status(state, *wrapped, payload + 1);
+    measure_status(state, *wrapped, PAYLOAD + 1);
     if (calls != 1)
         state.SkipWithError("Hot RPC wrapper did not reuse its published value");
 }
 
 void fresh_wrapper_result(benchmark::State& state) {
-    auto source = make_chain(chain_depth);
-    if (!checked(state, source) || !validate(state, *source, payload))
+    auto source = make_chain(CHAIN_DEPTH);
+    if (!checked(state, source) || !validate(state, *source, PAYLOAD))
         return;
-    constexpr int batch_size = 16;
-    std::array<RpcPromise<int>, batch_size> wrappers;
-    std::array<std::expected<std::optional<int>, StarException>, batch_size> results;
-    while (state.KeepRunningBatch(batch_size)) {
+    constexpr int BATCH_SIZE = 16;
+    std::array<RpcPromise<int>, BATCH_SIZE> wrappers;
+    std::array<std::expected<std::optional<int>, StarException>, BATCH_SIZE> results;
+    while (state.KeepRunningBatch(BATCH_SIZE)) {
         state.PauseTiming();
         for (auto& wrapper : wrappers) {
             auto fresh = source->wrap(
@@ -409,19 +409,19 @@ void fresh_wrapper_result(benchmark::State& state) {
             wrapper = std::move(*fresh);
         }
         state.ResumeTiming();
-        for (int i = 0; i < batch_size; ++i) {
+        for (int i = 0; i < BATCH_SIZE; ++i) {
             results[i] = wrappers[i].result();
             benchmark::DoNotOptimize(results[i]);
         }
     }
-    for (int i = 0; i < batch_size; ++i) {
+    for (int i = 0; i < BATCH_SIZE; ++i) {
         if (!checked(state, results[i]))
             return;
-        if (results[i]->value_or(0) != payload + 1) {
+        if (results[i]->value_or(0) != PAYLOAD + 1) {
             state.SkipWithError("Fresh wrapper returned the wrong payload");
             return;
         }
-        if (!validate(state, wrappers[i], payload + 1))
+        if (!validate(state, wrappers[i], PAYLOAD + 1))
             return;
     }
     state.SetItemsProcessed(state.iterations());
@@ -447,7 +447,7 @@ void measure_production(benchmark::State& state, Operation operation, T const& e
 }
 
 void chain_construction(benchmark::State& state) {
-    measure_production(state, [] { return make_chain(chain_depth); }, payload);
+    measure_production(state, [] { return make_chain(CHAIN_DEPTH); }, PAYLOAD);
 }
 
 void json_round_trip(benchmark::State& state) {
@@ -485,15 +485,15 @@ void json_round_trip(benchmark::State& state) {
 }
 
 BENCHMARK_CAPTURE(chain_status, direct, 0)->Name("Core/Rpc/DirectStatus");
-BENCHMARK_CAPTURE(chain_status, deep, chain_depth)->Name("Core/Rpc/ChainStatus256");
+BENCHMARK_CAPTURE(chain_status, deep, CHAIN_DEPTH)->Name("Core/Rpc/ChainStatus256");
 BENCHMARK(chain_construction)->Name("Core/Rpc/ChainBuildRelease256");
 BENCHMARK(cached_wrapper_status)->Name("Core/Rpc/CachedWrapperStatus");
 BENCHMARK(fresh_wrapper_result)->Name("Core/Rpc/FreshWrapperResultOnChain256");
 BENCHMARK(json_round_trip)->Name("Core/Rpc/JsonRequestReply");
 
-}  // namespace RpcBenchmarks
+}  // namespace rpc_benchmarks
 
-namespace DynamicLibBenchmarks {
+namespace dynamic_lib_benchmarks {
 
 using Star::DynamicLib;
 using Star::String;
@@ -552,20 +552,20 @@ BENCHMARK_CAPTURE(measure, Find, Operation::Find)
     ->Name("Core/DynamicLib/FindAndCall")
     ->UseRealTime();
 
-}  // namespace DynamicLibBenchmarks
+}  // namespace dynamic_lib_benchmarks
 
-namespace Ed25519Benchmarks {
+namespace ed25519_benchmarks {
 
 struct Vector {
     std::string_view seed;
-    std::string_view public_key;
+    std::string_view publicKey;
     std::string_view message;
     std::string_view signature;
 };
 
 // RFC 8032 section 7.1: independent complete key/signature oracles.
 constexpr std::array
-    vectors{Vector{"9d61b19deffd5a60ba844af492ec2cc4"
+    VECTORS{Vector{"9d61b19deffd5a60ba844af492ec2cc4"
                    "4449c5697b326919703bac031cae7f60",
                    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
                    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
@@ -597,69 +597,69 @@ std::array<std::uint8_t, extent> decode_fixed(std::string_view text) {
 // fixtures, full-result validation and measured operations stay identical.
 class Identity {
 public:
-    explicit Identity(std::span<std::uint8_t const, 32> seed) : m_key(make_key(seed)) {}
+    explicit Identity(std::span<std::uint8_t const, 32> seed) : key_(make_key_(seed)) {}
     auto const& public_key() const {
-        return m_key.public_key();
+        return key_.public_key();
     }
     auto sign(std::span<char const> message) const {
-        return m_key.sign(message);
+        return key_.sign(message);
     }
 private:
-    static Star::curve25519::KeySet make_key(std::span<std::uint8_t const, 32> seed) {
+    static Star::curve25519::KeySet make_key_(std::span<std::uint8_t const, 32> seed) {
         auto key = Star::curve25519::KeySet::from_seed(seed);
         if (!key)
             Star::fatal_error(key.error().what(), false);
         return std::move(*key);
     }
-    Star::curve25519::KeySet m_key;
+    Star::curve25519::KeySet key_;
 };
 
 class Verifier {
 public:
-    explicit Verifier(std::span<std::uint8_t const, 32> public_key) : m_key(make_key(public_key)) {}
+    explicit Verifier(std::span<std::uint8_t const, 32> publicKey) : key_(make_key_(publicKey)) {}
     bool verify(std::span<std::uint8_t const, 64> signature, std::span<char const> message) const {
-        return m_key.verify(signature, message);
+        return key_.verify(signature, message);
     }
 private:
-    static Star::curve25519::Verifier make_key(std::span<std::uint8_t const, 32> public_key) {
-        auto key = Star::curve25519::Verifier::create(public_key);
+    static Star::curve25519::Verifier make_key_(std::span<std::uint8_t const, 32> publicKey) {
+        auto key = Star::curve25519::Verifier::create(publicKey);
         if (!key)
             Star::fatal_error(key.error().what(), false);
         return std::move(*key);
     }
-    Star::curve25519::Verifier m_key;
+    Star::curve25519::Verifier key_;
 };
 
 bool verify(std::span<std::uint8_t const, 64> signature,
-            std::span<std::uint8_t const, 32> public_key, std::span<char const> message) {
-    return Star::curve25519::verify(signature, public_key, message);
+            std::span<std::uint8_t const, 32> publicKey, std::span<char const> message) {
+    return Star::curve25519::verify(signature, publicKey, message);
 }
 
 enum class Operation { Keygen, Sign, Verify, ReusedVerifier };
 
 void measure(benchmark::State& state, Operation operation) {
-    auto const& vector = vectors[state.range(0)];
+    auto const& vector = VECTORS[state.range(0)];
     auto seed = decode_fixed<32>(vector.seed);
-    auto public_key = decode_fixed<32>(vector.public_key);
+    auto publicKey = decode_fixed<32>(vector.publicKey);
     auto signature = decode_fixed<64>(vector.signature);
     auto message = Star::hex_decode(vector.message);
     Identity identity(seed);
-    Verifier verifier(public_key);
-    if (identity.public_key() != public_key || identity.sign(message.span()) != signature ||
-        !verify(signature, public_key, message.span()) ||
+    Verifier verifier(publicKey);
+    if (identity.public_key() != publicKey || identity.sign(message.span()) != signature ||
+        !verify(signature, publicKey, message.span()) ||
         !verifier.verify(signature, message.span())) {
         state.SkipWithError("Ed25519 differs from independent RFC 8032 vector");
         return;
     }
     auto corrupt = signature;
     corrupt[0] ^= 1;
-    if (verify(corrupt, public_key, message.span()) || verifier.verify(corrupt, message.span())) {
+    if (verify(corrupt, publicKey, message.span()) || verifier.verify(corrupt, message.span())) {
         state.SkipWithError("Ed25519 accepts a corrupted RFC signature");
         return;
     }
     state.SetLabel(std::format("RFC8032/7.1; seed={}; pk={}; signature={}; message={}; "
                                "operations/batch=1; deterministic seed, not OS RNG",
-                               vector.seed, vector.public_key, vector.signature, vector.message));
+                               vector.seed, vector.publicKey, vector.signature, vector.message));
     for (auto _ : state) {
         (void)_;
         if (operation == Operation::Keygen) {
@@ -670,7 +670,7 @@ void measure(benchmark::State& state, Operation operation) {
             benchmark::DoNotOptimize(result);
         } else {
             auto result = operation == Operation::Verify
-                              ? verify(signature, public_key, message.span())
+                              ? verify(signature, publicKey, message.span())
                               : verifier.verify(signature, message.span());
             benchmark::DoNotOptimize(result);
         }
@@ -699,9 +699,9 @@ BENCHMARK_CAPTURE(measure, ReusedVerifier, Operation::ReusedVerifier)
     ->Arg(0)
     ->Arg(1)
     ->Arg(2);
-}  // namespace Ed25519Benchmarks
+}  // namespace ed25519_benchmarks
 
-namespace AStarBenchmarks {
+namespace a_star_benchmarks {
 
 struct Edge {
     double cost;
@@ -720,7 +720,7 @@ struct Fixture {
     std::vector<Edge> expected;
     unsigned goal;
     bool success;
-    bool return_best;
+    bool returnBest;
 };
 
 void fingerprint(std::uint64_t& value, std::uint64_t word) {
@@ -736,19 +736,19 @@ void fingerprint_edge(std::uint64_t& value, Edge const& edge) {
     fingerprint(value, edge.target);
 }
 
-Fixture make_fixture(Shape shape, unsigned node_count) {
-    Fixture fixture{std::vector<std::vector<Edge>>(node_count),
+Fixture make_fixture(Shape shape, unsigned nodeCount) {
+    Fixture fixture{std::vector<std::vector<Edge>>(nodeCount),
                     {},
-                    shape == Shape::UnreachableBest ? node_count + 17 : node_count - 1,
+                    shape == Shape::UnreachableBest ? nodeCount + 17 : nodeCount - 1,
                     shape != Shape::UnreachableBest,
                     shape == Shape::UnreachableBest};
-    for (unsigned node = 0; node < node_count; ++node) {
+    for (unsigned node = 0; node < nodeCount; ++node) {
         if (shape == Shape::Chain) {
-            if (node + 1 < node_count)
+            if (node + 1 < nodeCount)
                 fixture.adjacency[node].push_back({1.0, node, node + 1});
         } else {
             for (unsigned child : {2 * node + 1, 2 * node + 2}) {
-                if (child < node_count)
+                if (child < nodeCount)
                     fixture.adjacency[node].push_back({1.0, node, child});
             }
         }
@@ -756,7 +756,7 @@ Fixture make_fixture(Shape shape, unsigned node_count) {
     // A chain has exactly one path. A heap-indexed directed tree has exactly
     // one parent per child: the oracle is arithmetic, not a second graph search.
     // UnreachableBest's |goal-node| heuristic uniquely selects the largest leaf.
-    for (unsigned node = node_count - 1; node != 0;) {
+    for (unsigned node = nodeCount - 1; node != 0;) {
         unsigned parent = shape == Shape::Chain ? node - 1 : (node - 1) / 2;
         fixture.expected.push_back({1.0, parent, node});
         node = parent;
@@ -769,7 +769,7 @@ Search make_search(Fixture const& fixture) {
     return Search(
         [fixture = std::cref(
              fixture)](unsigned node, unsigned goal) -> std::expected<double, Star::StarException> {
-            return fixture.get().return_best ? static_cast<double>(goal - node) : 0.0;
+            return fixture.get().returnBest ? static_cast<double>(goal - node) : 0.0;
         },
         [fixture = std::cref(fixture)](unsigned node, Star::List<Edge>& neighbors)
             -> std::expected<void, Star::StarException> {
@@ -780,7 +780,7 @@ Search make_search(Fixture const& fixture) {
         [goal = fixture.goal](unsigned node) -> std::expected<bool, Star::StarException> {
             return node == goal;
         },
-        fixture.return_best);
+        fixture.returnBest);
 }
 
 std::expected<bool, Star::StarException> run_search(Search& search, Fixture const& fixture,
@@ -808,7 +808,7 @@ void record_diagnostics() {
     // Opt-in, once per process, before State timing. These deliberately broken
     // old domains are observations, never equivalent performance/oracle rows.
     static bool const recorded = [] {
-        auto print_outcome =
+        auto printOutcome =
             [](char const* name,
                std::expected<std::optional<bool>, Star::StarException> const& status,
                Search const& search) {
@@ -858,18 +858,18 @@ void record_diagnostics() {
                 std::fprintf(stderr, "AStar diagnostic start: error=%s\n",
                              started.error().what().c_str());
             else
-                print_outcome(pruned ? "pruned_rediscovery" : "cheaper_rediscovery",
-                              search.explore(), search);
+                printOutcome(pruned ? "pruned_rediscovery" : "cheaper_rediscovery",
+                             search.explore(), search);
         }
-        auto partial_fixture = make_fixture(Shape::UnreachableBest, 3);
-        auto partial = make_search(partial_fixture);
-        auto started = partial.start(0, partial_fixture.goal);
+        auto partialFixture = make_fixture(Shape::UnreachableBest, 3);
+        auto partial = make_search(partialFixture);
+        auto started = partial.start(0, partialFixture.goal);
         if (!started)
             std::fprintf(stderr, "AStar diagnostic start: error=%s\n",
                          started.error().what().c_str());
         else {
-            print_outcome("partial_first", partial.explore(), partial);
-            print_outcome("partial_repeat", partial.explore(), partial);
+            printOutcome("partial_first", partial.explore(), partial);
+            printOutcome("partial_repeat", partial.explore(), partial);
         }
         return true;
     }();
@@ -877,17 +877,17 @@ void record_diagnostics() {
 }
 
 bool validate(benchmark::State& state, Fixture const& fixture, unsigned budget, unsigned restarts,
-              std::uint64_t& input_fingerprint, std::uint64_t& output_fingerprint) {
-    fingerprint(input_fingerprint, fixture.adjacency.size());
-    fingerprint(input_fingerprint, fixture.goal);
-    fingerprint(input_fingerprint, fixture.success);
-    fingerprint(input_fingerprint, fixture.return_best);
-    fingerprint(input_fingerprint, budget);
-    fingerprint(input_fingerprint, restarts);
+              std::uint64_t& inputFingerprint, std::uint64_t& outputFingerprint) {
+    fingerprint(inputFingerprint, fixture.adjacency.size());
+    fingerprint(inputFingerprint, fixture.goal);
+    fingerprint(inputFingerprint, fixture.success);
+    fingerprint(inputFingerprint, fixture.returnBest);
+    fingerprint(inputFingerprint, budget);
+    fingerprint(inputFingerprint, restarts);
     for (auto const& neighbors : fixture.adjacency) {
-        fingerprint(input_fingerprint, neighbors.size());
+        fingerprint(inputFingerprint, neighbors.size());
         for (auto const& edge : neighbors)
-            fingerprint_edge(input_fingerprint, edge);
+            fingerprint_edge(inputFingerprint, edge);
     }
     auto search = make_search(fixture);
     for (unsigned restart = 0; restart < restarts; ++restart) {
@@ -902,16 +902,16 @@ bool validate(benchmark::State& state, Fixture const& fixture, unsigned budget, 
                 "AStar status/path size differs from independent unique-parent oracle");
             return false;
         }
-        fingerprint(output_fingerprint, *status);
-        fingerprint(output_fingerprint, path.has_value());
-        fingerprint(output_fingerprint, path->size());
+        fingerprint(outputFingerprint, *status);
+        fingerprint(outputFingerprint, path.has_value());
+        fingerprint(outputFingerprint, path->size());
         for (std::size_t index = 0; index < path->size(); ++index) {
             if ((*path)[index] != fixture.expected[index]) {
                 state.SkipWithError(
                     "AStar complete path differs from independent unique-parent oracle");
                 return false;
             }
-            fingerprint_edge(output_fingerprint, (*path)[index]);
+            fingerprint_edge(outputFingerprint, (*path)[index]);
         }
         // Deliberately stop at the first terminal answer: the old returnBest
         // terminal-repeat bug is a regression-test domain, not comparable timing.
@@ -919,18 +919,17 @@ bool validate(benchmark::State& state, Fixture const& fixture, unsigned budget, 
     return true;
 }
 
-void benchmark_astar(benchmark::State& state, Shape shape, unsigned node_count, unsigned budget,
+void benchmark_astar(benchmark::State& state, Shape shape, unsigned nodeCount, unsigned budget,
                      unsigned restarts) {
     record_diagnostics();
-    auto fixture = make_fixture(shape, node_count);
-    std::uint64_t input_fingerprint = 14695981039346656037ULL;
-    std::uint64_t output_fingerprint = 14695981039346656037ULL;
-    if (!validate(state, fixture, budget, restarts, input_fingerprint, output_fingerprint))
+    auto fixture = make_fixture(shape, nodeCount);
+    std::uint64_t inputFingerprint = 14695981039346656037ULL;
+    std::uint64_t outputFingerprint = 14695981039346656037ULL;
+    if (!validate(state, fixture, budget, restarts, inputFingerprint, outputFingerprint))
         return;
     state.SetLabel(std::format("nodes={}; searches/batch={}; budget={} (0=unlimited); "
                                "input={:016x}; output={:016x}",
-                               node_count, restarts, budget, input_fingerprint,
-                               output_fingerprint));
+                               nodeCount, restarts, budget, inputFingerprint, outputFingerprint));
     // Fixture/oracle construction and complete checks are untimed. One timed
     // batch owns one Search, restarts it 1 or 4 times, and destroys it (including
     // its final result). Earlier results are destroyed by the next start().
@@ -949,10 +948,10 @@ void benchmark_astar(benchmark::State& state, Shape shape, unsigned node_count, 
             benchmark::DoNotOptimize(search.result());
         }
     }
-    std::uint64_t checked_input = 14695981039346656037ULL;
-    std::uint64_t checked_output = 14695981039346656037ULL;
-    if (validate(state, fixture, budget, restarts, checked_input, checked_output) &&
-        (checked_input != input_fingerprint || checked_output != output_fingerprint))
+    std::uint64_t checkedInput = 14695981039346656037ULL;
+    std::uint64_t checkedOutput = 14695981039346656037ULL;
+    if (validate(state, fixture, budget, restarts, checkedInput, checkedOutput) &&
+        (checkedInput != inputFingerprint || checkedOutput != outputFingerprint))
         state.SkipWithError("AStar fixture or complete output fingerprint changed after timing");
     state.SetItemsProcessed(state.iterations() * restarts);
 }
@@ -990,15 +989,15 @@ BENCHMARK_CAPTURE(benchmark_astar, Best255Restart, Shape::UnreachableBest, 255, 
     ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
-}  // namespace AStarBenchmarks
+}  // namespace a_star_benchmarks
 
 namespace {
 
-namespace AssetPathBenchmarks {
+namespace asset_path_benchmarks {
 
 using Star::String;
 
-constexpr std::size_t batch_size = 64;
+constexpr std::size_t BATCH_SIZE = 64;
 
 enum class Operation {
     Split,
@@ -1015,26 +1014,26 @@ enum class Operation {
 };
 
 struct Fixture {
-    String m_input;
-    String m_base;
-    String m_replacement;
-    String m_added_directives;
-    String m_relative;
-    Star::AssetPath m_locator;
-    std::string m_original;
-    std::string m_canonical;
-    std::string m_original_subpath;
-    std::array<std::string, 11> m_expected;
+    String input;
+    String base;
+    String replacement;
+    String addedDirectives;
+    String relative;
+    Star::AssetPath locator;
+    std::string original;
+    std::string canonical;
+    std::string originalSubpath;
+    std::array<std::string, 11> expected;
 };
 
-std::vector<Fixture> make_fixtures(std::size_t directory_bytes) {
+std::vector<Fixture> make_fixtures(std::size_t directoryBytes) {
     std::vector<Fixture> fixtures;
-    fixtures.reserve(batch_size);
-    for (std::size_t index = 0; index < batch_size; ++index) {
+    fixtures.reserve(BATCH_SIZE);
+    for (std::size_t index = 0; index < BATCH_SIZE; ++index) {
         std::string directory = "/";
-        while (directory.size() + std::string_view("星/").size() <= directory_bytes)
+        while (directory.size() + std::string_view("星/").size() <= directoryBytes)
             directory += "星/";
-        while (directory.size() < directory_bytes)
+        while (directory.size() < directoryBytes)
             directory += '/';
         auto filename = std::format("image{:02}.png", index);
         auto base = directory + filename;
@@ -1070,28 +1069,28 @@ requires asset_path_operation<operation>
 auto execute(Fixture const& fixture) {
     using Star::AssetPath;
     if constexpr (operation == Operation::Split)
-        return AssetPath::split(fixture.m_input);
+        return AssetPath::split(fixture.input);
     else if constexpr (operation == Operation::Construct)
-        return AssetPath(std::string_view(fixture.m_input.utf8()));
+        return AssetPath(std::string_view(fixture.input.utf8()));
     else if constexpr (operation == Operation::Join)
-        return AssetPath::join(fixture.m_locator);
+        return AssetPath::join(fixture.locator);
     else if constexpr (operation == Operation::Filename)
-        return AssetPath::filename(fixture.m_base);
+        return AssetPath::filename(fixture.base);
     else if constexpr (operation == Operation::Extension)
-        return AssetPath::extension(fixture.m_base);
+        return AssetPath::extension(fixture.base);
     else if constexpr (operation == Operation::Directory)
-        return AssetPath::directory(fixture.m_input);
+        return AssetPath::directory(fixture.input);
     else if constexpr (operation == Operation::SetSubPath)
-        return AssetPath::set_sub_path(fixture.m_input, fixture.m_replacement);
+        return AssetPath::set_sub_path(fixture.input, fixture.replacement);
     else if constexpr (operation == Operation::RemoveSubPath)
-        return AssetPath::remove_sub_path(fixture.m_input);
+        return AssetPath::remove_sub_path(fixture.input);
     else if constexpr (operation == Operation::AddDirectives)
-        return AssetPath::add_directives(fixture.m_input, fixture.m_added_directives);
+        return AssetPath::add_directives(fixture.input, fixture.addedDirectives);
     else if constexpr (operation == Operation::RelativeTo)
-        return AssetPath::relative_to(fixture.m_input, fixture.m_relative);
+        return AssetPath::relative_to(fixture.input, fixture.relative);
     else {
         Star::TextBuffer output;
-        Star::write_text(output, fixture.m_locator);
+        Star::write_text(output, fixture.locator);
         return output;
     }
 }
@@ -1109,13 +1108,13 @@ void fingerprint(std::uint64_t& value, std::string_view text) {
 template <Operation operation>
 requires asset_path_operation<operation>
 bool validate(benchmark::State& state, std::vector<Fixture> const& fixtures,
-              std::uint64_t& fixture_fingerprint, std::uint64_t& result_fingerprint) {
+              std::uint64_t& fixtureFingerprint, std::uint64_t& resultFingerprint) {
     for (auto const& fixture : fixtures) {
         auto result = execute<operation>(fixture);
         auto text = [&]() -> std::string {
             if constexpr (operation == Operation::Split || operation == Operation::Construct) {
-                if (result.basePath != fixture.m_base || !result.subPath ||
-                    result.subPath->utf8() != fixture.m_original_subpath)
+                if (result.basePath != fixture.base || !result.subPath ||
+                    result.subPath->utf8() != fixture.originalSubpath)
                     return {};
                 return Star::AssetPath::join(result).utf8();
             } else if constexpr (operation == Operation::WriteText)
@@ -1123,20 +1122,20 @@ bool validate(benchmark::State& state, std::vector<Fixture> const& fixtures,
             else
                 return result.utf8();
         }();
-        if (text != fixture.m_expected[static_cast<std::size_t>(operation)] ||
-            fixture.m_input.utf8() != fixture.m_original ||
-            Star::AssetPath::join(fixture.m_locator).utf8() != fixture.m_canonical) {
+        if (text != fixture.expected[static_cast<std::size_t>(operation)] ||
+            fixture.input.utf8() != fixture.original ||
+            Star::AssetPath::join(fixture.locator).utf8() != fixture.canonical) {
             state.SkipWithError(
                 "AssetPath output or original fixture differs from independent oracle");
             return false;
         }
-        fingerprint(fixture_fingerprint, fixture.m_original);
-        fingerprint(fixture_fingerprint, fixture.m_base.utf8());
-        fingerprint(fixture_fingerprint, fixture.m_replacement.utf8());
-        fingerprint(fixture_fingerprint, fixture.m_added_directives.utf8());
-        fingerprint(fixture_fingerprint, fixture.m_relative.utf8());
-        fingerprint(fixture_fingerprint, fixture.m_canonical);
-        fingerprint(result_fingerprint, text);
+        fingerprint(fixtureFingerprint, fixture.original);
+        fingerprint(fixtureFingerprint, fixture.base.utf8());
+        fingerprint(fixtureFingerprint, fixture.replacement.utf8());
+        fingerprint(fixtureFingerprint, fixture.addedDirectives.utf8());
+        fingerprint(fixtureFingerprint, fixture.relative.utf8());
+        fingerprint(fixtureFingerprint, fixture.canonical);
+        fingerprint(resultFingerprint, text);
     }
     return true;
 }
@@ -1145,12 +1144,12 @@ template <Operation operation>
 requires asset_path_operation<operation>
 void benchmark_asset_path(benchmark::State& state) {
     auto fixtures = make_fixtures(static_cast<std::size_t>(state.range(0)));
-    std::uint64_t fixture_fingerprint = 14695981039346656037ULL;
-    std::uint64_t result_fingerprint = 14695981039346656037ULL;
-    if (!validate<operation>(state, fixtures, fixture_fingerprint, result_fingerprint))
+    std::uint64_t fixtureFingerprint = 14695981039346656037ULL;
+    std::uint64_t resultFingerprint = 14695981039346656037ULL;
+    if (!validate<operation>(state, fixtures, fixtureFingerprint, resultFingerprint))
         return;
     state.SetLabel(std::format("batch=64; directory_bytes={}; fixture={:016x}; result={:016x}",
-                               state.range(0), fixture_fingerprint, result_fingerprint));
+                               state.range(0), fixtureFingerprint, resultFingerprint));
     // Fixtures, independent oracles and full validation are untimed. Each result
     // is destroyed inside the timed batch; join/write_text use prebuilt locators.
     for (auto _ : state) {
@@ -1161,10 +1160,10 @@ void benchmark_asset_path(benchmark::State& state) {
             benchmark::DoNotOptimize(result);
         }
     }
-    fixture_fingerprint = 14695981039346656037ULL;
-    result_fingerprint = 14695981039346656037ULL;
-    validate<operation>(state, fixtures, fixture_fingerprint, result_fingerprint);
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch_size));
+    fixtureFingerprint = 14695981039346656037ULL;
+    resultFingerprint = 14695981039346656037ULL;
+    validate<operation>(state, fixtures, fixtureFingerprint, resultFingerprint);
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(BATCH_SIZE));
 }
 
 BENCHMARK_TEMPLATE(benchmark_asset_path, Operation::Split)
@@ -1212,7 +1211,7 @@ BENCHMARK_TEMPLATE(benchmark_asset_path, Operation::WriteText)
     ->Arg(32)
     ->Arg(1024);
 
-}  // namespace AssetPathBenchmarks
+}  // namespace asset_path_benchmarks
 
 using Star::EnumMap;
 using Star::Json;
@@ -1224,26 +1223,26 @@ using Star::String;
 // Fixture construction and semantic validation precede the State iteration
 // range, so Google Benchmark excludes them from timing. Only the explicitly
 // named ConstructDestroy case times table construction and destruction.
-constexpr auto FixedPerlinNames = Star::sorted_enum_names(std::array{
+constexpr auto FIXED_PERLIN_NAMES = Star::sorted_enum_names(std::array{
     std::pair{PerlinType::Uninitialized, std::string_view("uninitialized")},
     std::pair{PerlinType::Perlin, std::string_view("perlin")},
     std::pair{PerlinType::Billow, std::string_view("billow")},
     std::pair{PerlinType::RidgedMulti, std::string_view("ridgedMulti")},
 });
 
-auto makePerlinMap() {
-    std::array<std::pair<PerlinType, String>, FixedPerlinNames.size()> entries;
+auto make_perlin_map() {
+    std::array<std::pair<PerlinType, String>, FIXED_PERLIN_NAMES.size()> entries;
     for (std::size_t i = 0; i < entries.size(); ++i)
-        entries[i] = {FixedPerlinNames[i].first, String(FixedPerlinNames[i].second)};
+        entries[i] = {FIXED_PERLIN_NAMES[i].first, String(FIXED_PERLIN_NAMES[i].second)};
     return EnumMap<PerlinType>::from(entries);
 }
 
 // A borrowed optional array access candidate, not a replacement enum_name API:
 // enum_name is checked and constructs a diagnostic on a missing enum value.
-std::optional<std::string_view> arrayPerlinName(PerlinType value) {
-    auto found = std::lower_bound(FixedPerlinNames.begin(), FixedPerlinNames.end(), value,
+std::optional<std::string_view> array_perlin_name(PerlinType value) {
+    auto found = std::lower_bound(FIXED_PERLIN_NAMES.begin(), FIXED_PERLIN_NAMES.end(), value,
                                   [](auto const& pair, auto key) { return pair.first < key; });
-    if (found == FixedPerlinNames.end() || found->first != value)
+    if (found == FIXED_PERLIN_NAMES.end() || found->first != value)
         return std::nullopt;
     return found->second;
 }
@@ -1259,17 +1258,17 @@ struct PerlinQueries {
     std::array<String, 4> reverseMisses{"", "perlin-extra", "ridgedMult", "日本語"};
 };
 
-bool validatePerlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
-                    PerlinQueries const& queries) {
-    if (dynamic.size() != FixedPerlinNames.size()) {
+bool validate_perlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
+                     PerlinQueries const& queries) {
+    if (dynamic.size() != FIXED_PERLIN_NAMES.size()) {
         state.SkipWithError("Perlin table size differs from the four-entry candidate");
         return false;
     }
-    for (auto const& [value, spelling] : FixedPerlinNames) {
+    for (auto const& [value, spelling] : FIXED_PERLIN_NAMES) {
         auto dynamicOptional = dynamic.maybe_right(value);
         auto dynamicChecked = dynamic.get_right(value);
-        auto fixedChecked = Star::enum_name<FixedPerlinNames>(value);
-        auto fixedOptional = arrayPerlinName(value);
+        auto fixedChecked = Star::enum_name<FIXED_PERLIN_NAMES>(value);
+        auto fixedOptional = array_perlin_name(value);
         if (!dynamicOptional || !dynamicChecked || !fixedChecked || !fixedOptional ||
             dynamicOptional->utf8() != spelling || dynamicChecked->get().utf8() != spelling ||
             *fixedChecked != spelling || *fixedOptional != spelling) {
@@ -1278,7 +1277,7 @@ bool validatePerlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
         }
     }
     for (auto value : queries.misses) {
-        if (dynamic.maybe_right(value) || arrayPerlinName(value)) {
+        if (dynamic.maybe_right(value) || array_perlin_name(value)) {
             state.SkipWithError("Perlin optional forward miss unexpectedly matched");
             return false;
         }
@@ -1286,7 +1285,7 @@ bool validatePerlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
     for (std::size_t i = 0; i < queries.reverseHits.size(); ++i) {
         auto dynamicValue = dynamic.maybe_left(queries.reverseHits[i]);
         auto fixedValue =
-            Star::maybe_enum_value<FixedPerlinNames>(Star::StringView(queries.reverseHits[i]));
+            Star::maybe_enum_value<FIXED_PERLIN_NAMES>(Star::StringView(queries.reverseHits[i]));
         auto expected = queries.hits[i % queries.hits.size()];
         if (!dynamicValue || !fixedValue || !*dynamicValue || !*fixedValue ||
             **dynamicValue != expected || **fixedValue != expected) {
@@ -1296,7 +1295,7 @@ bool validatePerlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
     }
     for (auto const& text : queries.reverseMisses) {
         auto dynamicValue = dynamic.maybe_left(text);
-        auto fixedValue = Star::maybe_enum_value<FixedPerlinNames>(Star::StringView(text));
+        auto fixedValue = Star::maybe_enum_value<FIXED_PERLIN_NAMES>(Star::StringView(text));
         if (!dynamicValue || !fixedValue || *dynamicValue || *fixedValue) {
             state.SkipWithError("Perlin reverse optional miss returned an error or a match");
             return false;
@@ -1305,26 +1304,26 @@ bool validatePerlin(benchmark::State& state, EnumMap<PerlinType> const& dynamic,
     return true;
 }
 
-template <bool Fixed, bool Hit>
-void BM_PerlinForwardOptional(benchmark::State& state) {
-    auto fixture = makePerlinMap();
+template <bool fixed, bool hit>
+void bm_perlin_forward_optional(benchmark::State& state) {
+    auto fixture = make_perlin_map();
     if (!fixture) {
         state.SkipWithError("Perlin EnumMap fixture construction failed");
         return;
     }
     auto const& dynamic = *fixture;
     PerlinQueries queries;
-    if (!validatePerlin(state, dynamic, queries))
+    if (!validate_perlin(state, dynamic, queries))
         return;
-    auto const& values = Hit ? queries.hits : queries.misses;
-    state.SetLabel(Fixed ? "borrowed string_view optional; prebuilt array"
+    auto const& values = hit ? queries.hits : queries.misses;
+    state.SetLabel(fixed ? "borrowed string_view optional; prebuilt array"
                          : "owning String optional; existing EnumMap");
     for (auto _ : state) {
         (void)_;
         for (auto value : values) {
             benchmark::DoNotOptimize(value);
-            if constexpr (Fixed) {
-                auto result = arrayPerlinName(value);
+            if constexpr (fixed) {
+                auto result = array_perlin_name(value);
                 benchmark::DoNotOptimize(result);
             } else {
                 auto result = dynamic.maybe_right(value);
@@ -1335,25 +1334,25 @@ void BM_PerlinForwardOptional(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(values.size()));
 }
 
-template <bool Fixed>
-void BM_PerlinForwardCheckedHit(benchmark::State& state) {
-    auto fixture = makePerlinMap();
+template <bool fixed>
+void bm_perlin_forward_checked_hit(benchmark::State& state) {
+    auto fixture = make_perlin_map();
     if (!fixture) {
         state.SkipWithError("Perlin EnumMap fixture construction failed");
         return;
     }
     auto const& dynamic = *fixture;
     PerlinQueries queries;
-    if (!validatePerlin(state, dynamic, queries))
+    if (!validate_perlin(state, dynamic, queries))
         return;
-    state.SetLabel(Fixed ? "checked borrowed string_view; enum_name helper"
+    state.SetLabel(fixed ? "checked borrowed string_view; enum_name helper"
                          : "checked borrowed String reference; EnumMap::get_right");
     for (auto _ : state) {
         (void)_;
         for (auto value : queries.hits) {
             benchmark::DoNotOptimize(value);
-            if constexpr (Fixed) {
-                auto result = Star::enum_name<FixedPerlinNames>(value);
+            if constexpr (fixed) {
+                auto result = Star::enum_name<FIXED_PERLIN_NAMES>(value);
                 if (!result) {
                     state.SkipWithError("enum_name failed for a validated hit");
                     return;
@@ -1372,32 +1371,32 @@ void BM_PerlinForwardCheckedHit(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(queries.hits.size()));
 }
 
-template <bool Fixed, bool Hit>
-void BM_PerlinReverseOptional(benchmark::State& state) {
-    auto fixture = makePerlinMap();
+template <bool fixed, bool hit>
+void bm_perlin_reverse_optional(benchmark::State& state) {
+    auto fixture = make_perlin_map();
     if (!fixture) {
         state.SkipWithError("Perlin EnumMap fixture construction failed");
         return;
     }
     auto const& dynamic = *fixture;
     PerlinQueries queries;
-    if (!validatePerlin(state, dynamic, queries))
+    if (!validate_perlin(state, dynamic, queries))
         return;
     auto const& texts = [&]() -> auto const& {
-        if constexpr (Hit)
+        if constexpr (hit)
             return queries.reverseHits;
         else
             return queries.reverseMisses;
     }();
-    state.SetLabel(Hit ? "prebuilt String queries; canonical/upper/mixed ASCII case"
+    state.SetLabel(hit ? "prebuilt String queries; canonical/upper/mixed ASCII case"
                        : "prebuilt String queries; successful empty optionals, no diagnostics");
     for (auto _ : state) {
         (void)_;
         for (auto const& text : texts) {
             benchmark::DoNotOptimize(text);
             auto result = [&] {
-                if constexpr (Fixed)
-                    return Star::maybe_enum_value<FixedPerlinNames>(Star::StringView(text));
+                if constexpr (fixed)
+                    return Star::maybe_enum_value<FIXED_PERLIN_NAMES>(Star::StringView(text));
                 else
                     return dynamic.maybe_left(text);
             }();
@@ -1411,13 +1410,14 @@ void BM_PerlinReverseOptional(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(texts.size()));
 }
 
-void BM_PerlinDynamicConstructDestroy(benchmark::State& state) {
+void bm_perlin_dynamic_construct_destroy(benchmark::State& state) {
     std::array<std::pair<PerlinType, String>, 4> entries;
     for (std::size_t i = 0; i < entries.size(); ++i)
-        entries[i] = {FixedPerlinNames[i].first, String(std::string(FixedPerlinNames[i].second))};
+        entries[i] = {FIXED_PERLIN_NAMES[i].first,
+                      String(std::string(FIXED_PERLIN_NAMES[i].second))};
     auto validation = EnumMap<PerlinType>::from(entries);
     PerlinQueries queries;
-    if (!validation || !validatePerlin(state, *validation, queries)) {
+    if (!validation || !validate_perlin(state, *validation, queries)) {
         state.SkipWithError("EnumMap construction validation failed");
         return;
     }
@@ -1448,12 +1448,12 @@ void measure_bimap_move(benchmark::State& state) {
         state.SkipWithError("Move lost a mapping");
 }
 
-void measure_bimap_conflict(benchmark::State& state, bool left_conflict) {
+void measure_bimap_conflict(benchmark::State& state, bool leftConflict) {
     Star::BiMap<int, int> table;
     for (int i = 0; i < 128; ++i)
         table.insert(i, i + 1);
     for (auto _ : state) {
-        auto result = left_conflict ? table.insert({64, 200}) : table.insert({200, 65});
+        auto result = leftConflict ? table.insert({64, 200}) : table.insert({200, 65});
         if (result.second || (*result.first).first != 64) {
             state.SkipWithError("Duplicate returned the wrong mapping");
             break;
@@ -1466,7 +1466,7 @@ BENCHMARK(measure_bimap_move)->Name("Core/BiMap/MoveRoundTrip128");
 BENCHMARK_CAPTURE(measure_bimap_conflict, Left, true)->Name("Core/BiMap/LeftConflict128");
 BENCHMARK_CAPTURE(measure_bimap_conflict, Right, false)->Name("Core/BiMap/RightConflict128");
 
-Json numericArray(std::size_t count) {
+Json numeric_array(std::size_t count) {
     JsonArray values;
     values.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1479,7 +1479,7 @@ Json numericArray(std::size_t count) {
     return Json(std::move(values));
 }
 
-Json unicodeDocument(std::size_t count) {
+Json unicode_document(std::size_t count) {
     JsonArray rows;
     rows.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1488,17 +1488,17 @@ Json unicodeDocument(std::size_t count) {
             {"日本語", Json("星の世界 — café é 😀")},
             {"escapes", Json("quote: \"; slash: \\; newline:\n tab:\t control:\x01")},
             {"active", Json(i % 2 == 0)},
-            {"nested", Json(JsonObject{{"nothing", Json()}, {"numbers", numericArray(8)}})},
+            {"nested", Json(JsonObject{{"nothing", Json()}, {"numbers", numeric_array(8)}})},
         }));
     }
     return Json(JsonObject{{"title", Json("Unicode mixed document / Ελληνικά")},
                            {"rows", Json(std::move(rows))}});
 }
 
-template <bool Unicode>
-void BM_JsonSerialize(benchmark::State& state) {
+template <bool unicode>
+void bm_json_serialize(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    auto document = Unicode ? unicodeDocument(count) : numericArray(count);
+    auto document = unicode ? unicode_document(count) : numeric_array(count);
     auto reference = document.repr(0, false);
     if (!reference) {
         state.SkipWithError("JSON fixture serialization failed");
@@ -1515,7 +1515,7 @@ void BM_JsonSerialize(benchmark::State& state) {
         return;
     }
     auto bytes = static_cast<std::int64_t>(reference->utf8().size());
-    state.SetLabel(Unicode
+    state.SetLabel(unicode
                        ? "repr(0,false); nested Unicode/escaped strings/numbers/bools/null; rows"
                        : "repr(0,false); alternating signed integers and exact eighths; elements");
     for (auto _ : state) {
@@ -1554,8 +1554,8 @@ struct MapQueries {
     }
 };
 
-template <typename Map, bool Hit>
-void BM_MapLookup(benchmark::State& state) {
+template <typename Map, bool hit>
+void bm_map_lookup(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     MapQueries queries(count);
     Map map;
@@ -1580,7 +1580,7 @@ void BM_MapLookup(benchmark::State& state) {
         }
     }
     auto const& lookup = std::as_const(map);
-    auto const& keys = Hit ? queries.hits : queries.misses;
+    auto const& keys = hit ? queries.hits : queries.misses;
     state.SetLabel("Star::ValueHash<String>/std::equal_to<>; reserve(count); prebuilt permuted "
                    "String queries");
     for (auto _ : state) {
@@ -1597,56 +1597,58 @@ void BM_MapLookup(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-BENCHMARK_TEMPLATE(BM_JsonSerialize, false)
+BENCHMARK_TEMPLATE(bm_json_serialize, false)
     ->Name("Core/Json/NumericArraySerialize")
     ->Arg(16)
     ->Arg(256)
     ->Arg(4096)
     ->Arg(65536);
-BENCHMARK_TEMPLATE(BM_JsonSerialize, true)
+BENCHMARK_TEMPLATE(bm_json_serialize, true)
     ->Name("Core/Json/UnicodeMixedSerialize")
     ->Arg(1)
     ->Arg(16)
     ->Arg(256);
 
-BENCHMARK_TEMPLATE(BM_PerlinForwardOptional, false, true)
+BENCHMARK_TEMPLATE(bm_perlin_forward_optional, false, true)
     ->Name("Core/Perlin/DynamicMaybeRight/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinForwardOptional, false, false)
+BENCHMARK_TEMPLATE(bm_perlin_forward_optional, false, false)
     ->Name("Core/Perlin/DynamicMaybeRight/Miss");
-BENCHMARK_TEMPLATE(BM_PerlinForwardOptional, true, true)->Name("Core/Perlin/ArrayOptionalName/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinForwardOptional, true, false)
+BENCHMARK_TEMPLATE(bm_perlin_forward_optional, true, true)
+    ->Name("Core/Perlin/ArrayOptionalName/Hit");
+BENCHMARK_TEMPLATE(bm_perlin_forward_optional, true, false)
     ->Name("Core/Perlin/ArrayOptionalName/Miss");
-BENCHMARK_TEMPLATE(BM_PerlinForwardCheckedHit, false)->Name("Core/Perlin/DynamicGetRight/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinForwardCheckedHit, true)->Name("Core/Perlin/EnumNameHelper/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinReverseOptional, false, true)->Name("Core/Perlin/DynamicMaybeLeft/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinReverseOptional, false, false)
+BENCHMARK_TEMPLATE(bm_perlin_forward_checked_hit, false)->Name("Core/Perlin/DynamicGetRight/Hit");
+BENCHMARK_TEMPLATE(bm_perlin_forward_checked_hit, true)->Name("Core/Perlin/EnumNameHelper/Hit");
+BENCHMARK_TEMPLATE(bm_perlin_reverse_optional, false, true)
+    ->Name("Core/Perlin/DynamicMaybeLeft/Hit");
+BENCHMARK_TEMPLATE(bm_perlin_reverse_optional, false, false)
     ->Name("Core/Perlin/DynamicMaybeLeft/Miss");
-BENCHMARK_TEMPLATE(BM_PerlinReverseOptional, true, true)
+BENCHMARK_TEMPLATE(bm_perlin_reverse_optional, true, true)
     ->Name("Core/Perlin/MaybeEnumValueHelper/Hit");
-BENCHMARK_TEMPLATE(BM_PerlinReverseOptional, true, false)
+BENCHMARK_TEMPLATE(bm_perlin_reverse_optional, true, false)
     ->Name("Core/Perlin/MaybeEnumValueHelper/Miss");
-BENCHMARK(BM_PerlinDynamicConstructDestroy)
+BENCHMARK(bm_perlin_dynamic_construct_destroy)
     ->Name("Core/Perlin/DynamicFromPrebuiltStringsConstructDestroy");
 
-BENCHMARK_TEMPLATE(BM_MapLookup, FlatLookupMap, true)
+BENCHMARK_TEMPLATE(bm_map_lookup, FlatLookupMap, true)
     ->Name("Core/Map/HashMap/Hit")
     ->Arg(4)
     ->Arg(32)
     ->Arg(4096)
     ->Arg(65536);
-BENCHMARK_TEMPLATE(BM_MapLookup, FlatLookupMap, false)
+BENCHMARK_TEMPLATE(bm_map_lookup, FlatLookupMap, false)
     ->Name("Core/Map/HashMap/Miss")
     ->Arg(4)
     ->Arg(32)
     ->Arg(4096)
     ->Arg(65536);
-BENCHMARK_TEMPLATE(BM_MapLookup, StandardLookupMap, true)
+BENCHMARK_TEMPLATE(bm_map_lookup, StandardLookupMap, true)
     ->Name("Core/Map/UnorderedMap/Hit")
     ->Arg(4)
     ->Arg(32)
     ->Arg(4096)
     ->Arg(65536);
-BENCHMARK_TEMPLATE(BM_MapLookup, StandardLookupMap, false)
+BENCHMARK_TEMPLATE(bm_map_lookup, StandardLookupMap, false)
     ->Name("Core/Map/UnorderedMap/Miss")
     ->Arg(4)
     ->Arg(32)
@@ -1655,7 +1657,7 @@ BENCHMARK_TEMPLATE(BM_MapLookup, StandardLookupMap, false)
 
 }  // namespace
 
-namespace LuaBenchmarks {
+namespace lua_benchmarks {
 using namespace Star;
 
 // Run core_benchmarks --benchmark_filter=Lua/ against both engine versions.
@@ -1674,7 +1676,7 @@ bool require(benchmark::State& state, bool condition, char const* message) {
     return condition;
 }
 
-std::expected<LuaContext, StarException> makeContext() {
+std::expected<LuaContext, StarException> make_context() {
     auto engine = LuaEngine::create();
     if (!engine)
         return std::unexpected(std::move(engine.error()));
@@ -1682,7 +1684,7 @@ std::expected<LuaContext, StarException> makeContext() {
 }
 
 template <typename Function>
-bool installCallback(benchmark::State& state, LuaContext& context, Function&& callback) {
+bool install_callback(benchmark::State& state, LuaContext& context, Function&& callback) {
     auto function = context.create_function(std::forward<Function>(callback));
     return checked(state, function) && checked(state, context.set("native", *function)) &&
            checked(state, context.load(R"LUA(
@@ -1711,9 +1713,9 @@ bool measure(benchmark::State& state, Operation&& operation, Validate&& validate
     return true;
 }
 
-template <bool Path>
-void BM_Invoke(benchmark::State& state) {
-    auto context = makeContext();
+template <bool usePath>
+void bm_invoke(benchmark::State& state) {
+    auto context = make_context();
     if (!checked(state, context) || !checked(state, context->load(R"LUA(
         api = {nested = {}}
         function api.nested.add(a, b) return a + b end
@@ -1726,7 +1728,7 @@ void BM_Invoke(benchmark::State& state) {
     measure(
         state,
         [&] {
-            if constexpr (Path)
+            if constexpr (usePath)
                 return context->invoke_path<int>(path.utf8(), 17, 25);
             else
                 return function->invoke<int>(17, 25);
@@ -1746,9 +1748,9 @@ int payload<int>() {
 
 template <>
 String payload<String>() {
-    static constexpr char Text[] =
+    static constexpr char TEXT[] =
         "native callback payload: UTF-8 \xc3\xa9 / \xe6\xb0\xb4 / embedded\0NUL";
-    return String(std::string_view(Text, sizeof(Text) - 1));
+    return String(std::string_view(TEXT, sizeof(TEXT) - 1));
 }
 
 template <>
@@ -1766,10 +1768,10 @@ Json payload<Json>() {
 }
 
 template <typename T>
-void BM_CallbackRoundTrip(benchmark::State& state) {
-    auto context = makeContext();
+void bm_callback_round_trip(benchmark::State& state) {
+    auto context = make_context();
     if (!checked(state, context) ||
-        !installCallback(state, *context, [](T value) { return value; }))
+        !install_callback(state, *context, [](T value) { return value; }))
         return;
     auto input = payload<T>();
     auto function = context->get<LuaFunction>("entry");
@@ -1785,23 +1787,23 @@ void BM_CallbackRoundTrip(benchmark::State& state) {
 
 enum class ReturnKind { Void, Single, Tuple, Variadic };
 
-template <ReturnKind Kind>
+template <ReturnKind kind>
 using ReturnType = std::conditional_t<
-    Kind == ReturnKind::Void, void,
+    kind == ReturnKind::Void, void,
     std::conditional_t<
-        Kind == ReturnKind::Single, int,
-        std::conditional_t<Kind == ReturnKind::Tuple, LuaTupleReturn<int, int>, LuaVariadic<int>>>>;
+        kind == ReturnKind::Single, int,
+        std::conditional_t<kind == ReturnKind::Tuple, LuaTupleReturn<int, int>, LuaVariadic<int>>>>;
 
-template <ReturnKind Kind>
-auto returnCallback(std::uint64_t& calls) {
-    if constexpr (Kind == ReturnKind::Void) {
+template <ReturnKind kind>
+auto return_callback(std::uint64_t& calls) {
+    if constexpr (kind == ReturnKind::Void) {
         return [&calls] { ++calls; };
-    } else if constexpr (Kind == ReturnKind::Single) {
+    } else if constexpr (kind == ReturnKind::Single) {
         return [&calls] {
             ++calls;
             return 11;
         };
-    } else if constexpr (Kind == ReturnKind::Tuple) {
+    } else if constexpr (kind == ReturnKind::Tuple) {
         return [&calls] {
             ++calls;
             return lua_tuple_return(11, 22);
@@ -1814,14 +1816,14 @@ auto returnCallback(std::uint64_t& calls) {
     }
 }
 
-template <ReturnKind Kind>
-bool validateReturn(benchmark::State& state,
-                    std::expected<ReturnType<Kind>, StarException> const& result) {
-    if constexpr (Kind == ReturnKind::Void) {
+template <ReturnKind kind>
+bool validate_return(benchmark::State& state,
+                     std::expected<ReturnType<kind>, StarException> const& result) {
+    if constexpr (kind == ReturnKind::Void) {
         return true;
-    } else if constexpr (Kind == ReturnKind::Single) {
+    } else if constexpr (kind == ReturnKind::Single) {
         return require(state, *result == 11, "Single Lua return changed");
-    } else if constexpr (Kind == ReturnKind::Tuple) {
+    } else if constexpr (kind == ReturnKind::Tuple) {
         int first = 0;
         int second = 0;
         lua_tie(first, second) = *result;
@@ -1832,26 +1834,27 @@ bool validateReturn(benchmark::State& state,
     }
 }
 
-template <ReturnKind Kind>
-void BM_CallbackReturn(benchmark::State& state) {
+template <ReturnKind kind>
+void bm_callback_return(benchmark::State& state) {
     // The callback's borrowed capture outlives the context and engine.
     std::uint64_t calls = 0;
-    auto context = makeContext();
-    if (!checked(state, context) || !installCallback(state, *context, returnCallback<Kind>(calls)))
+    auto context = make_context();
+    if (!checked(state, context) ||
+        !install_callback(state, *context, return_callback<kind>(calls)))
         return;
     auto function = context->get<LuaFunction>("entry");
     if (!checked(state, function))
         return;
     if (measure(
-            state, [&] { return function->template invoke<ReturnType<Kind>>(); },
-            [&](auto const& result) { return validateReturn<Kind>(state, result); }))
+            state, [&] { return function->template invoke<ReturnType<kind>>(); },
+            [&](auto const& result) { return validate_return<kind>(state, result); }))
         require(state, calls == static_cast<std::uint64_t>(state.iterations()) + 1,
                 "Native return callback did not run exactly once per invocation");
 }
 
-template <ReturnKind Kind>
-void BM_DeclaredReturn(benchmark::State& state) {
-    auto context = makeContext();
+template <ReturnKind kind>
+void bm_declared_return(benchmark::State& state) {
+    auto context = make_context();
     if (!checked(state, context) ||
         !checked(state, context->load("function entry() return 11, 22, 33 end")))
         return;
@@ -1860,11 +1863,11 @@ void BM_DeclaredReturn(benchmark::State& state) {
         return;
     // Identical Lua producer: only the caller's declared return arity varies.
     measure(
-        state, [&] { return function->template invoke<ReturnType<Kind>>(); },
-        [&](auto const& result) { return validateReturn<Kind>(state, result); });
+        state, [&] { return function->template invoke<ReturnType<kind>>(); },
+        [&](auto const& result) { return validate_return<kind>(state, result); });
 }
 
-void BM_ContextCreateDestroy(benchmark::State& state) {
+void bm_context_create_destroy(benchmark::State& state) {
     auto engine = LuaEngine::create();
     if (!checked(state, engine))
         return;
@@ -1898,8 +1901,8 @@ void BM_ContextCreateDestroy(benchmark::State& state) {
         require(state, *sentinel == 42, "Context creation changed a retained context");
 }
 
-void BM_CoroutineYieldResume(benchmark::State& state) {
-    auto context = makeContext();
+void bm_coroutine_yield_resume(benchmark::State& state) {
+    auto context = make_context();
     if (!checked(state, context) || !checked(state, context->load(R"LUA(
         function run(value)
           while true do
@@ -1924,7 +1927,7 @@ void BM_CoroutineYieldResume(benchmark::State& state) {
 }
 
 void read_path_string(benchmark::State& state) {
-    auto context = makeContext();
+    auto context = make_context();
     String path = "nested.child.value";
     String text = payload<String>();
     if (!checked(state, context) || !checked(state, context->set_path(path.utf8(), text)))
@@ -1937,7 +1940,7 @@ void read_path_string(benchmark::State& state) {
 }
 
 void install_callback_group(benchmark::State& state) {
-    auto context = makeContext();
+    auto context = make_context();
     if (!checked(state, context))
         return;
     LuaCallbacks callbacks;
@@ -1960,9 +1963,9 @@ void install_callback_group(benchmark::State& state) {
 void utility_calls(benchmark::State& state) {
     RandomService random(42);
     Logger logger;
-    LogMap log_map;
-    auto context = makeContext();
-    auto callbacks = lua_bindings::make_utility_callbacks(random, logger, log_map);
+    LogMap logMap;
+    auto context = make_context();
+    auto callbacks = lua_bindings::make_utility_callbacks(random, logger, logMap);
     if (!checked(state, context) || !checked(state, callbacks) ||
         !checked(state, context->set_callbacks("sb", *callbacks)))
         return;
@@ -1992,23 +1995,23 @@ void utility_calls(benchmark::State& state) {
 BENCHMARK(utility_calls)->Name("Lua/Utility")->Arg(0)->Arg(1)->Arg(2);
 BENCHMARK(read_path_string)->Name("Lua/Path/ReadNestedBinaryString");
 BENCHMARK(install_callback_group)->Name("Lua/Bindings/Replace16Callbacks");
-BENCHMARK_TEMPLATE(BM_Invoke, false)->Name("Lua/Invoke/Direct");
-BENCHMARK_TEMPLATE(BM_Invoke, true)->Name("Lua/Invoke/Path");
-BENCHMARK_TEMPLATE(BM_CallbackRoundTrip, int)->Name("Lua/Callback/Scalar");
-BENCHMARK_TEMPLATE(BM_CallbackRoundTrip, String)->Name("Lua/Callback/String");
-BENCHMARK_TEMPLATE(BM_CallbackRoundTrip, Vec2F)->Name("Lua/Callback/Vector");
-BENCHMARK_TEMPLATE(BM_CallbackRoundTrip, Json)->Name("Lua/Callback/NestedJson");
-BENCHMARK_TEMPLATE(BM_CallbackReturn, ReturnKind::Void)->Name("Lua/CallbackReturn/Void");
-BENCHMARK_TEMPLATE(BM_CallbackReturn, ReturnKind::Single)->Name("Lua/CallbackReturn/Single");
-BENCHMARK_TEMPLATE(BM_CallbackReturn, ReturnKind::Tuple)->Name("Lua/CallbackReturn/Tuple");
-BENCHMARK_TEMPLATE(BM_CallbackReturn, ReturnKind::Variadic)->Name("Lua/CallbackReturn/Variadic");
-BENCHMARK_TEMPLATE(BM_DeclaredReturn, ReturnKind::Void)->Name("Lua/DeclaredReturn/Void");
-BENCHMARK_TEMPLATE(BM_DeclaredReturn, ReturnKind::Single)->Name("Lua/DeclaredReturn/Single");
-BENCHMARK_TEMPLATE(BM_DeclaredReturn, ReturnKind::Tuple)->Name("Lua/DeclaredReturn/Tuple");
-BENCHMARK_TEMPLATE(BM_DeclaredReturn, ReturnKind::Variadic)->Name("Lua/DeclaredReturn/Variadic");
-BENCHMARK(BM_ContextCreateDestroy)->Name("Lua/Context/CreateDestroy");
-BENCHMARK(BM_CoroutineYieldResume)->Name("Lua/Coroutine/YieldResume");
-}  // namespace LuaBenchmarks
+BENCHMARK_TEMPLATE(bm_invoke, false)->Name("Lua/Invoke/Direct");
+BENCHMARK_TEMPLATE(bm_invoke, true)->Name("Lua/Invoke/Path");
+BENCHMARK_TEMPLATE(bm_callback_round_trip, int)->Name("Lua/Callback/Scalar");
+BENCHMARK_TEMPLATE(bm_callback_round_trip, String)->Name("Lua/Callback/String");
+BENCHMARK_TEMPLATE(bm_callback_round_trip, Vec2F)->Name("Lua/Callback/Vector");
+BENCHMARK_TEMPLATE(bm_callback_round_trip, Json)->Name("Lua/Callback/NestedJson");
+BENCHMARK_TEMPLATE(bm_callback_return, ReturnKind::Void)->Name("Lua/CallbackReturn/Void");
+BENCHMARK_TEMPLATE(bm_callback_return, ReturnKind::Single)->Name("Lua/CallbackReturn/Single");
+BENCHMARK_TEMPLATE(bm_callback_return, ReturnKind::Tuple)->Name("Lua/CallbackReturn/Tuple");
+BENCHMARK_TEMPLATE(bm_callback_return, ReturnKind::Variadic)->Name("Lua/CallbackReturn/Variadic");
+BENCHMARK_TEMPLATE(bm_declared_return, ReturnKind::Void)->Name("Lua/DeclaredReturn/Void");
+BENCHMARK_TEMPLATE(bm_declared_return, ReturnKind::Single)->Name("Lua/DeclaredReturn/Single");
+BENCHMARK_TEMPLATE(bm_declared_return, ReturnKind::Tuple)->Name("Lua/DeclaredReturn/Tuple");
+BENCHMARK_TEMPLATE(bm_declared_return, ReturnKind::Variadic)->Name("Lua/DeclaredReturn/Variadic");
+BENCHMARK(bm_context_create_destroy)->Name("Lua/Context/CreateDestroy");
+BENCHMARK(bm_coroutine_yield_resume)->Name("Lua/Coroutine/YieldResume");
+}  // namespace lua_benchmarks
 
 int main(int argc, char** argv) {
     return Star::run_benchmarks(argc, argv);

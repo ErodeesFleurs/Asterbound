@@ -12,21 +12,21 @@ using namespace Star;
 
 TEST(PolyTest, ConvexHull) {
     RandomService random(1947);
-    PolyF::VertexList input_vertices;
+    PolyF::VertexList inputVertices;
     for (unsigned i = 0; i < 1000; ++i) {
         float angle = random.uniform_float() * 2 * std::numbers::pi;
-        input_vertices.push_back({std::sin(angle), std::cos(angle)});
+        inputVertices.push_back({std::sin(angle), std::cos(angle)});
     }
 
-    PolyF convex = PolyF::convex_hull(input_vertices);
+    PolyF convex = PolyF::convex_hull(inputVertices);
 
-    PolyF::VertexList test_vertices;
+    PolyF::VertexList testVertices;
     for (unsigned i = 0; i < 1000; ++i) {
         float angle = random.uniform_float() * 2 * std::numbers::pi;
-        test_vertices.push_back({std::sin(angle) * 0.75f, std::cos(angle) * 0.75f});
+        testVertices.push_back({std::sin(angle) * 0.75f, std::cos(angle) * 0.75f});
     }
 
-    for (auto const& vertex : test_vertices)
+    for (auto const& vertex : testVertices)
         EXPECT_TRUE(convex.contains(vertex));
 }
 
@@ -38,12 +38,12 @@ TEST(PolyTest, Distance) {
 
 TEST(PolyTest, LineCollision) {
     PolyF square = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
-    auto from_left = square.line_intersection(Line2F({-2, 0}, {2, 0}));
-    ASSERT_TRUE(from_left);
-    EXPECT_TRUE(vmag(Vec2F(-1, 0) - from_left->point) < 0.0001f);
-    auto from_right = square.line_intersection(Line2F({2, 0}, {-2, 0}));
-    ASSERT_TRUE(from_right);
-    EXPECT_TRUE(vmag(Vec2F(1, 0) - from_right->point) < 0.0001f);
+    auto fromLeft = square.line_intersection(Line2F({-2, 0}, {2, 0}));
+    ASSERT_TRUE(fromLeft);
+    EXPECT_TRUE(vmag(Vec2F(-1, 0) - fromLeft->point) < 0.0001f);
+    auto fromRight = square.line_intersection(Line2F({2, 0}, {-2, 0}));
+    ASSERT_TRUE(fromRight);
+    EXPECT_TRUE(vmag(Vec2F(1, 0) - fromRight->point) < 0.0001f);
 }
 
 TEST(PolyTest, ConvexArea) {
@@ -136,17 +136,17 @@ TEST(PolyTest, RectangleMatchesOwningPath) {
         }
     }
 
-    constexpr auto lo = std::numeric_limits<int>::min(), hi = std::numeric_limits<int>::max();
-    RectI wide(lo, lo, hi, hi);
+    constexpr auto LO = std::numeric_limits<int>::min(), HI = std::numeric_limits<int>::max();
+    RectI wide(LO, LO, HI, HI);
     EXPECT_TRUE(PolyI(Vec2I()).intersects_rect(wide));
-    EXPECT_FALSE(PolyI(Vec2I(hi, hi)).intersects_rect(wide));
+    EXPECT_FALSE(PolyI(Vec2I(HI, HI)).intersects_rect(wide));
 }
 
 TEST(PolyTest, AxisBoundsAndWideOrientation) {
     PolyF triangle{{0, 4}, {2, 0}, {2, 8}};
     EXPECT_EQ(triangle.bottom_center(), Vec2F(4.0f / 3, 1));
-    constexpr auto lo = std::numeric_limits<int>::min(), hi = std::numeric_limits<int>::max();
-    PolyI rectangle{{lo, lo}, {hi, lo}, {hi, hi}, {lo, hi}};
+    constexpr auto LO = std::numeric_limits<int>::min(), HI = std::numeric_limits<int>::max();
+    PolyI rectangle{{LO, LO}, {HI, LO}, {HI, HI}, {LO, HI}};
     EXPECT_EQ(PolyI::convex_hull(rectangle.vertices()), rectangle);
     EXPECT_EQ(rectangle.winding_number(Vec2I()), 1);
     EXPECT_GT(rectangle.signed_area(), 1.8e19);

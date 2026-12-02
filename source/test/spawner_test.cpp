@@ -31,14 +31,14 @@ using namespace Star;
 
 namespace {
 
-RectF const cell_request(32, 48, 40, 56);
-RectF const standing_bounds(-0.25f, -0.25f, 0.25f, 0.25f);
-constexpr std::array<Vec2F, 9> placement_grid{
+RectF const CELL_REQUEST(32, 48, 40, 56);
+RectF const STANDING_BOUNDS(-0.25f, -0.25f, 0.25f, 0.25f);
+constexpr std::array<Vec2F, 9> PLACEMENT_GRID{
     {{32, 48}, {32, 52}, {32, 56}, {36, 48}, {36, 52}, {36, 56}, {40, 48}, {40, 52}, {40, 56}}};
-constexpr std::uint64_t random_seed = 0x5a47cd188eull;
-constexpr std::uint64_t world_seed = 417;
-constexpr std::uint64_t seed_mix = 47;
-constexpr float threat = 3.0f;
+constexpr std::uint64_t RANDOM_SEED = 0x5a47cd188eull;
+constexpr std::uint64_t WORLD_SEED = 417;
+constexpr std::uint64_t SEED_MIX = 47;
+constexpr float THREAT = 3.0f;
 
 Json monster_parameters() {
     return JsonObject{{"scripts", JsonArray{}},
@@ -77,14 +77,14 @@ test_root(GameTest& test, String const& directory, Json const& config) {
     if (auto result = write("spawning.config", config); !result)
         return std::unexpected(std::move(result.error()));
     auto parameters = monster_parameters();
-    auto spawn_type = [&](String name, Json monster, JsonArray areas, int size,
-                          JsonArray day = {0.25, 1.25}) -> Json {
+    auto spawnType = [&](String name, Json monster, JsonArray areas, int size,
+                         JsonArray day = {0.25, 1.25}) -> Json {
         return JsonObject{{"name", std::move(name)},
                           {"monsterType", std::move(monster)},
                           {"monsterParameters", parameters},
                           {"spawnChance", 1},
                           {"groupSize", JsonArray{size, size}},
-                          {"seedMix", seed_mix},
+                          {"seedMix", SEED_MIX},
                           {"dayLevelAdjustment", std::move(day)},
                           {"spawnParameters", JsonObject{{"areas", std::move(areas)},
                                                          {"time", "all"},
@@ -92,18 +92,18 @@ test_root(GameTest& test, String const& directory, Json const& config) {
     };
     if (auto result =
             write("spawner-native-regression.spawntypes",
-                  JsonArray{spawn_type("spawner-test-liquid", "poptop", {"liquid"}, 1),
-                            spawn_type("spawner-test-solid", "poptop", {"solid"}, 1),
-                            spawn_type("spawner-test-ceiling", "poptop", {"surface", "ceiling"}, 1),
-                            spawn_type("spawner-test-group", "poptop", {"air"}, 3),
-                            spawn_type("spawner-test-zero", "poptop", {"air"}, 0),
-                            spawn_type("spawner-test-weighted",
-                                       JsonArray{JsonArray{1, "poptop"},
-                                                 JsonArray{1, "adultpoptop"}},
-                                       {"air"}, 1, {2, 3})});
+                  JsonArray{spawnType("spawner-test-liquid", "poptop", {"liquid"}, 1),
+                            spawnType("spawner-test-solid", "poptop", {"solid"}, 1),
+                            spawnType("spawner-test-ceiling", "poptop", {"surface", "ceiling"}, 1),
+                            spawnType("spawner-test-group", "poptop", {"air"}, 3),
+                            spawnType("spawner-test-zero", "poptop", {"air"}, 0),
+                            spawnType("spawner-test-weighted",
+                                      JsonArray{JsonArray{1, "poptop"},
+                                                JsonArray{1, "adultpoptop"}},
+                                      {"air"}, 1, {2, 3})});
         !result)
         return std::unexpected(std::move(result.error()));
-    auto settings = test.rootSettings();
+    auto settings = test.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
@@ -138,7 +138,7 @@ public:
         set_profile(SpawnProfile(StringSet{std::move(name)}, JsonObject{}));
     }
     void set_profile(SpawnProfile profile) {
-        m_profile = std::make_shared<SpawnProfile const>(std::move(profile));
+        profile_ = std::make_shared<SpawnProfile const>(std::move(profile));
     }
 
     WorldGeometry geometry() const override {
@@ -175,23 +175,23 @@ public:
     }
 
     std::expected<bool, StarException> spawning_prohibited(RectF const& area) const override {
-        return std::ranges::any_of(dungeon_tiles, [&](Vec2I tile) {
+        return std::ranges::any_of(dungeonTiles, [&](Vec2I tile) {
             return RectF::with_size(Vec2F(tile), {1, 1}).intersects(area, false);
         });
     }
 
     std::uint64_t spawn_seed() const override {
-        return world_seed;
+        return WORLD_SEED;
     }
     std::expected<std::shared_ptr<SpawnProfile const>, StarException>
     spawn_profile(Vec2F const&) const override {
-        return m_profile;
+        return profile_;
     }
     float day_level() const override {
         return 1.0f;
     }
     std::expected<float, StarException> threat_level() const override {
-        return threat;
+        return THREAT;
     }
 
     std::expected<EntityId, StarException>
@@ -205,7 +205,7 @@ public:
         if (!level)
             return std::unexpected(std::move(level.error()));
         attempts.push_back({monster.type_name(), monster.position(), *level});
-        if (collision_on_second_publication && attempts.size() == 2)
+        if (collisionOnSecondPublication && attempts.size() == 2)
             monster.set_unique_id(String("spawner-publication-conflict"));
         if (auto added = world.add_entity(entity); !added)
             return std::unexpected(std::move(added.error()));
@@ -218,23 +218,23 @@ public:
         return world.entity(id);
     }
     std::expected<void, StarException> despawn_entity(EntityId id) override {
-        removal_attempts.push_back(id);
-        if (fail_second_removal && removal_attempts.size() == 2)
+        removalAttempts.push_back(id);
+        if (failSecondRemoval && removalAttempts.size() == 2)
             return std::unexpected(StarException("fixture interrupted second despawn"));
         return world.remove_entity(id, false);
     }
 
     WorldServer& world;
     Terrain terrain = Terrain::Air;
-    std::vector<Vec2I> dungeon_tiles;
-    bool collision_on_second_publication = false;
-    bool fail_second_removal = false;
+    std::vector<Vec2I> dungeonTiles;
+    bool collisionOnSecondPublication = false;
+    bool failSecondRemoval = false;
     mutable unsigned signals = 0;
     mutable std::vector<SpawnObservation> attempts;
     mutable std::vector<EntityId> published;
-    std::vector<EntityId> removal_attempts;
+    std::vector<EntityId> removalAttempts;
 private:
-    std::shared_ptr<SpawnProfile const> m_profile;
+    std::shared_ptr<SpawnProfile const> profile_;
 };
 
 template <typename Body>
@@ -264,13 +264,13 @@ void with_spawner_world(GameTest& test, Body body, std::optional<float> resoluti
     if (!check_result(test, spawner, "create test spawner"))
         return;
     auto facade = std::make_shared<NativeSpawnerFacade>(**world);
-    (*root)->random().seed(random_seed);
+    (*root)->random().seed(RANDOM_SEED);
     body(**root, **spawner, facade);
 }
 
 std::expected<std::shared_ptr<Object>, StarException>
 place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
-             std::optional<String> unique_id = {}) {
+             std::optional<String> uniqueId = {}) {
     auto objects = root.object_database();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
@@ -278,7 +278,7 @@ place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
         (*objects)->create_object("stoneteleporter", JsonObject{{"scripts", JsonArray{}}});
     if (!object)
         return std::unexpected(std::move(object.error()));
-    (*object)->set_unique_id(std::move(unique_id));
+    (*object)->set_unique_id(std::move(uniqueId));
     if (auto placed = (*object)->set_tile_position(position); !placed)
         return std::unexpected(std::move(placed.error()));
     if (auto added = world.add_entity(*object, id); !added)
@@ -286,7 +286,7 @@ place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
     return std::move(*object);
 }
 
-const GameTestRegistration dungeon_exclusion(
+const GameTestRegistration DUNGEON_EXCLUSION(
     "SpawnerTest", "LiquidAndSolidPlacementsHonorDungeonPadding", [](GameTest& test) {
         with_spawner_world(test, [&](Root&, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
@@ -297,26 +297,26 @@ const GameTestRegistration dungeon_exclusion(
                 facade->terrain = terrain;
                 facade->set_type(type);
                 for (int outset : {0, 1}) {
-                    for (auto const& point : placement_grid) {
+                    for (auto const& point : PLACEMENT_GRID) {
                         auto tile = Vec2I(point) + Vec2I(outset, 0);
-                        auto tile_bounds = RectF::with_size(Vec2F(tile), {1, 1});
-                        auto unpadded = standing_bounds.translated(point);
-                        test.check(tile_bounds.intersects(unpadded, false) == (outset == 0) &&
-                                       tile_bounds.intersects(unpadded.padded(1), false),
+                        auto tileBounds = RectF::with_size(Vec2F(tile), {1, 1});
+                        auto unpadded = STANDING_BOUNDS.translated(point);
+                        test.check(tileBounds.intersects(unpadded, false) == (outset == 0) &&
+                                       tileBounds.intersects(unpadded.padded(1), false),
                                    "configured dungeon tile overlaps the intended box");
-                        facade->dungeon_tiles.push_back(tile);
+                        facade->dungeonTiles.push_back(tile);
                     }
-                    auto result = spawner.activate_region(cell_request);
+                    auto result = spawner.activate_region(CELL_REQUEST);
                     if (!check_result(test, result, "activate dungeon-adjacent cell"))
                         return;
                     test.check(facade->attempts.empty(),
                                outset ? "padding alone prohibits publication"
                                       : "dungeon overlap prohibits publication");
-                    facade->dungeon_tiles.clear();
+                    facade->dungeonTiles.clear();
                     if (!check_result(test, spawner.update(2), "expire the dungeon-adjacent cell"))
                         return;
                 }
-                if (!check_result(test, spawner.activate_region(cell_request),
+                if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                                   "activate matching cell without dungeon") ||
                     !test.check(facade->published.size() == 1,
                                 "unprotected control publishes exactly one monster"))
@@ -331,13 +331,13 @@ const GameTestRegistration dungeon_exclusion(
     });
 
 const GameTestRegistration
-    ceiling_fallback("SpawnerTest", "SurfaceAndCeilingTypeFallsBackToCeiling", [](GameTest& test) {
+    CEILING_FALLBACK("SpawnerTest", "SurfaceAndCeilingTypeFallsBackToCeiling", [](GameTest& test) {
         with_spawner_world(test, [&](Root&, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
             facade->terrain = NativeSpawnerFacade::Terrain::Ceiling;
             facade->set_type("spawner-test-ceiling");
             spawner.init(facade);
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "activate room with a ceiling and off-grid floor") ||
                 !test.check(facade->attempts.size() == 1 && facade->published.size() == 1,
                             "publish using the ceiling fallback"))
@@ -348,7 +348,7 @@ const GameTestRegistration
         });
     });
 
-const GameTestRegistration partial_publication(
+const GameTestRegistration PARTIAL_PUBLICATION(
     "SpawnerTest", "GroupResumesAfterNativeSecondMemberRejection", [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
@@ -357,30 +357,30 @@ const GameTestRegistration partial_publication(
             if (!check_result(test, blocker, "publish unique-id blocker"))
                 return;
             facade->set_type("spawner-test-group");
-            facade->collision_on_second_publication = true;
+            facade->collisionOnSecondPublication = true;
             spawner.init(facade);
-            auto first = spawner.activate_region(cell_request);
+            auto first = spawner.activate_region(CELL_REQUEST);
             if (!test.check(!first && std::string_view(first.error().what())
                                           .contains("Duplicate entity unique id"),
                             "second member is rejected by the native world entity index") ||
                 !test.check(facade->attempts.size() == 2 && facade->published.size() == 1,
                             "only the first of two attempted members was published"))
                 return;
-            auto first_id = facade->published.front();
-            auto first_monster = facade->get_entity(first_id);
-            if (!test.check(bool(first_monster), "first publication is still indexed") ||
+            auto firstId = facade->published.front();
+            auto firstMonster = facade->get_entity(firstId);
+            if (!test.check(bool(firstMonster), "first publication is still indexed") ||
                 !check_result(test, facade->world.remove_entity((*blocker)->entity_id(), false),
                               "remove native publication blocker") ||
-                !check_result(test, spawner.activate_region(cell_request),
+                !check_result(test, spawner.activate_region(CELL_REQUEST),
                               "resume the interrupted group") ||
                 !test.check(facade->attempts.size() == 4 && facade->published.size() == 3,
                             "publish the two remaining group members exactly once"))
                 return;
             test.check(facade->attempts[1] == facade->attempts[2],
                        "retry preserves the failed member's type, position and level");
-            test.check(facade->get_entity(first_id) == first_monster,
+            test.check(facade->get_entity(firstId) == firstMonster,
                        "retry does not replace the first publication");
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "refresh the completed cell"))
                 return;
             test.check(facade->attempts.size() == 4 && facade->signals == 3,
@@ -389,14 +389,14 @@ const GameTestRegistration partial_publication(
         });
     });
 
-const GameTestRegistration reused_ids(
+const GameTestRegistration REUSED_IDS(
     "SpawnerTest", "ExpiryAndUninitPreserveSameIdReplacementObjects", [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
             facade->set_type("spawner-test-group");
-            for (bool expire_first : {true, false}) {
+            for (bool expireFirst : {true, false}) {
                 spawner.init(facade);
-                if (!check_result(test, spawner.activate_region(cell_request),
+                if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                                   "publish group for identity check") ||
                     !test.check(facade->published.size() == 3,
                                 "three group members exist before removal"))
@@ -404,15 +404,15 @@ const GameTestRegistration reused_ids(
                 auto const live = facade->published[0];
                 auto const expired = facade->published[1];
                 auto const owned = facade->published[2];
-                auto old_live = facade->get_entity(live);
-                std::weak_ptr<Entity> old_expired = facade->get_entity(expired);
-                if (!test.check(bool(old_live) && !old_expired.expired(),
+                auto oldLive = facade->get_entity(live);
+                std::weak_ptr<Entity> oldExpired = facade->get_entity(expired);
+                if (!test.check(bool(oldLive) && !oldExpired.expired(),
                                 "both original monsters are alive before removal") ||
                     !check_result(test, facade->world.remove_entity(live, false),
                                   "remove first monster without destroying its owner") ||
                     !check_result(test, facade->world.remove_entity(expired, false),
                                   "remove last owner of second monster") ||
-                    !test.check(old_expired.expired(),
+                    !test.check(oldExpired.expired(),
                                 "tracking does not retain an externally removed monster"))
                     return;
                 auto first = place_object(root, facade->world, live, {64, 64});
@@ -420,10 +420,10 @@ const GameTestRegistration reused_ids(
                 if (!check_result(test, first, "publish object under live former monster's id") ||
                     !check_result(test, second, "publish object under expired monster's id"))
                     return;
-                if (expire_first) {
+                if (expireFirst) {
                     if (!check_result(test, spawner.update(2), "expire the group cell"))
                         return;
-                    test.check(facade->removal_attempts == std::vector{owned} &&
+                    test.check(facade->removalAttempts == std::vector{owned} &&
                                    !facade->get_entity(owned),
                                "expiry despawns only the still-owned monster");
                 }
@@ -433,29 +433,29 @@ const GameTestRegistration reused_ids(
                 test.check(facade->get_entity(live) == *first &&
                                facade->get_entity(expired) == *second &&
                                !facade->get_entity(owned) &&
-                               facade->removal_attempts == std::vector{owned},
-                           expire_first ? "shutdown after expiry preserves replacement objects"
-                                        : "direct shutdown preserves replacement objects");
+                               facade->removalAttempts == std::vector{owned},
+                           expireFirst ? "shutdown after expiry preserves replacement objects"
+                                       : "direct shutdown preserves replacement objects");
                 if (!check_result(test, facade->world.remove_entity(live, false),
                                   "remove first replacement") ||
                     !check_result(test, facade->world.remove_entity(expired, false),
                                   "remove second replacement"))
                     return;
                 facade->published.clear();
-                facade->removal_attempts.clear();
+                facade->removalAttempts.clear();
             }
         });
     });
 
-const GameTestRegistration partial_uninit(
+const GameTestRegistration PARTIAL_UNINIT(
     "SpawnerTest", "UninitResumesAfterPartialDespawnWithoutTouchingReplacement",
     [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
             facade->set_type("spawner-test-group");
-            facade->fail_second_removal = true;
+            facade->failSecondRemoval = true;
             spawner.init(facade);
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "publish group for shutdown") ||
                 !test.check(facade->published.size() == 3,
                             "three group members exist before shutdown"))
@@ -464,11 +464,11 @@ const GameTestRegistration partial_uninit(
             if (!test.check(!stopped && std::string_view(stopped.error().what())
                                             .contains("interrupted second despawn"),
                             "uninit reports the second despawn failure") ||
-                !test.check(facade->removal_attempts.size() == 2,
+                !test.check(facade->removalAttempts.size() == 2,
                             "shutdown stops immediately on failure"))
                 return;
-            auto const removed = facade->removal_attempts[0];
-            auto const failed = facade->removal_attempts[1];
+            auto const removed = facade->removalAttempts[0];
+            auto const failed = facade->removalAttempts[1];
             if (!test.check(!facade->get_entity(removed) && bool(facade->get_entity(failed)),
                             "successful prefix stays removed and failed monster remains"))
                 return;
@@ -477,10 +477,10 @@ const GameTestRegistration partial_uninit(
                 !check_result(test, spawner.uninit(), "resume interrupted shutdown") ||
                 !check_result(test, spawner.uninit(), "repeat shutdown after successful detach"))
                 return;
-            test.check(facade->removal_attempts.size() == 4,
+            test.check(facade->removalAttempts.size() == 4,
                        "retry visits only the failed member and the untouched suffix");
             for (auto id : facade->published) {
-                auto calls = std::ranges::count(facade->removal_attempts, id);
+                auto calls = std::ranges::count(facade->removalAttempts, id);
                 bool correct = id == removed ? facade->get_entity(id) == *replacement
                                              : !facade->get_entity(id);
                 test.check(correct && calls == (id == failed ? 2 : 1),
@@ -489,14 +489,14 @@ const GameTestRegistration partial_uninit(
         });
     });
 
-const GameTestRegistration detached_and_seeded(
+const GameTestRegistration DETACHED_AND_SEEDED(
     "SpawnerTest", "DetachedActivationIsInertAndGeneratedGroupsKeepMonsterOrderAndRandomStream",
     [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "detached activation is inert") ||
-                !check_result(test, spawner.activate_empty_region(cell_request),
+                !check_result(test, spawner.activate_empty_region(CELL_REQUEST),
                               "detached empty activation is inert") ||
                 !check_result(test, spawner.update(1), "detached update is inert"))
                 return;
@@ -511,13 +511,13 @@ const GameTestRegistration detached_and_seeded(
                                                          JsonArray{1, "spawner-test-group"},
                                                          JsonArray{1, "spawner-test-zero"}}}}}}};
             SpawnProfileCache cache;
-            auto profile = construct_spawn_profile(*assets, config, world_seed, cache);
+            auto profile = construct_spawn_profile(*assets, config, WORLD_SEED, cache);
             if (!check_result(test, profile,
                               "generate the grouped profile consumed by the native spawner"))
                 return;
             facade->set_profile(std::move(*profile));
             spawner.init(facade);
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "activation after attachment is not skipped") ||
                 !test.check(facade->published.size() == 4,
                             "deduplicated groups publish three direct and one weighted monster") ||
@@ -532,36 +532,36 @@ const GameTestRegistration detached_and_seeded(
             if (!check_result(test, weighted, "build reference monster pool"))
                 return;
             auto parameters = monster_parameters();
-            root.random().seed(random_seed);
+            root.random().seed(RANDOM_SEED);
             // Replay legacy index ordering and only then deduplicate by name; do not read the generated profile in the oracle.
-            StringSet expected_names;
+            StringSet expectedNames;
             for (std::string_view name : {"spawner-test-group", "spawner-test-weighted",
                                           "spawner-test-group", "spawner-test-zero"})
-                expected_names.add(String(name));
-            auto seed = static_random_u64(seed_mix, world_seed);
+                expectedNames.add(String(name));
+            auto seed = static_random_u64(SEED_MIX, WORLD_SEED);
             facade->attempts.clear();
             facade->published.clear();
-            for (auto const& name : expected_names) {
-                bool choose_monster = name == "spawner-test-weighted";
-                int members = choose_monster ? 1 : name == "spawner-test-zero" ? 0 : 3;
+            for (auto const& name : expectedNames) {
+                bool chooseMonster = name == "spawner-test-weighted";
+                int members = chooseMonster ? 1 : name == "spawner-test-zero" ? 0 : 3;
                 (void)root.random().uniform_float();
                 auto size = root.random().uniform_int(members, members);
                 if (!check_result(test, size, "draw legacy group size"))
                     return;
                 for (int i = 0; i < *size; ++i) {
-                    auto monster_name =
-                        choose_monster ? weighted->select(root.random()) : String("poptop");
-                    auto variant = (*monsters)->monster_variant(monster_name, seed, parameters);
+                    auto monsterName =
+                        chooseMonster ? weighted->select(root.random()) : String("poptop");
+                    auto variant = (*monsters)->monster_variant(monsterName, seed, parameters);
                     if (!check_result(test, variant, "build legacy monster variant"))
                         return;
-                    auto positions = placement_grid;
+                    auto positions = PLACEMENT_GRID;
                     root.random().shuffle(positions);
-                    auto adjustment = choose_monster ? root.random().uniform_float(2.0f, 3.0f)
-                                                     : root.random().uniform_float(0.25f, 1.25f);
+                    auto adjustment = chooseMonster ? root.random().uniform_float(2.0f, 3.0f)
+                                                    : root.random().uniform_float(0.25f, 1.25f);
                     if (!check_result(test, adjustment, "draw legacy level adjustment"))
                         return;
                     auto monster = (*monsters)->create_monster(std::move(*variant),
-                                                               threat + *adjustment, JsonObject{});
+                                                               THREAT + *adjustment, JsonObject{});
                     if (!check_result(test, monster, "construct native legacy monster"))
                         return;
                     (*monster)->set_position(positions.front());
@@ -571,7 +571,7 @@ const GameTestRegistration detached_and_seeded(
                         return;
                 }
             }
-            auto const expected_next = root.random().next_u64();
+            auto const expectedNext = root.random().next_u64();
             auto const legacy = std::exchange(facade->attempts, {});
             for (auto id : facade->published) {
                 if (!check_result(test, facade->world.remove_entity(id, false),
@@ -579,20 +579,20 @@ const GameTestRegistration detached_and_seeded(
                     return;
             }
             facade->published.clear();
-            root.random().seed(random_seed);
+            root.random().seed(RANDOM_SEED);
             spawner.init(facade);
-            if (!check_result(test, spawner.activate_region(cell_request),
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST),
                               "spawn seeded air group"))
                 return;
             test.check(facade->attempts == legacy,
                        "fixed seed preserves monster types, positions, levels and order");
-            test.check(root.random().next_u64() == expected_next,
+            test.check(root.random().next_u64() == expectedNext,
                        "fixed seed preserves the subsequent gameplay RNG draw");
             check_result(test, spawner.uninit(), "detach seeded spawner");
         });
     });
 
-const GameTestRegistration malformed_config(
+const GameTestRegistration MALFORMED_CONFIG(
     "SpawnerTest", "MalformedCellSizeAndResolutionIdentifyResourceFields", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!check_result(test, directory, "create malformed config directory"))
@@ -617,14 +617,14 @@ const GameTestRegistration malformed_config(
         }
     });
 
-const GameTestRegistration oversized_grid(
+const GameTestRegistration OVERSIZED_GRID(
     "SpawnerTest", "OversizedPlacementGridIsRejectedBeforePublication", [](GameTest& test) {
         with_spawner_world(
             test,
             [&](Root&, Spawner& spawner, std::shared_ptr<NativeSpawnerFacade> const& facade) {
                 facade->set_type("spawner-test-group");
                 spawner.init(facade);
-                auto result = spawner.activate_region(cell_request);
+                auto result = spawner.activate_region(CELL_REQUEST);
                 test.check(!result && std::string_view(result.error().what())
                                           .contains("spawnCheckResolution"),
                            "reject the oversized placement grid and identify the resolution");

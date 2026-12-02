@@ -498,7 +498,7 @@ std::expected<void, StarException> Cinematic::render() {
         return std::unexpected(std::move(textPainterResult.error()));
     auto& textPainter = textPainterResult->get();
 
-    windowSize_ = Vec2F(renderer.screenSize());
+    windowSize_ = Vec2F(renderer.screen_size());
     Vec2F screenWindowSize = Vec2F(V_WIDTH * drawableScale_, V_HEIGHT * drawableScale_);
     drawableScale_ = std::min(windowSize_[0] / V_WIDTH, windowSize_[1] / V_HEIGHT);
     drawableTranslation_ = Vec2F(0.5f * (windowSize_[0] - V_WIDTH * drawableScale_),
@@ -521,23 +521,23 @@ std::expected<void, StarException> Cinematic::render() {
         Vec4B backgroundColor = *backgroundColor_;
         backgroundColor[3] *= fadeFactor;
         renderer.render(
-            renderFlatRect(RectF::with_size(Vec2F(0, 0), windowSize_), backgroundColor, 0.0f));
+            render_flat_rect(RectF::with_size(Vec2F(0, 0), windowSize_), backgroundColor, 0.0f));
     }
 
     if (letterbox_ && !backgroundColor_) {
         Vec4B letterboxColor = Vec4B(0, 0, 0, 255 * fadeFactor);
         if (windowSize_[0] / V_WIDTH > windowSize_[1] / V_HEIGHT) {
-            renderer.render(renderFlatRect(RectF(0, 0, scissorRect_.x_min(), windowSize_[1]),
-                                           letterboxColor, 0.0f));
+            renderer.render(render_flat_rect(RectF(0, 0, scissorRect_.x_min(), windowSize_[1]),
+                                             letterboxColor, 0.0f));
             renderer.render(
-                renderFlatRect(RectF(scissorRect_.x_max(), 0, windowSize_[0], windowSize_[1]),
-                               letterboxColor, 0.0f));
+                render_flat_rect(RectF(scissorRect_.x_max(), 0, windowSize_[0], windowSize_[1]),
+                                 letterboxColor, 0.0f));
         } else {
-            renderer.render(renderFlatRect(RectF(0, 0, windowSize_[0], scissorRect_.y_min()),
-                                           letterboxColor, 0.0f));
+            renderer.render(render_flat_rect(RectF(0, 0, windowSize_[0], scissorRect_.y_min()),
+                                             letterboxColor, 0.0f));
             renderer.render(
-                renderFlatRect(RectF(0, scissorRect_.y_max(), windowSize_[0], windowSize_[1]),
-                               letterboxColor, 0.0f));
+                render_flat_rect(RectF(0, scissorRect_.y_max(), windowSize_[0], windowSize_[1]),
+                                 letterboxColor, 0.0f));
         }
     }
 
@@ -546,8 +546,8 @@ std::expected<void, StarException> Cinematic::render() {
 
     std::optional<RectI> previousScissor;
     if (scissor_) {
-        previousScissor = renderer.scissorRect();
-        auto scissor = renderer.setScissorRect(scissorRect_);
+        previousScissor = renderer.scissor_rect();
+        auto scissor = renderer.set_scissor_rect(scissorRect_);
         if (!scissor)
             return std::unexpected(std::move(scissor.error()));
     }
@@ -625,13 +625,13 @@ std::expected<void, StarException> Cinematic::render() {
                 }
             }
             if (!panel->text.empty()) {
-                auto style = textPainter.setTextStyle(panel->textStyle);
+                auto style = textPainter.set_text_style(panel->textStyle);
                 if (!style)
                     return std::unexpected(std::move(style.error()));
-                textPainter.setFontSize(std::floor(panel->textStyle.fontSize * drawableScale));
+                textPainter.set_font_size(std::floor(panel->textStyle.fontSize * drawableScale));
                 auto fontColor = panel->textStyle.color;
                 fontColor[3] *= values.alpha;
-                textPainter.setFontColor(fontColor);
+                textPainter.set_font_color(fontColor);
                 Vec2F position =
                     (offset_ + values.position + Vec2F(panel->textPosition.pos)) * drawableScale +
                     drawableTranslation;
@@ -646,7 +646,7 @@ std::expected<void, StarException> Cinematic::render() {
                             CinematicContentError("Invalid panel text", std::move(length.error())));
                     tp.charLimit = std::floor(*length * values.textPercentage);
                 }
-                auto text = textPainter.renderText(panel->text, tp);
+                auto text = textPainter.render_text(panel->text, tp);
                 if (!text)
                     return std::unexpected(std::move(text.error()));
             }
@@ -656,7 +656,7 @@ std::expected<void, StarException> Cinematic::render() {
     auto panelsRendered = renderPanels();
 
     if (scissor_) {
-        auto resetScissor = renderer.setScissorRect(previousScissor);
+        auto resetScissor = renderer.set_scissor_rect(previousScissor);
         if (!resetScissor) {
             if (!panelsRendered)
                 return std::unexpected(
@@ -710,11 +710,11 @@ std::expected<void, StarException> Cinematic::draw_drawable_(Drawable const& dra
     if (!textureGroup)
         return std::unexpected(std::move(textureGroup.error()));
 
-    auto& primitives = renderer->get().immediatePrimitives();
+    auto& primitives = renderer->get().immediate_primitives();
 
     if (drawable.is_image()) {
         auto const& imagePart = drawable.image_part();
-        auto texture = textureGroup->get().loadTexture(imagePart.image);
+        auto texture = textureGroup->get().load_texture(imagePart.image);
         if (!texture) {
             if (texture.error().is<AssetException>())
                 return std::unexpected(CinematicContentError("Invalid panel texture asset",

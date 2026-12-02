@@ -123,23 +123,23 @@ TEST(PathEmbedTest, GeneratableCompressionModesRoundTripEveryByteAndEmptyInput) 
         }
     }
     EXPECT_FALSE(encoded_payload(bytes.span(), EmbeddedCompressionMethod::Gzip));
-    auto explicit_none = decode_embedded_data("/opensb_data;bin;NoNe;AA==");
-    ASSERT_TRUE(explicit_none);
-    ASSERT_EQ(explicit_none->bytes.size(), 1u);
-    EXPECT_EQ(explicit_none->bytes[0], '\0');
+    auto explicitNone = decode_embedded_data("/opensb_data;bin;NoNe;AA==");
+    ASSERT_TRUE(explicitNone);
+    ASSERT_EQ(explicitNone->bytes.size(), 1u);
+    EXPECT_EQ(explicitNone->bytes[0], '\0');
 }
 
 TEST(PathEmbedTest, AppendingPayloadPreservesPrefixAndCanonicalPadding) {
-    constexpr std::array bytes{static_cast<char>(0xfb), static_cast<char>(0xff),
+    constexpr std::array BYTES{static_cast<char>(0xfb), static_cast<char>(0xff),
                                static_cast<char>(0xff)};
-    constexpr std::array<std::string_view, 4> expected{"", "-w==", "-_8=", "-___"};
-    for (std::size_t size = 0; size <= bytes.size(); ++size) {
+    constexpr std::array<std::string_view, 4> EXPECTED{"", "-w==", "-_8=", "-___"};
+    for (std::size_t size = 0; size <= BYTES.size(); ++size) {
         std::string path("/opensb_data;bin;");
-        ASSERT_TRUE(append_embedded_data(path, std::span(bytes).first(size),
+        ASSERT_TRUE(append_embedded_data(path, std::span(BYTES).first(size),
                                          EmbeddedCompressionMethod::None));
-        EXPECT_EQ(path, std::string("/opensb_data;bin;").append(expected[size]));
+        EXPECT_EQ(path, std::string("/opensb_data;bin;").append(EXPECTED[size]));
         auto unchanged = path;
-        EXPECT_FALSE(append_embedded_data(path, bytes, EmbeddedCompressionMethod::Gzip));
+        EXPECT_FALSE(append_embedded_data(path, BYTES, EmbeddedCompressionMethod::Gzip));
         EXPECT_EQ(path, unchanged);
     }
 }
@@ -235,11 +235,11 @@ TEST(PathEmbedTest, TerminalCompressionNameIsPayloadNotToken) {
 }
 
 TEST(PathEmbedTest, RawSizeLimitPrecedesCharacterDecoding) {
-    constexpr auto decoded_size = MAX_EMBEDDED_DATA_SIZE + 1;
-    constexpr auto digits = (decoded_size * 4 + 2) / 3;
+    constexpr auto DECODED_SIZE = MAX_EMBEDDED_DATA_SIZE + 1;
+    constexpr auto DIGITS = (DECODED_SIZE * 4 + 2) / 3;
     for (std::string_view prefix : {"/opensb_data;bin;none;", "/opensb_data;bin;zlib;"}) {
         std::string path(prefix);
-        path.resize(prefix.size() + digits, 'A');
+        path.resize(prefix.size() + DIGITS, 'A');
         path[prefix.size()] = '!';
         auto result = decode_embedded_data(String(std::move(path)));
         ASSERT_FALSE(result);
@@ -319,9 +319,9 @@ TEST(PathEmbedTest, ImagesRequireUnambiguousFramesAndKeepCompleteFramesPath) {
     ASSERT_TRUE(image);
     EXPECT_EQ(image->type, EmbeddedAssetType::Image);
     ASSERT_TRUE(std::holds_alternative<EmbeddedFramesPath>(image->frameSource));
-    auto const& embedded_path = std::get<EmbeddedFramesPath>(image->frameSource).path;
-    EXPECT_EQ(embedded_path, String("/opensb_data;text;{}"));
-    auto frames = decode_embedded_data(embedded_path);
+    auto const& embeddedPath = std::get<EmbeddedFramesPath>(image->frameSource).path;
+    EXPECT_EQ(embeddedPath, String("/opensb_data;text;{}"));
+    auto frames = decode_embedded_data(embeddedPath);
     ASSERT_TRUE(frames);
     EXPECT_EQ(embedded_data_to_json(*frames).value(), Json(JsonObject{}));
     auto path = decode_embedded_data("/opensb_data;image;AA==;framespath;/images/default.frames");
@@ -336,30 +336,30 @@ TEST(PathEmbedTest, ImagesRequireUnambiguousFramesAndKeepCompleteFramesPath) {
     EXPECT_TRUE(decode_embedded_data("/opensb_data;bin;AA=="));
     EXPECT_FALSE(embedded_data_to_json(*image));
 
-    auto frame_wire = DataStreamBuffer::serialize(
+    auto frameWire = DataStreamBuffer::serialize(
         Json(JsonObject{{"frameGrid", JsonObject{{"size", JsonArray{1, 1}}}}}));
-    ASSERT_TRUE(frame_wire);
+    ASSERT_TRUE(frameWire);
     for (auto method : {EmbeddedCompressionMethod::None, EmbeddedCompressionMethod::Zlib,
                         EmbeddedCompressionMethod::Zstd}) {
         auto payload = encoded_payload(std::span<char const>("png", 3), method);
-        auto frame_payload = encoded_payload(frame_wire->span(), method);
+        auto framePayload = encoded_payload(frameWire->span(), method);
         ASSERT_TRUE(payload);
-        ASSERT_TRUE(frame_payload);
+        ASSERT_TRUE(framePayload);
         auto decoded = decode_embedded_data(String("/opensb_data;image;" + payload->utf8() +
-                                                   ";frames;json;" + frame_payload->utf8()));
+                                                   ";frames;json;" + framePayload->utf8()));
         ASSERT_TRUE(decoded) << decoded.error().what();
         ASSERT_TRUE(std::holds_alternative<EmbeddedFramesPath>(decoded->frameSource));
-        auto decoded_frames =
+        auto decodedFrames =
             decode_embedded_data(std::get<EmbeddedFramesPath>(decoded->frameSource).path);
-        ASSERT_TRUE(decoded_frames);
-        EXPECT_TRUE(embedded_data_to_json(*decoded_frames));
+        ASSERT_TRUE(decodedFrames);
+        EXPECT_TRUE(embedded_data_to_json(*decodedFrames));
     }
     for (auto suffix : {"frames", "framespath", "framespath;", "framespath;/a;extra", "unknown;/a",
                         "frames;image;AA==;frames;text;{}", "frames;text;{};extra",
                         "frames;json;AA==;extra", "frames;text"}) {
-        auto invalid_path = String("/opensb_data;image;AA==;" + std::string(suffix));
-        EXPECT_FALSE(decode_embedded_data(invalid_path)) << suffix;
-        EXPECT_FALSE(decode_embedded_data(invalid_path, DecodeMode::RawBytes)) << suffix;
+        auto invalidPath = String("/opensb_data;image;AA==;" + std::string(suffix));
+        EXPECT_FALSE(decode_embedded_data(invalidPath)) << suffix;
+        EXPECT_FALSE(decode_embedded_data(invalidPath, DecodeMode::RawBytes)) << suffix;
     }
 }
 

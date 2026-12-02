@@ -17,7 +17,7 @@ import star.packed_asset_source;
 import star.random;
 import star.string;
 
-export namespace BenchmarkFixtures {
+export namespace benchmark_fixtures {
 
 enum class AssetKind { directory, packed, memory };
 
@@ -37,7 +37,7 @@ requires requires(Consumer& consume, std::shared_ptr<Star::AssetSource> const& s
     { std::invoke(consume, source, paths, payloads) } -> std::same_as<void>;
 }
 void with_asset_provider(benchmark::State& state, AssetKind kind, std::size_t count,
-                         Star::String const& memory_name, std::string_view index_error,
+                         Star::String const& memoryName, std::string_view indexError,
                          Consumer&& consume) {
     auto random = Star::RandomService::create();
     if (!random) {
@@ -55,8 +55,8 @@ void with_asset_provider(benchmark::State& state, AssetKind kind, std::size_t co
             state.SkipWithError(removed.error().what());
     });
     Star::Logger logger;
-    auto directory_path = Star::File::relative_to(*temporary, "assets");
-    auto created = Star::File::create_directory(directory_path);
+    auto directoryPath = Star::File::relative_to(*temporary, "assets");
+    auto created = Star::File::create_directory(directoryPath);
     if (!created) {
         state.SkipWithError(created.error().what());
         return;
@@ -65,20 +65,20 @@ void with_asset_provider(benchmark::State& state, AssetKind kind, std::size_t co
     std::vector<Star::ByteArray> payloads;
     paths.reserve(count);
     payloads.reserve(count);
-    auto memory = std::make_shared<Star::MemoryAssetSource>(memory_name);
+    auto memory = std::make_shared<Star::MemoryAssetSource>(memoryName);
     for (std::size_t i = 0; i != count; ++i) {
         auto name = Star::format("asset-{:05}.bin", i);
         paths.push_back("/" + name);
         payloads.push_back(deterministic_bytes(1 + (i * 37) % 512, i, 0));
         auto written =
-            Star::File::write_file(payloads.back(), Star::File::relative_to(directory_path, name));
+            Star::File::write_file(payloads.back(), Star::File::relative_to(directoryPath, name));
         if (!written) {
             state.SkipWithError(written.error().what());
             return;
         }
         memory->set(paths.back(), payloads.back());
     }
-    auto directory = Star::DirectoryAssetSource::create(logger, directory_path);
+    auto directory = Star::DirectoryAssetSource::create(logger, directoryPath);
     if (!directory) {
         state.SkipWithError(directory.error().what());
         return;
@@ -89,13 +89,13 @@ void with_asset_provider(benchmark::State& state, AssetKind kind, std::size_t co
     } else if (kind == AssetKind::memory) {
         source = memory;
     } else {
-        auto packed_path = Star::File::relative_to(*temporary, "assets.pak");
-        auto built = Star::PackedAssetSource::build(**directory, packed_path);
+        auto packedPath = Star::File::relative_to(*temporary, "assets.pak");
+        auto built = Star::PackedAssetSource::build(**directory, packedPath);
         if (!built) {
             state.SkipWithError(built.error().what());
             return;
         }
-        auto packed = Star::PackedAssetSource::create(packed_path);
+        auto packed = Star::PackedAssetSource::create(packedPath);
         if (!packed) {
             state.SkipWithError(packed.error().what());
             return;
@@ -103,10 +103,10 @@ void with_asset_provider(benchmark::State& state, AssetKind kind, std::size_t co
         source = std::move(*packed);
     }
     if (source->size() != count) {
-        state.SkipWithError(std::string(index_error).c_str());
+        state.SkipWithError(std::string(indexError).c_str());
         return;
     }
     std::invoke(consume, std::as_const(source), std::as_const(paths), std::as_const(payloads));
 }
 
-}  // namespace BenchmarkFixtures
+}  // namespace benchmark_fixtures

@@ -57,7 +57,7 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root,
     return std::move(*player);
 }
 
-const GameTestRegistration mode_publication(
+const GameTestRegistration MODE_PUBLICATION(
     "PlayerTypes", "FailedModeSwitchKeepsLiveRulesAndCanRetry", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private player mode fixture"))
@@ -67,15 +67,15 @@ const GameTestRegistration mode_publication(
         auto assets = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(assets)), "create mode overlay"))
             return;
-        auto write_modes = [&](String const& config) {
+        auto writeModes = [&](String const& config) {
             return File::write_file(config, File::relative_to(assets, "playermodes.config"));
         };
         if (!fixture.check(
-                bool(write_modes(
+                bool(writeModes(
                     R"({"casual":{"hunger":false},"survival":{"hunger":true,"permadeath":"broken"}})")),
                 "supply a late malformed survival rule"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(assets);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.logDirectory = {};
@@ -105,13 +105,12 @@ const GameTestRegistration mode_publication(
                                                       "old spelling and live rules"))
                 return;
         }
-        auto saved_mode = (*player)->disk_store().and_then(
+        auto savedMode = (*player)->disk_store().and_then(
             [](Json const& save) { return save.get_string("modeType"); });
-        if (!fixture.check(saved_mode && *saved_mode == "casual",
-                           "only the committed mode is saved"))
+        if (!fixture.check(savedMode && *savedMode == "casual", "only the committed mode is saved"))
             return;
         auto reload = [&](String const& config) {
-            return write_modes(config) && (*root)->hot_reload();
+            return writeModes(config) && (*root)->hot_reload();
         };
         if (!fixture.check(reload(R"({"casual":{"hunger":false},"survival":{"hunger":true}})") &&
                                (*player)->set_mode_type(PlayerMode::Survival) &&
@@ -133,12 +132,12 @@ static_assert(std::same_as<decltype(std::declval<Player const&>().techs()), Play
 static_assert(!can_borrow_player_tech<Player> && !can_borrow_player_tech<Player const>);
 
 std::expected<std::unique_ptr<Root>, StarException>
-create_player_tech_root(GameTest& fixture, String const& directory, bool broken_catalog = false) {
-    auto const overlay = File::relative_to(directory, broken_catalog ? String("broken-tech-assets")
-                                                                     : String("tech-assets"));
+create_player_tech_root(GameTest& fixture, String const& directory, bool brokenCatalog = false) {
+    auto const overlay = File::relative_to(directory, brokenCatalog ? String("broken-tech-assets")
+                                                                    : String("tech-assets"));
     if (auto created = File::create_directory(overlay); !created)
         return std::unexpected(std::move(created.error()));
-    auto const config = broken_catalog
+    auto const config = brokenCatalog
                             ? String(R"({"name":"player-tech-fixture"})")
                             : String(R"({"name":"player-tech-fixture","type":"Head","scripts":[],
           "description":"Tech fixture","shortDescription":"Tech fixture","rarity":"common","icon":"/interface/missing.png"})");
@@ -146,14 +145,14 @@ create_player_tech_root(GameTest& fixture, String const& directory, bool broken_
             File::write_file(config, File::relative_to(overlay, "player-tech-fixture.tech"));
         !written)
         return std::unexpected(std::move(written.error()));
-    auto settings = fixture.rootSettings();
-    if (broken_catalog)
+    auto settings = fixture.root_settings();
+    if (brokenCatalog)
         settings.assetSources = {overlay};
     else
         settings.assetSources.push_back(overlay);
     settings.storageDirectory =
         File::relative_to(directory,
-                          broken_catalog ? String("broken-tech-storage") : String("tech-storage"));
+                          brokenCatalog ? String("broken-tech-storage") : String("tech-storage"));
     settings.runtimeConfigFile = {};
     settings.logDirectory = {};
     settings.logFile = {};
@@ -167,19 +166,19 @@ public:
                                                          LogLevel level) override {
         if (level == LogLevel::Warn &&
             message == "Unequipping unknown tech 'player-tech-retired' from slot 'RetiredSlot'")
-            m_matching_warnings.fetch_add(1, std::memory_order_relaxed);
+            matchingWarnings_.fetch_add(1, std::memory_order_relaxed);
         return {};
     }
 
     unsigned matching_warnings() const {
-        return m_matching_warnings.load(std::memory_order_relaxed);
+        return matchingWarnings_.load(std::memory_order_relaxed);
     }
 private:
-    std::atomic<unsigned> m_matching_warnings = 0;
+    std::atomic<unsigned> matchingWarnings_ = 0;
 };
 
 const GameTestRegistration
-    legacy_tech_slots("PlayerTech", "LegacySlotsAndTransactionalReload", [](GameTest& fixture) {
+    LEGACY_TECH_SLOTS("PlayerTech", "LegacySlotsAndTransactionalReload", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private tech storage fixture"))
             return;
@@ -195,10 +194,10 @@ const GameTestRegistration
             return;
         auto& live = (*player)->techs();
         live.make_available("before-reload");
-        auto base_save = (*player)->disk_store();
-        if (!fixture.check(bool(base_save), "save reader with its original techs"))
+        auto baseSave = (*player)->disk_store();
+        if (!fixture.check(bool(baseSave), "save reader with its original techs"))
             return;
-        Json const stored_slots =
+        Json const storedSlots =
             JsonObject{{"Body", "player-tech-fixture"}, {"Legs", "player-tech-fixture"}};
         Json const legacy =
             JsonObject{{"availableTechs", JsonArray{"player-tech-retired-visible"}},
@@ -206,8 +205,8 @@ const GameTestRegistration
                        {"equippedTechs", JsonObject{{"Body", "player-tech-fixture"},
                                                     {"Legs", "player-tech-fixture"},
                                                     {"RetiredSlot", "player-tech-retired"}}}};
-        auto legacy_save = base_save->set("techs", legacy);
-        if (!fixture.check(legacy_save && (*player)->disk_load(*legacy_save),
+        auto legacySave = baseSave->set("techs", legacy);
+        if (!fixture.check(legacySave && (*player)->disk_load(*legacySave),
                            "reload the legacy player"))
             return;
         auto const& reloaded = std::as_const(**player).techs();
@@ -226,14 +225,14 @@ const GameTestRegistration
                            "or enabled names"))
             return;
 
-        auto round_trip =
+        auto roundTrip =
             (*player)->disk_store().and_then([](Json const& save) { return save.get("techs"); });
-        auto expected_techs = legacy.set("equippedTechs", stored_slots);
-        if (!fixture.check(round_trip && expected_techs && *round_trip == *expected_techs,
+        auto expectedTechs = legacy.set("equippedTechs", storedSlots);
+        if (!fixture.check(roundTrip && expectedTechs && *roundTrip == *expectedTechs,
                            "keep exact legacy keys and slots on reserialization"))
             return;
-        auto attempt_load = [&](Json const& techs) {
-            return base_save->set("techs", techs).and_then([&](Json const& save) {
+        auto attemptLoad = [&](Json const& techs) {
+            return baseSave->set("techs", techs).and_then([&](Json const& save) {
                 return (*player)->disk_load(save);
             });
         };
@@ -242,38 +241,38 @@ const GameTestRegistration
                        {"enabledTechs", JsonArray{"different-enabled"}},
                        {"equippedTechs", JsonObject{{"Head", "player-tech-fixture"},
                                                     {"RetiredSlot", "player-tech-fixture"}}}};
-        auto invalid_slot = attempt_load(changed);
+        auto invalidSlot = attemptLoad(changed);
         if (!fixture
-                 .check(!invalid_slot && invalid_slot.error().is<MapException>() &&
-                            std::string_view(invalid_slot.error().what()).contains("RetiredSlot") &&
-                            live.to_json() == *round_trip,
+                 .check(!invalidSlot && invalidSlot.error().is<MapException>() &&
+                            std::string_view(invalidSlot.error().what()).contains("RetiredSlot") &&
+                            live.to_json() == *roundTrip,
                         "reject known tech in an invalid slot without publishing any staged tech "
                         "state"))
             return;
-        auto invalid_value =
+        auto invalidValue =
             changed
                 .set("equippedTechs", JsonObject{{"Head", "player-tech-fixture"}, {"Legs", false}})
-                .and_then(attempt_load);
-        if (!fixture.check(!invalid_value && invalid_value.error().is<JsonException>() &&
-                               live.to_json() == *round_trip,
+                .and_then(attemptLoad);
+        if (!fixture.check(!invalidValue && invalidValue.error().is<JsonException>() &&
+                               live.to_json() == *roundTrip,
                            "reject a nonstring equipped name without publishing any staged tech "
                            "state"))
             return;
         for (String const& required :
              StringList{"availableTechs", "enabledTechs", "equippedTechs"}) {
-            auto missing = changed.erase(required).and_then(attempt_load);
+            auto missing = changed.erase(required).and_then(attemptLoad);
             if (!fixture.check(!missing &&
                                    std::string_view(missing.error().what())
                                        .contains(required.utf8()) &&
-                                   live.to_json() == *round_trip,
+                                   live.to_json() == *roundTrip,
                                "preserve required field errors without changing the live techs"))
                 return;
         }
-        auto missing_section = base_save->erase("techs").and_then(
+        auto missingSection = baseSave->erase("techs").and_then(
             [&](Json const& save) { return (*player)->disk_load(save); });
-        if (!fixture.check(!missing_section &&
-                               std::string_view(missing_section.error().what()).contains("techs") &&
-                               live.to_json() == *round_trip,
+        if (!fixture.check(!missingSection &&
+                               std::string_view(missingSection.error().what()).contains("techs") &&
+                               live.to_json() == *roundTrip,
                            "reject a missing techs section without replacing the existing state"))
             return;
         live.make_unavailable(body->get());
@@ -281,27 +280,27 @@ const GameTestRegistration
                            "remove all duplicate slots using a borrowed equipped name"))
             return;
 
-        auto broken_root = create_player_tech_root(fixture, *directory, true);
-        if (!fixture.check(bool(broken_root), "open a root with a broken tech catalogue"))
+        auto brokenRoot = create_player_tech_root(fixture, *directory, true);
+        if (!fixture.check(bool(brokenRoot), "open a root with a broken tech catalogue"))
             return;
         Json const empty = JsonObject{{"availableTechs", JsonArray{}},
                                       {"enabledTechs", JsonArray{}},
                                       {"equippedTechs", JsonObject{}}};
-        auto empty_load = PlayerTech::create(**broken_root, empty);
-        auto missing_equipped = empty.erase("equippedTechs").and_then([&](Json const& techs) {
-            return PlayerTech::create(**broken_root, techs);
+        auto emptyLoad = PlayerTech::create(**brokenRoot, empty);
+        auto missingEquipped = empty.erase("equippedTechs").and_then([&](Json const& techs) {
+            return PlayerTech::create(**brokenRoot, techs);
         });
-        auto broken_catalog = (*broken_root)->tech_database();
-        fixture.check(empty_load && empty_load->equipped_techs().empty() && !missing_equipped &&
-                          !broken_catalog &&
-                          std::string_view(missing_equipped.error().what()) ==
-                              broken_catalog.error().what(),
+        auto brokenCatalog = (*brokenRoot)->tech_database();
+        fixture.check(emptyLoad && emptyLoad->equipped_techs().empty() && !missingEquipped &&
+                          !brokenCatalog &&
+                          std::string_view(missingEquipped.error().what()) ==
+                              brokenCatalog.error().what(),
                       "skip the catalogue for empty equipment but preserve its failure precedence "
                       "over malformed equipment");
     });
 
 const GameTestRegistration
-    lua_tech_progression("PlayerTech", "LuaProgressionAndSnapshotIsolation", [](GameTest& fixture) {
+    LUA_TECH_PROGRESSION("PlayerTech", "LuaProgressionAndSnapshotIsolation", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private Lua tech fixture"))
             return;
@@ -384,21 +383,21 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    log_deaths("PlayerLog", "ExactLegacyDeathCountsRoundTripAndSaturate", [](GameTest& fixture) {
+    LOG_DEATHS("PlayerLog", "ExactLegacyDeathCountsRoundTripAndSaturate", [](GameTest& fixture) {
         Json base = PlayerLog{}.to_json();
         auto decode = [&](Json count) {
             return base.set("deathCount", std::move(count)).and_then(PlayerLog::create);
         };
-        constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+        constexpr auto MAXIMUM = std::numeric_limits<std::int64_t>::max();
         for (auto count : {std::int64_t{0}, std::int64_t{2147483648},
-                           std::int64_t{9007199254740993}, maximum - 1, maximum}) {
+                           std::int64_t{9007199254740993}, MAXIMUM - 1, MAXIMUM}) {
             auto log = decode(count);
             if (!fixture.check(log && log->death_count() == count,
                                "preserve exact integer without passing through double"))
                 return;
             log->record_death();
             auto saved = log->to_json().get_int("deathCount");
-            if (!fixture.check(saved && *saved == (count == maximum ? maximum : count + 1),
+            if (!fixture.check(saved && *saved == (count == MAXIMUM ? MAXIMUM : count + 1),
                                "increment and saturate on disk"))
                 return;
         }
@@ -412,8 +411,8 @@ const GameTestRegistration
         fixture.check(!decode("1"), "reject string counts");
         // Construct nonfinite wire values from runtime bits under Release fast-math.
         for (std::uint64_t bits : {0x7ff0000000000000ULL, 0x7ff8000000000000ULL}) {
-            volatile std::uint64_t runtime_bits = bits;
-            Json nonfinite(std::bit_cast<double>(std::uint64_t(runtime_bits)));
+            volatile std::uint64_t runtimeBits = bits;
+            Json nonfinite(std::bit_cast<double>(std::uint64_t(runtimeBits)));
             auto stored = nonfinite.to_double();
             if (!fixture.check(stored && std::bit_cast<std::uint64_t>(*stored) == bits,
                                "retain nonfinite test input bits"))
@@ -422,7 +421,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration log_publication(
+const GameTestRegistration LOG_PUBLICATION(
     "PlayerLog", "ReloadKeepsLiveLogAndCinematicsRecordAtPull", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto player = create_player(root, "Log reader");
@@ -445,7 +444,7 @@ const GameTestRegistration log_publication(
         auto saved = (*player)->disk_store();
         if (!fixture.check(bool(saved), "save player"))
             return;
-        auto with_log = [&](Json collections) {
+        auto withLog = [&](Json collections) {
             return saved->set("log", JsonObject{{"deathCount", 12},
                                                 {"playTime", 4.5},
                                                 {"introComplete", false},
@@ -454,13 +453,13 @@ const GameTestRegistration log_publication(
                                                 {"cinematics", JsonArray{"seen"}},
                                                 {"collections", std::move(collections)}});
         };
-        auto invalid = with_log(JsonObject{{"group", JsonArray{"ok", false}}});
+        auto invalid = withLog(JsonObject{{"group", JsonArray{"ok", false}}});
         if (!fixture.check(invalid && !(*player)->disk_load(*invalid) &&
                                live.has_scanned_object("old") && !live.has_scanned_object("new") &&
                                live.intro_complete(),
                            "late log error leaves prior fields intact"))
             return;
-        auto valid = with_log(JsonObject{{"group", JsonArray{"entry"}}});
+        auto valid = withLog(JsonObject{{"group", JsonArray{"entry"}}});
         if (!fixture.check(valid && (*player)->disk_load(*valid) &&
                                live.has_scanned_object("new") && !live.has_scanned_object("old") &&
                                live.has_collectable("group", "entry") &&
@@ -474,7 +473,7 @@ const GameTestRegistration log_publication(
             return;
 
         Json const scene("new-scene");
-        Json const inline_scene = JsonObject{{"panels", JsonArray{}}};
+        Json const inlineScene = JsonObject{{"panels", JsonArray{}}};
         if (!fixture.check((*player)->set_pending_cinematic(scene, true) &&
                                !live.has_cinematic("new-scene") &&
                                (*player)->set_pending_cinematic("seen", true),
@@ -484,45 +483,45 @@ const GameTestRegistration log_publication(
         if (!fixture.check(first && *first && **first == scene && live.has_cinematic("new-scene"),
                            "record the name on pull"))
             return;
-        if (!fixture.check((*player)->set_pending_cinematic(inline_scene, true) &&
+        if (!fixture.check((*player)->set_pending_cinematic(inlineScene, true) &&
                                (*player)->set_pending_cinematic(scene, true),
                            "duplicate cannot overwrite a pending inline scene"))
             return;
         auto second = (*player)->pull_pending_cinematic();
-        fixture.check(second && *second && **second == inline_scene,
+        fixture.check(second && *second && **second == inlineScene,
                       "inline scenes do not require a log key");
     });
 
-const GameTestRegistration descriptor_stack_aliases(
+const GameTestRegistration DESCRIPTOR_STACK_ALIASES(
     "PlayerInventory", "DescriptorDebitsCountPhysicalStacksAndProtectEssentialAliases",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
         auto database = fixture.root().item_database();
         auto five = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "usable"}});
-        auto protected_id =
+        auto protectedId =
             ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "protected"}});
-        if (!fixture.check(made && database && five && protected_id,
+        if (!fixture.check(made && database && five && protectedId,
                            "create inventory and descriptors"))
             return;
         auto& inventory = **made;
         auto shared = (*database)->item(*five);
         auto loose = (*database)->item(five->with_count(2));
-        auto protected_stack = (*database)->item(*protected_id);
-        if (!fixture.check(shared && *shared && loose && *loose && protected_stack &&
-                               *protected_stack,
+        auto protectedStack = (*database)->item(*protectedId);
+        if (!fixture.check(shared && *shared && loose && *loose && protectedStack &&
+                               *protectedStack,
                            "build three genuine stacks"))
             return;
         auto bagged = inventory.add_to_bags(*shared);
-        auto protected_bagged = inventory.add_to_bags(*protected_stack);
-        if (!fixture.check(bagged && !*bagged && protected_bagged && !*protected_bagged &&
+        auto protectedBagged = inventory.add_to_bags(*protectedStack);
+        if (!fixture.check(bagged && !*bagged && protectedBagged && !*protectedBagged &&
                                inventory.set_item(SwapSlot{}, *shared) == true &&
                                inventory.set_item(TrashSlot{}, *loose) == true,
                            "alias one stack across the bag and cursor and leave a distinct trash "
                            "stack"))
             return;
-        inventory.set_essential_item(EssentialItem::BeamAxe, *protected_stack);
-        if (!fixture.check(!inventory.consume_items(*protected_id, true) &&
-                               (*protected_stack)->count() == 3,
+        inventory.set_essential_item(EssentialItem::BeamAxe, *protectedStack);
+        if (!fixture.check(!inventory.consume_items(*protectedId, true) &&
+                               (*protectedStack)->count() == 3,
                            "descriptor debit cannot drain a stack held in an essential slot"))
             return;
 
@@ -530,9 +529,9 @@ const GameTestRegistration descriptor_stack_aliases(
         auto summary = inventory.item_summary();
         if (!fixture.check(stock && summary && summary->value(five->name(), 0) == 7 &&
                                ItemDatabase::get_count_of_item(*stock, *five, true) == 7 &&
-                               ItemDatabase::get_count_of_item(*stock, *protected_id, true) == 0 &&
+                               ItemDatabase::get_count_of_item(*stock, *protectedId, true) == 0 &&
                                inventory.has_count_of_item(*five) == 7 &&
-                               inventory.has_count_of_item(*protected_id, true) == 0,
+                               inventory.has_count_of_item(*protectedId, true) == 0,
                            "all summaries count each spendable stack once and protect essential "
                            "aliases"))
             return;
@@ -554,13 +553,13 @@ const GameTestRegistration descriptor_stack_aliases(
         auto partial = inventory.take_items(eight, true, true);
         auto absent = inventory.take_items(eight, true, true);
         fixture.check(partial && partial->count() == 1 && absent && absent->is_null() &&
-                          (*loose)->empty() && (*protected_stack)->count() == 3 &&
-                          inventory.essential_item(EssentialItem::BeamAxe) == *protected_stack,
+                          (*loose)->empty() && (*protectedStack)->count() == 3 &&
+                          inventory.essential_item(EssentialItem::BeamAxe) == *protectedStack,
                       "partial requests report exactly the committed units and never consume the "
                       "protected stack");
     });
 
-const GameTestRegistration recipe_stack_aliases(
+const GameTestRegistration RECIPE_STACK_ALIASES(
     "PlayerInventory", "RecipeDebitsCommitCurrencyAndPhysicalStacksTogether",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
@@ -582,10 +581,10 @@ const GameTestRegistration recipe_stack_aliases(
                                inventory.add_currency("money", 5),
                            "fund the recipe and alias one ingredient across two slots"))
             return;
-        auto const initial_currencies = inventory.available_currencies();
+        auto const initialCurrencies = inventory.available_currencies();
         auto unchanged = [&] {
             return (*aliased)->count() == 5 && (*other)->count() == 3 &&
-                   inventory.available_currencies() == initial_currencies;
+                   inventory.available_currencies() == initialCurrencies;
         };
 
         ItemRecipe recipe;
@@ -593,21 +592,21 @@ const GameTestRegistration recipe_stack_aliases(
         recipe.matchInputParameters = true;
         recipe.currencyInputs["money"] = 2;
         recipe.inputs = {first->with_count(2), second->with_count(4)};
-        auto missing_exact = inventory.consume_recipe(recipe, 1);
-        if (!fixture.check(missing_exact && !*missing_exact && unchanged(),
+        auto missingExact = inventory.consume_recipe(recipe, 1);
+        if (!fixture.check(missingExact && !*missingExact && unchanged(),
                            "short later ingredient leaves every debit untouched"))
             return;
 
         recipe.inputs = {first->with_count(3), second->with_count(1), first->with_count(3)};
-        auto duplicate_input = inventory.consume_recipe(recipe, 1);
-        if (!fixture.check(duplicate_input && !*duplicate_input && unchanged(),
+        auto duplicateInput = inventory.consume_recipe(recipe, 1);
+        if (!fixture.check(duplicateInput && !*duplicateInput && unchanged(),
                            "repeated input cannot spend the same physical units twice"))
             return;
 
         recipe.inputs.back() = first->with_count(1);
         recipe.currencyInputs["inventory_fixture_missing_currency"] = 1;
-        auto missing_currency = inventory.consume_recipe(recipe, 1);
-        if (!fixture.check(missing_currency && !*missing_currency && unchanged(),
+        auto missingCurrency = inventory.consume_recipe(recipe, 1);
+        if (!fixture.check(missingCurrency && !*missingCurrency && unchanged(),
                            "missing currency neither inserts a key nor spends items"))
             return;
         recipe.currencyInputs.erase("inventory_fixture_missing_currency");
@@ -617,7 +616,7 @@ const GameTestRegistration recipe_stack_aliases(
                       "successful batch spends currency and each exact ingredient together");
     });
 
-const GameTestRegistration factory_defaults(
+const GameTestRegistration FACTORY_DEFAULTS(
     "PlayerFactory", "PreservesOrderedDescriptorsAndLegacyNullRules", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         if (!fixture.check(bool(assets), "load player assets"))
@@ -649,17 +648,17 @@ const GameTestRegistration factory_defaults(
                                ordered[2].parameters().get_string("grade") == String("b"),
                            "duplicate names keep their source order, counts and parameters"))
             return;
-        auto no_items = parse("defaultItems", Json());
-        auto no_blueprints = parse("defaultBlueprints", JsonObject{{"tier1", Json()}});
-        fixture.check(no_items && (*no_items)->defaultItems.empty() && no_blueprints &&
-                          (*no_blueprints)->defaultBlueprints.empty() &&
+        auto noItems = parse("defaultItems", Json());
+        auto noBlueprints = parse("defaultBlueprints", JsonObject{{"tier1", Json()}});
+        fixture.check(noItems && (*noItems)->defaultItems.empty() && noBlueprints &&
+                          (*noBlueprints)->defaultBlueprints.empty() &&
                           !parse("defaultBlueprints", Json()) &&
                           !parse("defaultItems", JsonObject{}),
                       "null lists use their empty defaults; a null blueprint container or a "
                       "non-array item list is invalid");
     });
 
-const GameTestRegistration factory_repair(
+const GameTestRegistration FACTORY_REPAIR(
     "PlayerFactory", "RepairsOnlyChangedSavesAndReportsTheLastFailure", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create repair fixture directory"))
@@ -669,12 +668,12 @@ const GameTestRegistration factory_repair(
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create repair fixture assets"))
             return;
-        auto write_asset = [&](String const& name, String const& text) {
+        auto writeAsset = [&](String const& name, String const& text) {
             return File::write_file(text, File::relative_to(overlay, name));
         };
-        if (!fixture.check(bool(write_asset("_metadata", R"({
+        if (!fixture.check(bool(writeAsset("_metadata", R"({
     "name":"factory_repair_fixture","errorHandlers":{"player":["/first-repair.lua","/second-repair.lua"]}
-  })")) && write_asset("first-repair.lua", R"(
+  })")) && writeAsset("first-repair.lua", R"(
     function error(store, message)
       assert(message:find("description", 1, true), "wrong initial failure")
       if store.probe == "stop" then return nil end
@@ -686,7 +685,7 @@ const GameTestRegistration factory_repair(
       store.modeType = nil
       return store
     end
-  )") && write_asset("second-repair.lua", R"(
+  )") && writeAsset("second-repair.lua", R"(
     function error(store, message)
       assert(message:find("modeType", 1, true), "handler did not receive the retry failure")
       assert(root.repair_marker == nil and sb.repair_marker == nil, "handlers share a callback table")
@@ -697,7 +696,7 @@ const GameTestRegistration factory_repair(
   )"),
                            "install two ordered player repair handlers"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -743,7 +742,7 @@ const GameTestRegistration factory_repair(
         }
     });
 
-const GameTestRegistration factory_snapshot(
+const GameTestRegistration FACTORY_SNAPSHOT(
     "PlayerFactory", "RetainsSettingsAcrossReloadWithoutSharingMutablePlayerState",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -756,15 +755,15 @@ const GameTestRegistration factory_snapshot(
         if (!fixture.check(bool(File::create_directory(overlay)), "create configuration overlay"))
             return;
         auto patch = File::relative_to(overlay, "player.config.patch");
-        auto set_radius = [&](unsigned radius) {
+        auto setRadius = [&](unsigned radius) {
             return File::write_file(
                 String(Star::format(R"([{{"op":"replace","path":"/interactRadius","value":{}}}])",
                                     radius)),
                 patch);
         };
-        if (!fixture.check(bool(set_radius(11)), "write original radius"))
+        if (!fixture.check(bool(setRadius(11)), "write original radius"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -782,15 +781,15 @@ const GameTestRegistration factory_snapshot(
                            "instantiate original settings"))
             return;
         (*player)->set_interact_radius(13.f);
-        if (!fixture.check(bool(set_radius(23)) && (*root)->reload(), "publish replacement assets"))
+        if (!fixture.check(bool(setRadius(23)) && (*root)->reload(), "publish replacement assets"))
             return;
         auto second = (*root)->player_factory();
         if (!fixture.check(bool(second), "load replacement config"))
             return;
-        auto from_old = (*first)->create();
-        auto from_new = (*second)->create();
-        fixture.check(from_old && from_new && (*from_old)->interact_radius() == 11.f &&
-                          (*from_new)->interact_radius() == 23.f &&
+        auto fromOld = (*first)->create();
+        auto fromNew = (*second)->create();
+        fixture.check(fromOld && fromNew && (*fromOld)->interact_radius() == 11.f &&
+                          (*fromNew)->interact_radius() == 23.f &&
                           (*player)->interact_radius() == 13.f,
                       "retained factory uses its own generation; runtime overrides stay with their "
                       "player");
@@ -813,7 +812,7 @@ struct PlayerStorageContext {
         if (!temporary.empty())
             EXPECT_TRUE(File::remove_all(temporary));
         if (configuration)
-            EXPECT_TRUE(configuration->set("clearPlayerFiles", clear_files));
+            EXPECT_TRUE(configuration->set("clearPlayerFiles", clearFiles));
     }
 
     std::expected<void, StarException> init(Root& root) {
@@ -824,7 +823,7 @@ struct PlayerStorageContext {
         if (!previous)
             return std::unexpected(std::move(previous.error()));
         configuration = std::move(*configured);
-        clear_files = std::move(*previous);
+        clearFiles = std::move(*previous);
         if (auto disabled = configuration->set("clearPlayerFiles", false); !disabled)
             return std::unexpected(std::move(disabled.error()));
         auto created = File::temporary_directory(root.random());
@@ -840,14 +839,14 @@ struct PlayerStorageContext {
     }
 
     std::shared_ptr<Configuration> configuration;
-    Json clear_files;
+    Json clearFiles;
     String temporary;
     String directory;
     std::shared_ptr<PlayerStorage> storage;
 };
 
 const GameTestRegistration
-    first_save_retry("PlayerStorageTest", "FailedFirstSaveDoesNotPublishAndIdenticalRetryPersists",
+    FIRST_SAVE_RETRY("PlayerStorageTest", "FailedFirstSaveDoesNotPublishAndIdenticalRetryPersists",
                      [](GameTest& fixture) {
                          PlayerStorageContext setup;
                          auto initialized = setup.init(fixture.root());
@@ -891,7 +890,7 @@ const GameTestRegistration
                      });
 
 const GameTestRegistration
-    changed_save_retry("PlayerStorageTest",
+    CHANGED_SAVE_RETRY("PlayerStorageTest",
                        "FailedChangedSaveKeepsAcknowledgedPlayerAndRetriesIdenticalBytes",
                        [](GameTest& fixture) {
                            PlayerStorageContext setup;
@@ -913,16 +912,16 @@ const GameTestRegistration
                            ASSERT_TRUE((*player)->set_name("Changed durable name"));
                            EXPECT_FALSE(storage->save_player(**player));
                            EXPECT_EQ(storage->get_player_data(*uuid), *original);
-                           auto old_bytes = VersionedJson::read_file(path);
-                           ASSERT_TRUE(old_bytes);
-                           EXPECT_EQ(old_bytes->content, *original);
+                           auto oldBytes = VersionedJson::read_file(path);
+                           ASSERT_TRUE(oldBytes);
+                           EXPECT_EQ(oldBytes->content, *original);
                            ASSERT_TRUE(File::remove(stage));
                            auto changed = storage->save_player(**player);
                            ASSERT_TRUE(changed) << changed.error().what();
                            EXPECT_NE(*changed, *original);
-                           auto new_bytes = VersionedJson::read_file(path);
-                           ASSERT_TRUE(new_bytes);
-                           EXPECT_EQ(new_bytes->content, *changed);
+                           auto newBytes = VersionedJson::read_file(path);
+                           ASSERT_TRUE(newBytes);
+                           EXPECT_EQ(newBytes->content, *changed);
                            storage.reset();
                            auto reloaded = PlayerStorage::create(fixture.root(), directory);
                            ASSERT_TRUE(reloaded) << reloaded.error().what();
@@ -933,7 +932,7 @@ const GameTestRegistration
                            EXPECT_EQ((*loaded)->name(), String("Changed durable name"));
                        });
 
-const GameTestRegistration malformed_name(
+const GameTestRegistration MALFORMED_NAME(
     "PlayerStorageTest", "UnreadableNameDoesNotHideOtherCharactersOrRewriteTheSave",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -941,14 +940,14 @@ const GameTestRegistration malformed_name(
         auto healthy = create_player(fixture.root(), "Healthy explorer");
         auto damaged = create_player(fixture.root(), "Other explorer");
         ASSERT_TRUE(healthy && damaged);
-        auto healthy_id = (*healthy)->uuid();
-        auto damaged_id = (*damaged)->uuid();
-        ASSERT_TRUE(healthy_id && damaged_id);
+        auto healthyId = (*healthy)->uuid();
+        auto damagedId = (*damaged)->uuid();
+        ASSERT_TRUE(healthyId && damagedId);
         ASSERT_TRUE(setup.storage->save_player(**healthy));
         ASSERT_TRUE(setup.storage->save_player(**damaged));
         setup.storage.reset();
 
-        auto path = File::relative_to(setup.directory, damaged_id->hex() + ".player");
+        auto path = File::relative_to(setup.directory, damagedId->hex() + ".player");
         auto saved = VersionedJson::read_file(path);
         ASSERT_TRUE(saved);
         // An otherwise intact binary player with a truncated UTF-8 name.
@@ -961,16 +960,16 @@ const GameTestRegistration malformed_name(
 
         std::expected<std::shared_ptr<PlayerStorage>, StarException> opened;
         EXPECT_NONFATAL_FAILURE(opened = PlayerStorage::create(fixture.root(), setup.directory),
-                                damaged_id->hex().utf8());
+                                damagedId->hex().utf8());
         ASSERT_TRUE(opened) << opened.error().what();
         EXPECT_EQ((*opened)->player_count(), 1u);
         auto all = (*opened)->player_uuid_list_by_name("");
         ASSERT_TRUE(all) << all.error().what();
-        EXPECT_EQ(*all, (List<Uuid>{*healthy_id}));
+        EXPECT_EQ(*all, (List<Uuid>{*healthyId}));
         auto match = (*opened)->player_uuid_by_name("HEALTHY");
         ASSERT_TRUE(match) << match.error().what();
-        EXPECT_EQ(*match, *healthy_id);
-        auto selected = (*opened)->load_player(*healthy_id);
+        EXPECT_EQ(*match, *healthyId);
+        auto selected = (*opened)->load_player(*healthyId);
         ASSERT_TRUE(selected && *selected);
         EXPECT_EQ((*selected)->name(), String("Healthy explorer"));
         opened->reset();
@@ -978,55 +977,55 @@ const GameTestRegistration malformed_name(
     });
 
 const GameTestRegistration
-    metadataRetry("PlayerStorageTest",
-                  "MetadataAcknowledgesOnlySuccessfulWritesAndPreservesExplicitNull",
-                  [](GameTest& fixture) {
-                      PlayerStorageContext setup;
-                      auto initialized = setup.init(fixture.root());
-                      ASSERT_TRUE(initialized) << initialized.error().what();
-                      auto const& directory = setup.directory;
-                      auto& storage = setup.storage;
-                      ASSERT_TRUE(storage->set_metadata("selection", "old"));
-                      auto stage = File::relative_to(directory, "metadata.new");
-                      ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-                      EXPECT_TRUE(storage->set_metadata("selection", "old"));
-                      EXPECT_FALSE(storage->set_metadata("selection", "new"));
-                      auto old_bytes = read_metadata(directory);
-                      ASSERT_TRUE(old_bytes);
-                      EXPECT_EQ(old_bytes->get_string("selection"), String("old"));
-                      EXPECT_EQ(storage->get_metadata("selection"), Json("new"));
-                      ASSERT_TRUE(File::remove(stage));
-                      ASSERT_TRUE(storage->set_metadata("selection", "new"));
-                      auto new_bytes = read_metadata(directory);
-                      ASSERT_TRUE(new_bytes);
-                      EXPECT_EQ(new_bytes->get_string("selection"), String("new"));
-                      ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-                      EXPECT_TRUE(storage->set_metadata("selection", "new"));
-                      EXPECT_FALSE(storage->set_metadata("explicitNull", Json()));
-                      ASSERT_TRUE(File::remove(stage));
-                      ASSERT_TRUE(storage->set_metadata("explicitNull", Json()));
-                      auto null_bytes = read_metadata(directory);
-                      ASSERT_TRUE(null_bytes);
-                      auto object = null_bytes->to_object();
-                      ASSERT_TRUE(object);
-                      EXPECT_TRUE(object->contains("explicitNull"));
-                      EXPECT_FALSE(object->contains("missing"));
-                      EXPECT_EQ(null_bytes->get("explicitNull"), Json());
-                      storage.reset();
-                      auto reloaded = PlayerStorage::create(fixture.root(), directory);
-                      ASSERT_TRUE(reloaded);
-                      EXPECT_EQ((*reloaded)->get_metadata("selection"), Json("new"));
-                      // A successful disk load is also an acknowledged snapshot.
-                      ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-                      EXPECT_TRUE((*reloaded)->set_metadata("selection", "new"));
-                      EXPECT_TRUE((*reloaded)->set_metadata("explicitNull", Json()));
-                      auto collision = File::read_file_string(stage);
-                      ASSERT_TRUE(collision);
-                      EXPECT_EQ(*collision, String("owned collision"));
-                      ASSERT_TRUE(File::remove(stage));
-                  });
+    METADATA_RETRY("PlayerStorageTest",
+                   "MetadataAcknowledgesOnlySuccessfulWritesAndPreservesExplicitNull",
+                   [](GameTest& fixture) {
+                       PlayerStorageContext setup;
+                       auto initialized = setup.init(fixture.root());
+                       ASSERT_TRUE(initialized) << initialized.error().what();
+                       auto const& directory = setup.directory;
+                       auto& storage = setup.storage;
+                       ASSERT_TRUE(storage->set_metadata("selection", "old"));
+                       auto stage = File::relative_to(directory, "metadata.new");
+                       ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+                       EXPECT_TRUE(storage->set_metadata("selection", "old"));
+                       EXPECT_FALSE(storage->set_metadata("selection", "new"));
+                       auto oldBytes = read_metadata(directory);
+                       ASSERT_TRUE(oldBytes);
+                       EXPECT_EQ(oldBytes->get_string("selection"), String("old"));
+                       EXPECT_EQ(storage->get_metadata("selection"), Json("new"));
+                       ASSERT_TRUE(File::remove(stage));
+                       ASSERT_TRUE(storage->set_metadata("selection", "new"));
+                       auto newBytes = read_metadata(directory);
+                       ASSERT_TRUE(newBytes);
+                       EXPECT_EQ(newBytes->get_string("selection"), String("new"));
+                       ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+                       EXPECT_TRUE(storage->set_metadata("selection", "new"));
+                       EXPECT_FALSE(storage->set_metadata("explicitNull", Json()));
+                       ASSERT_TRUE(File::remove(stage));
+                       ASSERT_TRUE(storage->set_metadata("explicitNull", Json()));
+                       auto nullBytes = read_metadata(directory);
+                       ASSERT_TRUE(nullBytes);
+                       auto object = nullBytes->to_object();
+                       ASSERT_TRUE(object);
+                       EXPECT_TRUE(object->contains("explicitNull"));
+                       EXPECT_FALSE(object->contains("missing"));
+                       EXPECT_EQ(nullBytes->get("explicitNull"), Json());
+                       storage.reset();
+                       auto reloaded = PlayerStorage::create(fixture.root(), directory);
+                       ASSERT_TRUE(reloaded);
+                       EXPECT_EQ((*reloaded)->get_metadata("selection"), Json("new"));
+                       // A successful disk load is also an acknowledged snapshot.
+                       ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+                       EXPECT_TRUE((*reloaded)->set_metadata("selection", "new"));
+                       EXPECT_TRUE((*reloaded)->set_metadata("explicitNull", Json()));
+                       auto collision = File::read_file_string(stage);
+                       ASSERT_TRUE(collision);
+                       EXPECT_EQ(*collision, String("owned collision"));
+                       ASSERT_TRUE(File::remove(stage));
+                   });
 
-const GameTestRegistration renamed_player_files(
+const GameTestRegistration RENAMED_PLAYER_FILES(
     "PlayerStorageTest", "RenamedPlayerUsesItsPhysicalBasenameForSaveBackupAndDelete",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1087,7 +1086,7 @@ const GameTestRegistration renamed_player_files(
                       "deleted player does not reappear on reopen");
     });
 
-const GameTestRegistration delete_retry(
+const GameTestRegistration DELETE_RETRY(
     "PlayerStorageTest", "DeleteValidatesBackupCountAndKeepsPublishedPlayerForPartialIORetry",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1105,20 +1104,20 @@ const GameTestRegistration delete_retry(
         setup.storage.reset();
 
         auto prefix = File::relative_to(setup.directory, "retry-save");
-        auto player_file = prefix + ".player";
+        auto playerFile = prefix + ".player";
         auto blocked = prefix + ".shipworld";
-        auto backup_dir = File::relative_to(setup.directory, "backup");
-        constexpr auto maximum = std::numeric_limits<unsigned>::max();
-        auto last_backup =
-            File::relative_to(backup_dir, Star::format("retry-save.metadata.bak{}", maximum));
-        auto previous_backup =
-            File::relative_to(backup_dir, Star::format("retry-save.metadata.bak{}", maximum - 1));
+        auto backupDir = File::relative_to(setup.directory, "backup");
+        constexpr auto MAXIMUM = std::numeric_limits<unsigned>::max();
+        auto lastBackup =
+            File::relative_to(backupDir, Star::format("retry-save.metadata.bak{}", MAXIMUM));
+        auto previousBackup =
+            File::relative_to(backupDir, Star::format("retry-save.metadata.bak{}", MAXIMUM - 1));
         if (!fixture.check(File::rename(File::relative_to(setup.directory, uuid->hex() + ".player"),
-                                        player_file) &&
+                                        playerFile) &&
                                File::create_directory(blocked) &&
-                               File::create_directory(backup_dir) &&
-                               File::write_file(String("maximum index backup"), last_backup) &&
-                               File::write_file(String("backup to rotate"), previous_backup),
+                               File::create_directory(backupDir) &&
+                               File::write_file(String("maximum index backup"), lastBackup) &&
+                               File::write_file(String("backup to rotate"), previousBackup),
                            "prepare a renamed player, a blocked sidecar and the two largest backup "
                            "indices"))
             return;
@@ -1126,11 +1125,11 @@ const GameTestRegistration delete_retry(
         auto opened = PlayerStorage::create(fixture.root(), setup.directory);
         if (!fixture.check(bool(opened), "open the renamed player"))
             return;
-        auto previous_count = setup.configuration->get("playerBackupFileCount");
-        if (!fixture.check(bool(previous_count), "read configured backup count"))
+        auto previousCount = setup.configuration->get("playerBackupFileCount");
+        if (!fixture.check(bool(previousCount), "read configured backup count"))
             return;
-        auto restore_count = make_scope_exit([&] {
-            fixture.check(bool(setup.configuration->set("playerBackupFileCount", *previous_count)),
+        auto restoreCount = make_scope_exit([&] {
+            fixture.check(bool(setup.configuration->set("playerBackupFileCount", *previousCount)),
                           "restore backup count");
         });
         if (!fixture.check(bool(setup.configuration->set("playerBackupFileCount",
@@ -1138,23 +1137,22 @@ const GameTestRegistration delete_retry(
                            "configure an unrepresentable backup index"))
             return;
         fixture.check(!(*opened)->delete_player(*uuid) && !(*opened)->backup_cycle(*uuid) &&
-                          File::exists(player_file) == true &&
+                          File::exists(playerFile) == true &&
                           (*opened)->get_player_data(*uuid) == *saved,
                       "invalid configuration does not remove files or cache data");
 
-        if (!fixture.check(bool(setup.configuration->set("playerBackupFileCount", maximum)),
+        if (!fixture.check(bool(setup.configuration->set("playerBackupFileCount", MAXIMUM)),
                            "configure the largest valid backup index"))
             return;
         if (!fixture.check((*opened)->backup_cycle(*uuid) &&
-                               File::read_file_string(last_backup) == String("backup to rotate") &&
-                               File::read_file_string(previous_backup) ==
-                                   String("backup to rotate"),
+                               File::read_file_string(lastBackup) == String("backup to rotate") &&
+                               File::read_file_string(previousBackup) == String("backup to rotate"),
                            "rotate the largest valid backup index without scanning absent slots"))
             return;
-        if (!fixture.check(!(*opened)->delete_player(*uuid) && File::exists(player_file) == true &&
+        if (!fixture.check(!(*opened)->delete_player(*uuid) && File::exists(playerFile) == true &&
                                File::is_directory(blocked) == true &&
-                               File::exists(last_backup) == false &&
-                               File::exists(previous_backup) == false &&
+                               File::exists(lastBackup) == false &&
+                               File::exists(previousBackup) == false &&
                                (*opened)->get_player_data(*uuid) == *saved &&
                                (*opened)->player_uuid_at(0) == *uuid,
                            "partial deletion removes backups but keeps the empty directory, "
@@ -1165,7 +1163,7 @@ const GameTestRegistration delete_retry(
                            "replace the blocked sidecar with a removable file"))
             return;
         if (!fixture.check((*opened)->delete_player(*uuid) && File::exists(blocked) == false &&
-                               File::exists(player_file) == false && (*opened)->player_count() == 0,
+                               File::exists(playerFile) == false && (*opened)->player_count() == 0,
                            "retry removes the retained basename and its companion file"))
             return;
         opened->reset();
@@ -1174,7 +1172,7 @@ const GameTestRegistration delete_retry(
                       "partially deleted player stays gone after retry");
     });
 
-const GameTestRegistration invalid_metadata_order(
+const GameTestRegistration INVALID_METADATA_ORDER(
     "PlayerStorageTest", "InvalidMetadataOrderDoesNotPublishAValidPrefixOrOtherKeys",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1218,7 +1216,7 @@ const GameTestRegistration invalid_metadata_order(
                       "reject the whole metadata object without reordering even its valid prefix");
     });
 
-const GameTestRegistration duplicate_delete(
+const GameTestRegistration DUPLICATE_DELETE(
     "PlayerStorageTest", "DeleteRefusesAValidatedDuplicateUntilTheConflictIsMoved",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1243,16 +1241,15 @@ const GameTestRegistration duplicate_delete(
                                (*opened)->backup_cycle(*uuid),
                            "publish just one player and back up its active basename"))
             return;
-        auto original_backup = File::exists(
+        auto originalBackup = File::exists(
             File::relative_to(setup.directory, "backup/" + uuid->hex() + ".player.bak1"));
-        auto duplicate_backup =
+        auto duplicateBackup =
             File::exists(File::relative_to(setup.directory, "backup/duplicate.player.bak1"));
         if (!fixture
-                 .check(original_backup && duplicate_backup &&
-                            *original_backup != *duplicate_backup,
+                 .check(originalBackup && duplicateBackup && *originalBackup != *duplicateBackup,
                         "identify the active basename independent of directory enumeration order"))
             return;
-        auto const& conflict = *original_backup ? duplicate : original;
+        auto const& conflict = *originalBackup ? duplicate : original;
         auto retained = File::relative_to(setup.temporary, "retained.player");
         if (!fixture.check(!(*opened)->delete_player(*uuid) && File::exists(original) == true &&
                                File::exists(duplicate) == true,
@@ -1268,64 +1265,62 @@ const GameTestRegistration duplicate_delete(
                       "no duplicate resurrects the deleted player on reopen");
     });
 
-const GameTestRegistration
-    order_retry("PlayerStorageTest",
-                "OrderDeduplicatesSuccessfulWritesAndRetriesFailedChangesIncludingDeletion",
-                [](GameTest& fixture) {
-                    PlayerStorageContext setup;
-                    auto initialized = setup.init(fixture.root());
-                    ASSERT_TRUE(initialized) << initialized.error().what();
-                    auto const& directory = setup.directory;
-                    auto& storage = setup.storage;
-                    auto first = create_player(fixture.root(), "First ordered player");
-                    auto second = create_player(fixture.root(), "Second ordered player");
-                    ASSERT_TRUE(first);
-                    ASSERT_TRUE(second);
-                    auto first_uuid = (*first)->uuid();
-                    auto second_uuid = (*second)->uuid();
-                    ASSERT_TRUE(first_uuid);
-                    ASSERT_TRUE(second_uuid);
-                    ASSERT_NE(*first_uuid, *second_uuid);
-                    ASSERT_TRUE(storage->save_player(**first));
-                    ASSERT_TRUE(storage->save_player(**second));
-                    ASSERT_TRUE(storage->move_to_front(*first_uuid));
-                    auto stage = File::relative_to(directory, "metadata.new");
-                    ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-                    EXPECT_TRUE(storage->move_to_front(*first_uuid));
-                    EXPECT_FALSE(storage->move_to_front(*second_uuid));
-                    auto old_bytes = read_metadata(directory);
-                    ASSERT_TRUE(old_bytes);
-                    EXPECT_EQ(old_bytes->get("order"),
-                              Json(JsonArray{first_uuid->hex(), second_uuid->hex()}));
-                    ASSERT_TRUE(File::remove(stage));
-                    ASSERT_TRUE(storage->move_to_front(*second_uuid));
-                    auto changed_bytes = read_metadata(directory);
-                    ASSERT_TRUE(changed_bytes);
-                    EXPECT_EQ(changed_bytes->get("order"),
-                              Json(JsonArray{second_uuid->hex(), first_uuid->hex()}));
-                    storage.reset();
-                    auto reloaded = PlayerStorage::create(fixture.root(), directory);
-                    ASSERT_TRUE(reloaded) << reloaded.error().what();
-                    EXPECT_EQ((*reloaded)->player_uuid_at(0), *second_uuid);
-                    EXPECT_EQ((*reloaded)->player_uuid_at(1), *first_uuid);
-                    ASSERT_TRUE(File::write_file(String("owned collision"), stage));
-                    EXPECT_TRUE((*reloaded)->move_to_front(*second_uuid));
-                    ASSERT_TRUE((*reloaded)->delete_player(*first_uuid));
-                    EXPECT_FALSE((*reloaded)->move_to_front(*second_uuid));
-                    ASSERT_TRUE(File::remove(stage));
-                    ASSERT_TRUE((*reloaded)->move_to_front(*second_uuid));
-                    auto deleted_bytes = read_metadata(directory);
-                    ASSERT_TRUE(deleted_bytes);
-                    EXPECT_EQ(deleted_bytes->get("order"), Json(JsonArray{second_uuid->hex()}));
-                    reloaded->reset();
-                    auto final_storage = PlayerStorage::create(fixture.root(), directory);
-                    ASSERT_TRUE(final_storage);
-                    EXPECT_EQ((*final_storage)->player_count(), 1u);
-                    EXPECT_EQ((*final_storage)->player_uuid_at(0), *second_uuid);
-                    EXPECT_FALSE((*final_storage)->maybe_get_player_data(*first_uuid));
-                });
+const GameTestRegistration ORDER_RETRY(
+    "PlayerStorageTest",
+    "OrderDeduplicatesSuccessfulWritesAndRetriesFailedChangesIncludingDeletion",
+    [](GameTest& fixture) {
+        PlayerStorageContext setup;
+        auto initialized = setup.init(fixture.root());
+        ASSERT_TRUE(initialized) << initialized.error().what();
+        auto const& directory = setup.directory;
+        auto& storage = setup.storage;
+        auto first = create_player(fixture.root(), "First ordered player");
+        auto second = create_player(fixture.root(), "Second ordered player");
+        ASSERT_TRUE(first);
+        ASSERT_TRUE(second);
+        auto firstUuid = (*first)->uuid();
+        auto secondUuid = (*second)->uuid();
+        ASSERT_TRUE(firstUuid);
+        ASSERT_TRUE(secondUuid);
+        ASSERT_NE(*firstUuid, *secondUuid);
+        ASSERT_TRUE(storage->save_player(**first));
+        ASSERT_TRUE(storage->save_player(**second));
+        ASSERT_TRUE(storage->move_to_front(*firstUuid));
+        auto stage = File::relative_to(directory, "metadata.new");
+        ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+        EXPECT_TRUE(storage->move_to_front(*firstUuid));
+        EXPECT_FALSE(storage->move_to_front(*secondUuid));
+        auto oldBytes = read_metadata(directory);
+        ASSERT_TRUE(oldBytes);
+        EXPECT_EQ(oldBytes->get("order"), Json(JsonArray{firstUuid->hex(), secondUuid->hex()}));
+        ASSERT_TRUE(File::remove(stage));
+        ASSERT_TRUE(storage->move_to_front(*secondUuid));
+        auto changedBytes = read_metadata(directory);
+        ASSERT_TRUE(changedBytes);
+        EXPECT_EQ(changedBytes->get("order"), Json(JsonArray{secondUuid->hex(), firstUuid->hex()}));
+        storage.reset();
+        auto reloaded = PlayerStorage::create(fixture.root(), directory);
+        ASSERT_TRUE(reloaded) << reloaded.error().what();
+        EXPECT_EQ((*reloaded)->player_uuid_at(0), *secondUuid);
+        EXPECT_EQ((*reloaded)->player_uuid_at(1), *firstUuid);
+        ASSERT_TRUE(File::write_file(String("owned collision"), stage));
+        EXPECT_TRUE((*reloaded)->move_to_front(*secondUuid));
+        ASSERT_TRUE((*reloaded)->delete_player(*firstUuid));
+        EXPECT_FALSE((*reloaded)->move_to_front(*secondUuid));
+        ASSERT_TRUE(File::remove(stage));
+        ASSERT_TRUE((*reloaded)->move_to_front(*secondUuid));
+        auto deletedBytes = read_metadata(directory);
+        ASSERT_TRUE(deletedBytes);
+        EXPECT_EQ(deletedBytes->get("order"), Json(JsonArray{secondUuid->hex()}));
+        reloaded->reset();
+        auto finalStorage = PlayerStorage::create(fixture.root(), directory);
+        ASSERT_TRUE(finalStorage);
+        EXPECT_EQ((*finalStorage)->player_count(), 1u);
+        EXPECT_EQ((*finalStorage)->player_uuid_at(0), *secondUuid);
+        EXPECT_FALSE((*finalStorage)->maybe_get_player_data(*firstUuid));
+    });
 
-const GameTestRegistration codex_reload(
+const GameTestRegistration CODEX_RELOAD(
     "PlayerCodexes", "FailedDefaultListKeepsLiveLibraryUntilRetry", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private codex directory"))
@@ -1336,9 +1331,9 @@ const GameTestRegistration codex_reload(
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create codex asset overlay"))
             return;
-        auto patch_path = File::relative_to(overlay, "player.config.patch");
+        auto patchPath = File::relative_to(overlay, "player.config.patch");
         if (!fixture.check(
-                File::write_file(String("[]"), patch_path) &&
+                File::write_file(String("[]"), patchPath) &&
                     File::write_file(
                         String(R"({"id":"reload-old","title":"Old","contentPages":["old page"]})"),
                         File::relative_to(overlay, "old.codex")) &&
@@ -1348,7 +1343,7 @@ const GameTestRegistration codex_reload(
                         File::relative_to(overlay, "default.codex")),
                 "write codex fixtures"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = "codex.config";
@@ -1372,29 +1367,29 @@ const GameTestRegistration codex_reload(
         auto assets = (*root)->assets();
         if (!fixture.check(replacement && assets, "prepare replacement library"))
             return;
-        auto set_defaults = [&](JsonArray list) {
+        auto setDefaults = [&](JsonArray list) {
             Json patch = JsonArray{JsonObject{{"op", "add"},
                                               {"path", "/defaultCodexes/" + (*player)->species()},
                                               {"value", std::move(list)}}};
             auto encoded = patch.repr();
-            if (!fixture.check(encoded && File::write_file(*encoded, patch_path),
+            if (!fixture.check(encoded && File::write_file(*encoded, patchPath),
                                "change species default list"))
                 return false;
             (*assets)->hot_reload();
             return true;
         };
-        if (!set_defaults(JsonArray{"reload-default", false}))
+        if (!setDefaults(JsonArray{"reload-default", false}))
             return;
         if (!fixture.check(!(*player)->disk_load(*replacement),
                            "reject non-string species default"))
             return;
         auto const& live = (*player)->codexes();
-        auto old_book = live->find("reload-old");
-        if (!fixture.check(live == original && old_book && old_book->page(0) == "old page" &&
+        auto oldBook = live->find("reload-old");
+        if (!fixture.check(live == original && oldBook && oldBook->page(0) == "old page" &&
                                !live->is_read("reload-old") && !live->contains("reload-default"),
                            "failed load retains original identity, pages and read flags"))
             return;
-        if (!set_defaults(JsonArray{"reload-default"}))
+        if (!setDefaults(JsonArray{"reload-default"}))
             return;
         auto loaded = (*player)->disk_load(*replacement);
         if (!fixture.check(bool(loaded), loaded ? "retry load" : loaded.error().what()))
@@ -1406,23 +1401,23 @@ const GameTestRegistration codex_reload(
                       "successful retry publishes saved and default books together");
     });
 
-const GameTestRegistration codex_state(
+const GameTestRegistration CODEX_STATE(
     "PlayerCodexes", "DefaultsSaveReadTransitionsAndPinnedCatalog", [](GameTest& fixture) {
         auto temp = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(temp) << temp.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
         auto overlay = File::relative_to(*temp, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        auto first_path = File::relative_to(overlay, "test-z.codex");
+        auto firstPath = File::relative_to(overlay, "test-z.codex");
         ASSERT_TRUE(
             File::write_file(String(
                                  R"({"id":"test-z","title":"Zulu","contentPages":["original"]})"),
-                             first_path));
+                             firstPath));
         ASSERT_TRUE(File::write_file(String(R"({"id":"test-a","title":"Alpha","contentPages":[]})"),
                                      File::relative_to(overlay, "test-a.codex")));
-        std::array<String, 6> const order_ids{"test-order-00", "test-order-01", "test-order-05",
-                                              "test-order-10", "test-order-17", "test-order-22"};
-        for (auto const& id : order_ids) {
+        std::array<String, 6> const orderIds{"test-order-00", "test-order-01", "test-order-05",
+                                             "test-order-10", "test-order-17", "test-order-22"};
+        for (auto const& id : orderIds) {
             String config(Star::format(R"({{"id":"{}","title":"Tied","contentPages":[]}})", id));
             if (!fixture.check(bool(File::write_file(config,
                                                      File::relative_to(overlay, id + ".codex"))),
@@ -1436,7 +1431,7 @@ const GameTestRegistration codex_state(
     {"op":"add","path":"/defaultCodexes/testinvalid","value":["test-z",false]}
   ])"),
                                      File::relative_to(overlay, "player.config.patch")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*temp, "storage");
         settings.runtimeConfigFile = "domain.config";
@@ -1478,9 +1473,9 @@ const GameTestRegistration codex_state(
 
         Json saved = JsonObject{{"test-z", false}, {"test-a", true}};
         EXPECT_EQ(domain.to_json(), saved);
-        auto with_missing = saved.set("test-absent", false);
-        ASSERT_TRUE(with_missing);
-        auto restored = PlayerCodexes::create(**root, *with_missing);
+        auto withMissing = saved.set("test-absent", false);
+        ASSERT_TRUE(withMissing);
+        auto restored = PlayerCodexes::create(**root, *withMissing);
         ASSERT_TRUE(restored) << restored.error().what();
         EXPECT_NE((*restored)->domain_id(), domain.domain_id());
         EXPECT_EQ((*restored)->to_json(), saved);
@@ -1489,68 +1484,68 @@ const GameTestRegistration codex_state(
         EXPECT_FALSE((*restored)->first_unread());
         EXPECT_FALSE(PlayerCodexes::create(**root, JsonObject{{"test-absent", 1}}));
 
-        auto matches_order = [&](List<CodexEntry> const& snapshot, std::size_t count,
-                                 std::optional<std::size_t> read_index = {}) {
+        auto matchesOrder = [&](List<CodexEntry> const& snapshot, std::size_t count,
+                                std::optional<std::size_t> readIndex = {}) {
             if (snapshot.size() != count)
                 return false;
             std::size_t row = 0;
             for (std::size_t index = 0; index < count; ++index) {
-                if (index == read_index)
+                if (index == readIndex)
                     continue;
-                if (snapshot[row].read || snapshot[row].codex->id() != order_ids[index])
+                if (snapshot[row].read || snapshot[row].codex->id() != orderIds[index])
                     return false;
                 ++row;
             }
-            return !read_index ||
-                   (snapshot.back().read && snapshot.back().codex->id() == order_ids[*read_index]);
+            return !readIndex ||
+                   (snapshot.back().read && snapshot.back().codex->id() == orderIds[*readIndex]);
         };
         PlayerCodexes ordered(**root);
-        StringMap<CodexEntry> legacy_live;
-        auto learn_for_order = [&](String const& id) {
+        StringMap<CodexEntry> legacyLive;
+        auto learnForOrder = [&](String const& id) {
             if (!fixture.check(ordered.learn(id) == CodexLearnResult::Learned,
                                "learn same-title codex"))
                 return false;
-            legacy_live.try_emplace(id, ordered.find(id), false);
+            legacyLive.try_emplace(id, ordered.find(id), false);
             return true;
         };
-        auto const before_growth = order_ids.size() - 1;
-        for (auto const& id : std::span(order_ids).first(before_growth)) {
-            if (!learn_for_order(id))
+        auto const beforeGrowth = orderIds.size() - 1;
+        for (auto const& id : std::span(orderIds).first(beforeGrowth)) {
+            if (!learnForOrder(id))
                 return;
         }
-        auto first_snapshot = ordered.entries();
-        if (!fixture.check(matches_order(first_snapshot, before_growth),
+        auto firstSnapshot = ordered.entries();
+        if (!fixture.check(matchesOrder(firstSnapshot, beforeGrowth),
                            "same titles sort by ID before growth") ||
-            !fixture.check(ordered.learn(order_ids.front(), true) == CodexLearnResult::AlreadyKnown,
+            !fixture.check(ordered.learn(orderIds.front(), true) == CodexLearnResult::AlreadyKnown,
                            "a duplicate does not replace the cached entry") ||
-            !learn_for_order(order_ids.back()))
+            !learnForOrder(orderIds.back()))
             return;
-        auto complete_snapshot = ordered.entries();
-        if (!fixture.check(matches_order(complete_snapshot, order_ids.size()),
+        auto completeSnapshot = ordered.entries();
+        if (!fixture.check(matchesOrder(completeSnapshot, orderIds.size()),
                            "learning after listing refreshes same-title order") ||
-            !fixture.check(matches_order(first_snapshot, before_growth),
+            !fixture.check(matchesOrder(firstSnapshot, beforeGrowth),
                            "map growth does not affect an older snapshot"))
             return;
-        std::size_t const read_index = 2;
-        auto const& read_id = order_ids[read_index];
-        if (!fixture.check(ordered.set_read(read_id, true), "mark a middle book read") ||
-            !fixture.check(matches_order(ordered.entries(), order_ids.size(), read_index),
+        std::size_t const readIndex = 2;
+        auto const& readId = orderIds[readIndex];
+        if (!fixture.check(ordered.set_read(readId, true), "mark a middle book read") ||
+            !fixture.check(matchesOrder(ordered.entries(), orderIds.size(), readIndex),
                            "read state repartitions the same title order") ||
-            !fixture.check(matches_order(complete_snapshot, order_ids.size()),
+            !fixture.check(matchesOrder(completeSnapshot, orderIds.size()),
                            "read changes do not mutate an older snapshot") ||
-            !fixture.check(ordered.set_read(read_id, false), "restore all-unread state") ||
-            !fixture.check(ordered.first_unread() == legacy_live.begin()->second.codex,
+            !fixture.check(ordered.set_read(readId, false), "restore all-unread state") ||
+            !fixture.check(ordered.first_unread() == legacyLive.begin()->second.codex,
                            "first unread uses the unsorted map"))
             return;
 
         // Six colliding IDs cross the first growth boundary. Pre-reserving this save
         // object reverses the first two unread IDs after native binary serialization.
-        JsonObject legacy_save;
-        JsonObject reserved_save;
-        reserved_save.reserve(legacy_live.size());
-        for (auto const& [id, entry] : legacy_live) {
-            legacy_save.emplace(id, entry.read);
-            reserved_save.emplace(id, entry.read);
+        JsonObject legacySave;
+        JsonObject reservedSave;
+        reservedSave.reserve(legacyLive.size());
+        for (auto const& [id, entry] : legacyLive) {
+            legacySave.emplace(id, entry.read);
+            reservedSave.emplace(id, entry.read);
         }
         auto roundtrip = [&](Json codexes, String const& name)
             -> std::expected<std::shared_ptr<PlayerCodexes>, StarException> {
@@ -1571,33 +1566,33 @@ const GameTestRegistration codex_state(
                 return std::unexpected(std::move(library.error()));
             return PlayerCodexes::create(**root, *library);
         };
-        auto old_reload = roundtrip(std::move(legacy_save), "legacy.player");
-        auto reserved_reload = roundtrip(std::move(reserved_save), "reserved.player");
-        auto current_reload = roundtrip(ordered.to_json(), "current.player");
-        if (!fixture.check(old_reload && reserved_reload && current_reload,
+        auto oldReload = roundtrip(std::move(legacySave), "legacy.player");
+        auto reservedReload = roundtrip(std::move(reservedSave), "reserved.player");
+        auto currentReload = roundtrip(ordered.to_json(), "current.player");
+        if (!fixture.check(oldReload && reservedReload && currentReload,
                            "reload libraries through native binary JSON"))
             return;
-        auto const legacy_first = (*old_reload)->first_unread();
-        auto const reserved_first = (*reserved_reload)->first_unread();
-        if (!fixture.check(legacy_first && legacy_first->id() == order_ids[3],
+        auto const legacyFirst = (*oldReload)->first_unread();
+        auto const reservedFirst = (*reservedReload)->first_unread();
+        if (!fixture.check(legacyFirst && legacyFirst->id() == orderIds[3],
                            "legacy roundtrip starts with test-order-10") ||
-            !fixture.check(reserved_first && reserved_first->id() == order_ids[2],
+            !fixture.check(reservedFirst && reservedFirst->id() == orderIds[2],
                            "reserved roundtrip starts with test-order-05"))
             return;
-        while (auto expected = (*old_reload)->first_unread()) {
-            if (!fixture.check((*current_reload)->first_unread() == expected,
+        while (auto expected = (*oldReload)->first_unread()) {
+            if (!fixture.check((*currentReload)->first_unread() == expected,
                                "binary roundtrip keeps the legacy unread order") ||
-                !fixture.check((*old_reload)->set_read(expected->id(), true) &&
-                                   (*current_reload)->set_read(expected->id(), true),
+                !fixture.check((*oldReload)->set_read(expected->id(), true) &&
+                                   (*currentReload)->set_read(expected->id(), true),
                                "advance both libraries to the next unread book"))
                 return;
         }
-        fixture.check(!(*current_reload)->first_unread(),
+        fixture.check(!(*currentReload)->first_unread(),
                       "roundtripped library has no additional unread books");
 
         // Even a broken replacement catalog cannot invalidate pinned books or make
         // an empty/all-known default list depend on loading that catalog.
-        ASSERT_TRUE(File::write_file(String("{}"), first_path));
+        ASSERT_TRUE(File::write_file(String("{}"), firstPath));
         ASSERT_TRUE((*root)->reload());
         EXPECT_TRUE(PlayerCodexes::create(**root, JsonObject{}));
         EXPECT_TRUE(domain.learn_initial("testempty"));
@@ -1614,46 +1609,45 @@ TEST(PlayerBlueprintsTest, LegacyEntriesRoundTripWithoutChangingLookupIdentity) 
     auto known = ItemDescriptor::create("part", 1, JsonObject{{"tier", 2}});
     auto orphan = ItemDescriptor::create("part", 1, JsonObject{{"tier", 3}});
     ASSERT_TRUE(legacy && known && orphan);
-    auto const legacy_json = legacy->to_json();
-    auto const known_json = known->to_json();
-    auto const orphan_json = orphan->to_json();
-    auto const save =
-        JsonObject{{"knownBlueprints", JsonArray{legacy_json, known_json, legacy_json}},
-                   {"newBlueprints", JsonArray{legacy_json, known_json, orphan_json}}};
+    auto const legacyJson = legacy->to_json();
+    auto const knownJson = known->to_json();
+    auto const orphanJson = orphan->to_json();
+    auto const save = JsonObject{{"knownBlueprints", JsonArray{legacyJson, knownJson, legacyJson}},
+                                 {"newBlueprints", JsonArray{legacyJson, knownJson, orphanJson}}};
     auto book = PlayerBlueprints::create(save);
     ASSERT_TRUE(book) << book.error().what();
 
-    auto expect_save = [&](JsonArray const& expected_known, JsonArray const& expected_new) {
+    auto expectSave = [&](JsonArray const& expectedKnown, JsonArray const& expectedNew) {
         auto const state = book->to_json();
-        auto known_entries = state.get_array("knownBlueprints");
-        auto new_entries = state.get_array("newBlueprints");
-        ASSERT_TRUE(known_entries && new_entries);
-        EXPECT_TRUE(std::ranges::is_permutation(*known_entries, expected_known));
-        EXPECT_TRUE(std::ranges::is_permutation(*new_entries, expected_new));
+        auto knownEntries = state.get_array("knownBlueprints");
+        auto newEntries = state.get_array("newBlueprints");
+        ASSERT_TRUE(knownEntries && newEntries);
+        EXPECT_TRUE(std::ranges::is_permutation(*knownEntries, expectedKnown));
+        EXPECT_TRUE(std::ranges::is_permutation(*newEntries, expectedNew));
     };
-    expect_save({legacy_json, known_json}, {legacy_json, known_json, orphan_json});
+    expectSave({legacyJson, knownJson}, {legacyJson, knownJson, orphanJson});
 
-    auto const known_stack = known->with_count(7);
-    EXPECT_TRUE(book->is_known(known_stack));
-    EXPECT_TRUE(book->is_new(known_stack));
+    auto const knownStack = known->with_count(7);
+    EXPECT_TRUE(book->is_known(knownStack));
+    EXPECT_TRUE(book->is_new(knownStack));
     EXPECT_FALSE(book->is_known(*legacy));
     EXPECT_FALSE(book->is_new(*legacy));
     EXPECT_FALSE(book->is_known(*orphan));
     EXPECT_TRUE(book->is_new(*orphan));
 
     book->mark_as_read(*legacy);
-    book->mark_as_read(known_stack);
-    book->add(known_stack);
+    book->mark_as_read(knownStack);
+    book->add(knownStack);
     EXPECT_FALSE(book->is_new(*known));
-    expect_save({legacy_json, known_json}, {legacy_json, orphan_json});
+    expectSave({legacyJson, knownJson}, {legacyJson, orphanJson});
 
     book->add(*legacy);
     EXPECT_TRUE(book->is_known(*legacy));
     EXPECT_TRUE(book->is_new(*legacy));
     EXPECT_FALSE(book->is_known(*orphan));
     EXPECT_TRUE(book->is_new(*orphan));
-    auto const learned_json = legacy->singular().to_json();
-    expect_save({legacy_json, known_json, learned_json}, {legacy_json, orphan_json, learned_json});
+    auto const learnedJson = legacy->singular().to_json();
+    expectSave({legacyJson, knownJson, learnedJson}, {legacyJson, orphanJson, learnedJson});
 }
 
 TEST(PlayerBlueprintsTest, BorrowedLoadPreservesRequiredArrayAndDescriptorErrors) {
@@ -1667,25 +1661,25 @@ TEST(PlayerBlueprintsTest, BorrowedLoadPreservesRequiredArrayAndDescriptorErrors
                                                 {"newBlueprints",
                                                  JsonObject{{"knownBlueprints", JsonArray{}},
                                                             {"newBlueprints", "wrong"}}}}) {
-        auto expected_error = state.get_array(key);
+        auto expectedError = state.get_array(key);
         auto book = PlayerBlueprints::create(state);
-        ASSERT_FALSE(expected_error);
+        ASSERT_FALSE(expectedError);
         ASSERT_FALSE(book);
-        EXPECT_EQ(book.error().what(), expected_error.error().what());
+        EXPECT_EQ(book.error().what(), expectedError.error().what());
     }
 
     auto const malformed = Json(42);
-    auto bad_descriptor = ItemDescriptor::create(malformed);
+    auto badDescriptor = ItemDescriptor::create(malformed);
     auto book = PlayerBlueprints::create(JsonObject{{"knownBlueprints", JsonArray{"valid"}},
                                                     {"newBlueprints", JsonArray{malformed}}});
-    ASSERT_FALSE(bad_descriptor);
+    ASSERT_FALSE(badDescriptor);
     ASSERT_FALSE(book);
-    EXPECT_EQ(book.error().what(), bad_descriptor.error().what());
+    EXPECT_EQ(book.error().what(), badDescriptor.error().what());
 }
 
 std::expected<std::unique_ptr<Root>, StarException>
 create_isolated_storage_root(GameTest& fixture, String const& directory) {
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.storageDirectory = File::relative_to(directory, "root");
     settings.runtimeConfigFile = {};
     settings.logDirectory = {};
@@ -1702,7 +1696,7 @@ create_isolated_storage_root(GameTest& fixture, String const& directory) {
     return std::move(*root);
 }
 
-const GameTestRegistration validate_before_publish(
+const GameTestRegistration VALIDATE_BEFORE_PUBLISH(
     "PlayerStorageTest", "BadFirstDuplicateCannotClaimUuidOrLoseItsPhysicalBasename",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1713,8 +1707,8 @@ const GameTestRegistration validate_before_publish(
         if (!fixture.check(player && fresh, "construct two genuine players"))
             return;
         auto uuid = (*player)->uuid();
-        auto fresh_uuid = (*fresh)->uuid();
-        if (!fixture.check(uuid && fresh_uuid && setup.storage->save_player(**player),
+        auto freshUuid = (*fresh)->uuid();
+        if (!fixture.check(uuid && freshUuid && setup.storage->save_player(**player),
                            "persist player for binary fixture"))
             return;
         setup.storage.reset();
@@ -1722,10 +1716,10 @@ const GameTestRegistration validate_before_publish(
         auto path = [&](String const& filename) {
             return File::relative_to(setup.directory, filename);
         };
-        auto canonical_path = path(uuid->hex() + ".player");
-        auto canonical = VersionedJson::read_file(canonical_path);
-        auto good_bytes = File::read_file(canonical_path);
-        if (!fixture.check(canonical && good_bytes && File::remove(canonical_path),
+        auto canonicalPath = path(uuid->hex() + ".player");
+        auto canonical = VersionedJson::read_file(canonicalPath);
+        auto goodBytes = File::read_file(canonicalPath);
+        if (!fixture.check(canonical && goodBytes && File::remove(canonicalPath),
                            "read and move the canonical save"))
             return;
         auto encode = [&](Json content) -> std::expected<ByteArray, StarException> {
@@ -1736,19 +1730,19 @@ const GameTestRegistration validate_before_publish(
                 return std::unexpected(std::move(written.error()));
             return File::read_file(scratch);
         };
-        auto bad_name = canonical->content.set_path("identity.name", String("broken \xc3"));
-        auto bad_uuid = canonical->content.set("uuid", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-        if (!fixture.check(bad_name && bad_uuid,
+        auto badName = canonical->content.set_path("identity.name", String("broken \xc3"));
+        auto badUuid = canonical->content.set("uuid", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+        if (!fixture.check(badName && badUuid,
                            "construct malformed stores with otherwise valid binary fields"))
             return;
-        auto bad_bytes = encode(std::move(*bad_name));
-        auto bad_uuid_bytes = encode(std::move(*bad_uuid));
-        auto occupied_path = path(fresh_uuid->hex() + ".player");
+        auto badBytes = encode(std::move(*badName));
+        auto badUuidBytes = encode(std::move(*badUuid));
+        auto occupiedPath = path(freshUuid->hex() + ".player");
         String const alpha("alias-a.player"), beta("alias-b.player");
-        if (!fixture.check(bad_bytes && bad_uuid_bytes &&
-                               File::write_file(*bad_uuid_bytes, occupied_path) &&
-                               File::write_file(*good_bytes, path(alpha)) &&
-                               File::write_file(*good_bytes, path(beta)),
+        if (!fixture.check(badBytes && badUuidBytes &&
+                               File::write_file(*badUuidBytes, occupiedPath) &&
+                               File::write_file(*goodBytes, path(alpha)) &&
+                               File::write_file(*goodBytes, path(beta)),
                            "seed both alias paths and the unrelated invalid UUID"))
             return;
 
@@ -1762,9 +1756,9 @@ const GameTestRegistration validate_before_publish(
         });
         if (!fixture.check(first != entries->end(), "observe a first alias"))
             return;
-        auto bad_path = path(first->first);
-        auto good_path = path(first->first == alpha ? beta : alpha);
-        if (!fixture.check(bool(File::write_file(*bad_bytes, bad_path)),
+        auto badPath = path(first->first);
+        auto goodPath = path(first->first == alpha ? beta : alpha);
+        if (!fixture.check(bool(File::write_file(*badBytes, badPath)),
                            "corrupt only the first alias"))
             return;
 
@@ -1785,12 +1779,12 @@ const GameTestRegistration validate_before_publish(
                                (*storage)->save_player(**fresh),
                            "save through the selected alias and around the invalid UUID filename"))
             return;
-        auto updated = VersionedJson::read_file(good_path);
-        auto replacement = VersionedJson::read_file(path(fresh_uuid->hex() + "-1.player"));
+        auto updated = VersionedJson::read_file(goodPath);
+        auto replacement = VersionedJson::read_file(path(freshUuid->hex() + "-1.player"));
         if (!fixture.check(updated &&
                                updated->content.query("identity.name") == Json("Updated alias") &&
                                replacement &&
-                               replacement->content.get_string("uuid") == fresh_uuid->hex(),
+                               replacement->content.get_string("uuid") == freshUuid->hex(),
                            "the active alias and the collision-free replacement reached disk"))
             return;
         if (!fixture.check(bool((*storage)->delete_player(*uuid)),
@@ -1799,9 +1793,9 @@ const GameTestRegistration validate_before_publish(
         storage->reset();
         auto reopened = PlayerStorage::create(**root, setup.directory);
         fixture.check(reopened && (*reopened)->player_count() == 1 &&
-                          (*reopened)->player_uuid_at(0) == *fresh_uuid &&
-                          File::read_file(bad_path) == *bad_bytes &&
-                          File::read_file(occupied_path) == *bad_uuid_bytes,
+                          (*reopened)->player_uuid_at(0) == *freshUuid &&
+                          File::read_file(badPath) == *badBytes &&
+                          File::read_file(occupiedPath) == *badUuidBytes,
                       "both malformed files survive byte for byte and no deleted character "
                       "resurrects");
     });
@@ -1816,16 +1810,16 @@ public:
         if (!message.contains("Error loading player file, ignoring"))
             return {};
         ++failures;
-        if (on_failure)
-            return on_failure();
+        if (onFailure)
+            return onFailure();
         return {};
     }
 
     std::size_t failures = 0;
-    std::function<std::expected<void, StarException>()> on_failure;
+    std::function<std::expected<void, StarException>()> onFailure;
 };
 
-const GameTestRegistration snapshot_quarantine(
+const GameTestRegistration SNAPSHOT_QUARANTINE(
     "PlayerStorageTest", "QuarantineDoesNotEvictAReplacementPublishedDuringErrorDelivery",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1852,13 +1846,12 @@ const GameTestRegistration snapshot_quarantine(
                                (*storage)->save_player(**broken),
                            "persist an unavailable species through a genuine player store"))
             return;
-        auto failed_version = (*storage)->player_snapshot(*uuid);
-        if (!fixture.check(bool(failed_version),
-                           "capture the version whose construction will fail"))
+        auto failedVersion = (*storage)->player_snapshot(*uuid);
+        if (!fixture.check(bool(failedVersion), "capture the version whose construction will fail"))
             return;
 
         auto observer = std::make_shared<PlayerLoadFailureObserver>();
-        observer->on_failure = [&]() -> std::expected<void, StarException> {
+        observer->onFailure = [&]() -> std::expected<void, StarException> {
             auto saved = (*storage)->save_player(**replacement);
             if (!saved)
                 return std::unexpected(std::move(saved.error()));
@@ -1866,42 +1859,42 @@ const GameTestRegistration snapshot_quarantine(
         };
         auto& logger = (*root)->logger();
         logger.add_sink(observer);
-        auto remove_observer = make_scope_exit([&] { logger.remove_sink(observer); });
+        auto removeObserver = make_scope_exit([&] { logger.remove_sink(observer); });
 
         // The error callback runs after failed construction and before quarantine.
-        auto failed = (*storage)->load_player(*failed_version);
+        auto failed = (*storage)->load_player(*failedVersion);
         auto current = (*storage)->player_snapshot(*uuid);
         if (!fixture
                  .check(failed && !*failed && observer->failures == 1 && current &&
-                            *current != *failed_version,
+                            *current != *failedVersion,
                         "the stale failed load cannot remove a version published during logging"))
             return;
         auto loaded = (*storage)->load_player(*current);
-        auto stale = (*storage)->load_player(*failed_version);
+        auto stale = (*storage)->load_player(*failedVersion);
         if (!fixture.check(loaded && *loaded && (*loaded)->name() == String("Replacement") &&
                                stale && !*stale && observer->failures == 1,
                            "only the current snapshot constructs a player"))
             return;
 
-        observer->on_failure = {};
+        observer->onFailure = {};
         logger.reset_exception_repeats();
         if (!fixture.check(bool((*storage)->save_player(**broken)),
                            "publish another invalid current snapshot"))
             return;
         auto path = File::relative_to(setup.directory, uuid->hex() + ".player");
-        auto invalid_bytes = File::read_file(path);
+        auto invalidBytes = File::read_file(path);
         auto quarantined = (*storage)->load_player(*uuid);
-        if (!fixture.check(invalid_bytes && quarantined && !*quarantined &&
+        if (!fixture.check(invalidBytes && quarantined && !*quarantined &&
                                !(*storage)->player_snapshot(*uuid) &&
                                (*storage)->player_count() == 0,
                            "a still-current failed version is removed from the visible index"))
             return;
         fixture.check((*storage)->save_player(**replacement) &&
-                          File::read_file(path) == *invalid_bytes,
+                          File::read_file(path) == *invalidBytes,
                       "republishing the same UUID does not overwrite the quarantined file");
     });
 
-const GameTestRegistration cached_name_matching(
+const GameTestRegistration CACHED_NAME_MATCHING(
     "PlayerStorageTest", "CachedNamesPreservePrefixLengthTieSubstringAndExclusion",
     [](GameTest& fixture) {
         PlayerStorageContext setup;
@@ -1935,17 +1928,17 @@ const GameTestRegistration cached_name_matching(
                       "shortest prefix uses UTF-8 characters, not bytes");
         fixture.check(storage.player_uuid_by_name("a", ids[0]) == ids[2],
                       "prefix honors exclusion");
-        auto no_match = [](std::expected<std::optional<Uuid>, StarException> const& result) {
+        auto noMatch = [](std::expected<std::optional<Uuid>, StarException> const& result) {
             return result && !*result;
         };
-        fixture.check(no_match(storage.player_uuid_by_name("b")) &&
+        fixture.check(noMatch(storage.player_uuid_by_name("b")) &&
                           storage.player_uuid_list_by_name("B") == List<Uuid>{ids[1], ids[3]},
                       "single lookup is prefix-only; list lookup finds substrings");
-        fixture.check(no_match(storage.player_uuid_by_name("q")) &&
+        fixture.check(noMatch(storage.player_uuid_by_name("q")) &&
                           storage.player_uuid_list_by_name("q") == List<Uuid>{ids[4]},
                       "single lookup requires the last occurrence at position zero");
         fixture.check(storage.player_uuid_by_name("") == ids[5] &&
-                          no_match(storage.player_uuid_by_name("", ids[5])) &&
+                          noMatch(storage.player_uuid_by_name("", ids[5])) &&
                           storage.player_uuid_list_by_name("^reset;", ids[1]) ==
                               List<Uuid>{ids[0], ids[2], ids[3], ids[4], ids[5]},
                       "empty single lookup only matches an empty visible name; the list retains "

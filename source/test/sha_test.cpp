@@ -39,7 +39,7 @@ TEST(ShaTest, text_vectors) {
         std::string_view message;
         std::string_view digest;
     };
-    static constexpr auto vectors = std::to_array<Vector>({
+    static constexpr auto VECTORS = std::to_array<Vector>({
         {"/animations/muzzleflash/bulletmuzzle1/bulletmuzzle1.png",
          "7e4a2cbe3826945d5f6593b347b49285b00ba8471cb4f6edc9b045c2cb3b6ea6"},
         {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
@@ -154,7 +154,7 @@ TEST(ShaTest, text_vectors) {
          "9253b707d18e956cde492ae999a67957a48a6720ad76a6cfa2046f697ebeafd3"},
     });
 
-    for (auto const& [message, digest] : vectors) {
+    for (auto const& [message, digest] : VECTORS) {
         SCOPED_TRACE(message);
         check_vector(std::span<char const>(message), digest);
     }
@@ -170,12 +170,12 @@ TEST(ShaTest, unaligned_binary_blocks) {
         std::size_t length;
         std::string_view digest;
     };
-    static constexpr auto vectors = std::to_array<Vector>({
+    static constexpr auto VECTORS = std::to_array<Vector>({
         {63, "b728e1a944ecf6d47629afefa1656cbe11fd7bf23145fcba144af99ea5ec14f5"},
         {64, "17ff3615c8f2285b470ee569e15b37503eae49e36882b63ccc1aceb055d7f082"},
         {65, "f747a3be9b4a85941804d77e333783b22f194e6252b37570fd51bc2bc7886a57"},
     });
-    for (auto const& [length, digest] : vectors) {
+    for (auto const& [length, digest] : VECTORS) {
         SCOPED_TRACE(length);
         check_vector(payload.first(length), digest);
     }
@@ -203,11 +203,11 @@ TEST(ShaTest, compute_and_reset) {
 
 TEST(ShaTest, stream_length_reaches_32_bit_carry) {
     // At 512 MiB the low 32 bits of the encoded bit length are all zero.
-    static constexpr std::array<char, 8192> chunk{};
-    constexpr std::size_t message_size = 512u * 1024u * 1024u;
+    static constexpr std::array<char, 8192> CHUNK{};
+    constexpr std::size_t MESSAGE_SIZE = 512u * 1024u * 1024u;
     Sha256Hasher hasher;
-    for (std::size_t sent = 0; sent < message_size; sent += chunk.size())
-        hasher.push(std::span<char const>(chunk));
+    for (std::size_t sent = 0; sent < MESSAGE_SIZE; sent += CHUNK.size())
+        hasher.push(std::span<char const>(CHUNK));
     // Independent oracle: head -c 536870912 /dev/zero | sha256sum
     EXPECT_EQ(hasher.compute(),
               hex_decode("9acca8e8c22201155389f65abbf6bc9723edc7384ead80503839f49dcc56d767"));

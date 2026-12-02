@@ -39,7 +39,7 @@ using namespace Star;
 
 namespace {
 
-static Json weatherConfig() {
+static Json weather_config() {
     return JsonObject{{"name", "testWeather"},
                       {"particles", JsonArray()},
                       {"projectiles", JsonArray()},
@@ -51,7 +51,7 @@ parallax_fixture_root(GameTest& fixture, String const& directory, String const& 
     auto preload = File::write_file(String("[]"), File::relative_to(overlay, "preload.config"));
     if (!preload)
         return std::unexpected(std::move(preload.error()));
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
     settings.storageDirectory = File::relative_to(directory, "storage");
@@ -64,8 +64,8 @@ parallax_fixture_root(GameTest& fixture, String const& directory, String const& 
 
 }  // namespace
 
-const GameTestRegistration weatherNoParallax("WeatherTest", "NoParallax", [](GameTest& fixture) {
-    auto weather = WeatherType::create(fixture.root(), weatherConfig());
+const GameTestRegistration WEATHER_NO_PARALLAX("WeatherTest", "NoParallax", [](GameTest& fixture) {
+    auto weather = WeatherType::create(fixture.root(), weather_config());
     ASSERT_TRUE(weather);
 
     EXPECT_FALSE(weather->parallax);
@@ -80,8 +80,8 @@ const GameTestRegistration weatherNoParallax("WeatherTest", "NoParallax", [](Gam
 });
 
 const GameTestRegistration
-    weatherEmptyParallax("WeatherTest", "EmptyParallax", [](GameTest& fixture) {
-        auto config = weatherConfig().set("parallax", "");
+    WEATHER_EMPTY_PARALLAX("WeatherTest", "EmptyParallax", [](GameTest& fixture) {
+        auto config = weather_config().set("parallax", "");
         ASSERT_TRUE(config);
         auto weather = WeatherType::create(fixture.root(), *config);
         ASSERT_TRUE(weather);
@@ -90,8 +90,8 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    weatherShorthandParallax("WeatherTest", "ShorthandParallax", [](GameTest& fixture) {
-        auto config = weatherConfig().set("parallax", "rain");
+    WEATHER_SHORTHAND_PARALLAX("WeatherTest", "ShorthandParallax", [](GameTest& fixture) {
+        auto config = weather_config().set("parallax", "rain");
         ASSERT_TRUE(config);
         auto weather = WeatherType::create(fixture.root(), *config);
         ASSERT_TRUE(weather);
@@ -108,8 +108,8 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    weatherAbsoluteParallax("WeatherTest", "AbsoluteParallax", [](GameTest& fixture) {
-        auto config = weatherConfig().set("parallax", "/custom/weather/storm.parallax");
+    WEATHER_ABSOLUTE_PARALLAX("WeatherTest", "AbsoluteParallax", [](GameTest& fixture) {
+        auto config = weather_config().set("parallax", "/custom/weather/storm.parallax");
         ASSERT_TRUE(config);
         auto weather = WeatherType::create(fixture.root(), *config);
         ASSERT_TRUE(weather);
@@ -118,7 +118,7 @@ const GameTestRegistration
         EXPECT_EQ(*weather->parallax, "/custom/weather/storm.parallax");
     });
 
-const GameTestRegistration weatherCompleteStateRestoresAfterLocalClear(
+const GameTestRegistration WEATHER_COMPLETE_STATE_RESTORES_AFTER_LOCAL_CLEAR(
     "WeatherTest", "CompleteStateRestoresAfterLocalClear", [](GameTest& fixture) {
         WeatherPool pool;
         ASSERT_TRUE(pool.insert(1.0, String("rain")));
@@ -161,7 +161,7 @@ const GameTestRegistration weatherCompleteStateRestoresAfterLocalClear(
     });
 
 const GameTestRegistration
-    parallax_wind_settings_default_off("ParallaxTest", "WindSettingsDefaultOff", [](GameTest&) {
+    PARALLAX_WIND_SETTINGS_DEFAULT_OFF("ParallaxTest", "WindSettingsDefaultOff", [](GameTest&) {
         ParallaxLayer layer;
         auto restored = ParallaxLayer::create(layer.store());
         ASSERT_TRUE(restored);
@@ -171,7 +171,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    parallax_wind_settings_round_trip("ParallaxTest", "WindSettingsRoundTrip", [](GameTest&) {
+    PARALLAX_WIND_SETTINGS_ROUND_TRIP("ParallaxTest", "WindSettingsRoundTrip", [](GameTest&) {
         ParallaxLayer layer;
         layer.followsWind = true;
         layer.windSpeedMultiplier = 0.25f;
@@ -184,7 +184,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    parallax_fixed_seed_generation("ParallaxTest", "FixedSeedGeneration", [](GameTest& fixture) {
+    PARALLAX_FIXED_SEED_GENERATION("ParallaxTest", "FixedSeedGeneration", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -252,13 +252,13 @@ const GameTestRegistration
         ASSERT_TRUE(stored);
         auto restored = Parallax::create(**root, *stored);
         ASSERT_TRUE(restored) << restored.error().what();
-        auto round_trip = (*restored)->store();
-        ASSERT_TRUE(round_trip);
-        EXPECT_EQ(*round_trip, *stored);
+        auto roundTrip = (*restored)->store();
+        ASSERT_TRUE(roundTrip);
+        EXPECT_EQ(*roundTrip, *stored);
     });
 
 const GameTestRegistration
-    parallax_json_numeric_bounds("ParallaxTest", "JsonNumericBounds", [](GameTest&) {
+    PARALLAX_JSON_NUMERIC_BOUNDS("ParallaxTest", "JsonNumericBounds", [](GameTest&) {
         ParallaxLayer layer;
         layer.textures = {"/legacy.png"};
         layer.parallaxValue = {-2.0f, 3.0f};
@@ -286,17 +286,17 @@ const GameTestRegistration
         restored->frameOffset = std::numeric_limits<int>::max();
         EXPECT_EQ(restored->animation_frame(2.0), 0u);
 
-        auto legacy_zero = store.set("frameNumber", 0);
-        ASSERT_TRUE(legacy_zero);
-        auto static_layer = ParallaxLayer::create(*legacy_zero);
-        ASSERT_TRUE(static_layer);
-        EXPECT_EQ(static_layer->store(), *legacy_zero);
-        EXPECT_EQ(static_layer->animation_frame(1.0), 0u);
+        auto legacyZero = store.set("frameNumber", 0);
+        ASSERT_TRUE(legacyZero);
+        auto staticLayer = ParallaxLayer::create(*legacyZero);
+        ASSERT_TRUE(staticLayer);
+        EXPECT_EQ(staticLayer->store(), *legacyZero);
+        EXPECT_EQ(staticLayer->animation_frame(1.0), 0u);
 
-        auto beyond_int = std::int64_t(std::numeric_limits<int>::max()) + 1;
+        auto beyondInt = std::int64_t(std::numeric_limits<int>::max()) + 1;
         std::initializer_list<std::pair<String, Json>> invalid{{"frameNumber", -1},
-                                                               {"frameNumber", beyond_int},
-                                                               {"frameOffset", beyond_int},
+                                                               {"frameNumber", beyondInt},
+                                                               {"frameOffset", beyondInt},
                                                                {"animationCycle", 0},
                                                                {"animationCycle", -1},
                                                                {"animationCycle", 0x1p-149},
@@ -319,26 +319,26 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration parallax_asset_numeric_bounds(
+const GameTestRegistration PARALLAX_ASSET_NUMERIC_BOUNDS(
     "ParallaxTest", "AssetNumericBoundsWithLayerContext", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        auto beyond_int = std::int64_t(std::numeric_limits<int>::max()) + 1;
+        auto beyondInt = std::int64_t(std::numeric_limits<int>::max()) + 1;
         Json settings = JsonObject{{"kind", "bad-layer"},
                                    {"parallax", 2},
                                    {"noRandomOffset", true},
                                    {"frameNumber", 3}};
         std::initializer_list<std::pair<String, Json>> invalid{{"baseCount", 0},
-                                                               {"baseCount", beyond_int},
+                                                               {"baseCount", beyondInt},
                                                                {"modCount", -1},
-                                                               {"modCount", beyond_int},
+                                                               {"modCount", beyondInt},
                                                                {"frameNumber", -1},
                                                                {"frameNumber", 0},
-                                                               {"frameNumber", beyond_int},
-                                                               {"frameOffset", beyond_int},
+                                                               {"frameNumber", beyondInt},
+                                                               {"frameOffset", beyondInt},
                                                                {"animationCycle", 0},
                                                                {"animationCycle", 0x1p-149},
                                                                {"animationCycle", 1e39},
@@ -369,9 +369,9 @@ const GameTestRegistration parallax_asset_numeric_bounds(
     });
 
 const GameTestRegistration
-    parallax_layer_legacy_wire("ParallaxTest", "LegacyLayerWireIsAtomic", [](GameTest&) {
+    PARALLAX_LAYER_LEGACY_WIRE("ParallaxTest", "LegacyLayerWireIsAtomic", [](GameTest&) {
         // Big-endian legacy bytes: includes alpha, but not frame count, offset, or cycle.
-        static constexpr char wire[] =
+        static constexpr char WIRE[] =
             "\x02\x04"
             "base"
             "\x03"
@@ -385,7 +385,7 @@ const GameTestRegistration
             "day"
             "\x40\xc8\x00\x00\xbf\x80\x00\x00"
             "\x01\x01\x3e\x80\x00\x00\x01\x00\x3e\x00\x00\x00";
-        auto bytes = std::span(wire).first(sizeof(wire) - 1);
+        auto bytes = std::span(WIRE).first(sizeof(WIRE) - 1);
         ParallaxLayer expected;
         expected.textures = {"base", "mod"};
         expected.directives = String("?flipx");

@@ -183,12 +183,12 @@ TEST(OrderedMap, TakeKeepsRemainingLookupsOrderAndIndicesValid) {
             ASSERT_TRUE(value);
             EXPECT_EQ(value->get(), key * 10);
             EXPECT_EQ(map.index_of(key), std::optional<std::size_t>(index));
-            auto indexed_key = map.key_at(index);
-            auto indexed_value = map.value_at(index);
-            ASSERT_TRUE(indexed_key);
-            ASSERT_TRUE(indexed_value);
-            EXPECT_EQ(indexed_key->get(), key);
-            EXPECT_EQ(indexed_value->get(), key * 10);
+            auto indexedKey = map.key_at(index);
+            auto indexedValue = map.value_at(index);
+            ASSERT_TRUE(indexedKey);
+            ASSERT_TRUE(indexedValue);
+            EXPECT_EQ(indexedKey->get(), key);
+            EXPECT_EQ(indexedValue->get(), key * 10);
             ++index;
         }
         EXPECT_FALSE(map.index_of(3));
@@ -274,10 +274,10 @@ TEST(OrderedMap, MoveOnlyInsertionSetAndExtractionPreserveOrder) {
         map.insert_front(typename Map::value_type(0, std::make_unique<int>(0)));
         auto added = map.add(4, std::make_unique<int>(40));
         ASSERT_TRUE(added);
-        auto stable_node = map.find(2);
+        auto stableNode = map.find(2);
         auto& updated = map.set(2, std::make_unique<int>(200));
         EXPECT_EQ(*updated, 200);
-        EXPECT_EQ(map.find(2), stable_node);
+        EXPECT_EQ(map.find(2), stableNode);
         map.set(5, std::make_unique<int>(50));
         EXPECT_EQ(map.keys(), (List<int>{0, 1, 2, 3, 4, 5}));
 
@@ -521,9 +521,9 @@ TEST(LruCache, MoveOnlyValuesAndProducersRetainOwnershipOnHits) {
         cache.insert_or_assign(2, std::make_unique<int>(20));
         cache.insert_or_assign(1, std::make_unique<int>(100));
         EXPECT_EQ(*first->get(), 100);
-        auto expected_producer = [value = std::make_unique<int>(30)](int const&) mutable
+        auto expectedProducer = [value = std::make_unique<int>(30)](int const&) mutable
             -> std::expected<std::unique_ptr<int>, StarException> { return std::move(value); };
-        auto third = cache.get(3, expected_producer);
+        auto third = cache.get(3, expectedProducer);
         ASSERT_TRUE(third);
         ASSERT_TRUE(third->get());
         EXPECT_EQ(*third->get(), 30);
@@ -683,16 +683,16 @@ TEST(TtlCache, NegativeSmearMovesEveryWritePathBeforeWarmCleanupBound) {
 
         // This genuine MWC seed starts below the midpoint, giving a timestamp
         // several days earlier without a sleep or a test clock.
-        constexpr std::uint64_t seed = 52339836760827ull;
-        constexpr int smear_width = 1000000000;
-        RandomService expected(seed);
-        auto smear = expected.uniform_int(-smear_width, smear_width);
+        constexpr std::uint64_t SEED = 52339836760827ull;
+        constexpr int SMEAR_WIDTH = 1000000000;
+        RandomService expected(SEED);
+        auto smear = expected.uniform_int(-SMEAR_WIDTH, SMEAR_WIDTH);
         ASSERT_TRUE(smear);
         ASSERT_LT(*smear,
                   -std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::hours(1))
                        .count());
-        random.seed(seed);
-        cache.set_time_smear(std::chrono::milliseconds(smear_width));
+        random.seed(SEED);
+        cache.set_time_smear(std::chrono::milliseconds(SMEAR_WIDTH));
 
         switch (update) {
             case Update::Find:
@@ -729,15 +729,15 @@ TEST(TtlCache, NegativeSmearMovesEveryWritePathBeforeWarmCleanupBound) {
 }
 
 TEST(TtlCache, FailedSmearMissExpiresBesideWarmFutureEntry) {
-    constexpr std::uint64_t seed = 31415926;
-    constexpr int smear_width = 1000000000;
-    RandomService random(seed), expected(seed);
-    auto smear = expected.uniform_int(-smear_width, smear_width);
+    constexpr std::uint64_t SEED = 31415926;
+    constexpr int SMEAR_WIDTH = 1000000000;
+    RandomService random(SEED), expected(SEED);
+    auto smear = expected.uniform_int(-SMEAR_WIDTH, SMEAR_WIDTH);
     ASSERT_TRUE(smear);
     ASSERT_GT(*smear,
               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::hours(1)).count());
     HashTtlCache<int, int> cache(random, std::chrono::milliseconds(0),
-                                 std::chrono::milliseconds(smear_width), 4, false);
+                                 std::chrono::milliseconds(SMEAR_WIDTH), 4, false);
     ASSERT_TRUE(cache.insert_or_assign(1, 10));
     cache.cleanup();
     ASSERT_EQ(cache.size(), 1u);
@@ -745,9 +745,9 @@ TEST(TtlCache, FailedSmearMissExpiresBesideWarmFutureEntry) {
     cache.set_time_smear(std::chrono::milliseconds(-1));
     EXPECT_FALSE(cache.get(2, [](int const&) { return 20; }));
     ASSERT_EQ(cache.size(), 2u);
-    auto failed_entry = std::as_const(cache).find_ref(2);
-    ASSERT_TRUE(failed_entry);
-    EXPECT_EQ(failed_entry->get(), 20);
+    auto failedEntry = std::as_const(cache).find_ref(2);
+    ASSERT_TRUE(failedEntry);
+    EXPECT_EQ(failedEntry->get(), 20);
     cache.cleanup();
     EXPECT_FALSE(std::as_const(cache).find_ref(2));
     auto retained = std::as_const(cache).find_ref(1);
@@ -758,30 +758,30 @@ TEST(TtlCache, FailedSmearMissExpiresBesideWarmFutureEntry) {
 }
 
 TEST(TtlCache, FilteredCleanupVisitsWarmEntriesAndTracksEarlierRefresh) {
-    constexpr std::uint64_t seed = 31415926;
-    constexpr int smear_width = 1000000000;
-    RandomService random(seed), expected(seed);
-    auto smear = expected.uniform_int(-smear_width, smear_width);
+    constexpr std::uint64_t SEED = 31415926;
+    constexpr int SMEAR_WIDTH = 1000000000;
+    RandomService random(SEED), expected(SEED);
+    auto smear = expected.uniform_int(-SMEAR_WIDTH, SMEAR_WIDTH);
     ASSERT_TRUE(smear);
     ASSERT_GT(*smear,
               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::hours(1)).count());
     HashTtlCache<int, int> cache(random, std::chrono::milliseconds(-1),
-                                 std::chrono::milliseconds(smear_width), 4, false);
+                                 std::chrono::milliseconds(SMEAR_WIDTH), 4, false);
     ASSERT_TRUE(cache.insert_or_assign(1, 10));
-    random.seed(seed);
+    random.seed(SEED);
     ASSERT_TRUE(cache.insert_or_assign(2, 20));
     cache.cleanup();
     ASSERT_EQ(cache.size(), 2u);
 
     unsigned calls = 0;
-    int value_sum = 0;
+    int valueSum = 0;
     cache.cleanup([&](int const& key, int const& value) {
         ++calls;
-        value_sum += value;
+        valueSum += value;
         return key == 1;
     });
     EXPECT_EQ(calls, 2u);
-    EXPECT_EQ(value_sum, 30);
+    EXPECT_EQ(valueSum, 30);
     EXPECT_EQ(cache.size(), 2u);
     cache.cleanup();
     EXPECT_FALSE(std::as_const(cache).find_ref(1));

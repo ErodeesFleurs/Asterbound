@@ -25,52 +25,52 @@ using namespace Star;
 [[nodiscard]]
 static std::expected<int, StarException> repack_btree(std::span<String const> argv) {
     Logger logger;
-    auto start_time = std::chrono::steady_clock::now();
+    auto startTime = std::chrono::steady_clock::now();
 
     auto parser = VersionOptionParser::create();
     if (!parser)
         return std::unexpected(std::move(parser.error()));
-    auto& option_parser = *parser;
-    option_parser.set_version_name("Btree Repacker");
-    option_parser.set_summary("Repacks a Starbound BTree file to shrink its file size");
-    option_parser.add_argument("input file path", OptionParser::Required,
-                               "Path to the BTree to be repacked");
-    option_parser.add_argument("output filename", OptionParser::Optional, "Output BTree file");
+    auto& optionParser = *parser;
+    optionParser.set_version_name("Btree Repacker");
+    optionParser.set_summary("Repacks a Starbound BTree file to shrink its file size");
+    optionParser.add_argument("input file path", OptionParser::Required,
+                              "Path to the BTree to be repacked");
+    optionParser.add_argument("output filename", OptionParser::Optional, "Output BTree file");
 
-    auto parsed = option_parser.command_parse_or_die(argv);
+    auto parsed = optionParser.command_parse_or_die(argv);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     auto& opts = *parsed;
-    auto input_argument = opts.arguments.at(0);
-    if (!input_argument)
-        return std::unexpected(std::move(input_argument.error()));
-    auto const& b_tree_path = input_argument->get();
-    String output_filename =
-        opts.arguments.size() > 1 ? std::move(opts.arguments[1]) : b_tree_path + ".repack";
+    auto inputArgument = opts.arguments.at(0);
+    if (!inputArgument)
+        return std::unexpected(std::move(inputArgument.error()));
+    auto const& bTreePath = inputArgument->get();
+    String outputFilename =
+        opts.arguments.size() > 1 ? std::move(opts.arguments[1]) : bTreePath + ".repack";
 
-    auto output_directory = File::full_path(File::dir_name(output_filename));
-    if (!output_directory)
-        return std::unexpected(std::move(output_directory.error()));
-    output_filename = File::relative_to(*output_directory, File::base_name(output_filename));
+    auto outputDirectory = File::full_path(File::dir_name(outputFilename));
+    if (!outputDirectory)
+        return std::unexpected(std::move(outputDirectory.error()));
+    outputFilename = File::relative_to(*outputDirectory, File::base_name(outputFilename));
     // Open the old database.
     BTreeDatabase db(logger);
-    auto input_file = File::open(b_tree_path, IOMode::Read);
-    if (!input_file)
-        return std::unexpected(std::move(input_file.error()));
-    if (auto attached = db.set_io_device(std::move(*input_file)); !attached)
+    auto inputFile = File::open(bTreePath, IOMode::Read);
+    if (!inputFile)
+        return std::unexpected(std::move(inputFile.error()));
+    if (auto attached = db.set_io_device(std::move(*inputFile)); !attached)
         return std::unexpected(std::move(attached.error()));
     if (auto opened = db.open(); !opened)
         return std::unexpected(std::move(opened.error()));
 
     // Never open the requested output for writing: it may be the input, or
     // another name for it. Only the process that creates this stage can clean it up.
-    String stage_path = output_filename + ".new";
-    auto stage = File::create_new_read_write(stage_path);
+    String stagePath = outputFilename + ".new";
+    auto stage = File::create_new_read_write(stagePath);
     if (!stage)
         return std::unexpected(std::move(stage.error()));
     auto cleanup = make_scope_exit([&] {
-        if (auto removed = File::remove(stage_path); !removed)
-            EmergencyLog::error("Could not remove repack staging file '{}': {}", stage_path,
+        if (auto removed = File::remove(stagePath); !removed)
+            EmergencyLog::error("Could not remove repack staging file '{}': {}", stagePath,
                                 removed.error().what());
     });
 
@@ -83,16 +83,16 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
         return std::unexpected(std::move(attached.error()));
     if (auto opened = destination.open(); !opened)
         return std::unexpected(std::move(opened.error()));
-    if (auto written = Star::print("Repacking {}...\n", b_tree_path); !written)
+    if (auto written = Star::print("Repacking {}...\n", bTreePath); !written)
         return std::unexpected(std::move(written.error()));
 
     std::uint64_t count = 0, overwritten = 0;
-    bool destination_failed = false;
+    bool destinationFailed = false;
     auto visitor = [&](ByteArray const& key,
                        ByteArray const& data) -> std::expected<void, StarException> {
         auto inserted = destination.insert(key, data);
         if (!inserted) {
-            destination_failed = true;
+            destinationFailed = true;
             return std::unexpected(std::move(inserted.error()));
         }
         if (*inserted)
@@ -100,12 +100,12 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
         ++count;
         return {};
     };
-    auto error_handler =
+    auto errorHandler =
         [&](String const& error,
             ExceptionDiagnostic const& diagnostic) -> std::expected<void, StarException> {
         // recover_all also routes visitor failures here. Only damaged source
         // nodes can be skipped; a failed insert invalidates the entire output.
-        if (destination_failed)
+        if (destinationFailed)
             return std::unexpected(DBException("Error writing destination BTree", diagnostic));
         if (auto written =
                 Star::print("{}: {}\n", error, Star::output_exception(diagnostic, false));
@@ -113,7 +113,7 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
             return std::unexpected(std::move(written.error()));
         return {};
     };
-    auto recovered = db.recover_all(visitor, error_handler);
+    auto recovered = db.recover_all(visitor, errorHandler);
     if (!recovered)
         return std::unexpected(std::move(recovered.error()));
 
@@ -123,15 +123,15 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
         return std::unexpected(std::move(committed.error()));
     if (auto closed = destination.close(true); !closed)
         return std::unexpected(std::move(closed.error()));
-    if (auto replaced = File::rename(stage_path, output_filename); !replaced)
+    if (auto replaced = File::rename(stagePath, outputFilename); !replaced)
         return std::unexpected(std::move(replaced.error()));
     cleanup.release();
 
     // The replacement has already succeeded. A broken output stream cannot undo it.
     if (auto written =
             Star::print("Repacked BTree to {} in {:.6f}s\n({} inserts, {} overwritten)\n",
-                        output_filename,
-                        std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time)
+                        outputFilename,
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime)
                             .count(),
                         count, overwritten);
         !written)
@@ -140,11 +140,11 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
 }
 
 int main(int argc, char** argv) {
-    auto native_runtime = NativeRuntime::create();
-    if (!native_runtime) {
+    auto nativeRuntime = NativeRuntime::create();
+    if (!nativeRuntime) {
         if (auto written =
                 Star::print(*stderr, "Exception caught: {}\n",
-                            Star::output_exception(ExceptionDiagnostic(native_runtime.error()),
+                            Star::output_exception(ExceptionDiagnostic(nativeRuntime.error()),
                                                    true));
             !written)
             return 1;

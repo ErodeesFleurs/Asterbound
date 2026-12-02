@@ -39,22 +39,22 @@ namespace Star {
 struct TilePainterPerformanceAccess {
     static std::expected<std::pair<std::uint64_t, std::uint64_t>, StarException>
     hashes(TilePainter& painter, WorldRenderData& data, Vec2I chunk) {
-        return painter.chunkHashes(data, chunk);
+        return painter.chunk_hashes_(data, chunk);
     }
-    static std::expected<void, StarException> failSetupPreservingFrame(TilePainter& painter,
-                                                                       WorldCamera const& camera,
-                                                                       WorldRenderData& data) {
-        auto terrain = painter.m_pendingTerrainChunks;
-        auto liquid = painter.m_pendingLiquidChunks;
-        auto textures = painter.m_textureCache.size();
+    static std::expected<void, StarException> fail_setup_preserving_frame(TilePainter& painter,
+                                                                          WorldCamera const& camera,
+                                                                          WorldRenderData& data) {
+        auto terrain = painter.pendingTerrainChunks_;
+        auto liquid = painter.pendingLiquidChunks_;
+        auto textures = painter.textureCache_.size();
         auto failed = painter.setup(camera, data);
         if (failed)
             return std::unexpected(StarException("Tile failure fixture unexpectedly succeeded"));
-        if (painter.m_textureCache.size() <= textures)
+        if (painter.textureCache_.size() <= textures)
             return std::unexpected(
                 StarException("Tile failure occurred before exercising a texture miss"));
-        if (!painter.m_setupTextures.empty() || painter.m_pendingTerrainChunks != terrain ||
-            painter.m_pendingLiquidChunks != liquid)
+        if (!painter.setupTextures_.empty() || painter.pendingTerrainChunks_ != terrain ||
+            painter.pendingLiquidChunks_ != liquid)
             return std::unexpected(
                 StarException("Failed tile setup retained uploads or replaced the pending frame"));
         return {};
@@ -63,9 +63,9 @@ struct TilePainterPerformanceAccess {
 
 namespace {
 
-Vec2I const FixtureMin{384, 384};
-Vec2U const FixtureSize{208, 208};
-Vec2F const CameraCenter{480, 480};
+Vec2I const FIXTURE_MIN{384, 384};
+Vec2U const FIXTURE_SIZE{208, 208};
+Vec2F const CAMERA_CENTER{480, 480};
 
 enum class Change { Stable, Pan, Foreground, Background, Mod, Hue, NeighborEdge, Liquid, Reload };
 
@@ -78,20 +78,20 @@ struct TileFixture {
     LiquidId water;
 
     RenderTile& tile(Vec2I position) {
-        return data.tiles(static_cast<std::size_t>(position.x() - FixtureMin.x()),
-                          static_cast<std::size_t>(position.y() - FixtureMin.y()));
+        return data.tiles(static_cast<std::size_t>(position.x() - FIXTURE_MIN.x()),
+                          static_cast<std::size_t>(position.y() - FIXTURE_MIN.y()));
     }
 
     void reset() {
         data.geometry = WorldGeometry(Vec2U{4096, 2048});
-        data.tileMinPosition = FixtureMin;
-        auto resized = data.tiles.set_size({FixtureSize.x(), FixtureSize.y()});
+        data.tileMinPosition = FIXTURE_MIN;
+        auto resized = data.tiles.set_size({FIXTURE_SIZE.x(), FIXTURE_SIZE.y()});
         if (!resized)
             Star::fatal_error(resized.error().what(), false);
-        for (unsigned x = 0; x < FixtureSize.x(); ++x) {
-            for (unsigned y = 0; y < FixtureSize.y(); ++y) {
-                int worldX = FixtureMin.x() + x;
-                int worldY = FixtureMin.y() + y;
+        for (unsigned x = 0; x < FIXTURE_SIZE.x(); ++x) {
+            for (unsigned y = 0; y < FIXTURE_SIZE.y(); ++y) {
+                int worldX = FIXTURE_MIN.x() + x;
+                int worldY = FIXTURE_MIN.y() + y;
                 RenderTile tile{};
                 tile.foreground = worldY < 480 ? dirt : EMPTY_MATERIAL_ID;
                 tile.background = worldY < 484 ? stone : EMPTY_MATERIAL_ID;
@@ -105,7 +105,7 @@ struct TileFixture {
         camera.set_world_geometry(data.geometry);
         camera.set_screen_size({640, 360});
         camera.set_pixel_ratio(1.0f);
-        camera.set_center_world_position(CameraCenter, true);
+        camera.set_center_world_position(CAMERA_CENTER, true);
     }
 
     void change(Change change) {
@@ -113,7 +113,7 @@ struct TileFixture {
             case Change::Stable:
                 break;
             case Change::Pan:
-                camera.set_center_world_position(CameraCenter + Vec2F{16, 0}, true);
+                camera.set_center_world_position(CAMERA_CENTER + Vec2F{16, 0}, true);
                 break;
             case Change::Foreground:
                 tile({480, 479}).foreground = stone;
@@ -143,7 +143,7 @@ struct TileFixture {
     }
 };
 
-std::expected<TileFixture, StarException> makeFixture(Root& root) {
+std::expected<TileFixture, StarException> make_fixture(Root& root) {
     auto materials = root.material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -168,7 +168,7 @@ std::expected<TileFixture, StarException> makeFixture(Root& root) {
 }
 
 std::expected<void, StarException> present_native_frame(VulkanRenderer& renderer) {
-    auto finished = renderer.finishFrame();
+    auto finished = renderer.finish_frame();
     if (!finished)
         return finished;
     ImDrawData noGui;
@@ -185,43 +185,43 @@ std::expected<void, StarException> advance_native_frame(VulkanRenderer& renderer
     auto presented = present_native_frame(renderer);
     if (!presented)
         return presented;
-    return renderer.startFrame();
+    return renderer.start_frame();
 }
 
-std::expected<std::uint64_t, StarException> imageHash(TilePainter& painter, TileFixture& fixture,
-                                                      VulkanRenderer& renderer,
-                                                      bool liquidOnly = false,
-                                                      bool prepare = true) {
+std::expected<std::uint64_t, StarException> image_hash(TilePainter& painter, TileFixture& fixture,
+                                                       VulkanRenderer& renderer,
+                                                       bool liquidOnly = false,
+                                                       bool prepare = true) {
     if (prepare) {
         auto setup = painter.setup(fixture.camera, fixture.data);
         if (!setup)
             return std::unexpected(std::move(setup.error()));
     }
     if (!liquidOnly) {
-        auto background = painter.renderBackground(fixture.camera);
+        auto background = painter.render_background(fixture.camera);
         if (!background)
             return std::unexpected(std::move(background.error()));
-        auto midground = painter.renderMidground(fixture.camera);
+        auto midground = painter.render_midground(fixture.camera);
         if (!midground)
             return std::unexpected(std::move(midground.error()));
     }
-    auto liquid = painter.renderLiquid(fixture.camera);
+    auto liquid = painter.render_liquid(fixture.camera);
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     if (!liquidOnly) {
-        auto foreground = painter.renderForeground(fixture.camera);
+        auto foreground = painter.render_foreground(fixture.camera);
         if (!foreground)
             return std::unexpected(std::move(foreground.error()));
     }
-    auto finished = renderer.finishFrame();
+    auto finished = renderer.finish_frame();
     if (!finished)
         return std::unexpected(std::move(finished.error()));
     ImDrawData noGui;
-    auto image = renderer.captureFrame(noGui, {640, 360});
+    auto image = renderer.capture_frame(noGui, {640, 360});
     if (!image)
         return std::unexpected(std::move(image.error()));
     painter.cleanup();
-    auto started = renderer.startFrame();
+    auto started = renderer.start_frame();
     if (!started)
         return std::unexpected(std::move(started.error()));
     auto pixels = image->span();
@@ -229,8 +229,8 @@ std::expected<std::uint64_t, StarException> imageHash(TilePainter& painter, Tile
 }
 
 std::expected<void, StarException>
-validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
-    auto fixture = makeFixture(root);
+validate_fixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
+    auto fixture = make_fixture(root);
     if (!fixture)
         return std::unexpected(std::move(fixture.error()));
     for (auto change :
@@ -240,7 +240,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
         auto cached = TilePainter::create(root, renderer);
         if (!cached)
             return std::unexpected(std::move(cached.error()));
-        auto before = imageHash(**cached, *fixture, *renderer);
+        auto before = image_hash(**cached, *fixture, *renderer);
         if (!before)
             return std::unexpected(std::move(before.error()));
         fixture->change(change);
@@ -249,13 +249,13 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
             if (!cached)
                 return std::unexpected(std::move(cached.error()));
         }
-        auto observed = imageHash(**cached, *fixture, *renderer);
+        auto observed = image_hash(**cached, *fixture, *renderer);
         if (!observed)
             return std::unexpected(std::move(observed.error()));
         auto fresh = TilePainter::create(root, renderer);
         if (!fresh)
             return std::unexpected(std::move(fresh.error()));
-        auto expected = imageHash(**fresh, *fixture, *renderer);
+        auto expected = image_hash(**fresh, *fixture, *renderer);
         if (!expected)
             return std::unexpected(std::move(expected.error()));
         auto hashes = TilePainterPerformanceAccess::hashes(**cached, fixture->data, {30, 29});
@@ -281,17 +281,17 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
     auto cached = TilePainter::create(root, renderer);
     if (!cached)
         return std::unexpected(std::move(cached.error()));
-    auto before = imageHash(**cached, *fixture, *renderer, true);
+    auto before = image_hash(**cached, *fixture, *renderer, true);
     if (!before)
         return std::unexpected(std::move(before.error()));
     fixture->tile({480, 479}).foreground = fixture->dirt;
-    auto observed = imageHash(**cached, *fixture, *renderer, true);
+    auto observed = image_hash(**cached, *fixture, *renderer, true);
     if (!observed)
         return std::unexpected(std::move(observed.error()));
     auto fresh = TilePainter::create(root, renderer);
     if (!fresh)
         return std::unexpected(std::move(fresh.error()));
-    auto expected = imageHash(**fresh, *fixture, *renderer, true);
+    auto expected = image_hash(**fresh, *fixture, *renderer, true);
     if (!expected)
         return std::unexpected(std::move(expected.error()));
     bool matches = *observed == *expected;
@@ -313,7 +313,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
         auto painter = TilePainter::create(root, renderer);
         if (!painter)
             return std::unexpected(std::move(painter.error()));
-        auto before = imageHash(**painter, *fixture, *renderer);
+        auto before = image_hash(**painter, *fixture, *renderer);
         if (!before)
             return std::unexpected(std::move(before.error()));
         if (damage) {
@@ -341,13 +341,13 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
                     StarException("Tile fixture found no rendered non-block material"));
             fixture->tile({480, 479}).foreground = *nonBlock;
         }
-        auto observed = imageHash(**painter, *fixture, *renderer);
+        auto observed = image_hash(**painter, *fixture, *renderer);
         if (!observed)
             return std::unexpected(std::move(observed.error()));
         auto reference = TilePainter::create(root, renderer);
         if (!reference)
             return std::unexpected(std::move(reference.error()));
-        auto expected = imageHash(**reference, *fixture, *renderer);
+        auto expected = image_hash(**reference, *fixture, *renderer);
         if (!expected)
             return std::unexpected(std::move(expected.error()));
         auto reported =
@@ -363,7 +363,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
     auto recovery = TilePainter::create(root, renderer);
     if (!recovery)
         return std::unexpected(std::move(recovery.error()));
-    auto normal = imageHash(**recovery, *fixture, *renderer);
+    auto normal = image_hash(**recovery, *fixture, *renderer);
     if (!normal)
         return std::unexpected(std::move(normal.error()));
     auto pending = (*recovery)->setup(fixture->camera, fixture->data);
@@ -378,34 +378,34 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
     fixture->tile({448, 464}).foregroundHueShift = 37;
     fixture->tile({512, 464}).foreground = missing;
     auto failed =
-        TilePainterPerformanceAccess::failSetupPreservingFrame(**recovery, fixture->camera,
-                                                               fixture->data);
+        TilePainterPerformanceAccess::fail_setup_preserving_frame(**recovery, fixture->camera,
+                                                                  fixture->data);
     if (!failed)
         return std::unexpected(std::move(failed.error()));
-    auto retained = imageHash(**recovery, *fixture, *renderer, false, false);
+    auto retained = image_hash(**recovery, *fixture, *renderer, false, false);
     if (!retained)
         return std::unexpected(std::move(retained.error()));
     fixture->reset();
-    auto restored = imageHash(**recovery, *fixture, *renderer);
+    auto restored = image_hash(**recovery, *fixture, *renderer);
     if (!restored)
         return std::unexpected(std::move(restored.error()));
     if (*retained != *normal || *restored != *normal)
         return std::unexpected(
             StarException("Failed setup did not retain and restore its visible frame"));
-    auto retained_report = Star::print("TILE_FAILED_SETUP_RETAINED normal={:016x} retained={:016x} "
-                                       "restored={:016x} uploadsCleared=1\n",
-                                       *normal, *retained, *restored);
-    if (!retained_report)
-        return std::unexpected(std::move(retained_report.error()));
+    auto retainedReport = Star::print("TILE_FAILED_SETUP_RETAINED normal={:016x} retained={:016x} "
+                                      "restored={:016x} uploadsCleared=1\n",
+                                      *normal, *retained, *restored);
+    if (!retainedReport)
+        return std::unexpected(std::move(retainedReport.error()));
     return {};
 }
 
 }  // namespace
 
 std::expected<void, StarException>
-registerTilePerformanceBenchmarks(PerformanceBenchmarkSession& session,
-                                  std::shared_ptr<VulkanRenderer> renderer) {
-    auto validated = validateFixture(session.root, renderer);
+register_tile_performance_benchmarks(PerformanceBenchmarkSession& session,
+                                     std::shared_ptr<VulkanRenderer> renderer) {
+    auto validated = validate_fixture(session.root, renderer);
     if (!validated)
         return validated;
     for (auto const& [name, change] :
@@ -426,7 +426,7 @@ registerTilePerformanceBenchmarks(PerformanceBenchmarkSession& session,
                                              session.fail(state, advanced.error());
                                              return;
                                          }
-                                         auto fixture = makeFixture(session.root);
+                                         auto fixture = make_fixture(session.root);
                                          if (!fixture) {
                                              session.fail(state, fixture.error());
                                              return;
@@ -532,7 +532,7 @@ struct BenchmarkRegistrations {
 std::expected<int, StarException> run_native_benchmarks(Root& root) {
     // This is a benchmark-owned direct-backend session on main, not an
     // Application render callback: that callback receives a threaded facade.
-    SdlLifetime sdl_lifetime;
+    SdlLifetime sdlLifetime;
     if (!SDL_Init(SDL_INIT_VIDEO))
         return std::unexpected(StarException(
             Star::format("Could not initialize benchmark SDL video: {}", SDL_GetError())));
@@ -544,10 +544,10 @@ std::expected<int, StarException> run_native_benchmarks(Root& root) {
     auto renderer = VulkanRenderer::create(root.logger(), *window, false);
     if (!renderer)
         return std::unexpected(std::move(renderer.error()));
-    auto screen = (*renderer)->setScreenSize({640, 360});
+    auto screen = (*renderer)->set_screen_size({640, 360});
     if (!screen)
         return std::unexpected(std::move(screen.error()));
-    auto started = (*renderer)->startFrame();
+    auto started = (*renderer)->start_frame();
     if (!started)
         return std::unexpected(std::move(started.error()));
 
@@ -555,7 +555,7 @@ std::expected<int, StarException> run_native_benchmarks(Root& root) {
     // Registered closures borrow session/Root and retain the backend. Clear them
     // on every exit before those owners and the SDL window are released.
     BenchmarkRegistrations registrations;
-    auto registered = registerTilePerformanceBenchmarks(session, *renderer);
+    auto registered = register_tile_performance_benchmarks(session, *renderer);
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     register_font_benchmarks(session, *renderer);
@@ -576,7 +576,7 @@ int main(int argc, char** argv) {
             return 1;
         return 1;
     }
-    Star::BenchmarkLifetime benchmark_lifetime(argc, argv);
+    Star::BenchmarkLifetime benchmarkLifetime(argc, argv);
     auto loader = Star::RootLoader::create({{}, {}, {}, Star::LogLevel::Error, true, {}});
     if (!loader) {
         (void)Star::print(*stderr, "{}\n", loader.error().what());

@@ -125,30 +125,29 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
     if (!loader)
         return std::unexpected(std::move(loader.error()));
-    auto& root_loader = *loader;
-    auto coordinate_parameter =
-        root_loader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
-                                  "world coordinate to test");
-    if (!coordinate_parameter)
-        return std::unexpected(std::move(coordinate_parameter.error()));
-    auto regions_parameter =
-        root_loader.add_parameter("regions", "regions", OptionParser::Optional,
-                                  "number of regions to generate, default 1000");
-    if (!regions_parameter)
-        return std::unexpected(std::move(regions_parameter.error()));
-    auto region_size_parameter =
-        root_loader.add_parameter("regionsize", "size", OptionParser::Optional,
-                                  "width / height of each generation region, default 10");
-    if (!region_size_parameter)
-        return std::unexpected(std::move(region_size_parameter.error()));
-    auto report_parameter =
-        root_loader
+    auto& rootLoader = *loader;
+    auto coordinateParameter =
+        rootLoader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
+                                 "world coordinate to test");
+    if (!coordinateParameter)
+        return std::unexpected(std::move(coordinateParameter.error()));
+    auto regionsParameter = rootLoader.add_parameter("regions", "regions", OptionParser::Optional,
+                                                     "number of regions to generate, default 1000");
+    if (!regionsParameter)
+        return std::unexpected(std::move(regionsParameter.error()));
+    auto regionSizeParameter =
+        rootLoader.add_parameter("regionsize", "size", OptionParser::Optional,
+                                 "width / height of each generation region, default 10");
+    if (!regionSizeParameter)
+        return std::unexpected(std::move(regionSizeParameter.error()));
+    auto reportParameter =
+        rootLoader
             .add_parameter("reportevery", "report regions", OptionParser::Optional,
                            "number of generation regions before each progress report, default 20");
-    if (!report_parameter)
-        return std::unexpected(std::move(report_parameter.error()));
+    if (!reportParameter)
+        return std::unexpected(std::move(reportParameter.error()));
 
-    auto initialized = root_loader.command_init_or_die(argv);
+    auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& [root, options] = *initialized;
@@ -161,23 +160,23 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (auto written = Star::print(" done\n"); !written)
         return std::unexpected(std::move(written.error()));
 
-    auto celestial_database = CelestialMasterDatabase::create(*root);
-    if (!celestial_database)
-        return std::unexpected(std::move(celestial_database.error()));
+    auto celestialDatabase = CelestialMasterDatabase::create(*root);
+    if (!celestialDatabase)
+        return std::unexpected(std::move(celestialDatabase.error()));
 
     CelestialCoordinate coordinate;
-    if (auto coordinate_text = options.first_parameter("coordinate")) {
-        auto parsed = CelestialCoordinate::create(Json(coordinate_text->get()));
+    if (auto coordinateText = options.first_parameter("coordinate")) {
+        auto parsed = CelestialCoordinate::create(Json(coordinateText->get()));
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         coordinate = std::move(*parsed);
     } else {
         auto found =
-            (*celestial_database)
+            (*celestialDatabase)
                 ->find_random_world(100, 50,
                                     [&](CelestialCoordinate const& coord)
                                         -> std::expected<bool, StarException> {
-                                        auto parameters = (*celestial_database)->parameters(coord);
+                                        auto parameters = (*celestialDatabase)->parameters(coord);
                                         if (!parameters)
                                             return std::unexpected(std::move(parameters.error()));
                                         return *parameters && (**parameters).is_visitable();
@@ -189,21 +188,20 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         coordinate = **found;
     }
 
-    auto regions_to_generate =
-        numeric_option(options, "regions", 1000u, EmptyParameterList::Reject);
-    if (!regions_to_generate)
-        return std::unexpected(std::move(regions_to_generate.error()));
-    auto region_size = numeric_option(options, "regionsize", 10u, EmptyParameterList::Reject);
-    if (!region_size)
-        return std::unexpected(std::move(region_size.error()));
-    auto report_every = numeric_option(options, "reportevery", 20u, EmptyParameterList::Reject);
-    if (!report_every)
-        return std::unexpected(std::move(report_every.error()));
+    auto regionsToGenerate = numeric_option(options, "regions", 1000u, EmptyParameterList::Reject);
+    if (!regionsToGenerate)
+        return std::unexpected(std::move(regionsToGenerate.error()));
+    auto regionSize = numeric_option(options, "regionsize", 10u, EmptyParameterList::Reject);
+    if (!regionSize)
+        return std::unexpected(std::move(regionSize.error()));
+    auto reportEvery = numeric_option(options, "reportevery", 20u, EmptyParameterList::Reject);
+    if (!reportEvery)
+        return std::unexpected(std::move(reportEvery.error()));
 
     if (auto written = Star::print("testing generation on coordinate {}\n", coordinate); !written)
         return std::unexpected(std::move(written.error()));
 
-    auto worldParameters = (*celestial_database)->parameters(coordinate);
+    auto worldParameters = (*celestialDatabase)->parameters(coordinate);
     if (!worldParameters)
         return std::unexpected(std::move(worldParameters.error()));
     if (!*worldParameters)
@@ -229,13 +227,13 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto lastReport = std::chrono::steady_clock::now();
 
     if (auto written =
-            Star::print("Starting world generation for {} regions\n", *regions_to_generate);
+            Star::print("Starting world generation for {} regions\n", *regionsToGenerate);
         !written)
         return std::unexpected(std::move(written.error()));
 
-    for (unsigned i = 0; i < *regions_to_generate; ++i) {
-        if (i != 0 && i % *report_every == 0) {
-            float gps = *report_every /
+    for (unsigned i = 0; i < *regionsToGenerate; ++i) {
+        if (i != 0 && i % *reportEvery == 0) {
+            float gps = *reportEvery /
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - lastReport)
                             .count();
             lastReport = std::chrono::steady_clock::now();
@@ -254,7 +252,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         auto y = rand.uniform_int(0, worldSize[1]);
         if (!y)
             return std::unexpected(std::move(y.error()));
-        RectI region = RectI::with_center(Vec2I(*x, *y), Vec2I::filled(*region_size));
+        RectI region = RectI::with_center(Vec2I(*x, *y), Vec2I::filled(*regionSize));
         auto generated = worldServer.generate_region(region);
         if (!generated)
             return std::unexpected(std::move(generated.error()));
@@ -262,7 +260,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
 
     if (auto written = Star::
             print("Finished generating {} regions with size {}x{} in world '{}' in {} seconds",
-                  *regions_to_generate, *region_size, *region_size, coordinate,
+                  *regionsToGenerate, *regionSize, *regionSize, coordinate,
                   std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         !written)
         return std::unexpected(std::move(written.error()));

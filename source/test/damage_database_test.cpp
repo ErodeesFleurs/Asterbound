@@ -36,9 +36,9 @@ namespace {
 std::expected<std::shared_ptr<Assets>, StarException>
 damage_assets(GameTest& fixture, Logger& logger, String const& directory,
               std::initializer_list<std::pair<String, String>> files) {
-    auto damage_directory = File::create_directories(File::relative_to(directory, "damage"));
-    if (!damage_directory)
-        return std::unexpected(std::move(damage_directory.error()));
+    auto damageDirectory = File::create_directories(File::relative_to(directory, "damage"));
+    if (!damageDirectory)
+        return std::unexpected(std::move(damageDirectory.error()));
     auto preload = File::write_file(String("[]"), File::relative_to(directory, "preload.config"));
     if (!preload)
         return std::unexpected(std::move(preload.error()));
@@ -215,7 +215,7 @@ TEST(DamageValueTest, RequestAndNotificationRetainLegacyLayout) {
     EXPECT_EQ(DataStreamBuffer::deserialize<DamageNotification>(legacy.span()), event);
 }
 
-const GameTestRegistration damage_lookup(
+const GameTestRegistration DAMAGE_LOOKUP(
     "DamageDatabaseTest", "CaseInsensitiveKindsAndIndependentElementalTypes",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -236,12 +236,12 @@ const GameTestRegistration damage_lookup(
             ASSERT_TRUE(found) << found.error().what();
             EXPECT_EQ(&found->get(), &mixed->get());
         }
-        auto default_kind = (*database)->damage_kind("");
-        auto named_default = (*database)->damage_kind("DEFAULT");
-        ASSERT_TRUE(default_kind);
-        ASSERT_TRUE(named_default);
-        EXPECT_EQ(&default_kind->get(), &named_default->get());
-        EXPECT_EQ(default_kind->get().name, "DeFaUlT");
+        auto defaultKind = (*database)->damage_kind("");
+        auto namedDefault = (*database)->damage_kind("DEFAULT");
+        ASSERT_TRUE(defaultKind);
+        ASSERT_TRUE(namedDefault);
+        EXPECT_EQ(&defaultKind->get(), &namedDefault->get());
+        EXPECT_EQ(defaultKind->get().name, "DeFaUlT");
         EXPECT_FALSE((*database)->damage_kind("unknown"));
 
         // This type has no damage kind with the same name. Conversely, a damage kind
@@ -253,34 +253,34 @@ const GameTestRegistration damage_lookup(
         fixture.check(std::addressof(mixed->get().elementalType.get()) ==
                           std::addressof(element->get()),
                       "kind references the element in its own catalog");
-        auto kind_only = (*database)->elemental_type("KindOnly");
-        ASSERT_FALSE(kind_only);
-        EXPECT_NE(std::string_view(kind_only.error().what()).find("Unknown elemental type"),
+        auto kindOnly = (*database)->elemental_type("KindOnly");
+        ASSERT_FALSE(kindOnly);
+        EXPECT_NE(std::string_view(kindOnly.error().what()).find("Unknown elemental type"),
                   std::string_view::npos);
         EXPECT_FALSE((*database)->elemental_type("elementonly"));
 
-        auto default_element = (*database)->elemental_type("default");
-        auto null_element_kind = (*database)->damage_kind("KindOnly");
-        if (!fixture.check(bool(default_element) && bool(null_element_kind),
+        auto defaultElement = (*database)->elemental_type("default");
+        auto nullElementKind = (*database)->damage_kind("KindOnly");
+        if (!fixture.check(bool(defaultElement) && bool(nullElementKind),
                            "default element and null-element kind resolve"))
             return;
-        fixture.check(std::addressof(default_kind->get().elementalType.get()) ==
-                          std::addressof(default_element->get()),
+        fixture.check(std::addressof(defaultKind->get().elementalType.get()) ==
+                          std::addressof(defaultElement->get()),
                       "missing elementalType binds the default element");
-        fixture.check(std::addressof(null_element_kind->get().elementalType.get()) ==
-                          std::addressof(default_element->get()),
+        fixture.check(std::addressof(nullElementKind->get().elementalType.get()) ==
+                          std::addressof(defaultElement->get()),
                       "null elementalType binds the default element");
     });
 
-const GameTestRegistration damage_duplicates(
+const GameTestRegistration DAMAGE_DUPLICATES(
     "DamageDatabaseTest", "RejectsExactAndCaseOnlyKindDuplicates", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         for (String const& duplicate : {String("MiXeD"), String("mIxEd")}) {
             SCOPED_TRACE(duplicate.utf8());
-            auto case_directory = File::relative_to(*directory, duplicate);
-            auto database = damage_fixture(fixture, case_directory,
+            auto caseDirectory = File::relative_to(*directory, duplicate);
+            auto database = damage_fixture(fixture, caseDirectory,
                                            {{"damage/first.damage", R"({"kind":"MiXeD"})"},
                                             {"damage/second.damage",
                                              Star::format(R"({{"kind":"{}"}})", duplicate)}});
@@ -291,7 +291,7 @@ const GameTestRegistration damage_duplicates(
         }
     });
 
-const GameTestRegistration damage_duplicate_payload(
+const GameTestRegistration DAMAGE_DUPLICATE_PAYLOAD(
     "DamageDatabaseTest", "DuplicateKindPrecedesMalformedEffectsAndKeepsProvider",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -315,11 +315,11 @@ const GameTestRegistration damage_duplicate_payload(
         if (!fixture.check(files->get().size() == 2, "both candidate kinds are indexed"))
             return;
         // Detect the second asset in traversal order instead of assuming filenames are sorted.
-        auto const& duplicate_path = std::next(files->get().begin())->string();
-        auto duplicate_file = File::relative_to(*directory, duplicate_path.utf8().substr(1));
+        auto const& duplicatePath = std::next(files->get().begin())->string();
+        auto duplicateFile = File::relative_to(*directory, duplicatePath.utf8().substr(1));
         if (!fixture.check(
                 bool(File::write_file(String(R"({"kind":"mixed","effects":[],"elementalType":3})"),
-                                      duplicate_file)),
+                                      duplicateFile)),
                 "write malformed duplicate payload"))
             return;
 
@@ -331,13 +331,13 @@ const GameTestRegistration damage_duplicate_payload(
         fixture.check(std::string_view(error.what()).contains("Duplicate damage kind Name mixed"),
                       error.what());
         fixture.check(!error.is<JsonException>(), "duplicate error precedes malformed payload");
-        fixture.check(summary->asset == duplicate_path.utf8(),
+        fixture.check(summary->asset == duplicatePath.utf8(),
                       "duplicate identifies its defining file");
         fixture.check(summary->assetProvider.contains("damage-catalog-test-provider"),
                       "duplicate identifies its asset provider");
     });
 
-const GameTestRegistration damage_undefined_element(
+const GameTestRegistration DAMAGE_UNDEFINED_ELEMENT(
     "DamageDatabaseTest", "RejectsUndefinedElementalTypeDuringLoad", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -352,7 +352,7 @@ const GameTestRegistration damage_undefined_element(
         EXPECT_NE(message.find("MissingElementKind"), std::string_view::npos);
     });
 
-const GameTestRegistration damage_nested_effects(
+const GameTestRegistration DAMAGE_NESTED_EFFECTS(
     "DamageDatabaseTest", "NestedEffectsPreservePayloadsAndNullDefaults", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -373,9 +373,9 @@ const GameTestRegistration damage_nested_effects(
         ASSERT_TRUE(database) << database.error().what();
         auto elemental = (*database)->elemental_type("default");
         ASSERT_TRUE(elemental);
-        auto number_particle = elemental->get().damageNumberParticles.get(HitType::Kill);
-        ASSERT_TRUE(number_particle);
-        EXPECT_EQ(number_particle->get(), "finish");
+        auto numberParticle = elemental->get().damageNumberParticles.get(HitType::Kill);
+        ASSERT_TRUE(numberParticle);
+        EXPECT_EQ(numberParticle->get(), "finish");
         auto nested = (*database)->damage_kind("nested");
         ASSERT_TRUE(nested);
         auto flesh = nested->get().effects.get("flesh");
@@ -401,7 +401,7 @@ const GameTestRegistration damage_nested_effects(
         }
     });
 
-const GameTestRegistration damage_nested_failures(
+const GameTestRegistration DAMAGE_NESTED_FAILURES(
     "DamageDatabaseTest", "NestedTypesAndHitNamesRetainFirstErrorOrder", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -409,7 +409,7 @@ const GameTestRegistration damage_nested_failures(
         struct Failure {
             String elements;
             String damage;
-            bool map_error;
+            bool mapError;
         };
         Failure const cases[] = {
             // Resistance is read before the unknown particle name.
@@ -432,17 +432,17 @@ const GameTestRegistration damage_nested_failures(
         unsigned index = 0;
         for (auto const& failure : cases) {
             SCOPED_TRACE(index);
-            auto case_directory = File::relative_to(*directory, Star::format("case{}", index++));
+            auto caseDirectory = File::relative_to(*directory, Star::format("case{}", index++));
             auto database =
                 failure.elements.empty()
-                    ? damage_fixture(fixture, case_directory,
+                    ? damage_fixture(fixture, caseDirectory,
                                      {{"damage/invalid.damage", failure.damage}})
-                    : damage_fixture(fixture, case_directory,
+                    : damage_fixture(fixture, caseDirectory,
                                      {{"damage/elementaltypes.config", failure.elements},
                                       {"damage/invalid.damage", failure.damage}});
             ASSERT_FALSE(database);
-            EXPECT_EQ(database.error().is<MapException>(), failure.map_error);
-            EXPECT_EQ(database.error().is<JsonException>(), !failure.map_error);
+            EXPECT_EQ(database.error().is<MapException>(), failure.mapError);
+            EXPECT_EQ(database.error().is<JsonException>(), !failure.mapError);
             auto summary = database.error().diagnostic_summary();
             fixture.check(summary->asset == (failure.elements.empty()
                                                  ? "/damage/invalid.damage"
@@ -453,7 +453,7 @@ const GameTestRegistration damage_nested_failures(
         }
     });
 
-const GameTestRegistration damageEnumJsonBoundaries(
+const GameTestRegistration DAMAGE_ENUM_JSON_BOUNDARIES(
     "DamageTypesTest", "JsonDefaultsCanonicalNamesAndFirstError", [](GameTest&) {
         for (Json const& input :
              {Json(JsonObject{{"damage", 3}}),
@@ -498,7 +498,7 @@ const GameTestRegistration damageEnumJsonBoundaries(
         EXPECT_EQ(team->to_json(), Json(JsonObject{{"type", "friendly"}, {"team", 0}}));
     });
 
-const GameTestRegistration damageEnumLuaBoundaries(
+const GameTestRegistration DAMAGE_ENUM_LUA_BOUNDARIES(
     "DamageTypesTest", "LuaOptionalLookupAndCanonicalRoundTrip", [](GameTest&) {
         auto engine = LuaEngine::create();
         ASSERT_TRUE(engine);

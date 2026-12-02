@@ -83,7 +83,7 @@ std::expected<Json, StarException> snapshot(SnapshotWorld& setup, EntityId id) {
 }
 
 const GameTestRegistration
-    missingSnapshot("EntitySnapshot", "MissingEntityReturnsNil", [](GameTest& fixture) {
+    MISSING_SNAPSHOT("EntitySnapshot", "MissingEntityReturnsNil", [](GameTest& fixture) {
         SnapshotWorld setup;
         auto initialized = setup.init(fixture.root());
         ASSERT_TRUE(initialized) << initialized.error().what();
@@ -93,7 +93,7 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    drop_physics("ItemDrop", "TickRestoresDropPhysicsAfterControllerEdits", [](GameTest& fixture) {
+    DROP_PHYSICS("ItemDrop", "TickRestoresDropPhysicsAfterControllerEdits", [](GameTest& fixture) {
         SnapshotWorld setup;
         if (!fixture.check(bool(setup.init(fixture.root())), "create server world"))
             return;
@@ -130,7 +130,7 @@ const GameTestRegistration
                       "settings");
     });
 
-const GameTestRegistration persistent_snapshot(
+const GameTestRegistration PERSISTENT_SNAPSHOT(
     "EntitySnapshot", "VersionedPersistentEntityRoundTrips", [](GameTest& fixture) {
         SnapshotWorld setup;
         auto initialized = setup.init(fixture.root());
@@ -143,9 +143,9 @@ const GameTestRegistration persistent_snapshot(
             ItemDrop::create_randomized_drop(fixture.root(), *descriptor, Vec2F(1024, 1024));
         ASSERT_TRUE(drop) << drop.error().what();
         ASSERT_TRUE(setup.world->add_entity(*drop));
-        auto lua_bounds = setup.context->eval<Json>(
+        auto luaBounds = setup.context->eval<Json>(
             Star::format("world.entity({}):metaBoundBox()", (*drop)->entity_id()));
-        if (!fixture.check(lua_bounds && *lua_bounds == json_from_rectf((*drop)->meta_bound_box()),
+        if (!fixture.check(luaBounds && *luaBounds == json_from_rectf((*drop)->meta_bound_box()),
                            "legacy Lua metaBoundBox returns the drop's native bounds"))
             return;
         auto original = (*drop)->disk_store();
@@ -170,15 +170,15 @@ const GameTestRegistration persistent_snapshot(
         ASSERT_TRUE(factory) << factory.error().what();
         auto restored = (*factory)->load_versioned_entity(*versioned);
         ASSERT_TRUE(restored) << restored.error().what();
-        auto restored_drop = as<ItemDrop>(*restored);
-        ASSERT_TRUE(restored_drop);
-        EXPECT_EQ(restored_drop->item()->descriptor(), *descriptor);
-        EXPECT_EQ(restored_drop->position(), (*drop)->position());
+        auto restoredDrop = as<ItemDrop>(*restored);
+        ASSERT_TRUE(restoredDrop);
+        EXPECT_EQ(restoredDrop->item()->descriptor(), *descriptor);
+        EXPECT_EQ(restoredDrop->position(), (*drop)->position());
         EXPECT_EQ((*drop)->disk_store(), *original);
         EXPECT_EQ(snapshot(setup, (*drop)->entity_id()), *result);
     });
 
-const GameTestRegistration replicaPlayerSnapshot(
+const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
     "EntitySnapshot", "RemotePlayerDiskSnapshotIsExplicitlyNonAuthoritative",
     [](GameTest& fixture) {
         SnapshotWorld setup;
@@ -257,7 +257,7 @@ const GameTestRegistration replicaPlayerSnapshot(
         EXPECT_EQ(remote->disk_store(), *localDisk);
     });
 
-const GameTestRegistration tracked_origin(
+const GameTestRegistration TRACKED_ORIGIN(
     "ProjectileLifecycle", "TracksWrappedSourceButNotReusedId", [](GameTest& fixture) {
         SnapshotWorld setup;
         if (!fixture.check(bool(setup.init(fixture.root())), "open tracking world"))
@@ -307,17 +307,17 @@ const GameTestRegistration tracked_origin(
                       "explicitly selecting the replacement starts tracking its motion");
     });
 
-const GameTestRegistration transient_snapshots(
+const GameTestRegistration TRANSIENT_SNAPSHOTS(
     "EntitySnapshot", "TransientStateRestoresWithoutConsumingReplication", [](GameTest& fixture) {
         SnapshotWorld setup;
         auto initialized = setup.init(fixture.root());
         ASSERT_TRUE(initialized) << initialized.error().what();
         // Projectile::init deliberately clears a source that is absent from its
         // world. Keep a real source alive so the net_store assertion is meaningful.
-        auto source_descriptor = ItemDescriptor::create("dirtmaterial", 1);
-        ASSERT_TRUE(source_descriptor) << source_descriptor.error().what();
+        auto sourceDescriptor = ItemDescriptor::create("dirtmaterial", 1);
+        ASSERT_TRUE(sourceDescriptor) << sourceDescriptor.error().what();
         auto source =
-            ItemDrop::create_randomized_drop(fixture.root(), *source_descriptor, Vec2F(1024, 1024));
+            ItemDrop::create_randomized_drop(fixture.root(), *sourceDescriptor, Vec2F(1024, 1024));
         ASSERT_TRUE(source) << source.error().what();
         ASSERT_TRUE(setup.world->add_entity(*source, 4242));
         auto database = fixture.root().projectile_database();

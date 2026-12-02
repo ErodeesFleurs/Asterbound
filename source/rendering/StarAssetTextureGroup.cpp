@@ -32,29 +32,30 @@ import star.algorithm;
 namespace Star {
 
 AssetTextureGroup::AssetTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
-    : m_root(root),
-      m_textureGroup(std::move(textureGroup)) {
-    m_reload_tracker = std::make_shared<TrackerListener>();
-    m_reload_subscription = m_root.subscribe_reload(m_reload_tracker);
+    : root_(root),
+      textureGroup_(std::move(textureGroup)) {
+    reloadTracker_ = std::make_shared<TrackerListener>();
+    reloadSubscription_ = root_.subscribe_reload(reloadTracker_);
 }
 
 std::expected<TexturePtr, StarException>
-AssetTextureGroup::loadTexture(AssetPath const& imagePath) {
-    return loadTexture(imagePath, false);
+AssetTextureGroup::load_texture(AssetPath const& imagePath) {
+    return load_texture_(imagePath, false);
 }
 
-std::expected<TexturePtr, StarException> AssetTextureGroup::tryTexture(AssetPath const& imagePath) {
-    return loadTexture(imagePath, true);
+std::expected<TexturePtr, StarException>
+AssetTextureGroup::try_texture(AssetPath const& imagePath) {
+    return load_texture_(imagePath, true);
 }
 
-bool AssetTextureGroup::textureLoaded(AssetPath const& imagePath) const {
-    return m_textureMap.contains(imagePath);
+bool AssetTextureGroup::texture_loaded(AssetPath const& imagePath) const {
+    return textureMap_.contains(imagePath);
 }
 
 bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
-    if (m_reload_tracker->consume()) {
-        m_textureMap.clear();
-        m_textureDeduplicationMap.clear();
+    if (reloadTracker_->consume()) {
+        textureMap_.clear();
+        textureDeduplicationMap_.clear();
         return true;
     } else {
         auto time = std::chrono::time_point_cast<std::chrono::milliseconds>(
@@ -62,12 +63,12 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
         auto timeout = std::chrono::milliseconds(textureTimeout);
         auto interval =
             std::clamp(timeout / 10, std::chrono::milliseconds(0), std::chrono::milliseconds(1000));
-        if (time - m_lastCleanup < interval)
+        if (time - lastCleanup_ < interval)
             return false;
-        m_lastCleanup = time;
+        lastCleanup_ = time;
 
         List<std::reference_wrapper<Texture const>> liveTextures;
-        filter(m_textureMap, [&](auto const& pair) {
+        filter(textureMap_, [&](auto const& pair) {
             if (time - pair.second.second < timeout) {
                 liveTextures.push_back(std::cref(*pair.second.first));
                 return true;
@@ -81,7 +82,7 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
         };
         std::sort(liveTextures.begin(), liveTextures.end(), textureLess);
 
-        Star::erase_if(m_textureDeduplicationMap, [&](auto const& p) {
+        Star::erase_if(textureDeduplicationMap_, [&](auto const& p) {
             return !std::binary_search(liveTextures.begin(), liveTextures.end(),
                                        std::cref(*p.second), textureLess);
         });
@@ -89,15 +90,15 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
     return false;
 }
 
-std::expected<TexturePtr, StarException> AssetTextureGroup::loadTexture(AssetPath const& imagePath,
-                                                                        bool tryTexture) {
-    if (auto p = m_textureMap.find_ref(imagePath)) {
+std::expected<TexturePtr, StarException>
+AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
+    if (auto p = textureMap_.find_ref(imagePath)) {
         p->get().second = std::chrono::time_point_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() + std::chrono::microseconds(500));
         return p->get().first;
     }
 
-    auto assetsResult = m_root.assets();
+    auto assetsResult = root_.assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = *assetsResult;
@@ -112,27 +113,27 @@ std::expected<TexturePtr, StarException> AssetTextureGroup::loadTexture(AssetPat
     // to the same underlying cached image.  We should not make duplicate entries
     // in the texture group for these, so we keep track of the image pointers
     // returned to deduplicate them.
-    if (auto existingTexture = m_textureDeduplicationMap.value(image)) {
+    if (auto existingTexture = textureDeduplicationMap_.value(image)) {
         auto inserted =
-            m_textureMap.add(imagePath, {existingTexture,
-                                         std::chrono::time_point_cast<std::chrono::milliseconds>(
-                                             std::chrono::steady_clock::now() +
-                                             std::chrono::microseconds(500))});
-        if (!inserted)
-            return std::unexpected(std::move(inserted.error()));
-        return existingTexture;
-    } else {
-        auto texture = m_textureGroup->create(*image);
-        if (!texture)
-            return std::unexpected(std::move(texture.error()));
-        auto inserted =
-            m_textureMap.add(imagePath,
-                             {*texture, std::chrono::time_point_cast<std::chrono::milliseconds>(
+            textureMap_.add(imagePath, {existingTexture,
+                                        std::chrono::time_point_cast<std::chrono::milliseconds>(
                                             std::chrono::steady_clock::now() +
                                             std::chrono::microseconds(500))});
         if (!inserted)
             return std::unexpected(std::move(inserted.error()));
-        auto deduplicated = m_textureDeduplicationMap.add(image, *texture);
+        return existingTexture;
+    } else {
+        auto texture = textureGroup_->create(*image);
+        if (!texture)
+            return std::unexpected(std::move(texture.error()));
+        auto inserted =
+            textureMap_.add(imagePath,
+                            {*texture, std::chrono::time_point_cast<std::chrono::milliseconds>(
+                                           std::chrono::steady_clock::now() +
+                                           std::chrono::microseconds(500))});
+        if (!inserted)
+            return std::unexpected(std::move(inserted.error()));
+        auto deduplicated = textureDeduplicationMap_.add(image, *texture);
         if (!deduplicated)
             return std::unexpected(std::move(deduplicated.error()));
         return std::move(*texture);

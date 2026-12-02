@@ -2422,7 +2422,7 @@ std::expected<void, StarException> MainInterface::render_debug_() {
                     return std::unexpected(std::move(renderer.error()));
                 RenderQuad& quad = std::get<RenderQuad>(
                     renderer->get()
-                        .immediatePrimitives()
+                        .immediate_primitives()
                         .emplace_back(std::in_place_type_t<RenderQuad>(), debugTextRect_,
                                       config_->debugBackgroundColor.to_rgba(), 0.0f));
                 quad.b.color[3] = quad.c.color[3] = 0;
@@ -2559,7 +2559,7 @@ std::expected<void, StarException> MainInterface::update_cursor_() {
 std::expected<void, StarException> MainInterface::render_cursor_() {
     // A cinematic hides both hardware and drawn cursors.
     if (cinematicOverlay_ && !cinematicOverlay_->completed()) {
-        context().application_controller()->setCursorVisible(false);
+        context().application_controller()->set_cursor_visible(false);
         return {};
     }
     Vec2F cursorPos(cursorScreenIPos_);

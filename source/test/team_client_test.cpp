@@ -27,15 +27,15 @@ using namespace Star;
 
 namespace {
 
-std::expected<Json, StarException> invokeTeam(JsonRpcHandlers const& handlers, String const& method,
-                                              Json const& args) {
+std::expected<Json, StarException> invoke_team(JsonRpcHandlers const& handlers,
+                                               String const& method, Json const& args) {
     auto handler = handlers.find_ref(method);
     if (!handler)
         return std::unexpected(StarException("Missing team handler in fixture", false));
     return handler->get()(args);
 }
 
-const GameTestRegistration teamStatusSynchronization(
+const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
     "TeamClientTest", "AppearanceSyncRetainsDynamicStatusAndPendingForceAcrossReplies",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -51,7 +51,7 @@ const GameTestRegistration teamStatusSynchronization(
     ])";
         auto intervalPath = File::relative_to(overlay, "interface.config.patch");
         ASSERT_TRUE(File::write_file(intervalPatch, intervalPath));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -79,19 +79,19 @@ const GameTestRegistration teamStatusSynchronization(
         auto ownHandlers = (*manager)->authenticated_rpc_handlers(*uuid);
         auto peerHandlers = (*manager)->authenticated_rpc_handlers(peer);
         auto formTeam = [&]() -> std::expected<void, StarException> {
-            auto invited = invokeTeam(ownHandlers, "team.invite",
-                                      JsonObject{{"inviteeName", "Team fixture peer"},
-                                                 {"inviterUuid", uuid->hex()},
-                                                 {"inviterName", *name}});
+            auto invited = invoke_team(ownHandlers, "team.invite",
+                                       JsonObject{{"inviteeName", "Team fixture peer"},
+                                                  {"inviterUuid", uuid->hex()},
+                                                  {"inviterName", *name}});
             if (!invited)
                 return std::unexpected(std::move(invited.error()));
-            auto polled = invokeTeam(peerHandlers, "team.pollInvitation",
-                                     JsonObject{{"playerUuid", peer.hex()}});
+            auto polled = invoke_team(peerHandlers, "team.pollInvitation",
+                                      JsonObject{{"playerUuid", peer.hex()}});
             if (!polled)
                 return std::unexpected(std::move(polled.error()));
             auto accepted =
-                invokeTeam(peerHandlers, "team.acceptInvitation",
-                           JsonObject{{"inviterUuid", uuid->hex()}, {"inviteeUuid", peer.hex()}});
+                invoke_team(peerHandlers, "team.acceptInvitation",
+                            JsonObject{{"inviterUuid", uuid->hex()}, {"inviteeUuid", peer.hex()}});
             if (!accepted)
                 return std::unexpected(std::move(accepted.error()));
             if (!accepted->is_null())

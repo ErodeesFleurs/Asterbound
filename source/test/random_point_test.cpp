@@ -101,9 +101,9 @@ TEST(RandomPointTest, RejectsInvalidParametersBeforeDrawsOrCallbacks) {
 }
 
 TEST(RandomPointTest, MatchesPinnedNativeCoordinateOrder) {
-    constexpr std::uint64_t seed = 31415926;
-    RandomService service(seed);
-    Random2dPointGenerator<std::uint64_t> generator(service, seed, 16.f, {2, 4});
+    constexpr std::uint64_t SEED = 31415926;
+    RandomService service(SEED);
+    Random2dPointGenerator<std::uint64_t> generator(service, SEED, 16.f, {2, 4});
     auto result = generator.generate(PolyF(RectF({0.f, 0.f}, {48.f, 48.f})),
                                      [](RandomSource& source) { return source.next_u64(); });
     ASSERT_TRUE(result);
@@ -122,7 +122,7 @@ TEST(RandomPointTest, ThinDiagonalGrowsWithReturnedCellsNotBoundingBox) {
     PolyF area = {{0.125f, 0.25f}, {0.25f, 0.125f}, {31.875f, 31.75f}, {31.75f, 31.875f}};
     // 33 x 33 candidates; the strip covers the 32 diagonal cells plus the
     // two adjacent cells at each of the 31 interior diagonal crossings.
-    constexpr int hit_cells = 32 + 2 * 31;
+    constexpr int HIT_CELLS = 32 + 2 * 31;
     int calls = 0;
     auto callback = [&](RandomSource& random) {
         ++calls;
@@ -130,21 +130,21 @@ TEST(RandomPointTest, ThinDiagonalGrowsWithReturnedCellsNotBoundingBox) {
     };
     auto result = generator.generate(area, callback);
     ASSERT_TRUE(result);
-    ASSERT_EQ(std::ssize(*result), hit_cells);
+    ASSERT_EQ(std::ssize(*result), HIT_CELLS);
     EXPECT_LT(result->capacity(), 33u * 33u);
     auto repeated = generator.generate(area, callback);
     ASSERT_TRUE(repeated);
     EXPECT_EQ(*repeated, *result);
-    EXPECT_EQ(calls, hit_cells);
-    for (int i = 0; i < 2 * hit_cells; ++i)
+    EXPECT_EQ(calls, HIT_CELLS);
+    for (int i = 0; i < 2 * HIT_CELLS; ++i)
         ASSERT_TRUE(reference.uniform_int(-1000, 1000));
     EXPECT_EQ(service.next_u64(), reference.next_u64());
 }
 
 TEST(RandomPointTest, PreservesCompleteCellsSeedDrawsDataAndOrder) {
     RandomService service(17);
-    constexpr std::uint64_t seed = 29;
-    Random2dPointGenerator<std::uint32_t> generator(service, seed, 1, {2, 2});
+    constexpr std::uint64_t SEED = 29;
+    Random2dPointGenerator<std::uint32_t> generator(service, SEED, 1, {2, 2});
     int calls = 0;
     auto callback = [&](RandomSource& random) {
         ++calls;
@@ -158,14 +158,14 @@ TEST(RandomPointTest, PreservesCompleteCellsSeedDrawsDataAndOrder) {
     std::size_t index = 0;
     for (std::int64_t x = 0; x < 2; ++x) {
         for (std::int64_t y = 0; y < 2; ++y) {
-            RandomSource random(static_random_u64(seed, x, y));
+            RandomSource random(static_random_u64(SEED, x, y));
             auto count = random.uniform_int(2, 2);
             ASSERT_TRUE(count);
             ASSERT_EQ(*count, 2);
             for (int i = 0; i < 2; ++i) {
-                auto x_offset = static_cast<float>(random.uniform_double());
-                auto y_offset = static_cast<float>(random.uniform_double());
-                Vec2F expected(x + x_offset, y + y_offset);
+                auto xOffset = static_cast<float>(random.uniform_double());
+                auto yOffset = static_cast<float>(random.uniform_double());
+                Vec2F expected(x + xOffset, y + yOffset);
                 EXPECT_EQ((*result)[index].first, expected);
                 EXPECT_EQ((*result)[index].second, random.next_u32());
                 ++index;
@@ -188,8 +188,8 @@ TEST(RandomPointTest, PreservesCompleteCellsSeedDrawsDataAndOrder) {
 
 TEST(RandomPointTest, DoubleSectorGeometryDoesNotNarrowThroughFloat) {
     RandomService service(17);
-    constexpr std::uint64_t seed = 29;
-    Random2dPointGenerator<std::uint64_t, double> generator(service, seed, 1, {1, 1});
+    constexpr std::uint64_t SEED = 29;
+    Random2dPointGenerator<std::uint64_t, double> generator(service, SEED, 1, {1, 1});
     int calls = 0;
     auto callback = [&](RandomSource& random) {
         ++calls;
@@ -200,11 +200,11 @@ TEST(RandomPointTest, DoubleSectorGeometryDoesNotNarrowThroughFloat) {
         auto result = generator.generate(area, callback);
         ASSERT_TRUE(result);
         ASSERT_EQ(result->size(), 1u);
-        RandomSource random(static_random_u64(seed, x, std::int64_t{0}));
+        RandomSource random(static_random_u64(SEED, x, std::int64_t{0}));
         ASSERT_TRUE(random.uniform_int(1, 1));
-        auto x_offset = random.uniform_double();
-        auto y_offset = random.uniform_double();
-        Vec2D expected(x + x_offset, y_offset);
+        auto xOffset = random.uniform_double();
+        auto yOffset = random.uniform_double();
+        Vec2D expected(x + xOffset, yOffset);
         EXPECT_EQ(result->front().first, expected);
         EXPECT_EQ(result->front().second, random.next_u64());
         auto repeated = generator.generate(area, callback);
@@ -254,8 +254,8 @@ TEST(RandomPointTest, AcceptsImmobileLvalueCallbackWithoutCopying) {
 
 TEST(RandomPointTest, IntegerKeysSeparateCellsThatShareFloatCoordinates) {
     RandomService service(17);
-    constexpr std::uint64_t seed = 29;
-    Random2dPointGenerator<std::uint64_t> generator(service, seed, 1, {1, 1});
+    constexpr std::uint64_t SEED = 29;
+    Random2dPointGenerator<std::uint64_t> generator(service, SEED, 1, {1, 1});
     int calls = 0;
     auto callback = [&](RandomSource& random) {
         ++calls;
@@ -271,11 +271,11 @@ TEST(RandomPointTest, IntegerKeysSeparateCellsThatShareFloatCoordinates) {
     EXPECT_EQ(calls, 3);
     std::size_t index = 0;
     for (std::int64_t x = -16777218; x <= -16777216; ++x) {
-        RandomSource random(static_random_u64(seed, x, std::int64_t{0}));
+        RandomSource random(static_random_u64(SEED, x, std::int64_t{0}));
         ASSERT_TRUE(random.uniform_int(1, 1));
-        auto x_offset = static_cast<float>(random.uniform_double());
-        auto y_offset = static_cast<float>(random.uniform_double());
-        Vec2F expected(x + x_offset, y_offset);
+        auto xOffset = static_cast<float>(random.uniform_double());
+        auto yOffset = static_cast<float>(random.uniform_double());
+        Vec2F expected(x + xOffset, yOffset);
         EXPECT_EQ((*result)[index].first, expected);
         EXPECT_EQ((*result)[index].second, random.next_u64());
         ++index;

@@ -822,11 +822,11 @@ std::expected<void, StarException> Voice::open_device_() {
         }
     }
     auto opened =
-        applicationController_->openAudioInputDevice(deviceId, VOICE_SAMPLE_RATE,
-                                                     deviceChannels_ = encoder_channels(),
-                                                     [this](std::span<std::uint8_t> stream) {
-                                                         read_audio_data(stream);
-                                                     });
+        applicationController_->open_audio_input_device(deviceId, VOICE_SAMPLE_RATE,
+                                                        deviceChannels_ = encoder_channels(),
+                                                        [this](std::span<std::uint8_t> stream) {
+                                                            read_audio_data(stream);
+                                                        });
     if (!opened)
         return std::unexpected(std::move(opened.error()));
     deviceOpen_ = *opened;
@@ -837,7 +837,7 @@ void Voice::close_device_() {
     if (!deviceOpen_)
         return;
 
-    applicationController_->closeAudioInputDevice();
+    applicationController_->close_audio_input_device();
     clientSpeaker_->playing = false;
     clientSpeaker_->decibelLevel = -96.0f;
     deviceOpen_ = false;

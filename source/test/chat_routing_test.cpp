@@ -126,25 +126,25 @@ TEST(ChatRouting, ChannelMembershipExistsOnlyForConnectedMembers) {
 }
 
 TEST(ChatRouting, AbandonedCommandsCannotStopLiveRepliesOrReachReusedIds) {
-    for (bool reuse_id : {false, true}) {
+    for (bool reuseId : {false, true}) {
         ChatProcessor chat;
         ASSERT_TRUE(chat.connect_client(1, "old"));
         ASSERT_TRUE(chat.connect_client(2, "live"));
-        auto [old, old_keeper] = RpcPromise<String>::make_pair();
-        auto [live, live_keeper] = RpcPromise<String>::make_pair();
+        auto [old, oldKeeper] = RpcPromise<String>::make_pair();
+        auto [live, liveKeeper] = RpcPromise<String>::make_pair();
         chat.set_command_handler(
             [&](ConnectionId id, String, String) -> CommandResult { return id == 1 ? old : live; });
         ASSERT_TRUE(chat.broadcast(1, "/old"));
         ASSERT_TRUE(chat.broadcast(2, "/live"));
         ASSERT_TRUE(chat.update_promises());
         ASSERT_TRUE(chat.disconnect_client(1));
-        if (reuse_id)
+        if (reuseId)
             ASSERT_TRUE(chat.connect_client(1, "new"));
         ASSERT_TRUE(chat.pull_pending_messages(2));
-        ASSERT_TRUE(old_keeper.fulfill("old secret"));
+        ASSERT_TRUE(oldKeeper.fulfill("old secret"));
         EXPECT_EQ(old.status(),
                   RpcPromiseStatus::Succeeded);  // Dropping the inbox did not cancel the operation.
-        ASSERT_TRUE(live_keeper.fail("live failure"));
+        ASSERT_TRUE(liveKeeper.fail("live failure"));
         ASSERT_TRUE(chat.update_promises());
         expect_inbox(chat, 2, {"Error: live failure"});
         ASSERT_TRUE(chat.update_promises());

@@ -1,8 +1,8 @@
 module;
 
-namespace Star::VulkanShaders {
+namespace Star::vulkan_shaders {
 // Scene output and final HDR10 encoding, also compiled by renderer regression tests.
-inline constexpr char OutputFragment[] = R"GLSL(#version 450
+inline constexpr char OUTPUT_FRAGMENT[] = R"GLSL(#version 450
 layout(location=0) in vec2 fragmentTextureCoordinate;
 layout(location=0) out vec4 outColor;
 
@@ -68,10 +68,10 @@ void main() {
   outColor = vec4(rgb, c.a);
 }
 )GLSL";
-}  // namespace Star::VulkanShaders
+}  // namespace Star::vulkan_shaders
 
 export module star.vulkan_output_shader;
 
-export namespace Star::VulkanShaders {
-using ::Star::VulkanShaders::OutputFragment;
+export namespace Star::vulkan_shaders {
+using ::Star::vulkan_shaders::OUTPUT_FRAGMENT;
 }

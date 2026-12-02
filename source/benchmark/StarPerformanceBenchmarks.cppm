@@ -23,15 +23,15 @@ struct PerformanceBenchmarkSession {
 };
 
 [[nodiscard]] std::expected<void, StarException>
-registerCollisionPerformanceBenchmarks(PerformanceBenchmarkSession& session);
+register_collision_performance_benchmarks(PerformanceBenchmarkSession& session);
 [[nodiscard]] std::expected<void, StarException>
-registerLightingPerformanceBenchmarks(PerformanceBenchmarkSession& session);
+register_lighting_performance_benchmarks(PerformanceBenchmarkSession& session);
 [[nodiscard]] std::expected<void, StarException>
-registerNetworkPerformanceBenchmarks(PerformanceBenchmarkSession& session);
+register_network_performance_benchmarks(PerformanceBenchmarkSession& session);
 [[nodiscard]] std::expected<void, StarException>
 register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session);
 [[nodiscard]] std::expected<void, StarException>
-registerAssetsPerformanceBenchmarks(PerformanceBenchmarkSession& session);
+register_assets_performance_benchmarks(PerformanceBenchmarkSession& session);
 
 }  // namespace Star
 
@@ -39,9 +39,9 @@ export module star.performance_benchmarks;
 
 export namespace Star {
 using ::Star::PerformanceBenchmarkSession;
-using ::Star::registerAssetsPerformanceBenchmarks;
-using ::Star::registerCollisionPerformanceBenchmarks;
-using ::Star::registerLightingPerformanceBenchmarks;
+using ::Star::register_assets_performance_benchmarks;
+using ::Star::register_collision_performance_benchmarks;
+using ::Star::register_lighting_performance_benchmarks;
 using ::Star::register_liquid_performance_benchmarks;
-using ::Star::registerNetworkPerformanceBenchmarks;
+using ::Star::register_network_performance_benchmarks;
 }  // namespace Star

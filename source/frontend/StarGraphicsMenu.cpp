@@ -375,7 +375,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                  if (auto result = (*config)->set("hardwareCursor", checked);
                                      !result)
                                      return std::unexpected(std::move(result.error()));
-                                 context().application_controller()->setCursorHardware(checked);
+                                 context().application_controller()->set_cursor_hardware(checked);
                                  return {};
                              });
     reader.register_callback("showShadersMenu", [this](Widget&) { return display_shaders_(); });
@@ -423,7 +423,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     if (!renderFpsJson)
         return std::unexpected(std::move(renderFpsJson.error()));
     for (auto const& value : *renderFpsJson) {
-        auto rate = validatedRenderFpsLimit(value);
+        auto rate = validated_render_fps_limit(value);
         if (!rate)
             return std::unexpected(std::move(rate.error()));
         renderFpsPresets_.push_back(*rate);
@@ -700,7 +700,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto fpsSetting = localChanges_.get("renderFpsLimit");
     if (!fpsSetting)
         return std::unexpected(std::move(fpsSetting.error()));
-    auto fps = validatedRenderFpsLimit(fpsSetting->get());
+    auto fps = validated_render_fps_limit(fpsSetting->get());
     if (!fps)
         return std::unexpected(std::move(fps.error()));
     auto fpsSlider = require_child<SliderBarWidget>("renderFpsSlider");
@@ -716,7 +716,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto modeName = localConfig.get_string("renderOutput");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
-    auto mode = enum_value<RenderOutputModeNames>(*modeName);
+    auto mode = enum_value<RENDER_OUTPUT_MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     auto modeSlider = require_child<SliderBarWidget>("renderOutputSlider");
@@ -801,7 +801,7 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
     auto fpsSetting = localChanges_.get("renderFpsLimit");
     if (!fpsSetting)
         return std::unexpected(std::move(fpsSetting.error()));
-    auto fps = validatedRenderFpsLimit(fpsSetting->get());
+    auto fps = validated_render_fps_limit(fpsSetting->get());
     if (!fps)
         return std::unexpected(std::move(fps.error()));
     auto vsyncSetting = localChanges_.get("vsync");
@@ -810,7 +810,7 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
     auto vsync = vsyncSetting->get().to_bool();
     if (!vsync)
         return std::unexpected(std::move(vsync.error()));
-    auto output = renderOutputSettingsFromJson(Json(localChanges_));
+    auto output = render_output_settings_from_json(Json(localChanges_));
     if (!output)
         return std::unexpected(OutputPreferenceRejected(output.error().what()));
     auto renderer = context().renderer();
@@ -818,7 +818,8 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
         return std::unexpected(std::move(renderer.error()));
     // Probe the real backend before persisting: unsupported HDR10 must leave the
     // previous working mode and configuration available for another selection.
-    if (auto result = context().render_preferences().applyOutput(renderer->get(), *output); !result)
+    if (auto result = context().render_preferences().apply_output(renderer->get(), *output);
+        !result)
         return std::unexpected(std::move(result.error()));
     context().render_preferences().outputNotice.clear();
     for (auto const& [key, value] : localChanges_) {
@@ -826,9 +827,9 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
             return std::unexpected(std::move(result.error()));
     }
     auto controller = context().application_controller();
-    if (auto result = controller->setVSyncEnabled(*vsync); !result)
+    if (auto result = controller->set_v_sync_enabled(*vsync); !result)
         return std::unexpected(std::move(result.error()));
-    controller->setTargetRenderRate(static_cast<float>(*fps));
+    controller->set_target_render_rate(static_cast<float>(*fps));
     return {};
 }
 
@@ -860,18 +861,18 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto resolution = json_to_vec2u(*value);
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
-        return appController->setFullscreenWindow(*resolution);
+        return appController->set_fullscreen_window(*resolution);
     }
     auto borderless = getBool("borderless");
     if (!borderless)
         return std::unexpected(std::move(borderless.error()));
     if (*borderless)
-        return appController->setBorderlessWindow();
+        return appController->set_borderless_window();
     auto maximized = getBool("maximized");
     if (!maximized)
         return std::unexpected(std::move(maximized.error()));
     if (*maximized) {
-        appController->setMaximizedWindow();
+        appController->set_maximized_window();
     } else {
         auto value = settings.get("windowedResolution", {});
         if (!value)
@@ -879,7 +880,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         auto resolution = json_to_vec2u(*value);
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
-        appController->setNormalWindow(*resolution);
+        appController->set_normal_window(*resolution);
     }
     return {};
 }

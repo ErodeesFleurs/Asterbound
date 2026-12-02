@@ -84,58 +84,58 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
     if (!loader)
         return std::unexpected(std::move(loader.error()));
-    auto& root_loader = *loader;
-    root_loader.set_summary("Generate a WorldTemplate and output the data in it to an image");
-    auto coordinate_parameter =
-        root_loader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
-                                  "coordinate for the celestial world");
-    if (!coordinate_parameter)
-        return std::unexpected(std::move(coordinate_parameter.error()));
-    auto seed_parameter =
-        root_loader.add_parameter("coordseed", "seed", OptionParser::Optional,
-                                  "seed to use when selecting a random celestial world coordinate");
-    if (!seed_parameter)
-        return std::unexpected(std::move(seed_parameter.error()));
-    auto size_parameter = root_loader.add_parameter("size", "size", OptionParser::Optional,
-                                                    "x,y size of the region to be rendered");
-    if (!size_parameter)
-        return std::unexpected(std::move(size_parameter.error()));
-    auto weighting_switch =
-        root_loader.add_switch("weighting", "Output instead the region weighting at each point");
-    if (!weighting_switch)
-        return std::unexpected(std::move(weighting_switch.error()));
-    auto noise_switch =
-        root_loader.add_switch("weightingblocknoise",
-                               "apply layout block noise before outputting weighting");
-    if (!noise_switch)
-        return std::unexpected(std::move(noise_switch.error()));
-    auto transition_switch = root_loader.add_switch("transition", "show biome transition regions");
-    if (!transition_switch)
-        return std::unexpected(std::move(transition_switch.error()));
+    auto& rootLoader = *loader;
+    rootLoader.set_summary("Generate a WorldTemplate and output the data in it to an image");
+    auto coordinateParameter =
+        rootLoader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
+                                 "coordinate for the celestial world");
+    if (!coordinateParameter)
+        return std::unexpected(std::move(coordinateParameter.error()));
+    auto seedParameter =
+        rootLoader.add_parameter("coordseed", "seed", OptionParser::Optional,
+                                 "seed to use when selecting a random celestial world coordinate");
+    if (!seedParameter)
+        return std::unexpected(std::move(seedParameter.error()));
+    auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Optional,
+                                                  "x,y size of the region to be rendered");
+    if (!sizeParameter)
+        return std::unexpected(std::move(sizeParameter.error()));
+    auto weightingSwitch =
+        rootLoader.add_switch("weighting", "Output instead the region weighting at each point");
+    if (!weightingSwitch)
+        return std::unexpected(std::move(weightingSwitch.error()));
+    auto noiseSwitch =
+        rootLoader.add_switch("weightingblocknoise",
+                              "apply layout block noise before outputting weighting");
+    if (!noiseSwitch)
+        return std::unexpected(std::move(noiseSwitch.error()));
+    auto transitionSwitch = rootLoader.add_switch("transition", "show biome transition regions");
+    if (!transitionSwitch)
+        return std::unexpected(std::move(transitionSwitch.error()));
 
-    auto initialized = root_loader.command_init_or_die(argv);
+    auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& [root, options] = *initialized;
-    auto celestial_database = CelestialMasterDatabase::create(*root);
-    if (!celestial_database)
-        return std::unexpected(std::move(celestial_database.error()));
+    auto celestialDatabase = CelestialMasterDatabase::create(*root);
+    if (!celestialDatabase)
+        return std::unexpected(std::move(celestialDatabase.error()));
 
     std::optional<CelestialCoordinate> coordinate;
-    if (auto coordinate_text = options.first_parameter("coordinate")) {
-        auto parsed = CelestialCoordinate::create(Json(coordinate_text->get()));
+    if (auto coordinateText = options.first_parameter("coordinate")) {
+        auto parsed = CelestialCoordinate::create(Json(coordinateText->get()));
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         coordinate = std::move(*parsed);
     } else {
         std::optional<std::uint64_t> seed;
-        if (auto seed_text = options.first_parameter("coordseed")) {
-            auto parsed = lexical_cast<std::uint64_t>(seed_text->get());
+        if (auto seedText = options.first_parameter("coordseed")) {
+            auto parsed = lexical_cast<std::uint64_t>(seedText->get());
             if (!parsed)
                 return std::unexpected(std::move(parsed.error()));
             seed = *parsed;
         }
-        auto found = (*celestial_database)->find_random_world(10, 50, {}, seed);
+        auto found = (*celestialDatabase)->find_random_world(10, 50, {}, seed);
         if (!found)
             return std::unexpected(std::move(found.error()));
         coordinate = std::move(*found);
@@ -145,14 +145,14 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
 
     if (auto written = Star::print("Generating world with coordinate {}\n", *coordinate); !written)
         return std::unexpected(std::move(written.error()));
-    auto createdTemplate = WorldTemplate::create(*root, *coordinate, *celestial_database);
+    auto createdTemplate = WorldTemplate::create(*root, *coordinate, *celestialDatabase);
     if (!createdTemplate)
         return std::unexpected(std::move(createdTemplate.error()));
     auto& worldTemplate = **createdTemplate;
     auto size = worldTemplate.size();
 
-    if (auto size_text = options.first_parameter("size")) {
-        auto components = size_text->get().split(",");
+    if (auto sizeText = options.first_parameter("size")) {
+        auto components = sizeText->get().split(",");
         if (!components)
             return std::unexpected(std::move(components.error()));
         auto widthText = components->at(0);
@@ -260,13 +260,13 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         }
     }
 
-    File output_file("mapgen.png");
-    if (auto opened = output_file.open(IOMode::Write); !opened)
+    File outputFile("mapgen.png");
+    if (auto opened = outputFile.open(IOMode::Write); !opened)
         return std::unexpected(std::move(opened.error()));
-    auto written = outputImage->write_png(root->logger(), output_file);
+    auto written = outputImage->write_png(root->logger(), outputFile);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    return output_file.close();
+    return outputFile.close();
 }
 
 int main(int argc, char** argv) {

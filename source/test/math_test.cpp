@@ -241,9 +241,9 @@ template <std::floating_point T>
     EXPECT_EQ(angle_difference(T{0}, tiny), tiny);
     EXPECT_EQ(angle_difference(tiny, T{0}), -tiny);
     T period = T{2} * pi;
-    T turn_boundary = T{3} * pi;
-    for (T value : {T{-16}, T{-8}, T{8}, T{16}, std::nextafter(turn_boundary, T{0}),
-                    std::nextafter(-turn_boundary, T{-16}), std::numeric_limits<T>::max()}) {
+    T turnBoundary = T{3} * pi;
+    for (T value : {T{-16}, T{-8}, T{8}, T{16}, std::nextafter(turnBoundary, T{0}),
+                    std::nextafter(-turnBoundary, T{-16}), std::numeric_limits<T>::max()}) {
         T expected = std::remainder(value, period);
         if (expected >= pi)
             expected -= period;
@@ -279,8 +279,8 @@ TEST(Math, FloatingNearEqualUsesCommonTypeAndRelativeEpsilon) {
 }
 
 TEST(Math, NearZeroRetainsMinimumNormalPolicy) {
-    volatile std::uint64_t subnormal_bits = 1;
-    double subnormal = std::bit_cast<double>(static_cast<std::uint64_t>(subnormal_bits));
+    volatile std::uint64_t subnormalBits = 1;
+    double subnormal = std::bit_cast<double>(static_cast<std::uint64_t>(subnormalBits));
     EXPECT_TRUE(near_zero(subnormal));
     EXPECT_TRUE(near_zero(-subnormal));
     EXPECT_TRUE(near_zero(std::numeric_limits<double>::min() * 2));
@@ -472,22 +472,22 @@ TEST(Interpolation, BoundsAreSafeForShortSignedAndSizeExtents) {
     };
     check.operator()<int>();
     check.operator()<std::size_t>();
-    auto pair_start = get_bound4(0.25, 2, BoundMode::Wrap);
-    EXPECT_EQ(pair_start.i0, 1);
-    EXPECT_EQ(pair_start.i1, 0);
-    EXPECT_EQ(pair_start.i2, 1);
-    EXPECT_EQ(pair_start.i3, 0);
-    EXPECT_EQ(pair_start.offset, 0.25);
-    auto pair_end = get_bound4(1.25, std::size_t{2}, BoundMode::Wrap);
-    EXPECT_EQ(pair_end.i0, 0u);
-    EXPECT_EQ(pair_end.i1, 1u);
-    EXPECT_EQ(pair_end.i2, 0u);
-    EXPECT_EQ(pair_end.i3, 1u);
-    auto triple_start = get_bound4(0.25, 3, BoundMode::Wrap);
-    EXPECT_EQ(triple_start.i0, 2);
-    EXPECT_EQ(triple_start.i1, 0);
-    EXPECT_EQ(triple_start.i2, 1);
-    EXPECT_EQ(triple_start.i3, 2);
+    auto pairStart = get_bound4(0.25, 2, BoundMode::Wrap);
+    EXPECT_EQ(pairStart.i0, 1);
+    EXPECT_EQ(pairStart.i1, 0);
+    EXPECT_EQ(pairStart.i2, 1);
+    EXPECT_EQ(pairStart.i3, 0);
+    EXPECT_EQ(pairStart.offset, 0.25);
+    auto pairEnd = get_bound4(1.25, std::size_t{2}, BoundMode::Wrap);
+    EXPECT_EQ(pairEnd.i0, 0u);
+    EXPECT_EQ(pairEnd.i1, 1u);
+    EXPECT_EQ(pairEnd.i2, 0u);
+    EXPECT_EQ(pairEnd.i3, 1u);
+    auto tripleStart = get_bound4(0.25, 3, BoundMode::Wrap);
+    EXPECT_EQ(tripleStart.i0, 2);
+    EXPECT_EQ(tripleStart.i1, 0);
+    EXPECT_EQ(tripleStart.i2, 1);
+    EXPECT_EQ(tripleStart.i3, 2);
     EXPECT_EQ(get_bound4(3.0, -1, BoundMode::Wrap).i3, 0);
 }
 
@@ -820,8 +820,8 @@ TEST(Matrix3, ValueAccessAndCrossTypeConversionPreserveCoordinates) {
     EXPECT_EQ(assigned[2], Vec3F(10.25f, 11.5f, 12.75f));
     assigned.set_column(0, Vec3D(13, 14, 15));
     EXPECT_EQ(assigned.column(0), Vec3F(13, 14, 15));
-    auto saved_temporary_row = Mat3D::identity()[1];
-    EXPECT_EQ(saved_temporary_row, Vec3D(0, 1, 0));
+    auto savedTemporaryRow = Mat3D::identity()[1];
+    EXPECT_EQ(savedTemporaryRow, Vec3D(0, 1, 0));
     EXPECT_EQ(transpose(original), (Matrix3<int>(1, 4, 7, 2, 5, 8, 3, 6, 9)));
     EXPECT_EQ(original[0], (Vector<int, 3>(1, 2, 3)));
 }
@@ -945,21 +945,21 @@ TEST(Matrix3, OrthonormalizationProjectsThirdRowAgainstBothEarlierRows) {
         EXPECT_FALSE(invalid.orthonormalize());
         EXPECT_EQ(invalid, saved);
     }
-    Mat3D nearly_dependent(1, 0, 0, 1, 1e-8, 0, 0, 0, 1);
-    EXPECT_TRUE(nearly_dependent.orthonormalized());
-    EXPECT_TRUE(nearly_dependent.orthonormalized(0));
-    EXPECT_TRUE(nearly_dependent.orthonormalized(1e-9));
-    EXPECT_TRUE(orthonormalized(nearly_dependent, 1e-9));
-    EXPECT_FALSE(orthonormalized(nearly_dependent, 1e-6));
-    auto saved = nearly_dependent;
-    EXPECT_FALSE(nearly_dependent.orthonormalize(1e-6));
-    EXPECT_EQ(nearly_dependent, saved);
-    EXPECT_FALSE(nearly_dependent.orthonormalize(-1));
-    EXPECT_EQ(nearly_dependent, saved);
+    Mat3D nearlyDependent(1, 0, 0, 1, 1e-8, 0, 0, 0, 1);
+    EXPECT_TRUE(nearlyDependent.orthonormalized());
+    EXPECT_TRUE(nearlyDependent.orthonormalized(0));
+    EXPECT_TRUE(nearlyDependent.orthonormalized(1e-9));
+    EXPECT_TRUE(orthonormalized(nearlyDependent, 1e-9));
+    EXPECT_FALSE(orthonormalized(nearlyDependent, 1e-6));
+    auto saved = nearlyDependent;
+    EXPECT_FALSE(nearlyDependent.orthonormalize(1e-6));
+    EXPECT_EQ(nearlyDependent, saved);
+    EXPECT_FALSE(nearlyDependent.orthonormalize(-1));
+    EXPECT_EQ(nearlyDependent, saved);
     Mat3D large(1e200, 0, 0, 1e200, 1e200, 0, 1e200, 1e200, -1e200);
-    auto large_result = large.orthonormalized();
-    ASSERT_TRUE(large_result);
-    expect_matrix_near(*large_result, Mat3D(1, 0, 0, 0, 1, 0, 0, 0, -1));
+    auto largeResult = large.orthonormalized();
+    ASSERT_TRUE(largeResult);
+    expect_matrix_near(*largeResult, Mat3D(1, 0, 0, 0, 1, 0, 0, 0, -1));
 }
 
 TEST(Matrix3, AffineKernelsPreserveGeneralThirdRowAndLeftMultiplication) {
@@ -1010,9 +1010,9 @@ TEST(Matrix3, UncheckedGeometryRetainsLongDoublePrecision) {
     auto offset = Matrix::rotation(0.125L);
     EXPECT_LE(std::fabs(offset.transform_angle(angle) - (angle + 0.125L)), 4 * epsilon);
     if constexpr (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
-        long double rounded_angle = static_cast<long double>(static_cast<double>(angle));
-        EXPECT_GT(std::fabs(rotation[1][0] - std::sin(rounded_angle)), 2 * epsilon);
-        EXPECT_GT(std::fabs(identity.transform_angle(angle) - rounded_angle), 4 * epsilon);
+        long double roundedAngle = static_cast<long double>(static_cast<double>(angle));
+        EXPECT_GT(std::fabs(rotation[1][0] - std::sin(roundedAngle)), 2 * epsilon);
+        EXPECT_GT(std::fabs(identity.transform_angle(angle) - roundedAngle), 4 * epsilon);
     }
 }
 
@@ -1020,7 +1020,7 @@ namespace {
 
 // Neither point offers magnitude() or conversion to Vector. One does not
 // even offer subtraction: evaluating a position must not need a derivative.
-template <bool Subtract>
+template <bool subtract>
 struct SplineCoordinate {
     double value;
     explicit SplineCoordinate(double value) : value(value) {}
@@ -1031,7 +1031,7 @@ struct SplineCoordinate {
         return SplineCoordinate(a.value + b.value);
     }
     friend SplineCoordinate operator-(SplineCoordinate a, SplineCoordinate b)
-    requires Subtract
+    requires subtract
     {
         return SplineCoordinate(a.value - b.value);
     }
@@ -1046,8 +1046,8 @@ concept has_spline_derivative = requires(Curve const& curve) { curve.derivative_
 template <typename Curve>
 concept has_spline_length = requires(Curve const& curve) { curve.length(); };
 
-template <typename Curve, std::size_t N>
-concept has_spline_table = requires(Curve const& curve) { curve.template arc_length_table<N>(); };
+template <typename Curve, std::size_t n>
+concept has_spline_table = requires(Curve const& curve) { curve.template arc_length_table<n>(); };
 
 template <typename Curve>
 concept can_borrow_temporary_origin = requires(Curve&& curve) { std::move(curve).origin(); };

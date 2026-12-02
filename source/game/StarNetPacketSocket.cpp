@@ -621,7 +621,7 @@ P2PPacketSocket::open(Logger& logger, std::unique_ptr<P2PSocket> socket) {
 }
 
 bool P2PPacketSocket::is_open() const {
-    return socket_ && socket_->isOpen();
+    return socket_ && socket_->is_open();
 }
 
 void P2PPacketSocket::close() {
@@ -751,7 +751,7 @@ std::expected<bool, StarException> P2PPacketSocket::write_data() {
         auto front = outputMessages_.first();
         if (!front)
             return std::unexpected(std::move(front.error()));
-        auto sent = socket_->sendMessage(front->get());
+        auto sent = socket_->send_message(front->get());
         if (!sent) {
             socket_.reset();
             auto logged =
@@ -776,7 +776,7 @@ std::expected<bool, StarException> P2PPacketSocket::read_data() {
     bool workDone = false;
     auto receive = [&]() -> std::expected<void, StarException> {
         while (socket_) {
-            auto message = socket_->receiveMessage();
+            auto message = socket_->receive_message();
             if (!message)
                 return std::unexpected(std::move(message.error()));
             if (!*message)

@@ -33,51 +33,52 @@ public:
     [[nodiscard]] static std::expected<std::unique_ptr<ModUploader>, StarException>
     create(Logger& logger, RandomService& random);
 private:
-    void selectDirectory();
-    void loadDirectory();
-    void selectPreview();
-    void writeMetadata();
-    void resetModId();
-    void uploadToSteam();
+    void select_directory_();
+    void load_directory_();
+    void select_preview_();
+    void write_metadata_();
+    void reset_mod_id_();
+    void upload_to_steam_();
 
     ModUploader(Logger& logger, RandomService& random);
-    void showError(StarException const& error);
-    [[nodiscard]] std::expected<void, StarException> loadDirectoryImpl();
-    [[nodiscard]] std::expected<void, StarException> writeMetadataImpl();
-    [[nodiscard]] std::expected<void, StarException> savePreview(QImage const& preview);
-    [[nodiscard]] std::expected<void, StarException> resetModIdImpl();
-    [[nodiscard]] std::expected<void, StarException> uploadToSteamImpl(QProgressDialog& progress);
-    void closeEvent(QCloseEvent* event) override;
-    [[nodiscard]] std::expected<void, StarException> onSteamCreateItem(CreateItemResult_t& result,
-                                                                       bool ioFailure);
+    void show_error_(StarException const& error);
+    [[nodiscard]] std::expected<void, StarException> load_directory_impl_();
+    [[nodiscard]] std::expected<void, StarException> write_metadata_impl_();
+    [[nodiscard]] std::expected<void, StarException> save_preview_(QImage const& preview);
+    [[nodiscard]] std::expected<void, StarException> reset_mod_id_impl_();
     [[nodiscard]] std::expected<void, StarException>
-    onSteamSubmitItem(SubmitItemUpdateResult_t& result, bool ioFailure);
+    upload_to_steam_impl_(QProgressDialog& progress);
+    void closeEvent(QCloseEvent* event) override;
+    [[nodiscard]] std::expected<void, StarException>
+    on_steam_create_item_(CreateItemResult_t& result, bool ioFailure);
+    [[nodiscard]] std::expected<void, StarException>
+    on_steam_submit_item_(SubmitItemUpdateResult_t& result, bool ioFailure);
 
-    Logger& m_logger;
-    RandomService& m_random;
+    Logger& logger_;
+    RandomService& random_;
 
     // The section outlives its independently owned children during destruction.
-    std::unique_ptr<QWidget> m_editorSection;
-    std::unique_ptr<QPushButton> m_reloadButton;
-    std::unique_ptr<QLabel> m_directoryLabel;
-    std::unique_ptr<QLineEdit> m_nameEditor;
-    std::unique_ptr<QLineEdit> m_titleEditor;
-    std::unique_ptr<QLineEdit> m_authorEditor;
-    std::unique_ptr<QLineEdit> m_versionEditor;
-    std::unique_ptr<SPlainTextEdit> m_descriptionEditor;
-    std::unique_ptr<QLabel> m_previewImageLabel;
-    std::unique_ptr<QLabel> m_modIdLabel;
-    HashMap<String, std::unique_ptr<QCheckBox>> m_categorySelectors;
+    std::unique_ptr<QWidget> editorSection_;
+    std::unique_ptr<QPushButton> reloadButton_;
+    std::unique_ptr<QLabel> directoryLabel_;
+    std::unique_ptr<QLineEdit> nameEditor_;
+    std::unique_ptr<QLineEdit> titleEditor_;
+    std::unique_ptr<QLineEdit> authorEditor_;
+    std::unique_ptr<QLineEdit> versionEditor_;
+    std::unique_ptr<SPlainTextEdit> descriptionEditor_;
+    std::unique_ptr<QLabel> previewImageLabel_;
+    std::unique_ptr<QLabel> modIdLabel_;
+    HashMap<String, std::unique_ptr<QCheckBox>> categorySelectors_;
 
-    std::optional<String> m_modDirectory;
-    std::shared_ptr<DirectoryAssetSource> m_assetSource;
-    QImage m_modPreview;
+    std::optional<String> modDirectory_;
+    std::shared_ptr<DirectoryAssetSource> assetSource_;
+    QImage modPreview_;
 
-    SteamDispatch m_steamDispatch;
-    bool m_closing = false;
+    SteamDispatch steamDispatch_;
+    bool closing_ = false;
 
-    std::optional<std::pair<CreateItemResult_t, bool>> m_steamItemCreateResult;
-    std::optional<std::pair<SubmitItemUpdateResult_t, bool>> m_steamItemSubmitResult;
+    std::optional<std::pair<CreateItemResult_t, bool>> steamItemCreateResult_;
+    std::optional<std::pair<SubmitItemUpdateResult_t, bool>> steamItemSubmitResult_;
 };
 
 }  // namespace Star

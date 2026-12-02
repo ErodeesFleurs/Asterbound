@@ -36,7 +36,7 @@ struct PcPlatformServicesState {
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
     [[nodiscard]] std::expected<void, StarException>
-    onGameOverlayActivated(GameOverlayActivated_t& callback);
+    on_game_overlay_activated(GameOverlayActivated_t& callback);
     SteamDispatch steamDispatch;
     SteamCallback<PcPlatformServicesState, GameOverlayActivated_t> callbackGameOverlayActivated;
 
@@ -62,7 +62,7 @@ struct PcPlatformServicesState {
     bool overlayActive = false;
 private:
     explicit PcPlatformServicesState(Logger& logger);
-    std::expected<void, StarException> initialize();
+    std::expected<void, StarException> initialize_();
 };
 
 class PcPlatformServices {
@@ -72,27 +72,27 @@ public:
     [[nodiscard]] static std::expected<std::unique_ptr<PcPlatformServices>, StarException>
     create(Logger& logger, String const& path, StringList platformArguments);
 
-    std::shared_ptr<StatisticsService> statisticsService() const;
-    std::shared_ptr<P2PNetworkingService> p2pNetworkingService() const;
-    std::shared_ptr<UserGeneratedContentService> userGeneratedContentService() const;
-    std::shared_ptr<DesktopService> desktopService() const;
-    bool steamIsFlatpak() const;
+    std::shared_ptr<StatisticsService> statistics_service() const;
+    std::shared_ptr<P2PNetworkingService> p2p_networking_service() const;
+    std::shared_ptr<UserGeneratedContentService> user_generated_content_service() const;
+    std::shared_ptr<DesktopService> desktop_service() const;
+    bool steam_is_flatpak() const;
 
     // Will return true if there is an in-game overlay active.  This is important
     // because the cursor must be visible when such an overlay is active,
     // regardless of the ApplicationController setting.
-    bool overlayActive() const;
+    bool overlay_active() const;
 
     [[nodiscard]] std::expected<void, StarException> update();
 private:
     PcPlatformServices() = default;
 
-    std::shared_ptr<PcPlatformServicesState> m_state;
+    std::shared_ptr<PcPlatformServicesState> state_;
 
-    std::shared_ptr<StatisticsService> m_statistics_service;
-    std::shared_ptr<P2PNetworkingService> m_p2pNetworkingService;
-    std::shared_ptr<UserGeneratedContentService> m_userGeneratedContentService;
-    std::shared_ptr<DesktopService> m_desktopService;
+    std::shared_ptr<StatisticsService> statisticsService_;
+    std::shared_ptr<P2PNetworkingService> p2pNetworkingService_;
+    std::shared_ptr<UserGeneratedContentService> userGeneratedContentService_;
+    std::shared_ptr<DesktopService> desktopService_;
 };
 
 }  // namespace Star

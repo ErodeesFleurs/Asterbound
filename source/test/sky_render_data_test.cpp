@@ -21,7 +21,7 @@ namespace {
 using LegacySkyBody = std::pair<List<std::pair<String, float>>, Vec2F>;
 
 const GameTestRegistration
-    sky_wire("SkyPresentationTest", "ReadsAndWritesLegacySnapshotFieldOrder", [](GameTest& test) {
+    SKY_WIRE("SkyPresentationTest", "ReadsAndWritesLegacySnapshotFieldOrder", [](GameTest& test) {
         auto definition = std::make_shared<SkyRenderDefinition>();
         definition->settings = JsonObject{{"tag", 17}};
         auto& p = definition->parameters;
@@ -96,7 +96,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration retained_sky(
+const GameTestRegistration RETAINED_SKY(
     "SkyPresentationTest", "OldFrameRetainsItsHorizonAndOrderedSatellites", [](GameTest& test) {
         SkyParameters parameters;
         parameters.skyType = SkyType::Atmospheric;

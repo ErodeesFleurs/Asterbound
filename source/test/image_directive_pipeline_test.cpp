@@ -48,25 +48,25 @@ std::expected<void, StarException> sequential_valid_group(DirectivesGroup const&
 
 struct ReentrantDirectiveReference {
     ReentrantDirectiveReference(DirectivesGroup& group, Image const& mask,
-                                std::vector<String>& calls, bool clear_on_copy)
+                                std::vector<String>& calls, bool clearOnCopy)
         : group(group),
           mask(mask),
           calls(calls),
-          clear_on_copy(clear_on_copy) {}
+          clearOnCopy(clearOnCopy) {}
 
     ReentrantDirectiveReference(ReentrantDirectiveReference const& other)
         : group(other.group),
           mask(other.mask),
           calls(other.calls),
-          clear_on_copy(other.clear_on_copy) {
-        if (clear_on_copy)
+          clearOnCopy(other.clearOnCopy) {
+        if (clearOnCopy)
             group.clear();
     }
 
     ReentrantDirectiveReference(ReentrantDirectiveReference&&) noexcept = default;
 
     std::reference_wrapper<Image const> operator()(String const& path) const {
-        if (!clear_on_copy)
+        if (!clearOnCopy)
             group = DirectivesGroup(String("?scale=9"));
         calls.push_back(path);
         return std::cref(mask);
@@ -75,7 +75,7 @@ struct ReentrantDirectiveReference {
     DirectivesGroup& group;
     Image const& mask;
     std::vector<String>& calls;
-    bool clear_on_copy;
+    bool clearOnCopy;
 };
 
 template <typename Owner>
@@ -157,10 +157,10 @@ TEST(ImageDirectivePipelineTest, GeneratedFrameSelectorsKeepLegacyGradientAndScr
 TEST(ImageDirectivePipelineTest, ReferenceApplicationPinsOperationsAcrossCallbackAndCopy) {
     Image mask(1, 1, PixelFormat::RGBA32);
     mask.fill(Vec4B(1, 2, 3, 0));
-    for (bool new_image : {false, true}) {
-        for (bool clear_on_copy : {false, true}) {
+    for (bool newImage : {false, true}) {
+        for (bool clearOnCopy : {false, true}) {
             SCOPED_TRACE(::testing::Message()
-                         << "new_image=" << new_image << ", clear_on_copy=" << clear_on_copy);
+                         << "new_image=" << newImage << ", clear_on_copy=" << clearOnCopy);
             Image image(2, 2, PixelFormat::RGBA32);
             image.fill(Vec4B(0, 0, 0, 0));
             DirectivesGroup group(String("?setcolor=000000?crop=0;0;1;1"));
@@ -168,8 +168,8 @@ TEST(ImageDirectivePipelineTest, ReferenceApplicationPinsOperationsAcrossCallbac
             group.append(Directives("?replace;00010200=abcdef"));
             std::vector<String> calls;
             ImageReferenceCallback callback =
-                ReentrantDirectiveReference(group, mask, calls, clear_on_copy);
-            if (new_image) {
+                ReentrantDirectiveReference(group, mask, calls, clearOnCopy);
+            if (newImage) {
                 auto result = group.apply_new_image(image, std::move(callback));
                 ASSERT_TRUE(result) << result.error().what();
                 EXPECT_EQ(image.size(), Vec2U(2, 2));
@@ -179,8 +179,7 @@ TEST(ImageDirectivePipelineTest, ReferenceApplicationPinsOperationsAcrossCallbac
                 ASSERT_TRUE(result) << result.error().what();
             }
             EXPECT_EQ(calls, (std::vector<String>{"/mask.png"}));
-            EXPECT_EQ(group,
-                      clear_on_copy ? DirectivesGroup{} : DirectivesGroup(String("?scale=9")));
+            EXPECT_EQ(group, clearOnCopy ? DirectivesGroup{} : DirectivesGroup(String("?scale=9")));
             ASSERT_EQ(image.size(), Vec2U(1, 1));
             EXPECT_EQ(image.get32(0, 0), Vec4B(171, 205, 239, 255));
         }
@@ -280,13 +279,13 @@ TEST(ImageDirectivePipelineTest, EmptyIdentitySkipsChildrenAndTruthinessMatchesC
     EXPECT_TRUE(separators.prefix().empty());
 
     DirectivesGroup group;
-    auto empty_hash = group.hash();
+    auto emptyHash = group.hash();
     group.append(empty);
     group += separators;
     EXPECT_TRUE(group.empty());
     EXPECT_FALSE(group);
     EXPECT_TRUE(group.list().empty());
-    EXPECT_EQ(group.hash(), empty_hash);
+    EXPECT_EQ(group.hash(), emptyHash);
     EXPECT_EQ(group, DirectivesGroup{});
 
     group.append(Directives("?flipy"));
@@ -294,13 +293,13 @@ TEST(ImageDirectivePipelineTest, EmptyIdentitySkipsChildrenAndTruthinessMatchesC
     EXPECT_TRUE(group);
     EXPECT_FALSE(group.empty());
     EXPECT_EQ(group, expected);
-    auto nonempty_hash = group.hash();
+    auto nonemptyHash = group.hash();
     group.append(Directives{});
     EXPECT_EQ(group, expected);
-    EXPECT_EQ(group.hash(), nonempty_hash);
+    EXPECT_EQ(group.hash(), nonemptyHash);
     group.clear();
     EXPECT_FALSE(group);
-    EXPECT_EQ(group.hash(), empty_hash);
+    EXPECT_EQ(group.hash(), emptyHash);
 }
 
 TEST(ImageDirectivePipelineTest, ExactTextAndStructuralBoundariesDefineIdentity) {
@@ -334,12 +333,12 @@ TEST(ImageDirectivePipelineTest, ExactTextAndStructuralBoundariesDefineIdentity)
 }
 
 TEST(ImageDirectivePipelineTest, SingleDirectivesWireKeepsOriginalStringAcrossReentry) {
-    String long_text(std::string(1024, 'x') + "??flipy?");
-    for (auto const& original : {String{}, long_text}) {
-        for (bool null_terminated : {false, true}) {
+    String longText(std::string(1024, 'x') + "??flipy?");
+    for (auto const& original : {String{}, longText}) {
+        for (bool nullTerminated : {false, true}) {
             Directives directives(original);
             DataStreamBuffer expected;
-            expected.set_null_terminated_strings(null_terminated);
+            expected.set_null_terminated_strings(nullTerminated);
             ASSERT_TRUE(expected.write(original));
             std::string bytes;
             bool replaced = false;
@@ -351,7 +350,7 @@ TEST(ImageDirectivePipelineTest, SingleDirectivesWireKeepsOriginalStringAcrossRe
                                            bytes.append(chunk.begin(), chunk.end());
                                            return chunk.size();
                                        });
-            stream.set_null_terminated_strings(null_terminated);
+            stream.set_null_terminated_strings(nullTerminated);
             ASSERT_TRUE(stream.write(directives));
             EXPECT_TRUE(replaced);
             EXPECT_EQ(directives.string(), "?flipx");
@@ -416,15 +415,15 @@ TEST(ImageDirectivePipelineTest, LongSharedOperationsPublishStableValuesAcrossTh
     EXPECT_EQ(owner.entry_string(entries[97]).utf8(), "border=1;ffffffff");
     EXPECT_EQ(owner.entry_string(entries.back()).utf8(), "crop=invalid");
 
-    constexpr std::size_t thread_count = 8;
-    std::barrier<> start(thread_count);
-    std::array<bool, thread_count> valid{};
+    constexpr std::size_t THREAD_COUNT = 8;
+    std::barrier<> start(THREAD_COUNT);
+    std::array<bool, THREAD_COUNT> valid{};
     DirectivesGroup group(String("?brightness=1?flipy"));
-    DirectivesGroup expected_group = group;
-    auto expected_hash = expected_group.hash();
+    DirectivesGroup expectedGroup = group;
+    auto expectedHash = expectedGroup.hash();
     std::vector<std::jthread> workers;
-    workers.reserve(thread_count);
-    for (std::size_t thread = 0; thread < thread_count; ++thread) {
+    workers.reserve(THREAD_COUNT);
+    for (std::size_t thread = 0; thread < THREAD_COUNT; ++thread) {
         workers.emplace_back([&, copy = owner, thread] {
             start.arrive_and_wait();
             bool matches = true;
@@ -435,7 +434,7 @@ TEST(ImageDirectivePipelineTest, LongSharedOperationsPublishStableValuesAcrossTh
                            std::holds_alternative<NullImageOperation>(operations.front()) &&
                            std::holds_alternative<ErrorImageOperation>(operations.back()) &&
                            operations.data() == owner.operations().data() &&
-                           group.hash() == expected_hash;
+                           group.hash() == expectedHash;
                 for (std::size_t i = 1; i <= 96; ++i) {
                     matches &=
                         std::holds_alternative<BrightnessMultiplyImageOperation>(operations[i]);
@@ -495,14 +494,14 @@ TEST(ImageDirectivePipelineTest, ErrorReportsRetryFailuresAndShareSuccessfulSupp
 }
 
 TEST(ImageDirectivePipelineTest, ErrorReportPinsOriginalOwnerAcrossCallbackReplacement) {
-    for (bool clear_owner : {false, true}) {
+    for (bool clearOwner : {false, true}) {
         Directives owner("?crop=invalid");
         Directives original = owner;
         auto const& entry = original.entries()[0];
         unsigned calls = 0;
         ASSERT_TRUE(owner.report_error(entry, [&]() -> std::expected<void, StarException> {
             ++calls;
-            if (clear_owner)
+            if (clearOwner)
                 owner = Directives{};
             else
                 owner = "?brightness=invalid";
@@ -513,7 +512,7 @@ TEST(ImageDirectivePipelineTest, ErrorReportPinsOriginalOwnerAcrossCallbackRepla
             return std::unexpected(DirectiveReferenceFailure());
         }));
         EXPECT_EQ(calls, 1u);
-        if (clear_owner)
+        if (clearOwner)
             owner = "?brightness=invalid";
         ASSERT_TRUE(
             owner.report_error(owner.entries()[0], [&]() -> std::expected<void, StarException> {
@@ -553,9 +552,9 @@ TEST(ImageDirectivePipelineTest, ChildPrefixesAreAcceptedOnlyInTheirContext) {
 
     DirectivesGroup rejected = prefix;
     rejected.append(Directives("?prefix?flipy"));
-    Image partially_applied = source;
-    auto result = rejected.apply_existing_image(partially_applied);
+    Image partiallyApplied = source;
+    auto result = rejected.apply_existing_image(partiallyApplied);
     ASSERT_FALSE(result);
     EXPECT_TRUE(result.error().is<DirectivesException>());
-    expect_directive_image(partially_applied, brightened);
+    expect_directive_image(partiallyApplied, brightened);
 }

@@ -26,7 +26,7 @@ struct SimpleBTreeIndex {
     void insert_after(std::size_t i, Key k, Pointer p);
 
     std::size_t index_level() const;
-    void set_index_level(std::size_t index_level);
+    void set_index_level(std::size_t indexLevel);
 
     // count is number of elements to shift left *including* right's beginPointer
     void shift_left(Key const& mid, SimpleBTreeIndex& right, std::size_t count);
@@ -139,8 +139,8 @@ std::size_t SimpleBTreeIndex<Key, Pointer>::index_level() const {
 }
 
 template <typename Key, typename Pointer>
-void SimpleBTreeIndex<Key, Pointer>::set_index_level(std::size_t index_level) {
-    level = index_level;
+void SimpleBTreeIndex<Key, Pointer>::set_index_level(std::size_t indexLevel) {
+    level = indexLevel;
 }
 
 template <typename Key, typename Pointer>
@@ -378,7 +378,7 @@ struct InMemoryBTreeStorage {
     }
 
     [[nodiscard]] std::expected<Pointer, StarException> store_leaf(Leaf leaf) {
-        auto previous_pointer = leaf.self;
+        auto previousPointer = leaf.self;
         if (leaf.self != -1) {
             auto deleted = delete_leaf(leaf);
             if (!deleted)
@@ -390,9 +390,9 @@ struct InMemoryBTreeStorage {
         leaf.self = leafId;
         // Relocating a leaf must also redirect incoming links before old nodes are
         // reclaimed at root publication. Index pointers are updated by BTree.
-        if (keepLeafLinks && previous_pointer != -1) {
+        if (keepLeafLinks && previousPointer != -1) {
             for (auto& entry : leaves) {
-                if (entry.second.next == previous_pointer)
+                if (entry.second.next == previousPointer)
                     entry.second.set_next_leaf(leaf.self);
             }
         }
@@ -507,8 +507,8 @@ struct InMemoryBTreeStorage {
         return index.index_level();
     }
 
-    void set_index_level(Index& index, std::size_t index_level) {
-        index.set_index_level(index_level);
+    void set_index_level(Index& index, std::size_t indexLevel) {
+        index.set_index_level(indexLevel);
     }
 
     std::size_t leaf_element_count(Leaf const& leaf) {
@@ -602,13 +602,13 @@ struct SimpleBTree : public BTree<SimpleBTreeStorage> {
     };
 };
 
-const int RandFactor = 0xd5a2f037;
-const std::size_t TestCount = 500;
-const std::size_t WriteRepeat = 3;
-const std::size_t ShrinkCount = 5;
+const int RAND_FACTOR = 0xd5a2f037;
+const std::size_t TEST_COUNT = 500;
+const std::size_t WRITE_REPEAT = 3;
+const std::size_t SHRINK_COUNT = 5;
 
 String gen_value(int k) {
-    return Star::to_string(k * RandFactor);
+    return Star::to_string(k * RAND_FACTOR);
 }
 
 bool check_value(int k, String v) {
@@ -655,12 +655,12 @@ void test_btree(std::size_t maxIndexSize, std::size_t maxLeafSize) {
     ASSERT_TRUE(db.create_new_root());
 
     Set<int> keySet;
-    while (keySet.size() < TestCount)
+    while (keySet.size() < TEST_COUNT)
         keySet.add(std::rand());
 
     List<int> keys;
     for (int k : keySet) {
-        for (std::size_t j = 0; j < WriteRepeat; ++j)
+        for (std::size_t j = 0; j < WRITE_REPEAT; ++j)
             keys.push_back(k);
     }
 
@@ -668,15 +668,15 @@ void test_btree(std::size_t maxIndexSize, std::size_t maxLeafSize) {
     random.shuffle(keys);
     put_all(db, keys);
 
-    auto record_count = db.record_count();
-    ASSERT_TRUE(record_count);
-    EXPECT_EQ(*record_count, TestCount);
+    auto recordCount = db.record_count();
+    ASSERT_TRUE(recordCount);
+    EXPECT_EQ(*recordCount, TEST_COUNT);
 
     random.shuffle(keys);
     check_all(db, keys);
 
     // Random reads/writes with ShrinkCount cycles...
-    for (std::size_t i = 0; i < ShrinkCount; ++i) {
+    for (std::size_t i = 0; i < SHRINK_COUNT; ++i) {
         random.shuffle(keys);
         List<int> keysTemp(keys.begin(), keys.begin() + keys.size() / 2);
 
@@ -691,7 +691,7 @@ void test_btree(std::size_t maxIndexSize, std::size_t maxLeafSize) {
 
     auto totalRemoved = erase_all(db, keys);
     ASSERT_TRUE(totalRemoved);
-    EXPECT_EQ(*totalRemoved, TestCount);
+    EXPECT_EQ(*totalRemoved, TEST_COUNT);
 }
 
 TEST(BTreeTest, All) {
@@ -769,13 +769,13 @@ struct MutableRecordVisitor {
     std::expected<void, StarException> operator()(int const& key, String const& data) & {
         keys.push_back(key);
         EXPECT_EQ(data, gen_value(key));
-        if (fail_after && keys.size() == *fail_after)
+        if (failAfter && keys.size() == *failAfter)
             return std::unexpected(StarException("record visitor marker"));
         return {};
     }
 
     std::vector<int> keys;
-    std::optional<std::size_t> fail_after;
+    std::optional<std::size_t> failAfter;
 };
 
 struct MutableErrorHandler {
@@ -811,31 +811,31 @@ struct MutableNodeVisitor {
 
     std::expected<bool, StarException> operator()(SimpleBTree::Index const& index) & {
         indexes.push_back(index);
-        return !pruned_index || index.self != *pruned_index;
+        return !prunedIndex || index.self != *prunedIndex;
     }
 
     std::expected<bool, StarException> operator()(SimpleBTree::Leaf const& leaf) & {
         leaves.push_back(leaf);
-        if (fail_leaf)
+        if (failLeaf)
             return std::unexpected(StarException("node visitor marker"));
-        return !prune_leaf_siblings;
+        return !pruneLeafSiblings;
     }
 
     std::vector<SimpleBTree::Index> indexes;
     std::vector<SimpleBTree::Leaf> leaves;
-    std::optional<int> pruned_index;
-    bool prune_leaf_siblings = false;
-    bool fail_leaf = false;
+    std::optional<int> prunedIndex;
+    bool pruneLeafSiblings = false;
+    bool failLeaf = false;
 };
 
 static_assert(btree_node_visitor<MutableNodeVisitor, SimpleBTree::Index, SimpleBTree::Leaf>);
 static_assert(!btree_node_visitor<MutableRecordVisitor, SimpleBTree::Index, SimpleBTree::Leaf>);
 
 TEST(BTreeTest, RootLeafCountsAndShrink) {
-    for (bool leaf_links : {false, true}) {
-        SimpleBTree db(3, 2, leaf_links);
+    for (bool leafLinks : {false, true}) {
+        SimpleBTree db(3, 2, leafLinks);
         ASSERT_TRUE(db.create_new_root());
-        auto check_root_leaf = [&](std::uint64_t records) {
+        auto checkRootLeaf = [&](std::uint64_t records) {
             auto leaves = db.leaf_count();
             auto indexes = db.index_count();
             auto levels = db.index_levels();
@@ -849,9 +849,9 @@ TEST(BTreeTest, RootLeafCountsAndShrink) {
             EXPECT_EQ(*levels, 0u);
             EXPECT_EQ(*count, records);
         };
-        check_root_leaf(0);
+        checkRootLeaf(0);
         ASSERT_TRUE(db.insert(0, gen_value(0)));
-        check_root_leaf(1);
+        checkRootLeaf(1);
         for (int key = 1; key < 32; ++key)
             ASSERT_TRUE(db.insert(key, gen_value(key)));
         auto levels = db.index_levels();
@@ -870,15 +870,15 @@ TEST(BTreeTest, RootLeafCountsAndShrink) {
             ASSERT_TRUE(erased);
             EXPECT_TRUE(*erased);
         }
-        check_root_leaf(1);
+        checkRootLeaf(1);
         auto erased = db.erase(31);
         ASSERT_TRUE(erased);
         EXPECT_TRUE(*erased);
-        check_root_leaf(0);
+        checkRootLeaf(0);
         erased = db.erase(31);
         ASSERT_TRUE(erased);
         EXPECT_FALSE(*erased);
-        check_root_leaf(0);
+        checkRootLeaf(0);
     }
 }
 
@@ -893,57 +893,57 @@ TEST(BTreeTest, NodeFalsePrunesLocallyAndErrorsPropagate) {
     ASSERT_FALSE(all.indexes.empty());
     ASSERT_GT(all.indexes.front().level, 0u);
 
-    MutableNodeVisitor prune_root;
-    prune_root.pruned_index = all.indexes.front().self;
-    ASSERT_TRUE(db.for_all_nodes(prune_root));
-    EXPECT_EQ(prune_root.indexes.size(), 1u);
-    EXPECT_TRUE(prune_root.leaves.empty());
+    MutableNodeVisitor pruneRoot;
+    pruneRoot.prunedIndex = all.indexes.front().self;
+    ASSERT_TRUE(db.for_all_nodes(pruneRoot));
+    EXPECT_EQ(pruneRoot.indexes.size(), 1u);
+    EXPECT_TRUE(pruneRoot.leaves.empty());
 
     auto lowest =
         std::ranges::find_if(all.indexes, [](auto const& index) { return index.level == 0; });
     ASSERT_NE(lowest, all.indexes.end());
-    std::vector<int> expected_leaves;
+    std::vector<int> expectedLeaves;
     for (auto const& leaf : all.leaves) {
         bool pruned = false;
         for (std::size_t i = 0; i < lowest->pointer_count(); ++i)
             pruned |= leaf.self == lowest->pointer(i);
         if (!pruned)
-            expected_leaves.push_back(leaf.self);
+            expectedLeaves.push_back(leaf.self);
     }
-    ASSERT_FALSE(expected_leaves.empty());
-    MutableNodeVisitor prune_index;
-    prune_index.pruned_index = lowest->self;
-    ASSERT_TRUE(db.for_all_nodes(prune_index));
-    std::vector<int> actual_leaves;
-    for (auto const& leaf : prune_index.leaves)
-        actual_leaves.push_back(leaf.self);
-    EXPECT_EQ(actual_leaves, expected_leaves);
-    EXPECT_EQ(prune_index.indexes.size(), all.indexes.size());
+    ASSERT_FALSE(expectedLeaves.empty());
+    MutableNodeVisitor pruneIndex;
+    pruneIndex.prunedIndex = lowest->self;
+    ASSERT_TRUE(db.for_all_nodes(pruneIndex));
+    std::vector<int> actualLeaves;
+    for (auto const& leaf : pruneIndex.leaves)
+        actualLeaves.push_back(leaf.self);
+    EXPECT_EQ(actualLeaves, expectedLeaves);
+    EXPECT_EQ(pruneIndex.indexes.size(), all.indexes.size());
 
     // A leaf false skips its siblings, not the remaining ancestor subtrees.
-    expected_leaves.clear();
+    expectedLeaves.clear();
     for (auto const& index : all.indexes) {
         if (index.level == 0)
-            expected_leaves.push_back(index.pointer(0));
+            expectedLeaves.push_back(index.pointer(0));
     }
-    ASSERT_GT(expected_leaves.size(), 1u);
-    MutableNodeVisitor prune_leaves;
-    prune_leaves.prune_leaf_siblings = true;
-    ASSERT_TRUE(db.for_all_nodes(prune_leaves));
-    actual_leaves.clear();
-    for (auto const& leaf : prune_leaves.leaves)
-        actual_leaves.push_back(leaf.self);
-    EXPECT_EQ(actual_leaves, expected_leaves);
-    EXPECT_EQ(prune_leaves.indexes.size(), all.indexes.size());
+    ASSERT_GT(expectedLeaves.size(), 1u);
+    MutableNodeVisitor pruneLeaves;
+    pruneLeaves.pruneLeafSiblings = true;
+    ASSERT_TRUE(db.for_all_nodes(pruneLeaves));
+    actualLeaves.clear();
+    for (auto const& leaf : pruneLeaves.leaves)
+        actualLeaves.push_back(leaf.self);
+    EXPECT_EQ(actualLeaves, expectedLeaves);
+    EXPECT_EQ(pruneLeaves.indexes.size(), all.indexes.size());
 
-    MutableNodeVisitor fail_leaf;
-    fail_leaf.fail_leaf = true;
-    auto failed = db.for_all_nodes(fail_leaf);
+    MutableNodeVisitor failLeaf;
+    failLeaf.failLeaf = true;
+    auto failed = db.for_all_nodes(failLeaf);
     ASSERT_FALSE(failed);
     EXPECT_NE(std::string_view(failed.error().what()).find("node visitor marker"),
               std::string_view::npos);
-    EXPECT_EQ(fail_leaf.leaves.size(), 1u);
-    EXPECT_LT(fail_leaf.indexes.size(), all.indexes.size());
+    EXPECT_EQ(failLeaf.leaves.size(), 1u);
+    EXPECT_LT(failLeaf.indexes.size(), all.indexes.size());
 }
 
 template <btree_storage Storage>
@@ -963,28 +963,27 @@ void check_borrowed_callbacks() {
     ASSERT_TRUE(db.for_each(3, 9, range));
     EXPECT_EQ(range.keys, (std::vector<int>{3, 4, 5, 6, 7, 8}));
 
-    int temporary_calls = 0;
-    ASSERT_TRUE(
-        db.for_all([state = std::make_unique<int>(0),
-                    &temporary_calls](int const&,
-                                      String const&) mutable -> std::expected<void, StarException> {
-            temporary_calls = ++*state;
+    int temporaryCalls = 0;
+    ASSERT_TRUE(db.for_all(
+        [state = std::make_unique<int>(0),
+         &temporaryCalls](int const&, String const&) mutable -> std::expected<void, StarException> {
+            temporaryCalls = ++*state;
             return {};
         }));
-    EXPECT_EQ(temporary_calls, 16);
+    EXPECT_EQ(temporaryCalls, 16);
 
-    MutableRecordVisitor fail_all;
-    fail_all.fail_after = 2;
-    auto failed = db.for_all(fail_all);
+    MutableRecordVisitor failAll;
+    failAll.failAfter = 2;
+    auto failed = db.for_all(failAll);
     ASSERT_FALSE(failed);
-    EXPECT_EQ(fail_all.keys, (std::vector<int>{0, 1}));
+    EXPECT_EQ(failAll.keys, (std::vector<int>{0, 1}));
     EXPECT_NE(std::string_view(failed.error().what()).find("record visitor marker"),
               std::string_view::npos);
-    MutableRecordVisitor fail_range;
-    fail_range.fail_after = 2;
-    failed = db.for_each(3, 9, fail_range);
+    MutableRecordVisitor failRange;
+    failRange.failAfter = 2;
+    failed = db.for_each(3, 9, failRange);
     ASSERT_FALSE(failed);
-    EXPECT_EQ(fail_range.keys, (std::vector<int>{3, 4}));
+    EXPECT_EQ(failRange.keys, (std::vector<int>{3, 4}));
     EXPECT_NE(std::string_view(failed.error().what()).find("record visitor marker"),
               std::string_view::npos);
 
@@ -994,36 +993,36 @@ void check_borrowed_callbacks() {
     EXPECT_EQ(recovered.keys, all.keys);
     EXPECT_TRUE(errors.messages.empty());
 
-    MutableRecordVisitor fail_recovery;
-    fail_recovery.fail_after = 1;
-    MutableErrorHandler fail_handler;
-    fail_handler.fail = true;
-    failed = db.recover_all(fail_recovery, fail_handler);
+    MutableRecordVisitor failRecovery;
+    failRecovery.failAfter = 1;
+    MutableErrorHandler failHandler;
+    failHandler.fail = true;
+    failed = db.recover_all(failRecovery, failHandler);
     ASSERT_FALSE(failed);
-    EXPECT_EQ(fail_recovery.keys, (std::vector<int>{0}));
-    EXPECT_EQ(fail_handler.messages, (std::vector<std::string>{"Error reading leaf node"}));
+    EXPECT_EQ(failRecovery.keys, (std::vector<int>{0}));
+    EXPECT_EQ(failHandler.messages, (std::vector<std::string>{"Error reading leaf node"}));
     EXPECT_NE(std::string_view(failed.error().what()).find("recovery handler marker"),
               std::string_view::npos);
 
     // Suppressing a record error skips the rest of that leaf, then continues.
     MutableRecordVisitor suppressed;
-    suppressed.fail_after = 1;
-    MutableErrorHandler suppress_handler;
-    ASSERT_TRUE(db.recover_all(suppressed, suppress_handler));
-    EXPECT_EQ(suppress_handler.messages, (std::vector<std::string>{"Error reading leaf node"}));
+    suppressed.failAfter = 1;
+    MutableErrorHandler suppressHandler;
+    ASSERT_TRUE(db.recover_all(suppressed, suppressHandler));
+    EXPECT_EQ(suppressHandler.messages, (std::vector<std::string>{"Error reading leaf node"}));
     ASSERT_FALSE(suppressed.keys.empty());
     EXPECT_EQ(suppressed.keys.front(), 0);
     EXPECT_EQ(suppressed.keys.back(), 15);
     EXPECT_LT(suppressed.keys.size(), all.keys.size());
 
-    BTree<Storage> missing_root(std::in_place, 3, 2);
-    MutableRecordVisitor missing_records;
-    MutableErrorHandler missing_handler;
-    missing_handler.fail = true;
-    failed = missing_root.recover_all(missing_records, missing_handler);
+    BTree<Storage> missingRoot(std::in_place, 3, 2);
+    MutableRecordVisitor missingRecords;
+    MutableErrorHandler missingHandler;
+    missingHandler.fail = true;
+    failed = missingRoot.recover_all(missingRecords, missingHandler);
     ASSERT_FALSE(failed);
-    EXPECT_TRUE(missing_records.keys.empty());
-    EXPECT_EQ(missing_handler.messages,
+    EXPECT_TRUE(missingRecords.keys.empty());
+    EXPECT_EQ(missingHandler.messages,
               (std::vector<std::string>{"Error loading root index or leaf node"}));
     EXPECT_NE(std::string_view(failed.error().what()).find("recovery handler marker"),
               std::string_view::npos);
@@ -1037,14 +1036,14 @@ TEST(BTreeTest, BorrowedMutableNoncopyableCallbacks) {
 template <btree_storage Storage>
 void check_ordered_boundaries() {
     using Key = typename Storage::Key;
-    auto key_value = [](Key const& key) {
+    auto keyValue = [](Key const& key) {
         if constexpr (std::same_as<Key, int>)
             return key;
         else
             return key.value;
     };
-    for (bool leaf_links : {false, true}) {
-        BTree<Storage> db(std::in_place, 3, 2, leaf_links);
+    for (bool leafLinks : {false, true}) {
+        BTree<Storage> db(std::in_place, 3, 2, leafLinks);
         ASSERT_TRUE(db.create_new_root());
         auto empty = db.find(Key{-100}, Key{100});
         ASSERT_TRUE(empty);
@@ -1074,7 +1073,7 @@ void check_ordered_boundaries() {
                 for (int expected = -12; expected <= 28; expected += 4) {
                     if (expected >= value && expected < upper) {
                         ASSERT_LT(position, records->size());
-                        EXPECT_EQ(key_value((*records)[position].first), expected);
+                        EXPECT_EQ(keyValue((*records)[position].first), expected);
                         EXPECT_EQ((*records)[position].second, gen_value(expected));
                         ++position;
                     }
@@ -1095,7 +1094,7 @@ void check_ordered_boundaries() {
         ASSERT_EQ(erased->size(), 5u);
         for (std::size_t i = 0; i < erased->size(); ++i) {
             int value = -4 + static_cast<int>(i) * 4;
-            EXPECT_EQ(key_value((*erased)[i].first), value);
+            EXPECT_EQ(keyValue((*erased)[i].first), value);
             EXPECT_EQ((*erased)[i].second, gen_value(value));
             auto contains = db.contains(Key{value});
             ASSERT_TRUE(contains);
@@ -1106,7 +1105,7 @@ void check_ordered_boundaries() {
         EXPECT_EQ(**owned, gen_value(0));
         EXPECT_EQ((*erased)[1].second, gen_value(0));
         ASSERT_EQ(all->size(), 11u);
-        EXPECT_EQ(key_value((*all)[3].first), 0);
+        EXPECT_EQ(keyValue((*all)[3].first), 0);
         EXPECT_EQ((*all)[3].second, gen_value(0));
     }
 }

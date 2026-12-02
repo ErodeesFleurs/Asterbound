@@ -31,7 +31,7 @@ bool check_result(boot_test_result auto const& result, std::string_view operatio
 }
 
 const GameTestRegistration
-    boot_numeric_values("RootLoaderTest", "BootNumericValuesAndReread", [](GameTest& fixture) {
+    BOOT_NUMERIC_VALUES("RootLoaderTest", "BootNumericValuesAndReread", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!check_result(directory, "create private boot fixture directory"))
             return;
@@ -101,15 +101,15 @@ const GameTestRegistration
                                            boot),
                           "replace boot file with null log counts"))
             return;
-        auto null_logs = loader->parse_or_die(arguments);
-        if (!check_result(null_logs, "parse null log counts"))
+        auto nullLogs = loader->parse_or_die(arguments);
+        if (!check_result(nullLogs, "parse null log counts"))
             return;
-        fixture.check(null_logs->first.logFileBackups == 10 &&
-                          null_logs->first.logFileSizeLimit == 32u * 1024u * 1024u,
+        fixture.check(nullLogs->first.logFileBackups == 10 &&
+                          nullLogs->first.logFileSizeLimit == 32u * 1024u * 1024u,
                       "use the numeric boot log defaults for explicit null");
     });
 
-const GameTestRegistration boot_invalid_values(
+const GameTestRegistration BOOT_INVALID_VALUES(
     "RootLoaderTest", "BootInvalidValuesReportPathAndKey", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!check_result(directory, "create private boot fixture directory"))
@@ -122,19 +122,19 @@ const GameTestRegistration boot_invalid_values(
             return;
         String const arguments[] = {"-bootconfig", boot};
 
-        auto const above_unsigned =
+        auto const aboveUnsigned =
             std::to_string(std::uint64_t(std::numeric_limits<unsigned>::max()) + 1);
         struct Case {
             std::string_view key;
             std::string_view value;
-            bool asset_setting;
+            bool assetSetting;
         };
         Case const cases[] = {
             {"workerPoolSize", "-1", true},
-            {"workerPoolSize", above_unsigned, true},
+            {"workerPoolSize", aboveUnsigned, true},
             {"workerPoolSize", "1.5", true},
             {"logFileBackups", "-1", false},
-            {"logFileBackups", above_unsigned, false},
+            {"logFileBackups", aboveUnsigned, false},
             {"logFileBackups", "1.5", false},
             {"referenceImagePixelBudget", "-1", true},
             {"referenceImagePixelBudget", "1.5", true},
@@ -148,9 +148,9 @@ const GameTestRegistration boot_invalid_values(
             {"assetSources", "null", false},
             {"pathIgnore", R"(["/valid",17])", true},
         };
-        for (auto const& [key, value, asset_setting] : cases) {
+        for (auto const& [key, value, assetSetting] : cases) {
             auto field = std::format(R"("{}":{})", key, value);
-            if (asset_setting)
+            if (assetSetting)
                 field = std::format(R"("assetsSettings":{{{}}})", field);
             auto contents = String(std::format(R"({{"storageDirectory":"storage",{}}})", field));
             if (!check_result(File::write_file(contents, boot), "write invalid boot field"))
@@ -176,7 +176,7 @@ const GameTestRegistration boot_invalid_values(
                                   message));
     });
 
-const GameTestRegistration boot_defaults_layering(
+const GameTestRegistration BOOT_DEFAULTS_LAYERING(
     "RootLoaderTest", "BootDefaultsLayeringAndQuietPrecedence", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!check_result(directory, "create private boot fixture directory"))
@@ -243,14 +243,14 @@ const GameTestRegistration boot_defaults_layering(
                           settings.logLevel == LogLevel::Error,
                       "retain command-option defaults when no flags are supplied");
 
-        String const verbose_arguments[] = {"-bootconfig", boot, "-verbose"};
-        auto verbose = loader->parse_or_die(verbose_arguments);
+        String const verboseArguments[] = {"-bootconfig", boot, "-verbose"};
+        auto verbose = loader->parse_or_die(verboseArguments);
         if (!check_result(verbose, "parse verbose flag"))
             return;
         fixture.check(!verbose->first.quiet, "verbose overrides quiet factory default");
-        String const both_arguments[] = {"-bootconfig", boot,      "-quiet",    "-verbose",
-                                         "-logfile",    "cli.log", "-loglevel", "warn"};
-        auto both = loader->parse_or_die(both_arguments);
+        String const bothArguments[] = {"-bootconfig", boot,      "-quiet",    "-verbose",
+                                        "-logfile",    "cli.log", "-loglevel", "warn"};
+        auto both = loader->parse_or_die(bothArguments);
         if (!check_result(both, "parse quiet and verbose flags together"))
             return;
         fixture.check(both->first.quiet, "quiet wins even when verbose is supplied later");
@@ -260,7 +260,7 @@ const GameTestRegistration boot_defaults_layering(
     });
 
 const GameTestRegistration
-    runtime_config_requires_path("RootLoaderTest", "RuntimeConfigRequiresPath", [](GameTest&) {
+    RUNTIME_CONFIG_REQUIRES_PATH("RootLoaderTest", "RuntimeConfigRequiresPath", [](GameTest&) {
         auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
         ASSERT_TRUE(loader) << loader.error().what();
         String const arguments[] = {"-runtimeconfig"};
@@ -272,33 +272,33 @@ const GameTestRegistration
         EXPECT_FALSE(parsed->options.switches.contains("runtimeconfig"));
     });
 
-const GameTestRegistration runtime_config_override(
+const GameTestRegistration RUNTIME_CONFIG_OVERRIDE(
     "RootLoaderTest", "RuntimeConfigOverridePersistsAndReloadsHeadRotation", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto storage = File::relative_to(*directory, "storage");
         auto boot = File::relative_to(*directory, "sbinit.config");
-        auto boot_config =
+        auto bootConfig =
             Json(JsonObject{{"storageDirectory", storage}, {"includeUGC", false}}).print_json();
-        ASSERT_TRUE(boot_config) << boot_config.error().what();
-        ASSERT_TRUE(File::write_file(*boot_config, boot));
+        ASSERT_TRUE(bootConfig) << bootConfig.error().what();
+        ASSERT_TRUE(File::write_file(*bootConfig, boot));
 
-        String const default_file = "default.config";
-        auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, default_file});
+        String const defaultFile = "default.config";
+        auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, defaultFile});
         ASSERT_TRUE(loader) << loader.error().what();
-        String const default_arguments[] = {"-bootconfig", boot};
-        auto defaults = loader->parse_or_die(default_arguments);
+        String const defaultArguments[] = {"-bootconfig", boot};
+        auto defaults = loader->parse_or_die(defaultArguments);
         ASSERT_TRUE(defaults) << defaults.error().what();
-        EXPECT_EQ(defaults->first.runtimeConfigFile, default_file);
+        EXPECT_EQ(defaults->first.runtimeConfigFile, defaultFile);
 
-        String const override_file = "custom profile.config";
-        String const arguments[] = {"-bootconfig", boot, "-runtimeconfig", override_file};
+        String const overrideFile = "custom profile.config";
+        String const arguments[] = {"-bootconfig", boot, "-runtimeconfig", overrideFile};
         auto initialized = loader->init_or_die(arguments);
         ASSERT_TRUE(initialized) << initialized.error().what();
         auto selected = initialized->second.first_parameter("runtimeconfig");
         ASSERT_TRUE(selected);
-        EXPECT_EQ(selected->get(), override_file);
+        EXPECT_EQ(selected->get(), overrideFile);
         auto& root = *initialized->first;
         String const key = "humanoidHeadRotation";
 
@@ -309,13 +309,13 @@ const GameTestRegistration runtime_config_override(
         EXPECT_EQ(root.humanoid_head_rotation_enabled(), false);
         ASSERT_TRUE(root.reload());
 
-        auto path = File::relative_to(storage, override_file);
+        auto path = File::relative_to(storage, overrideFile);
         auto contents = File::read_file_string(path);
         ASSERT_TRUE(contents) << contents.error().what();
         auto saved = Json::parse_json(*contents);
         ASSERT_TRUE(saved) << saved.error().what();
         EXPECT_EQ(saved->get_bool(key), false);
-        EXPECT_EQ(File::is_regular_file(File::relative_to(storage, default_file)), false);
+        EXPECT_EQ(File::is_regular_file(File::relative_to(storage, defaultFile)), false);
         auto original = root.configuration();
         ASSERT_TRUE(original) << original.error().what();
         ASSERT_NE(*current, *original);

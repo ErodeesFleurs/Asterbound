@@ -67,13 +67,13 @@ struct WorldServerTestAccess {
         auto database = root.liquids_database();
         if (!database)
             return std::unexpected(std::move(database.error()));
-        auto liquid_world = LiquidWorld::create(world);
-        if (!liquid_world)
-            return std::unexpected(std::move(liquid_world.error()));
+        auto liquidWorld = LiquidWorld::create(world);
+        if (!liquidWorld)
+            return std::unexpected(std::move(liquidWorld.error()));
         auto engine =
             std::make_shared<LiquidCellEngine<LiquidId>>(seed,
                                                          (*database)->liquid_engine_parameters(),
-                                                         std::move(*liquid_world));
+                                                         std::move(*liquidWorld));
         for (auto const& settings : (*database)->all_liquid_settings())
             engine->set_liquid_tick_delta(settings.id, settings.tickDelta);
         // World generation schedules visits even for empty sectors. Replay those
@@ -87,9 +87,9 @@ struct WorldServerTestAccess {
 
 namespace {
 
-constexpr unsigned NetworkTicks = 8;
-constexpr unsigned NetworkEntities = 64;
-constexpr float NetworkDt = 1.0f / 60.0f;
+constexpr unsigned NETWORK_TICKS = 8;
+constexpr unsigned NETWORK_ENTITIES = 64;
+constexpr float NETWORK_DT = 1.0f / 60.0f;
 
 struct SnapshotClient {
     ConnectionId id;
@@ -116,7 +116,7 @@ struct SnapshotFixture {
 
 std::expected<std::pair<std::unique_ptr<UniverseConnection>, std::unique_ptr<UniverseConnection>>,
               StarException>
-openSnapshotTransport(Root& root, NetCompatibilityRules rules) {
+open_snapshot_transport(Root& root, NetCompatibilityRules rules) {
     auto listener = TcpSocket::listen(root.logger(), {HostAddress::localhost(), 0});
     if (!listener)
         return std::unexpected(std::move(listener.error()));
@@ -154,8 +154,8 @@ openSnapshotTransport(Root& root, NetCompatibilityRules rules) {
                      std::make_unique<UniverseConnection>(std::move(*receiver))};
 }
 
-std::expected<ByteArray, StarException> snapshotPacketBytes(Packet const& packet,
-                                                            NetCompatibilityRules rules) {
+std::expected<ByteArray, StarException> snapshot_packet_bytes(Packet const& packet,
+                                                              NetCompatibilityRules rules) {
     DataStreamBuffer buffer;
     buffer.set_stream_compatibility_version(rules);
     auto written = packet.write(buffer);
@@ -164,8 +164,8 @@ std::expected<ByteArray, StarException> snapshotPacketBytes(Packet const& packet
     return buffer.take_data();
 }
 
-bool snapshotFieldsEqual(std::shared_ptr<Packet> const& before,
-                         std::shared_ptr<Packet> const& after, bool sameBytes) {
+bool snapshot_fields_equal(std::shared_ptr<Packet> const& before,
+                           std::shared_ptr<Packet> const& after, bool sameBytes) {
     // JSON objects and unordered maps are decoded into new containers. Their
     // traversal order is not a wire round-trip invariant; compare every field.
     if (auto expected = as<WorldStartPacket>(before)) {
@@ -198,8 +198,8 @@ bool snapshotFieldsEqual(std::shared_ptr<Packet> const& before,
     return sameBytes;
 }
 
-void digestSnapshotSource(SnapshotFixture& fixture, SnapshotClient const& client,
-                          Packet const& packet, ByteArray const& payload) {
+void digest_snapshot_source(SnapshotFixture& fixture, SnapshotClient const& client,
+                            Packet const& packet, ByteArray const& payload) {
     auto feedInteger = [&](std::uint64_t value) {
         for (unsigned shift = 0; shift < 64; shift += 8)
             fixture.sourceWireDigest =
@@ -217,8 +217,8 @@ void digestSnapshotSource(SnapshotFixture& fixture, SnapshotClient const& client
 // The real TCP codec and UniverseConnection queue are consumers of every world
 // packet. Entity creation/deltas additionally run the same factory/state readers
 // used by WorldClient, without constructing a fake UniverseClient or renderer.
-std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& fixture,
-                                                   SnapshotClient& client) {
+std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture& fixture,
+                                                    SnapshotClient& client) {
     auto outgoing = fixture.world->get_outgoing_packets(client.id);
     if (!outgoing)
         return std::unexpected(std::move(outgoing.error()));
@@ -254,18 +254,18 @@ std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& 
         auto const& packet = delivered[index];
         if (packet->type() != (*outgoing)[index]->type())
             return std::unexpected(StarException("Snapshot transport changed packet ordering"));
-        auto before = snapshotPacketBytes(*(*outgoing)[index], client.rules);
+        auto before = snapshot_packet_bytes(*(*outgoing)[index], client.rules);
         if (!before)
             return std::unexpected(std::move(before.error()));
-        auto after = snapshotPacketBytes(*packet, client.rules);
+        auto after = snapshot_packet_bytes(*packet, client.rules);
         if (!after)
             return std::unexpected(std::move(after.error()));
-        if (!snapshotFieldsEqual((*outgoing)[index], packet, *before == *after))
+        if (!snapshot_fields_equal((*outgoing)[index], packet, *before == *after))
             return std::unexpected(
                 StarException::format("Snapshot TCP payload changed: type={} rules={} index={}",
                                       static_cast<unsigned>(packet->type()), client.rules.version(),
                                       index));
-        digestSnapshotSource(fixture, client, *(*outgoing)[index], *before);
+        digest_snapshot_source(fixture, client, *(*outgoing)[index], *before);
         ++fixture.packets;
         fixture.payloadBytes += before->size();
         if (auto create = as<EntityCreatePacket>(packet)) {
@@ -306,8 +306,8 @@ std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& 
     return {};
 }
 
-std::expected<void, StarException> moveSnapshotWindow(SnapshotFixture& fixture,
-                                                      SnapshotClient& client, unsigned phase) {
+std::expected<void, StarException> move_snapshot_window(SnapshotFixture& fixture,
+                                                        SnapshotClient& client, unsigned phase) {
     // Four heavily overlapping groups. The distant window forces real visibility
     // exits/re-entry; presence entities remain monitored outside the camera.
     int offset = phase % 2 ? 512 : 0;
@@ -321,8 +321,8 @@ std::expected<void, StarException> moveSnapshotWindow(SnapshotFixture& fixture,
                                                       std::move(*delta))});
 }
 
-std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
-                                                                     unsigned clientCount) {
+std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& root,
+                                                                       unsigned clientCount) {
     SnapshotFixture fixture;
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
@@ -347,10 +347,10 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
         if (fixture.world)
             (void)fixture.world->close();
     });
-    auto seeded_liquid = WorldServerTestAccess::seed_snapshot_liquid_engine(root, *fixture.world,
-                                                                            0x4e45544c49515549ull);
-    if (!seeded_liquid)
-        return std::unexpected(std::move(seeded_liquid.error()));
+    auto seededLiquid = WorldServerTestAccess::seed_snapshot_liquid_engine(root, *fixture.world,
+                                                                           0x4e45544c49515549ull);
+    if (!seededLiquid)
+        return std::unexpected(std::move(seededLiquid.error()));
     fixture.world->set_spawning_enabled(false);
     fixture.world->set_tile_protection_enabled(false);
     auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
@@ -370,7 +370,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
   })");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    for (unsigned i = 0; i < NetworkEntities; ++i) {
+    for (unsigned i = 0; i < NETWORK_ENTITIES; ++i) {
         auto projectile = (*database)->create_projectile("grenade", *config);
         if (!projectile)
             return std::unexpected(std::move(projectile.error()));
@@ -399,7 +399,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
         (*state)->set_net_compatibility_rules(rules);
         (*state)->set_player(fixture.presence[0]);
         (*state)->set_client_presence_entities(List<EntityId>::from(fixture.presence));
-        auto transport = openSnapshotTransport(root, rules);
+        auto transport = open_snapshot_transport(root, rules);
         if (!transport)
             return std::unexpected(std::move(transport.error()));
         fixture.clients.push_back({id,
@@ -413,15 +413,15 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
                 ->handle_incoming_packets(id, {std::make_shared<WorldStartAcknowledgePacket>()});
         if (!acknowledged)
             return std::unexpected(std::move(acknowledged.error()));
-        auto moved = moveSnapshotWindow(fixture, fixture.clients.back(), 0);
+        auto moved = move_snapshot_window(fixture, fixture.clients.back(), 0);
         if (!moved)
             return std::unexpected(std::move(moved.error()));
     }
-    auto updated = fixture.world->update(NetworkDt);
+    auto updated = fixture.world->update(NETWORK_DT);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
     for (auto& client : fixture.clients) {
-        auto consumed = consumeSnapshot(root, fixture, client);
+        auto consumed = consume_snapshot(root, fixture, client);
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));
     }
@@ -431,7 +431,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
     return result;
 }
 
-void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& session) {
+void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession& session) {
     auto clientCount = static_cast<unsigned>(state.range(0));
     std::uint64_t packets = 0, payloadBytes = 0, creates = 0, destroys = 0, deltas = 0, sectors = 0,
                   liquids = 0;
@@ -443,7 +443,7 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
     for (auto _ : state) {
         (void)_;
         state.PauseTiming();
-        auto prepared = prepareSnapshotFixture(session.root, clientCount);
+        auto prepared = prepare_snapshot_fixture(session.root, clientCount);
         if (!prepared) {
             session.fail(state, prepared.error());
             break;
@@ -460,9 +460,9 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
         fixture.packets = fixture.payloadBytes = fixture.creates = fixture.destroys =
             fixture.deltas = fixture.sectors = fixture.liquids = 0;
         fixture.sourceWireDigest = 14695981039346656037ull;
-        for (unsigned tick = 0; tick < NetworkTicks; ++tick) {
+        for (unsigned tick = 0; tick < NETWORK_TICKS; ++tick) {
             for (auto& client : fixture.clients) {
-                auto moved = moveSnapshotWindow(fixture, client, tick);
+                auto moved = move_snapshot_window(fixture, client, tick);
                 if (!moved) {
                     session.fail(state, moved.error());
                     success = false;
@@ -479,7 +479,7 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
                 break;
             }
             state.ResumeTiming();
-            auto updated = fixture.world->update(NetworkDt);
+            auto updated = fixture.world->update(NETWORK_DT);
             benchmark::ClobberMemory();
             state.PauseTiming();
             if (!updated) {
@@ -488,7 +488,7 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
                 break;
             }
             for (auto& client : fixture.clients) {
-                auto consumed = consumeSnapshot(session.root, fixture, client);
+                auto consumed = consume_snapshot(session.root, fixture, client);
                 if (!consumed) {
                     session.fail(state, consumed.error());
                     success = false;
@@ -526,7 +526,7 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
         if (!success)
             break;
     }
-    state.SetItemsProcessed(state.iterations() * NetworkTicks * clientCount);
+    state.SetItemsProcessed(state.iterations() * NETWORK_TICKS * clientCount);
     state.counters["packets"] =
         benchmark::Counter(double(packets), benchmark::Counter::kAvgIterations);
     state.counters["payload_bytes"] =
@@ -553,10 +553,10 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
 }  // namespace
 
 std::expected<void, StarException>
-registerNetworkPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
+register_network_performance_benchmarks(PerformanceBenchmarkSession& session) {
     benchmark::RegisterBenchmark("Network/SnapshotManyClients",
                                  [&session](benchmark::State& state) {
-                                     snapshotManyClients(state, session);
+                                     snapshot_many_clients(state, session);
                                  })
         ->Arg(4)
         ->Arg(16)

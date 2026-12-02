@@ -27,21 +27,21 @@ auto& storage_allocations() {
     return owners;
 }
 
-template <typename T, bool Propagate = false>
+template <typename T, bool propagate = false>
 struct StorageAllocator {
     using value_type = T;
-    using propagate_on_container_copy_assignment = std::bool_constant<Propagate>;
-    using propagate_on_container_move_assignment = std::bool_constant<Propagate>;
+    using propagate_on_container_copy_assignment = std::bool_constant<propagate>;
+    using propagate_on_container_move_assignment = std::bool_constant<propagate>;
     template <typename U>
     struct rebind {
-        using other = StorageAllocator<U, Propagate>;
+        using other = StorageAllocator<U, propagate>;
     };
     AllocationState* state = nullptr;
 
     StorageAllocator() = default;
     explicit StorageAllocator(AllocationState& owner) : state(&owner) {}
     template <typename U>
-    StorageAllocator(StorageAllocator<U, Propagate> const& other) : state(other.state) {}
+    StorageAllocator(StorageAllocator<U, propagate> const& other) : state(other.state) {}
     StorageAllocator select_on_container_copy_construction() const {
         return state && state->selected ? StorageAllocator(*state->selected) : *this;
     }
@@ -66,7 +66,7 @@ struct StorageAllocator {
         std::allocator<T>{}.deallocate(memory, count);
     }
     template <typename U>
-    bool operator==(StorageAllocator<U, Propagate> const& rhs) const {
+    bool operator==(StorageAllocator<U, propagate> const& rhs) const {
         return state == rhs.state;
     }
 };
@@ -212,10 +212,10 @@ TEST(SetStorage, SharedTableDefersRecursiveMappedValueCopyChecks) {
     child->second.children.emplace(4, RecursiveRecord{});
     auto copied = original;
     original.children.find(3)->second.marker = 20;
-    auto copied_child = copied.children.find(3);
-    ASSERT_NE(copied_child, copied.children.end());
-    EXPECT_EQ(copied_child->second.marker, 10);
-    auto const& grandchildren = copied_child->second.children;
+    auto copiedChild = copied.children.find(3);
+    ASSERT_NE(copiedChild, copied.children.end());
+    EXPECT_EQ(copiedChild->second.marker, 10);
+    auto const& grandchildren = copiedChild->second.children;
     EXPECT_NE(grandchildren.find(4), grandchildren.end());
 }
 
@@ -331,61 +331,60 @@ TEST(SetStorage, EmptyAndFullRangesIncludeUnallocatedStorage) {
 }
 
 TEST(SetStorage, CopyPreservesPoliciesAndHonorsAllocatorSelectionAndPropagation) {
-    AllocationState source_state;
-    AllocationState selected_state;
-    AllocationState destination_state;
-    source_state.selected = &selected_state;
+    AllocationState sourceState;
+    AllocationState selectedState;
+    AllocationState destinationState;
+    sourceState.selected = &selectedState;
     using Storage = FlatHashSet<int, ModuloHash, ModuloEqual, StorageAllocator<int>>;
     {
-        Storage original(0, ModuloHash{10, 7}, ModuloEqual{10},
-                         StorageAllocator<int>(source_state));
+        Storage original(0, ModuloHash{10, 7}, ModuloEqual{10}, StorageAllocator<int>(sourceState));
         original.insert({1, 2, 3});
-        auto original_first = original.begin();
-        auto const& aliased_original = original;
-        original = aliased_original;
+        auto originalFirst = original.begin();
+        auto const& aliasedOriginal = original;
+        original = aliasedOriginal;
         EXPECT_EQ(original.size(), 3u);
-        EXPECT_EQ(original.begin(), original_first);
+        EXPECT_EQ(original.begin(), originalFirst);
         EXPECT_TRUE(original.contains(11));
 
         Storage copy(original);
-        EXPECT_EQ(copy.get_allocator().state, &selected_state);
+        EXPECT_EQ(copy.get_allocator().state, &selectedState);
         EXPECT_EQ(copy.hash_function().modulus, 10);
         EXPECT_EQ(copy.hash_function().salt, 7);
         EXPECT_EQ(copy.key_eq().modulus, 10);
         EXPECT_TRUE(copy.contains(11));
 
-        Storage explicit_copy(original, StorageAllocator<int>(destination_state));
-        EXPECT_EQ(explicit_copy.get_allocator().state, &destination_state);
-        EXPECT_TRUE(explicit_copy.contains(12));
+        Storage explicitCopy(original, StorageAllocator<int>(destinationState));
+        EXPECT_EQ(explicitCopy.get_allocator().state, &destinationState);
+        EXPECT_TRUE(explicitCopy.contains(12));
 
         Storage assigned(0, ModuloHash{100, 91}, ModuloEqual{100},
-                         StorageAllocator<int>(destination_state));
+                         StorageAllocator<int>(destinationState));
         assigned.insert(99);
         assigned = original;
-        EXPECT_EQ(assigned.get_allocator().state, &destination_state);
+        EXPECT_EQ(assigned.get_allocator().state, &destinationState);
         EXPECT_EQ(assigned.hash_function().salt, 7);
         EXPECT_EQ(assigned.key_eq().modulus, 10);
         EXPECT_TRUE(assigned.contains(13));
         EXPECT_FALSE(assigned.contains(99));
     }
-    EXPECT_EQ(source_state.outstanding, 0);
-    EXPECT_EQ(selected_state.outstanding, 0);
-    EXPECT_EQ(destination_state.outstanding, 0);
+    EXPECT_EQ(sourceState.outstanding, 0);
+    EXPECT_EQ(selectedState.outstanding, 0);
+    EXPECT_EQ(destinationState.outstanding, 0);
 
     using Propagating = FlatHashSet<int, ModuloHash, ModuloEqual, StorageAllocator<int, true>>;
     {
         Propagating source(0, ModuloHash{10, 7}, ModuloEqual{10},
-                           StorageAllocator<int, true>(source_state));
+                           StorageAllocator<int, true>(sourceState));
         source.insert(1);
         Propagating destination(0, ModuloHash{100, 91}, ModuloEqual{100},
-                                StorageAllocator<int, true>(destination_state));
+                                StorageAllocator<int, true>(destinationState));
         destination.insert(9);
         destination = source;
-        EXPECT_EQ(destination.get_allocator().state, &source_state);
+        EXPECT_EQ(destination.get_allocator().state, &sourceState);
         EXPECT_TRUE(destination.contains(11));
     }
-    EXPECT_EQ(source_state.outstanding, 0);
-    EXPECT_EQ(destination_state.outstanding, 0);
+    EXPECT_EQ(sourceState.outstanding, 0);
+    EXPECT_EQ(destinationState.outstanding, 0);
 }
 
 TEST(SetStorage, CopyConstructionAndAssignmentDoNotRequireKeyAssignment) {
@@ -418,10 +417,10 @@ TEST(SetStorage, UnorderedEqualityChecksCompleteValuesWithContextualInequality) 
 
 TEST(SetStorage, ExtractTransfersOwnershipWithConstPublicKeys) {
     using Storage = FlatHashSet<OwnedKey, OwnedHash, OwnedEqual, StorageAllocator<OwnedKey>>;
-    AllocationState source_state;
-    AllocationState destination_state;
+    AllocationState sourceState;
+    AllocationState destinationState;
     {
-        Storage source(0, OwnedHash{}, OwnedEqual{}, StorageAllocator<OwnedKey>(source_state));
+        Storage source(0, OwnedHash{}, OwnedEqual{}, StorageAllocator<OwnedKey>(sourceState));
         for (int key = 0; key != 5; ++key)
             source.emplace(key);
         auto position = source.find(2);
@@ -434,12 +433,12 @@ TEST(SetStorage, ExtractTransfersOwnershipWithConstPublicKeys) {
         EXPECT_EQ(source.size(), 4u);
 
         Storage destination(0, OwnedHash{}, OwnedEqual{},
-                            StorageAllocator<OwnedKey>(destination_state));
+                            StorageAllocator<OwnedKey>(destinationState));
         destination.emplace(9);
         destination = std::move(source);
         EXPECT_TRUE(source.empty());
         EXPECT_EQ(destination.size(), 4u);
-        EXPECT_EQ(destination.get_allocator().state, &destination_state);
+        EXPECT_EQ(destination.get_allocator().state, &destinationState);
         for (int key : {0, 1, 3, 4}) {
             auto found = destination.find(key);
             ASSERT_NE(found, destination.end());
@@ -448,17 +447,17 @@ TEST(SetStorage, ExtractTransfersOwnershipWithConstPublicKeys) {
         }
         Storage moved(std::move(destination));
         EXPECT_TRUE(destination.empty());
-        EXPECT_EQ(moved.get_allocator().state, &destination_state);
+        EXPECT_EQ(moved.get_allocator().state, &destinationState);
         EXPECT_EQ(moved.size(), 4u);
-        Storage allocator_moved(std::move(moved), StorageAllocator<OwnedKey>(source_state));
+        Storage allocatorMoved(std::move(moved), StorageAllocator<OwnedKey>(sourceState));
         EXPECT_TRUE(moved.empty());
-        EXPECT_EQ(allocator_moved.get_allocator().state, &source_state);
-        EXPECT_EQ(allocator_moved.size(), 4u);
+        EXPECT_EQ(allocatorMoved.get_allocator().state, &sourceState);
+        EXPECT_EQ(allocatorMoved.size(), 4u);
         for (int key : {0, 1, 3, 4})
-            EXPECT_TRUE(allocator_moved.contains(key));
+            EXPECT_TRUE(allocatorMoved.contains(key));
     }
-    EXPECT_EQ(source_state.outstanding, 0);
-    EXPECT_EQ(destination_state.outstanding, 0);
+    EXPECT_EQ(sourceState.outstanding, 0);
+    EXPECT_EQ(destinationState.outstanding, 0);
 }
 
 TEST(SetStorage, DuplicateAndSelfRangeInsertionNeverInvalidateBorrowedKeys) {
@@ -582,13 +581,13 @@ TEST(SetStorage, MapAndTableRangeEraseShareTheCorrectedCollisionAlgorithm) {
     Table table(0, {}, StorageHash{6, 2}, {}, {});
     for (int key = 0; key != 5; ++key)
         table.insert({key, key * 10});
-    auto first_entry = table.begin();
-    ++first_entry;
-    auto last_entry = first_entry;
-    ++last_entry;
-    ++last_entry;
-    auto expected = last_entry->first;
-    auto next = table.erase(first_entry, last_entry);
+    auto firstEntry = table.begin();
+    ++firstEntry;
+    auto lastEntry = firstEntry;
+    ++lastEntry;
+    ++lastEntry;
+    auto expected = lastEntry->first;
+    auto next = table.erase(firstEntry, lastEntry);
     ASSERT_NE(next, table.end());
     EXPECT_EQ(next->first, expected);
     EXPECT_EQ(table.size(), 3u);
@@ -619,14 +618,14 @@ TEST(SetStorage, SingleEraseReturnsOriginalSuccessorAcrossWrappingClusters) {
                 int erased = *position;
                 auto next = position;
                 ++next;
-                std::optional<int> next_key;
+                std::optional<int> nextKey;
                 if (next != values.cend())
-                    next_key = *next;
+                    nextKey = *next;
                 auto returned = values.erase(position);
                 ASSERT_EQ(values.size(), static_cast<std::size_t>(count - 1));
-                if (next_key) {
+                if (nextKey) {
                     ASSERT_NE(returned, values.end());
-                    EXPECT_EQ(*returned, *next_key);
+                    EXPECT_EQ(*returned, *nextKey);
                 } else {
                     EXPECT_EQ(returned, values.end());
                 }

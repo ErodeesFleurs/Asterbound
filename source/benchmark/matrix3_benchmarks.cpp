@@ -10,7 +10,7 @@ import star.vector;
 
 namespace {
 
-constexpr std::size_t matrix_batch_size = 64;
+constexpr std::size_t MATRIX_BATCH_SIZE = 64;
 using ReferenceMatrix = std::array<long double, 9>;
 
 template <typename T>
@@ -146,18 +146,18 @@ bool validate_matrix(Star::Matrix3<T> const& actual, ReferenceMatrix const& expe
 template <bench_scalar T, typename Kernel>
 requires matrix_kernel<Kernel, T>
 void measure_matrix(benchmark::State& state, MatrixOperation operation, Kernel const& kernel) {
-    std::array<Star::Matrix3<T>, matrix_batch_size> a, b, output;
-    std::array<ReferenceMatrix, matrix_batch_size> expected;
-    for (std::size_t i = 0; i < matrix_batch_size; ++i) {
-        auto a_values = fixture_values<T>(i);
-        auto b_values = fixture_values<T>(i, true);
-        a[i] = make_matrix<T>(a_values);
-        b[i] = make_matrix<T>(b_values);
-        expected[i] = reference_matrix(operation, a_values, b_values);
+    std::array<Star::Matrix3<T>, MATRIX_BATCH_SIZE> a, b, output;
+    std::array<ReferenceMatrix, MATRIX_BATCH_SIZE> expected;
+    for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i) {
+        auto aValues = fixture_values<T>(i);
+        auto bValues = fixture_values<T>(i, true);
+        a[i] = make_matrix<T>(aValues);
+        b[i] = make_matrix<T>(bValues);
+        expected[i] = reference_matrix(operation, aValues, bValues);
         output[i] = kernel(a[i], b[i]);
     }
     auto validate = [&] {
-        for (std::size_t i = 0; i < matrix_batch_size; ++i)
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i)
             if (!validate_matrix(output[i], expected[i]))
                 return false;
         return true;
@@ -171,59 +171,59 @@ void measure_matrix(benchmark::State& state, MatrixOperation operation, Kernel c
     for (auto _ : state) {
         (void)_;
         benchmark::ClobberMemory();
-        for (std::size_t i = 0; i < matrix_batch_size; ++i)
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i)
             output[i] = kernel(a[i], b[i]);
         benchmark::DoNotOptimize(output.data());
         benchmark::ClobberMemory();
     }
     if (!validate())
         state.SkipWithError("Matrix3 complete result differs after timed execution");
-    state.SetItemsProcessed(state.iterations() * matrix_batch_size);
+    state.SetItemsProcessed(state.iterations() * MATRIX_BATCH_SIZE);
     state.SetLabel(
         "64 results; public operation(s), local value copies/destruction and output writes timed; "
         "fixed storage/setup/full9 oracle untimed; general third row; chain=3 transforms/result");
 }
 
-template <bench_scalar T, VectorOperation Operation>
+template <bench_scalar T, VectorOperation operation>
 void measure_vector(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     using Vec2 = Star::Vector<T, 2>;
     auto values = fixture_values<T>(0);
     auto matrix = make_matrix<T>(values);
     std::vector<Vec2> inputs(count), output(count);
-    std::vector<T> angles(count), angle_output(count);
+    std::vector<T> angles(count), angleOutput(count);
     std::vector<std::array<long double, 2>> expected(count);
     for (std::size_t i = 0; i < count; ++i) {
         inputs[i] = Vec2(T(static_cast<int>(i % 19) - 9) / T(8), T(i % 11 + 1) / T(16));
         angles[i] = T(static_cast<int>(i % 23) - 11) / T(8);
         long double x = inputs[i][0];
         long double y = inputs[i][1];
-        if constexpr (Operation == VectorOperation::angle) {
+        if constexpr (operation == VectorOperation::angle) {
             x = std::cos(static_cast<long double>(angles[i]));
             y = std::sin(static_cast<long double>(angles[i]));
         }
         expected[i] = {values[0] * x + values[1] * y, values[3] * x + values[4] * y};
-        if constexpr (Operation == VectorOperation::point) {
+        if constexpr (operation == VectorOperation::point) {
             expected[i][0] += values[2];
             expected[i][1] += values[5];
         }
-        if constexpr (Operation == VectorOperation::angle)
+        if constexpr (operation == VectorOperation::angle)
             expected[i][0] = std::atan2(expected[i][1], expected[i][0]);
     }
     auto execute = [&] {
         for (std::size_t i = 0; i < count; ++i) {
-            if constexpr (Operation == VectorOperation::point)
+            if constexpr (operation == VectorOperation::point)
                 output[i] = matrix.transform_point(inputs[i]);
-            else if constexpr (Operation == VectorOperation::direction)
+            else if constexpr (operation == VectorOperation::direction)
                 output[i] = matrix.transform_direction(inputs[i]);
             else
-                angle_output[i] = matrix.transform_angle(angles[i]);
+                angleOutput[i] = matrix.transform_angle(angles[i]);
         }
     };
     auto validate = [&] {
         for (std::size_t i = 0; i < count; ++i) {
-            if constexpr (Operation == VectorOperation::angle) {
-                if (!near(angle_output[i], expected[i][0]))
+            if constexpr (operation == VectorOperation::angle) {
+                if (!near(angleOutput[i], expected[i][0]))
                     return false;
             } else if (!near(output[i][0], expected[i][0]) || !near(output[i][1], expected[i][1])) {
                 return false;
@@ -243,8 +243,8 @@ void measure_vector(benchmark::State& state) {
         (void)_;
         benchmark::ClobberMemory();
         execute();
-        if constexpr (Operation == VectorOperation::angle)
-            benchmark::DoNotOptimize(angle_output.data());
+        if constexpr (operation == VectorOperation::angle)
+            benchmark::DoNotOptimize(angleOutput.data());
         else
             benchmark::DoNotOptimize(output.data());
         benchmark::ClobberMemory();
@@ -255,19 +255,19 @@ void measure_vector(benchmark::State& state) {
     state.SetLabel(std::format("{} ordered per-point public calls + result writes timed; vector "
                                "allocation/setup/destruction and full scalar oracle untimed; {}",
                                count,
-                               Operation == VectorOperation::direction
+                               operation == VectorOperation::direction
                                    ? "after-only: old API absent"
-                               : Operation == VectorOperation::angle && std::same_as<T, double>
+                               : operation == VectorOperation::angle && std::same_as<T, double>
                                    ? "after-only: old angle API narrows to float"
                                    : "same-type comparable"));
 }
 
 template <bench_scalar T>
 void measure_copy_to(benchmark::State& state) {
-    std::array<Star::Matrix3<T>, matrix_batch_size> matrices;
-    std::array<std::array<T, 11>, matrix_batch_size> output;
-    std::array<ReferenceMatrix, matrix_batch_size> expected;
-    for (std::size_t i = 0; i < matrix_batch_size; ++i) {
+    std::array<Star::Matrix3<T>, MATRIX_BATCH_SIZE> matrices;
+    std::array<std::array<T, 11>, MATRIX_BATCH_SIZE> output;
+    std::array<ReferenceMatrix, MATRIX_BATCH_SIZE> expected;
+    for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i) {
         expected[i] = fixture_values<T>(i);
         matrices[i] = make_matrix<T>(expected[i]);
         output[i].fill(T(37.5));
@@ -275,11 +275,11 @@ void measure_copy_to(benchmark::State& state) {
         output[i].back() = T(-321.25);
     }
     auto execute = [&] {
-        for (std::size_t i = 0; i < matrix_batch_size; ++i)
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i)
             matrices[i].copy_to(std::span<T, 11>(output[i]).template subspan<1, 9>());
     };
     auto validate = [&] {
-        for (std::size_t i = 0; i < matrix_batch_size; ++i) {
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i) {
             if (output[i].front() != T(123.5) || output[i].back() != T(-321.25))
                 return false;
             for (std::size_t j = 0; j < 9; ++j)
@@ -304,7 +304,7 @@ void measure_copy_to(benchmark::State& state) {
     }
     if (!validate())
         state.SkipWithError("Matrix3 row-major upload buffer differs after timed execution");
-    state.SetItemsProcessed(state.iterations() * matrix_batch_size);
+    state.SetItemsProcessed(state.iterations() * MATRIX_BATCH_SIZE);
     state.SetLabel("64 full9 row-major span copies timed; fixed storage/setup/full9+sentinel "
                    "checks untimed; CPU packing only, not GL upload/GPU/frame time");
 }
@@ -313,17 +313,17 @@ template <bench_scalar T, typename Kernel>
 requires inverse_kernel<Kernel, T>
 void measure_inverse(benchmark::State& state, Kernel const& kernel) {
     using Result = std::invoke_result_t<Kernel const&, Star::Matrix3<T> const&>;
-    std::array<Star::Matrix3<T>, matrix_batch_size> matrices;
-    std::array<Result, matrix_batch_size> output;
-    std::array<ReferenceMatrix, matrix_batch_size> expected;
-    for (std::size_t i = 0; i < matrix_batch_size; ++i) {
+    std::array<Star::Matrix3<T>, MATRIX_BATCH_SIZE> matrices;
+    std::array<Result, MATRIX_BATCH_SIZE> output;
+    std::array<ReferenceMatrix, MATRIX_BATCH_SIZE> expected;
+    for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i) {
         auto values = fixture_values<T>(i);
         matrices[i] = make_matrix<T>(values);
         expected[i] = reference_inverse(values);
         output[i] = kernel(matrices[i]);
     }
     auto validate = [&] {
-        for (std::size_t i = 0; i < matrix_batch_size; ++i)
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i)
             if (!output[i] || !validate_matrix(*output[i], expected[i]))
                 return false;
         return true;
@@ -337,14 +337,14 @@ void measure_inverse(benchmark::State& state, Kernel const& kernel) {
     for (auto _ : state) {
         (void)_;
         benchmark::ClobberMemory();
-        for (std::size_t i = 0; i < matrix_batch_size; ++i)
+        for (std::size_t i = 0; i < MATRIX_BATCH_SIZE; ++i)
             output[i] = kernel(matrices[i]);
         benchmark::DoNotOptimize(output.data());
         benchmark::ClobberMemory();
     }
     if (!validate())
         state.SkipWithError("Matrix3 checked inverse differs after timed execution");
-    state.SetItemsProcessed(state.iterations() * matrix_batch_size);
+    state.SetItemsProcessed(state.iterations() * MATRIX_BATCH_SIZE);
     state.SetLabel("64 checked successful inverses + result replacement/destruction/writes timed; "
                    "fixed storage/setup/full9 cofactor oracle untimed; after-only: original "
                    "inverse invalid, not comparable");
@@ -354,8 +354,8 @@ template <bench_scalar T, typename Kernel>
 requires matrix_kernel<Kernel, T>
 void register_matrix(std::string_view type, std::string_view name, MatrixOperation operation,
                      Kernel kernel) {
-    auto full_name = std::format("Matrix3/{}/{}/Batch64", type, name);
-    benchmark::RegisterBenchmark(full_name.c_str(), [operation, kernel](benchmark::State& state) {
+    auto fullName = std::format("Matrix3/{}/{}/Batch64", type, name);
+    benchmark::RegisterBenchmark(fullName.c_str(), [operation, kernel](benchmark::State& state) {
         measure_matrix<T>(state, operation, kernel);
     });
 }
@@ -404,23 +404,23 @@ void register_family(std::string_view type) {
                            result.rotate(T(0.375), Vec2(T(1.25), T(-0.75)));
                            return result;
                        });
-    auto point_name = std::format("Matrix3/{}/Point", type);
-    benchmark::RegisterBenchmark(point_name.c_str(), &measure_vector<T, VectorOperation::point>)
+    auto pointName = std::format("Matrix3/{}/Point", type);
+    benchmark::RegisterBenchmark(pointName.c_str(), &measure_vector<T, VectorOperation::point>)
         ->Arg(4)
         ->Arg(64)
         ->Arg(1024);
-    auto direction_name = std::format("Matrix3/{}/DirectionAfterOnly", type);
-    benchmark::RegisterBenchmark(direction_name.c_str(),
+    auto directionName = std::format("Matrix3/{}/DirectionAfterOnly", type);
+    benchmark::RegisterBenchmark(directionName.c_str(),
                                  &measure_vector<T, VectorOperation::direction>)
         ->Arg(64);
-    auto angle_name =
+    auto angleName =
         std::format("Matrix3/{}/{}", type, std::same_as<T, double> ? "AngleAfterOnly" : "Angle");
-    benchmark::RegisterBenchmark(angle_name.c_str(), &measure_vector<T, VectorOperation::angle>)
+    benchmark::RegisterBenchmark(angleName.c_str(), &measure_vector<T, VectorOperation::angle>)
         ->Arg(64);
-    auto copy_name = std::format("Matrix3/{}/CopyTo/Batch64", type);
-    benchmark::RegisterBenchmark(copy_name.c_str(), &measure_copy_to<T>);
-    auto inverse_name = std::format("Matrix3/{}/InverseAfterOnly/Batch64", type);
-    benchmark::RegisterBenchmark(inverse_name.c_str(), [](benchmark::State& state) {
+    auto copyName = std::format("Matrix3/{}/CopyTo/Batch64", type);
+    benchmark::RegisterBenchmark(copyName.c_str(), &measure_copy_to<T>);
+    auto inverseName = std::format("Matrix3/{}/InverseAfterOnly/Batch64", type);
+    benchmark::RegisterBenchmark(inverseName.c_str(), [](benchmark::State& state) {
         measure_inverse<T>(state, [](Matrix const& matrix) { return matrix.inverse(); });
     });
 }

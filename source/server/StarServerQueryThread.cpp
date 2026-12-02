@@ -49,25 +49,25 @@ ServerQueryThread::create(UniverseServer& universe, HostAddressWithPort const& b
 ServerQueryThread::ServerQueryThread(UniverseServer& universe, std::unique_ptr<UdpServer> server,
                                      std::uint8_t maxPlayers, String serverName)
     : Thread("QueryServer"),
-      m_universe(universe),
-      m_queryServer(std::move(server)),
-      m_playersResponse(A2S_PACKET_SIZE),
-      m_rulesResponse(A2S_PACKET_SIZE),
-      m_generalResponse(A2S_PACKET_SIZE),
-      m_serverPort(0),
-      m_maxPlayers(maxPlayers),
-      m_serverName(std::move(serverName)),
-      m_lastChallengeCheck(std::chrono::time_point_cast<std::chrono::milliseconds>(
+      universe_(universe),
+      queryServer_(std::move(server)),
+      playersResponse_(A2S_PACKET_SIZE),
+      rulesResponse_(A2S_PACKET_SIZE),
+      generalResponse_(A2S_PACKET_SIZE),
+      serverPort_(0),
+      maxPlayers_(maxPlayers),
+      serverName_(std::move(serverName)),
+      lastChallengeCheck_(std::chrono::time_point_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() + std::chrono::microseconds(500))),
-      m_lastPlayersResponse(),
-      m_lastRulesResponse(),
-      m_lastActiveTime() {
-    m_playersResponse.set_byte_order(ByteOrder::LittleEndian);
-    m_playersResponse.set_null_terminated_strings(true);
-    m_rulesResponse.set_byte_order(ByteOrder::LittleEndian);
-    m_rulesResponse.set_null_terminated_strings(true);
-    m_generalResponse.set_byte_order(ByteOrder::LittleEndian);
-    m_generalResponse.set_null_terminated_strings(true);
+      lastPlayersResponse_(),
+      lastRulesResponse_(),
+      lastActiveTime_() {
+    playersResponse_.set_byte_order(ByteOrder::LittleEndian);
+    playersResponse_.set_null_terminated_strings(true);
+    rulesResponse_.set_byte_order(ByteOrder::LittleEndian);
+    rulesResponse_.set_null_terminated_strings(true);
+    generalResponse_.set_byte_order(ByteOrder::LittleEndian);
+    generalResponse_.set_null_terminated_strings(true);
 }
 
 ServerQueryThread::~ServerQueryThread() {
@@ -82,41 +82,41 @@ std::expected<void, StarException> ServerQueryThread::start() {
     // A completed but unjoined run still owns its cancellation state.
     if (!is_joined())
         return {};
-    m_stopSource = std::stop_source{};
-    m_lastActiveTime = std::chrono::time_point_cast<std::chrono::milliseconds>(
+    stopSource_ = std::stop_source{};
+    lastActiveTime_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto started = Thread::start();
     if (!started) {
-        m_stopSource.request_stop();
+        stopSource_.request_stop();
         return std::unexpected(std::move(started.error()));
     }
     return {};
 }
 
 void ServerQueryThread::stop() {
-    m_stopSource.request_stop();
-    m_queryServer->close();
+    stopSource_.request_stop();
+    queryServer_->close();
 }
 
-std::expected<void, StarException> ServerQueryThread::sendTo(HostAddressWithPort const& address,
-                                                             DataStreamBuffer const& ds) {
-    auto sent = m_queryServer->send(address, ds.span());
+std::expected<void, StarException> ServerQueryThread::send_to_(HostAddressWithPort const& address,
+                                                               DataStreamBuffer const& ds) {
+    auto sent = queryServer_->send(address, ds.span());
     if (!sent)
         return std::unexpected(std::move(sent.error()));
     return {};
 }
 
-std::uint8_t ServerQueryThread::serverPlayerCount() {
-    return m_universe.get().number_of_clients();
+std::uint8_t ServerQueryThread::server_player_count_() {
+    return universe_.get().number_of_clients();
 }
 
-bool ServerQueryThread::serverPassworded() {
+bool ServerQueryThread::server_passworded_() {
     // TODO: implement
     return false;
 }
 
-std::expected<String, StarException> ServerQueryThread::serverWorldNames() {
-    auto activeWorlds = m_universe.get().active_worlds();
+std::expected<String, StarException> ServerQueryThread::server_world_names_() {
+    auto activeWorlds = universe_.get().active_worlds();
     if (!activeWorlds)
         return std::unexpected(std::move(activeWorlds.error()));
     if (activeWorlds->empty())
@@ -131,14 +131,14 @@ std::expected<String, StarException> ServerQueryThread::serverWorldNames() {
     return names.join(",");
 }
 
-std::string_view ServerQueryThread::serverPlugins() {
+std::string_view ServerQueryThread::server_plugins_() {
     // TODO: implement
     return "none";
 }
 
 std::expected<bool, StarException>
-ServerQueryThread::processPacket(HostAddressWithPort const& address,
-                                 std::span<std::uint8_t const> buf) {
+ServerQueryThread::process_packet_(HostAddressWithPort const& address,
+                                   std::span<std::uint8_t const> buf) {
     if (buf.size() < 5 || buf[0] != 0xff || buf[1] != 0xff || buf[2] != 0xff || buf[3] != 0xff) {
         // short packet or missing header
         return false;
@@ -157,15 +157,15 @@ ServerQueryThread::processPacket(HostAddressWithPort const& address,
                     return false;
                 }
 
-                auto worlds = serverWorldNames();
+                auto worlds = server_world_names_();
                 if (!worlds)
                     return std::unexpected(std::move(worlds.error()));
-                m_generalResponse.clear();
-                auto response = m_generalResponse
-                                << A2S_HEAD_INT << A2S_INFO_REPLY << A2S_VERSION << m_serverName
+                generalResponse_.clear();
+                auto response = generalResponse_
+                                << A2S_HEAD_INT << A2S_INFO_REPLY << A2S_VERSION << serverName_
                                 << *worlds << GAME_DIR << GAME_DESC
                                 << A2S_APPID  // Should be SteamAppId but this isn't a short :(
-                                << serverPlayerCount() << m_maxPlayers
+                                << server_player_count_() << maxPlayers_
                                 << static_cast<std::uint8_t>(0x00)  // bots
                                 << A2S_TYPE_DEDICATED               // dedicated
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
@@ -175,20 +175,20 @@ ServerQueryThread::processPacket(HostAddressWithPort const& address,
 #else
                                 << A2S_ENV_LINUX  // os
 #endif
-                                << serverPassworded() << A2S_VAC_OFF  // secure
-                                << BASE_GAME_VERSION << A2S_EDF_PORT  // EDF
-                                << m_serverPort;
+                                << server_passworded_() << A2S_VAC_OFF  // secure
+                                << BASE_GAME_VERSION << A2S_EDF_PORT    // EDF
+                                << serverPort_;
                 if (!response)
                     return std::unexpected(std::move(response.error()));
 
-                auto sent = sendTo(address, m_generalResponse);
+                auto sent = send_to_(address, generalResponse_);
                 if (!sent)
                     return std::unexpected(std::move(sent.error()));
                 return true;
             }
         case A2S_CHALLENGE_REQUEST:
             {
-                auto sent = sendChallenge(address);
+                auto sent = send_challenge_(address);
                 if (!sent)
                     return std::unexpected(std::move(sent.error()));
                 return true;
@@ -196,19 +196,19 @@ ServerQueryThread::processPacket(HostAddressWithPort const& address,
 
         case A2S_PLAYER_REQUEST:
             {
-                auto challenge = challengeRequest(address, buf);
+                auto challenge = challenge_request_(address, buf);
                 if (!challenge)
                     return std::unexpected(std::move(challenge.error()));
                 if (*challenge)
                     return true;
 
-                if (!validChallenge(address, buf))
+                if (!valid_challenge_(address, buf))
                     return false;
 
-                auto response = buildPlayerResponse();
+                auto response = build_player_response_();
                 if (!response)
                     return std::unexpected(std::move(response.error()));
-                auto sent = sendTo(address, m_playersResponse);
+                auto sent = send_to_(address, playersResponse_);
                 if (!sent)
                     return std::unexpected(std::move(sent.error()));
                 return true;
@@ -216,19 +216,19 @@ ServerQueryThread::processPacket(HostAddressWithPort const& address,
 
         case A2S_RULES_REQUEST:
             {
-                auto challenge = challengeRequest(address, buf);
+                auto challenge = challenge_request_(address, buf);
                 if (!challenge)
                     return std::unexpected(std::move(challenge.error()));
                 if (*challenge)
                     return true;
 
-                if (!validChallenge(address, buf))
+                if (!valid_challenge_(address, buf))
                     return false;
 
-                auto response = buildRuleResponse();
+                auto response = build_rule_response_();
                 if (!response)
                     return std::unexpected(std::move(response.error()));
-                auto sent = sendTo(address, m_rulesResponse);
+                auto sent = send_to_(address, rulesResponse_);
                 if (!sent)
                     return std::unexpected(std::move(sent.error()));
                 return true;
@@ -238,104 +238,104 @@ ServerQueryThread::processPacket(HostAddressWithPort const& address,
     return false;
 }
 
-std::expected<void, StarException> ServerQueryThread::buildPlayerResponse() {
+std::expected<void, StarException> ServerQueryThread::build_player_response_() {
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    if (now < m_lastPlayersResponse + responseCacheTime)
+    if (now < lastPlayersResponse_ + RESPONSE_CACHE_TIME)
         return {};
-    auto clientIds = m_universe.get().client_ids_and_creation_time();
+    auto clientIds = universe_.get().client_ids_and_creation_time();
     if (!clientIds)
         return std::unexpected(std::move(clientIds.error()));
     std::uint8_t count = static_cast<std::uint8_t>(clientIds->size());
     std::int32_t kills = 0;
-    m_playersResponse.clear();
-    auto header = m_playersResponse << A2S_HEAD_INT << A2S_PLAYER_REPLY << count;
+    playersResponse_.clear();
+    auto header = playersResponse_ << A2S_HEAD_INT << A2S_PLAYER_REPLY << count;
     if (!header)
         return std::unexpected(std::move(header.error()));
     std::uint8_t i = 0;
     for (auto const& pair : *clientIds) {
-        auto name = m_universe.get().client_nick(pair.first);
+        auto name = universe_.get().client_nick(pair.first);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto timeConnected = static_cast<float>((now - pair.second).count()) / 1000.f;
-        auto player = m_playersResponse << i++ << *name << kills << timeConnected;
+        auto player = playersResponse_ << i++ << *name << kills << timeConnected;
         if (!player)
             return std::unexpected(std::move(player.error()));
     }
-    m_lastPlayersResponse = now;
+    lastPlayersResponse_ = now;
     return {};
 }
 
-std::expected<void, StarException> ServerQueryThread::buildRuleResponse() {
+std::expected<void, StarException> ServerQueryThread::build_rule_response_() {
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    if (now < m_lastRulesResponse + responseCacheTime)
+    if (now < lastRulesResponse_ + RESPONSE_CACHE_TIME)
         return {};
     std::uint16_t count = 1;
-    m_rulesResponse.clear();
-    auto rules = m_rulesResponse << A2S_HEAD_INT << A2S_RULES_REPLY << count << "plugins"
-                                 << serverPlugins();
+    rulesResponse_.clear();
+    auto rules = rulesResponse_ << A2S_HEAD_INT << A2S_RULES_REPLY << count << "plugins"
+                                << server_plugins_();
     if (!rules)
         return std::unexpected(std::move(rules.error()));
-    m_lastRulesResponse = now;
+    lastRulesResponse_ = now;
     return {};
 }
 
 std::expected<void, StarException>
-ServerQueryThread::sendChallenge(HostAddressWithPort const& address) {
-    auto challenge = std::make_shared<RequestChallenge>(m_universe.get().root().random());
-    m_validChallenges[address.address()] = challenge;
-    m_generalResponse.clear();
-    auto response = m_generalResponse << A2S_HEAD_INT << A2S_CHALLENGE_RESPONSE
-                                      << challenge->getChallenge();
+ServerQueryThread::send_challenge_(HostAddressWithPort const& address) {
+    auto challenge = std::make_shared<RequestChallenge>(universe_.get().root().random());
+    validChallenges_[address.address()] = challenge;
+    generalResponse_.clear();
+    auto response = generalResponse_ << A2S_HEAD_INT << A2S_CHALLENGE_RESPONSE
+                                     << challenge->get_challenge();
     if (!response)
         return std::unexpected(std::move(response.error()));
-    return sendTo(address, m_generalResponse);
+    return send_to_(address, generalResponse_);
 }
 
-void ServerQueryThread::pruneChallenges() {
+void ServerQueryThread::prune_challenges_() {
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    if (now < m_lastChallengeCheck + challengeCheckInterval) {
+    if (now < lastChallengeCheck_ + CHALLENGE_CHECK_INTERVAL) {
         return;
     }
 
-    auto expire = now - challengeCheckInterval;
-    for (auto it = m_validChallenges.begin(); it != m_validChallenges.end();) {
+    auto expire = now - CHALLENGE_CHECK_INTERVAL;
+    for (auto it = validChallenges_.begin(); it != validChallenges_.end();) {
         if (it->second->before(expire))
-            it = m_validChallenges.erase(it);
+            it = validChallenges_.erase(it);
         else
             ++it;
     }
-    m_lastChallengeCheck = now;
+    lastChallengeCheck_ = now;
 }
 
 std::expected<void, StarException> ServerQueryThread::run() {
-    auto stopToken = m_stopSource.get_token();
+    auto stopToken = stopSource_.get_token();
     HostAddressWithPort udpAddress;
     char udpData[MAX_UDP_DATA];
     auto report = [this](StarException const& error) -> std::expected<void, StarException> {
         if (!error.is<SocketClosedException>())
-            return m_universe.get()
-                .root()
-                .logger()
-                .error("ServerQueryThread error: {}",
-                       Star::output_exception(ExceptionDiagnostic(error), true));
+            return universe_.get().root().logger().error("ServerQueryThread error: {}",
+                                                         Star::output_exception(ExceptionDiagnostic(
+                                                                                    error),
+                                                                                true));
         return {};
     };
     while (!stopToken.stop_requested()) {
-        auto received = m_queryServer->receive(std::ref(udpAddress), std::span(udpData), 100);
+        auto received = queryServer_->receive(std::ref(udpAddress), std::span(udpData), 100);
         if (!received) {
             auto logged = report(received.error());
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
-        pruneChallenges();
+        prune_challenges_();
         if (*received != 0) {
             auto processed =
-                processPacket(udpAddress,
-                              std::span(reinterpret_cast<std::uint8_t const*>(udpData), *received));
+                process_packet_(udpAddress,
+                                std::span(reinterpret_cast<std::uint8_t const*>(udpData),
+                                          *received));
             if (!processed) {
                 auto logged = report(processed.error());
                 if (!logged)
@@ -347,29 +347,29 @@ std::expected<void, StarException> ServerQueryThread::run() {
 }
 
 ServerQueryThread::RequestChallenge::RequestChallenge(RandomService& random)
-    : m_time(std::chrono::time_point_cast<std::chrono::milliseconds>(
+    : time_(std::chrono::time_point_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() + std::chrono::microseconds(500))),
-      m_challenge(random.next_i32()) {}
+      challenge_(random.next_i32()) {}
 
 bool ServerQueryThread::RequestChallenge::before(
     std::chrono::time_point<std::chrono::steady_clock,
                             std::chrono::duration<std::uint64_t, std::milli>>
         time) {
-    return m_time < time;
+    return time_ < time;
 }
 
-int ServerQueryThread::RequestChallenge::getChallenge() {
-    return m_challenge;
+int ServerQueryThread::RequestChallenge::get_challenge() {
+    return challenge_;
 }
 
-bool ServerQueryThread::validChallenge(HostAddressWithPort const& address,
-                                       std::span<std::uint8_t const> b) {
+bool ServerQueryThread::valid_challenge_(HostAddressWithPort const& address,
+                                         std::span<std::uint8_t const> b) {
     if (b.size() != 9) {
         // too much or too little data
         return false;
     }
 
-    auto knownChallenge = m_validChallenges.find_ref(address.address());
+    auto knownChallenge = validChallenges_.find_ref(address.address());
     if (!knownChallenge) {
         // Don't know this source address ignore
         return false;
@@ -380,7 +380,7 @@ bool ServerQueryThread::validChallenge(HostAddressWithPort const& address,
                              (static_cast<std::int32_t>(b[6]) & 0xff) << 8 |
                              (static_cast<std::int32_t>(b[5]) & 0xff);
     // Note: No byte order swapping needed as protcol performs no conversion
-    if (knownChallenge->get()->getChallenge() != challenge) {
+    if (knownChallenge->get()->get_challenge() != challenge) {
         // Challenges didnt match ignore
         return false;
     }
@@ -390,15 +390,15 @@ bool ServerQueryThread::validChallenge(HostAddressWithPort const& address,
 }
 
 std::expected<bool, StarException>
-ServerQueryThread::challengeRequest(HostAddressWithPort const& address,
-                                    std::span<std::uint8_t const> buf) {
+ServerQueryThread::challenge_request_(HostAddressWithPort const& address,
+                                      std::span<std::uint8_t const> buf) {
     if (buf.size() != 9) {
         // too much or too little data
         return false;
     }
 
     if ((buf[5] == 0xff) && (buf[6] == 0xff) && (buf[7] == 0xff) && (buf[8] == 0xff)) {
-        auto sent = sendChallenge(address);
+        auto sent = send_challenge_(address);
         if (!sent)
             return std::unexpected(std::move(sent.error()));
         return true;

@@ -15,17 +15,17 @@ using namespace std::literals;
 
 namespace {
 struct FilenameCase {
-    std::string_view m_path;
-    std::string_view m_directory;
-    std::string_view m_filename;
-    std::string_view m_extension;
+    std::string_view path;
+    std::string_view directory;
+    std::string_view filename;
+    std::string_view extension;
 };
 
 struct SplitCase {
-    std::string_view m_path;
-    std::string_view m_base_path;
-    std::optional<std::string_view> m_sub_path;
-    std::string_view m_canonical;
+    std::string_view path;
+    std::string_view basePath;
+    std::optional<std::string_view> subPath;
+    std::string_view canonical;
 };
 }  // namespace
 
@@ -42,12 +42,12 @@ TEST(AssetPathTest, FilenameRangesExcludeSubPathsAndDirectiveSlashes) {
         {"/a\\b.png:x", "/", "a\\b.png", "png"},
         {"/é/\0名.p\0ng:x?flipx"sv, "/é/", "\0名.p\0ng"sv, "p\0ng"sv},
     };
-    for (auto const& test_case : cases) {
-        SCOPED_TRACE(std::string(test_case.m_path));
-        String const path(test_case.m_path);
-        EXPECT_EQ(AssetPath::directory(path).utf8(), test_case.m_directory);
-        EXPECT_EQ(AssetPath::filename(path).utf8(), test_case.m_filename);
-        EXPECT_EQ(AssetPath::extension(path).utf8(), test_case.m_extension);
+    for (auto const& testCase : cases) {
+        SCOPED_TRACE(std::string(testCase.path));
+        String const path(testCase.path);
+        EXPECT_EQ(AssetPath::directory(path).utf8(), testCase.directory);
+        EXPECT_EQ(AssetPath::filename(path).utf8(), testCase.filename);
+        EXPECT_EQ(AssetPath::extension(path).utf8(), testCase.extension);
     }
 }
 
@@ -57,12 +57,12 @@ TEST(AssetPathTest, EmptyAndDirectoryOnlyLocatorsHaveNoFilename) {
         {"/a/", "/a/", "", ""},   {"/a.ext/:x?replace=/b.png", "/a.ext/", "", ""},
         {":x?flipx", "", "", ""}, {"?replace=/a/b.png", "", "", ""},
     };
-    for (auto const& test_case : cases) {
-        SCOPED_TRACE(std::string(test_case.m_path));
-        String const path(test_case.m_path);
-        EXPECT_EQ(AssetPath::directory(path).utf8(), test_case.m_directory);
-        EXPECT_EQ(AssetPath::filename(path).utf8(), test_case.m_filename);
-        EXPECT_EQ(AssetPath::extension(path).utf8(), test_case.m_extension);
+    for (auto const& testCase : cases) {
+        SCOPED_TRACE(std::string(testCase.path));
+        String const path(testCase.path);
+        EXPECT_EQ(AssetPath::directory(path).utf8(), testCase.directory);
+        EXPECT_EQ(AssetPath::filename(path).utf8(), testCase.filename);
+        EXPECT_EQ(AssetPath::extension(path).utf8(), testCase.extension);
     }
 }
 
@@ -78,15 +78,15 @@ TEST(AssetPathTest, SplitNormalizesEmptySubPathsAndDirectiveSeparators) {
         {"/a???", "/a", {}, "/a"},
         {"/a?unknown:x:y??flipx", "/a", {}, "/a?unknown:x:y?flipx"},
     };
-    for (auto const& test_case : cases) {
-        SCOPED_TRACE(std::string(test_case.m_path));
-        auto const path = AssetPath::split(String(test_case.m_path));
-        EXPECT_EQ(path.basePath.utf8(), test_case.m_base_path);
-        ASSERT_EQ(path.subPath.has_value(), test_case.m_sub_path.has_value());
-        if (test_case.m_sub_path)
-            EXPECT_EQ(path.subPath->utf8(), *test_case.m_sub_path);
-        EXPECT_EQ(AssetPath::join(path).utf8(), test_case.m_canonical);
-        EXPECT_EQ(AssetPath::join(AssetPath(test_case.m_path)).utf8(), test_case.m_canonical);
+    for (auto const& testCase : cases) {
+        SCOPED_TRACE(std::string(testCase.path));
+        auto const path = AssetPath::split(String(testCase.path));
+        EXPECT_EQ(path.basePath.utf8(), testCase.basePath);
+        ASSERT_EQ(path.subPath.has_value(), testCase.subPath.has_value());
+        if (testCase.subPath)
+            EXPECT_EQ(path.subPath->utf8(), *testCase.subPath);
+        EXPECT_EQ(AssetPath::join(path).utf8(), testCase.canonical);
+        EXPECT_EQ(AssetPath::join(AssetPath(testCase.path)).utf8(), testCase.canonical);
     }
 }
 
@@ -124,9 +124,9 @@ TEST(AssetPathTest, SubPathEditsNormalizeExistingDirectivesButKeepReplacementRaw
 
 TEST(AssetPathTest, DirectiveEditsPreserveExactQuestionMarkBoundaries) {
     struct BoundaryCase {
-        std::string_view m_path;
-        std::string_view m_directives;
-        std::string_view m_expected;
+        std::string_view path;
+        std::string_view directives;
+        std::string_view expected;
     };
     BoundaryCase const cases[] = {
         {"", "?flipx", "?flipx"},
@@ -141,12 +141,11 @@ TEST(AssetPathTest, DirectiveEditsPreserveExactQuestionMarkBoundaries) {
         {"/a?", "?", "/a?"},
         {"/a:x\0y"sv, "flipx", "/a:x\0y?flipx"sv},
     };
-    for (auto const& test_case : cases) {
-        SCOPED_TRACE(std::string(test_case.m_path));
-        EXPECT_EQ(AssetPath::add_directives(String(test_case.m_path),
-                                            String(test_case.m_directives))
+    for (auto const& testCase : cases) {
+        SCOPED_TRACE(std::string(testCase.path));
+        EXPECT_EQ(AssetPath::add_directives(String(testCase.path), String(testCase.directives))
                       .utf8(),
-                  test_case.m_expected);
+                  testCase.expected);
     }
     EXPECT_EQ(AssetPath::get_directives("/a:x??flipx???flipy??"), "?flipx???flipy??");
     EXPECT_EQ(AssetPath::get_directives("/a:x"), "");
@@ -190,20 +189,20 @@ TEST(AssetPathTest, EmbeddedRecognitionIsStrictAndIdentityIsByteSensitive) {
         EXPECT_TRUE(paths.insert(path).second);
         EXPECT_FALSE(paths.insert(copy).second);
     }
-    AssetPath const no_sub_path("/a.png");
-    AssetPath empty_sub_path = no_sub_path;
-    empty_sub_path.subPath.emplace();
-    EXPECT_TRUE(paths.insert(no_sub_path).second);
-    EXPECT_TRUE(paths.insert(empty_sub_path).second);
+    AssetPath const noSubPath("/a.png");
+    AssetPath emptySubPath = noSubPath;
+    emptySubPath.subPath.emplace();
+    EXPECT_TRUE(paths.insert(noSubPath).second);
+    EXPECT_TRUE(paths.insert(emptySubPath).second);
 }
 
 TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
     AssetPath original("/a.png:frame?flipx?flipy");
     auto const expected = AssetPath::join(original);
-    auto const expected_hash = Star::ValueHash<AssetPath>{}(original);
+    auto const expectedHash = Star::ValueHash<AssetPath>{}(original);
     AssetPath moved(std::move(original));
     EXPECT_EQ(AssetPath::join(moved), expected);
-    EXPECT_EQ(Star::ValueHash<AssetPath>{}(moved), expected_hash);
+    EXPECT_EQ(Star::ValueHash<AssetPath>{}(moved), expectedHash);
     EXPECT_FALSE(original.subPath);
     EXPECT_TRUE(original.directives.empty());
     EXPECT_EQ(original.directives, DirectivesGroup{});
@@ -214,10 +213,10 @@ TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
     EXPECT_EQ(AssetPath::join(assigned), expected);
     EXPECT_FALSE(moved.subPath);
     EXPECT_EQ(moved.directives, DirectivesGroup{});
-    auto& same_path = assigned;
-    assigned = std::move(same_path);
+    auto& samePath = assigned;
+    assigned = std::move(samePath);
     EXPECT_EQ(AssetPath::join(assigned), expected);
-    EXPECT_EQ(Star::ValueHash<AssetPath>{}(assigned), expected_hash);
+    EXPECT_EQ(Star::ValueHash<AssetPath>{}(assigned), expectedHash);
 
     assigned = AssetPath("/no-sub.png");
     EXPECT_FALSE(assigned.subPath);
@@ -227,24 +226,24 @@ TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
 }
 
 TEST(AssetPathTest, ComponentMoveConsumesOptionalAndDirectiveArguments) {
-    String base_path("/a.png");
-    std::optional<String> sub_path("frame");
+    String basePath("/a.png");
+    std::optional<String> subPath("frame");
     DirectivesGroup directives(String("??flipx???flipy??"));
-    AssetPath const path(std::move(base_path), std::move(sub_path), std::move(directives));
+    AssetPath const path(std::move(basePath), std::move(subPath), std::move(directives));
     EXPECT_EQ(AssetPath::join(path), "/a.png:frame?flipx?flipy");
-    EXPECT_FALSE(sub_path);
+    EXPECT_FALSE(subPath);
     EXPECT_EQ(directives, DirectivesGroup{});
     EXPECT_EQ(directives.hash(), DirectivesGroup{}.hash());
 
-    String empty_base("/empty.png");
-    std::optional<String> empty_sub_path(std::in_place);
-    DirectivesGroup empty_directives;
-    AssetPath const empty_path(std::move(empty_base), std::move(empty_sub_path),
-                               std::move(empty_directives));
-    ASSERT_TRUE(empty_path.subPath);
-    EXPECT_TRUE(empty_path.subPath->empty());
-    EXPECT_FALSE(empty_sub_path);
-    EXPECT_EQ(AssetPath::join(empty_path), "/empty.png:");
+    String emptyBase("/empty.png");
+    std::optional<String> emptySubPath(std::in_place);
+    DirectivesGroup emptyDirectives;
+    AssetPath const emptyPath(std::move(emptyBase), std::move(emptySubPath),
+                              std::move(emptyDirectives));
+    ASSERT_TRUE(emptyPath.subPath);
+    EXPECT_TRUE(emptyPath.subPath->empty());
+    EXPECT_FALSE(emptySubPath);
+    EXPECT_EQ(AssetPath::join(emptyPath), "/empty.png:");
 }
 
 TEST(AssetPathTest, JoinTextAndWireUseTheSameCanonicalDirectiveEntries) {
@@ -256,13 +255,13 @@ TEST(AssetPathTest, JoinTextAndWireUseTheSameCanonicalDirectiveEntries) {
         output.append("prefix:");
         write_text(output, path);
         EXPECT_EQ(output.view(), std::string("prefix:") + canonical.utf8());
-        auto const path_wire = DataStreamBuffer::serialize(path);
-        auto const string_wire = DataStreamBuffer::serialize(canonical);
-        ASSERT_TRUE(path_wire);
-        ASSERT_TRUE(string_wire);
-        EXPECT_EQ(*path_wire, *string_wire);
+        auto const pathWire = DataStreamBuffer::serialize(path);
+        auto const stringWire = DataStreamBuffer::serialize(canonical);
+        ASSERT_TRUE(pathWire);
+        ASSERT_TRUE(stringWire);
+        EXPECT_EQ(*pathWire, *stringWire);
         AssetPath decoded("/discard.png:old?flipx");
-        ASSERT_TRUE(DataStreamBuffer::deserialize(decoded, path_wire->span()));
+        ASSERT_TRUE(DataStreamBuffer::deserialize(decoded, pathWire->span()));
         EXPECT_EQ(AssetPath::join(decoded), canonical);
     }
 }
@@ -271,7 +270,7 @@ TEST(AssetPathTest, TruncatedWireLeavesEveryDestinationComponentUnchanged) {
     auto const wire = DataStreamBuffer::serialize(AssetPath("/replacement.png:new?flipx?flipy"));
     ASSERT_TRUE(wire);
     AssetPath const original("/original.png:old:frame?flipy");
-    auto const original_hash = Star::ValueHash<AssetPath>{}(original);
+    auto const originalHash = Star::ValueHash<AssetPath>{}(original);
     for (std::size_t extent = 0; extent < wire->size(); ++extent) {
         SCOPED_TRACE(extent);
         AssetPath destination = original;
@@ -279,6 +278,6 @@ TEST(AssetPathTest, TruncatedWireLeavesEveryDestinationComponentUnchanged) {
         EXPECT_FALSE(read);
         EXPECT_EQ(destination, original);
         EXPECT_EQ(AssetPath::join(destination), "/original.png:old:frame?flipy");
-        EXPECT_EQ(Star::ValueHash<AssetPath>{}(destination), original_hash);
+        EXPECT_EQ(Star::ValueHash<AssetPath>{}(destination), originalHash);
     }
 }

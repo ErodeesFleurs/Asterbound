@@ -277,7 +277,7 @@ TEST(JsonPathPatchTest, FormattedBuiltinPathsKeepDiagnosticsAndLazyMisses) {
     ASSERT_TRUE(null && *null);
     EXPECT_TRUE((**null).to_json().is_null());
 
-    constexpr std::pair<std::string_view, std::string_view> misses[] = {
+    constexpr std::pair<std::string_view, std::string_view> MISSES[] = {
         {"/missing/~2", "No such key 'missing' in pathGet(\"/missing/~2\")"},
         {"/items/1/~2", "Index 1 out of range in pathGet(\"/items/1/~2\")"},
         {"/items/name/~2", "Cannot parse 'name' as index in pathGet(\"/items/name/~2\")"},
@@ -285,7 +285,7 @@ TEST(JsonPathPatchTest, FormattedBuiltinPathsKeepDiagnosticsAndLazyMisses) {
         {"/scalar/child/~2",
          "Tried to get key 'child' in non-object type in pathGet(\"/scalar/child/~2\")"},
     };
-    for (auto const& [path, message] : misses) {
+    for (auto const& [path, message] : MISSES) {
         auto strict = json_path::Pointer(String(path)).get(*base);
         ASSERT_FALSE(strict);
         EXPECT_TRUE(strict.error().is<json_path::TraversalException>());
@@ -298,15 +298,15 @@ TEST(JsonPathPatchTest, FormattedBuiltinPathsKeepDiagnosticsAndLazyMisses) {
     auto malformed = json_path::Pointer("/~2/missing").get(*base);
     ASSERT_FALSE(malformed);
     EXPECT_TRUE(malformed.error().is<json_path::ParsingException>());
-    auto query_missing = json_path::QueryPath("items[1].[x]").get(*base);
-    ASSERT_FALSE(query_missing);
-    EXPECT_TRUE(query_missing.error().is<json_path::TraversalException>());
-    auto query_malformed = json_path::QueryPath("items[x]").get(*base);
-    ASSERT_FALSE(query_malformed);
-    EXPECT_TRUE(query_malformed.error().is<json_path::ParsingException>());
-    auto empty_parser = json_path::Path(json_path::PathParser{}, "").get(*base);
-    ASSERT_FALSE(empty_parser);
-    EXPECT_EQ(empty_parser.error().what(),
+    auto queryMissing = json_path::QueryPath("items[1].[x]").get(*base);
+    ASSERT_FALSE(queryMissing);
+    EXPECT_TRUE(queryMissing.error().is<json_path::TraversalException>());
+    auto queryMalformed = json_path::QueryPath("items[x]").get(*base);
+    ASSERT_FALSE(queryMalformed);
+    EXPECT_TRUE(queryMalformed.error().is<json_path::ParsingException>());
+    auto emptyParser = json_path::Path(json_path::PathParser{}, "").get(*base);
+    ASSERT_FALSE(emptyParser);
+    EXPECT_EQ(emptyParser.error().what(),
               json_path::ParsingException("Cannot invoke an empty Json path parser").what());
 
     auto missing = base->get("missing");
@@ -315,9 +315,9 @@ TEST(JsonPathPatchTest, FormattedBuiltinPathsKeepDiagnosticsAndLazyMisses) {
               JsonException("No such key in FormattedJson::get(\"missing\")").what());
     auto items = base->get("items");
     ASSERT_TRUE(items);
-    auto out_of_range = items->get(std::size_t{1});
-    ASSERT_FALSE(out_of_range);
-    EXPECT_EQ(out_of_range.error().what(),
+    auto outOfRange = items->get(std::size_t{1});
+    ASSERT_FALSE(outOfRange);
+    EXPECT_EQ(outOfRange.error().what(),
               JsonException("FormattedJson::get(1) out of range").what());
 }
 
@@ -453,9 +453,9 @@ TEST(JsonPathPatchTest, SearchMissRetainsOriginalOwnerWithoutValidatingDestinati
                        {"value", Json()}};
         auto unchanged = json_patch(base, JsonArray{patch});
         ASSERT_TRUE(unchanged);
-        auto unchanged_owner = unchanged->object_ptr();
-        ASSERT_TRUE(unchanged_owner);
-        EXPECT_EQ(*unchanged_owner, *owner);
+        auto unchangedOwner = unchanged->object_ptr();
+        ASSERT_TRUE(unchangedOwner);
+        EXPECT_EQ(*unchangedOwner, *owner);
     }
 }
 
@@ -470,51 +470,50 @@ TEST(JsonPathPatchTest, SearchMoveKeepsAddBeforeOverlappingSourceRewrite) {
     EXPECT_EQ(base, Json(JsonObject{{"items", JsonArray{1, 2, 1}}}));
 
     Json arrays = JsonArray{JsonArray{1, 2}, JsonArray{3}};
-    auto inserted_source = json_patch(arrays, JsonArray{JsonObject{{"op", "move"},
-                                                                   {"from", "/0"},
-                                                                   {"path", "/1/-"},
-                                                                   {"search", 1}}});
-    ASSERT_TRUE(inserted_source);
-    EXPECT_EQ(*inserted_source, Json(JsonArray{JsonArray{2}, JsonArray{1, 2}, JsonArray{3, 1}}));
+    auto insertedSource = json_patch(arrays, JsonArray{JsonObject{{"op", "move"},
+                                                                  {"from", "/0"},
+                                                                  {"path", "/1/-"},
+                                                                  {"search", 1}}});
+    ASSERT_TRUE(insertedSource);
+    EXPECT_EQ(*insertedSource, Json(JsonArray{JsonArray{2}, JsonArray{1, 2}, JsonArray{3, 1}}));
     EXPECT_EQ(arrays, Json(JsonArray{JsonArray{1, 2}, JsonArray{3}}));
 
-    auto invalid_destination = json_patch(base, JsonArray{JsonObject{{"op", "move"},
-                                                                     {"from", "/items"},
-                                                                     {"path", "/items/9"},
-                                                                     {"search", 1}}});
-    ASSERT_FALSE(invalid_destination);
-    EXPECT_TRUE(invalid_destination.error().is<JsonPatchException>());
+    auto invalidDestination = json_patch(base, JsonArray{JsonObject{{"op", "move"},
+                                                                    {"from", "/items"},
+                                                                    {"path", "/items/9"},
+                                                                    {"search", 1}}});
+    ASSERT_FALSE(invalidDestination);
+    EXPECT_TRUE(invalidDestination.error().is<JsonPatchException>());
     EXPECT_EQ(base, Json(JsonObject{{"items", JsonArray{1, 2, 1}}}));
 }
 
 TEST(JsonPathPatchTest, SearchValidationKeepsValueAndTraversalErrorPrecedence) {
     Json base = JsonObject{{"items", JsonArray{1}}, {"scalar", Json()}};
     for (std::string_view operation : std::array<std::string_view, 2>{"add", "replace"}) {
-        auto missing_value =
-            json_patching::apply_operation(base, JsonObject{{"op", Json(operation)},
-                                                            {"path", "/~2"},
-                                                            {"search", 1}});
-        ASSERT_FALSE(missing_value);
-        EXPECT_TRUE(missing_value.error().is<JsonPatchException>());
-        EXPECT_NE(std::string(missing_value.error().what())
+        auto missingValue = json_patching::apply_operation(base, JsonObject{{"op", Json(operation)},
+                                                                            {"path", "/~2"},
+                                                                            {"search", 1}});
+        ASSERT_FALSE(missingValue);
+        EXPECT_TRUE(missingValue.error().is<JsonPatchException>());
+        EXPECT_NE(std::string(missingValue.error().what())
                       .find("No such key in Json::get(\"value\")"),
                   std::string::npos);
     }
-    auto missing_target =
+    auto missingTarget =
         json_patching::apply_merge(base, JsonObject{{"path", "/missing/~2"}, {"search", 1}});
-    ASSERT_FALSE(missing_target);
-    EXPECT_TRUE(missing_target.error().is<json_path::TraversalException>());
-    auto non_array =
+    ASSERT_FALSE(missingTarget);
+    EXPECT_TRUE(missingTarget.error().is<json_path::TraversalException>());
+    auto nonArray =
         json_patching::apply_merge(base, JsonObject{{"path", "/scalar"}, {"search", 1}});
-    ASSERT_FALSE(non_array);
-    EXPECT_TRUE(non_array.error().is<JsonPatchException>());
-    EXPECT_NE(std::string(non_array.error().what()).find("is not an array"), std::string::npos);
+    ASSERT_FALSE(nonArray);
+    EXPECT_TRUE(nonArray.error().is<JsonPatchException>());
+    EXPECT_NE(std::string(nonArray.error().what()).find("is not an array"), std::string::npos);
     auto malformed = json_patching::apply_merge(base, JsonObject{{"path", "/~2"}, {"search", 1}});
     ASSERT_FALSE(malformed);
     EXPECT_TRUE(malformed.error().is<json_path::ParsingException>());
-    auto null_value = json_patching::apply_merge(base, JsonObject{{"path", "/items"},
-                                                                  {"search", 1},
-                                                                  {"value", Json()}});
-    ASSERT_TRUE(null_value);
-    EXPECT_EQ(*null_value, base);
+    auto nullValue = json_patching::apply_merge(base, JsonObject{{"path", "/items"},
+                                                                 {"search", 1},
+                                                                 {"value", Json()}});
+    ASSERT_TRUE(nullValue);
+    EXPECT_EQ(*nullValue, base);
 }

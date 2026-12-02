@@ -11,8 +11,8 @@ import star.type_identity;
 
 using namespace Star;
 
-int g_test1Count = 0;
-int g_test2Count = 0;
+int gTest1Count = 0;
+int gTest2Count = 0;
 
 struct Base : RefCounter {
     void query_type(TypeQuery& query) const noexcept override {
@@ -31,11 +31,11 @@ struct Test1 : Base {
         return type_name<Test1>();
     }
     Test1() {
-        ++g_test1Count;
+        ++gTest1Count;
     }
 
     ~Test1() {
-        --g_test1Count;
+        --gTest1Count;
     }
 };
 
@@ -47,11 +47,11 @@ struct Test2 : Base {
         return type_name<Test2>();
     }
     Test2() {
-        ++g_test2Count;
+        ++gTest2Count;
     }
 
     ~Test2() {
-        --g_test2Count;
+        --gTest2Count;
     }
 };
 
@@ -103,8 +103,8 @@ TEST(IntrusivePtr, All) {
         EXPECT_FALSE((bool)p8);
     }
 
-    EXPECT_EQ(0, g_test1Count);
-    EXPECT_EQ(0, g_test2Count);
+    EXPECT_EQ(0, gTest1Count);
+    EXPECT_EQ(0, gTest2Count);
 }
 
 namespace {
@@ -250,7 +250,7 @@ TEST(Casting, BorrowedCrossCastAdjustsWithoutExtendingLifetime) {
     // Borrow values may remain in scope, but must not be dereferenced again.
 }
 
-namespace { namespace CastingRegression {
+namespace { namespace casting_regression {
 struct Plain {};
 struct PlainBase {
     int value = 13;
@@ -392,10 +392,10 @@ static_assert(std::constructible_from<RefPtr<RefCounter const>, RefPtr<Tracked>&
 static_assert(!std::constructible_from<RefPtr<Tracked>, RefPtr<Tracked const> const&>);
 static_assert(!std::constructible_from<RefPtr<Tracked>, RefPtr<Tracked const>&&>);
 static_assert(!std::assignable_from<RefPtr<Tracked>&, RefPtr<Tracked const> const&>);
-}}  // namespace ::CastingRegression
+}}  // namespace ::casting_regression
 
 TEST(Casting, RepeatedBaseIsAmbiguousButStaticBranchUpcastWorks) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     Repeated object;
     EXPECT_NE(static_cast<Root*>(static_cast<Left*>(&object)),
               static_cast<Root*>(static_cast<Right*>(&object)));
@@ -414,7 +414,7 @@ TEST(Casting, RepeatedBaseIsAmbiguousButStaticBranchUpcastWorks) {
 }
 
 TEST(Casting, AmbiguousChildDoesNotHideUniqueSibling) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     struct Single : Root {};
     struct Composite : Repeated, Single {
         void query_type(TypeQuery& query) const noexcept override {
@@ -428,7 +428,7 @@ TEST(Casting, AmbiguousChildDoesNotHideUniqueSibling) {
 }
 
 TEST(Casting, PlainStaticConversionsNeedNoQueryProtocol) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     PlainDerived object;
     auto source = std::optional{std::ref(object)};
     auto base = as_ref<PlainBase>(source);
@@ -449,7 +449,7 @@ TEST(Casting, PlainStaticConversionsNeedNoQueryProtocol) {
 }
 
 TEST(Casting, SharedConstRvalueAdjustsAndNullAliasPreservesSourceOnFailure) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     auto object = std::make_shared<Repeated>();
     std::shared_ptr<Left const> source = object;
     auto right = as<Right>(std::move(source));
@@ -485,7 +485,7 @@ TEST(Casting, SharedConstRvalueAdjustsAndNullAliasPreservesSourceOnFailure) {
 }
 
 TEST(Casting, SharedRvalueFailurePreservesNonNullSource) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     std::shared_ptr<Left> source = std::make_shared<Repeated>();
     auto count = source.use_count();
     EXPECT_FALSE(as<Missing>(std::move(source)));
@@ -500,7 +500,7 @@ TEST(Casting, SharedRvalueFailurePreservesNonNullSource) {
 }
 
 TEST(Casting, SharedConvertCopiesLvaluesAndTransfersRvalues) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     std::shared_ptr<Left> source = std::make_shared<Repeated>();
     auto count = source.use_count();
     {
@@ -525,7 +525,7 @@ TEST(Casting, SharedConvertCopiesLvaluesAndTransfersRvalues) {
 }
 
 TEST(IntrusivePtr, ConstConversionsTransferAndKeepObjectAlive) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     int destructions = 0;
     RefPtr<RefCounter const> source = make_ref<Tracked>(destructions);
     {
@@ -550,7 +550,7 @@ TEST(IntrusivePtr, ConstConversionsTransferAndKeepObjectAlive) {
 }
 
 TEST(IntrusivePtr, ConvertRvalueTransfersAndConstAssignmentsRetainLifetime) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     int destructions = 0;
     RefPtr<Tracked> mutableOwner = make_ref<Tracked>(destructions);
     RefPtr<RefCounter const> copied;
@@ -569,7 +569,7 @@ TEST(IntrusivePtr, ConvertRvalueTransfersAndConstAssignmentsRetainLifetime) {
 }
 
 TEST(IntrusivePtr, SelfMoveAndSameAddressAdoptionConsumeExactlyOneCount) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     int destructions = 0;
     auto owner = make_ref<Tracked>(destructions);
     owner.adopt(owner.detach());
@@ -592,40 +592,40 @@ TEST(IntrusivePtr, SelfMoveAndSameAddressAdoptionConsumeExactlyOneCount) {
 }
 
 TEST(IntrusivePtr, DroppingDetachedOwnerAndAdoptingDifferentAddress) {
-    using namespace CastingRegression;
-    int old_destructions = 0;
-    int new_destructions = 0;
-    RefPtr<Tracked const> old_owner = make_ref<Tracked>(old_destructions);
-    auto new_owner = make_ref<Tracked>(new_destructions);
-    old_owner.adopt(new_owner.detach());
-    EXPECT_FALSE(new_owner);
-    EXPECT_EQ(1, old_destructions);
+    using namespace casting_regression;
+    int oldDestructions = 0;
+    int newDestructions = 0;
+    RefPtr<Tracked const> oldOwner = make_ref<Tracked>(oldDestructions);
+    auto newOwner = make_ref<Tracked>(newDestructions);
+    oldOwner.adopt(newOwner.detach());
+    EXPECT_FALSE(newOwner);
+    EXPECT_EQ(1, oldDestructions);
     {
-        auto token = old_owner.detach();
+        auto token = oldOwner.detach();
         EXPECT_TRUE(token);
-        EXPECT_FALSE(old_owner);
-        EXPECT_EQ(0, new_destructions);
+        EXPECT_FALSE(oldOwner);
+        EXPECT_EQ(0, newDestructions);
     }
-    EXPECT_EQ(1, new_destructions);
+    EXPECT_EQ(1, newDestructions);
 }
 
 TEST(IntrusivePtr, MovingFromOwnedMemberReleasesParentButNotChild) {
-    using namespace CastingRegression;
-    int parent_destructions = 0;
-    int child_destructions = 0;
-    auto owner = make_ref<ListNode>(parent_destructions);
-    owner->next = make_ref<ListNode>(child_destructions);
+    using namespace casting_regression;
+    int parentDestructions = 0;
+    int childDestructions = 0;
+    auto owner = make_ref<ListNode>(parentDestructions);
+    owner->next = make_ref<ListNode>(childDestructions);
     owner = std::move(owner->next);
     ASSERT_TRUE(owner);
-    EXPECT_EQ(1, parent_destructions);
-    EXPECT_EQ(0, child_destructions);
-    EXPECT_EQ(std::addressof(child_destructions), std::addressof(owner->destroyed));
+    EXPECT_EQ(1, parentDestructions);
+    EXPECT_EQ(0, childDestructions);
+    EXPECT_EQ(std::addressof(childDestructions), std::addressof(owner->destroyed));
     owner.reset();
-    EXPECT_EQ(1, child_destructions);
+    EXPECT_EQ(1, childDestructions);
 }
 
 TEST(IntrusivePtr, UncountedBaseCanBeBorrowed) {
-    using namespace CastingRegression;
+    using namespace casting_regression;
     auto owner = make_ref<WithPlainBase>();
     EXPECT_TRUE(is<PlainBase>(owner));
     auto borrowed = as_ref<PlainBase>(*owner);
@@ -636,13 +636,13 @@ TEST(IntrusivePtr, UncountedBaseCanBeBorrowed) {
 namespace {
 class ProtectedIntrusive final : public RefCounter {
 public:
-    explicit ProtectedIntrusive(int& destroyed) : m_destroyed(destroyed) {}
+    explicit ProtectedIntrusive(int& destroyed) : destroyed_(destroyed) {}
 protected:
     ~ProtectedIntrusive() override {
-        ++m_destroyed.get();
+        ++destroyed_.get();
     }
 private:
-    std::reference_wrapper<int> m_destroyed;
+    std::reference_wrapper<int> destroyed_;
 };
 }  // namespace
 

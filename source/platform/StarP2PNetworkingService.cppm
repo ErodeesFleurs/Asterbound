@@ -28,11 +28,11 @@ class P2PSocket {
 public:
     virtual ~P2PSocket() = default;
 
-    virtual bool isOpen() = 0;
+    virtual bool is_open() = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
-    sendMessage(ByteArray const& message) = 0;
+    send_message(ByteArray const& message) = 0;
     [[nodiscard]] virtual std::expected<std::optional<ByteArray>, StarException>
-    receiveMessage() = 0;
+    receive_message() = 0;
 };
 
 template <typename BaseType>
@@ -78,32 +78,32 @@ public:
     virtual ~P2PNetworkingService() = default;
 
     // P2P friends cannot join this player
-    [[nodiscard]] virtual std::expected<void, StarException> setJoinUnavailable() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> set_join_unavailable() = 0;
     // P2P friends can join this player's local game
     [[nodiscard]] virtual std::expected<void, StarException>
-    setJoinLocal(std::uint32_t capacity) = 0;
+    set_join_local(std::uint32_t capacity) = 0;
     // P2P friends can join this player at the given remote server
     [[nodiscard]] virtual std::expected<void, StarException>
-    setJoinRemote(HostAddressWithPort location) = 0;
+    set_join_remote(HostAddressWithPort location) = 0;
     // Updates rich presence activity info
     [[nodiscard]] virtual std::expected<void, StarException>
-    setActivityData(std::string_view title, std::string_view details, std::int64_t startTime,
-                    std::optional<std::pair<std::uint16_t, std::uint16_t>>) = 0;
+    set_activity_data(std::string_view title, std::string_view details, std::int64_t startTime,
+                      std::optional<std::pair<std::uint16_t, std::uint16_t>>) = 0;
 
     // If this player joins another peer's game using the P2P UI, this will return
     // a pending join location
     virtual std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
-    pullPendingJoin() = 0;
+    pull_pending_join() = 0;
     // This will return a username and a promise keeper to respond to the join request
     virtual std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
-    pullJoinRequest() = 0;
+    pull_join_request() = 0;
 
-    virtual void setAcceptingP2PConnections(bool acceptingP2PConnections) = 0;
-    virtual List<std::unique_ptr<P2PSocket>> acceptP2PConnections() = 0;
+    virtual void set_accepting_p2_p_connections(bool acceptingP2PConnections) = 0;
+    virtual List<std::unique_ptr<P2PSocket>> accept_p2_p_connections() = 0;
     [[nodiscard]] virtual std::expected<void, StarException> update() = 0;
 
     [[nodiscard]] virtual std::expected<std::unique_ptr<P2PSocket>, StarException>
-    connectToPeer(P2PNetworkingPeerId peerId) = 0;
+    connect_to_peer(P2PNetworkingPeerId peerId) = 0;
 };
 
 };  // namespace Star

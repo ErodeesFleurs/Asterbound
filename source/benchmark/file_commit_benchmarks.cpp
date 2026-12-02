@@ -14,11 +14,11 @@ import star.string;
 namespace {
 
 struct PhaseMetrics {
-    std::uint64_t write_calls = 0;
-    std::uint64_t write_bytes = 0;
-    std::uint64_t sync_calls = 0;
-    double write_ns = 0;
-    double sync_ns = 0;
+    std::uint64_t writeCalls = 0;
+    std::uint64_t writeBytes = 0;
+    std::uint64_t syncCalls = 0;
+    double writeNs = 0;
+    double syncNs = 0;
 };
 
 // Investigation-only instrumentation: every measured operation delegates to the
@@ -31,14 +31,14 @@ public:
     bool measuring = false;
     unsigned phase = 0;
     std::array<PhaseMetrics, 3> metrics{};
-    std::uint64_t adjacent_block_writes = 0;
-    std::optional<Star::StreamOffset> previous_block_end;
+    std::uint64_t adjacentBlockWrites = 0;
+    std::optional<Star::StreamOffset> previousBlockEnd;
 
     void begin_measurement() {
         phase = 0;
         metrics = {};
-        adjacent_block_writes = 0;
-        previous_block_end.reset();
+        adjacentBlockWrites = 0;
+        previousBlockEnd.reset();
         measuring = true;
     }
 
@@ -49,10 +49,10 @@ public:
         auto result = File::write(data);
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto& metric = metrics[phase];
-        ++metric.write_calls;
-        metric.write_ns += std::chrono::duration<double, std::nano>(elapsed).count();
+        ++metric.writeCalls;
+        metric.writeNs += std::chrono::duration<double, std::nano>(elapsed).count();
         if (result)
-            metric.write_bytes += *result;
+            metric.writeBytes += *result;
         return result;
     }
 
@@ -64,14 +64,14 @@ public:
         auto result = File::write_absolute(position, data);
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto& metric = metrics[phase];
-        ++metric.write_calls;
-        metric.write_ns += std::chrono::duration<double, std::nano>(elapsed).count();
+        ++metric.writeCalls;
+        metric.writeNs += std::chrono::duration<double, std::nano>(elapsed).count();
         if (result) {
-            metric.write_bytes += *result;
+            metric.writeBytes += *result;
             if (phase == 0) {
-                if (previous_block_end == position)
-                    ++adjacent_block_writes;
-                previous_block_end = position + static_cast<Star::StreamOffset>(*result);
+                if (previousBlockEnd == position)
+                    ++adjacentBlockWrites;
+                previousBlockEnd = position + static_cast<Star::StreamOffset>(*result);
             }
         }
         return result;
@@ -84,8 +84,8 @@ public:
         auto result = File::sync();
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto& metric = metrics[phase];
-        ++metric.sync_calls;
-        metric.sync_ns += std::chrono::duration<double, std::nano>(elapsed).count();
+        ++metric.syncCalls;
+        metric.syncNs += std::chrono::duration<double, std::nano>(elapsed).count();
         if (result)
             ++phase;
         return result;
@@ -107,7 +107,7 @@ struct CommitDiagnosticFixture {
     Star::String path;
     std::shared_ptr<CommitDiagnosticFile> device;
     std::unique_ptr<Star::BTreeDatabase> database;
-    Star::ByteArray seed_file;
+    Star::ByteArray seedFile;
     std::array<Star::ByteArray, 64> keys;
     std::array<Star::ByteArray, 64> inserted;
     std::array<Star::ByteArray, 64> overwritten;
@@ -140,15 +140,15 @@ struct CommitDiagnosticFixture {
         return {};
     }
 
-    std::expected<void, Star::StarException> initialize(Star::String file_path,
-                                                        std::size_t value_size) {
-        path = std::move(file_path);
+    std::expected<void, Star::StarException> initialize(Star::String filePath,
+                                                        std::size_t valueSize) {
+        path = std::move(filePath);
         for (std::size_t i = 0; i != keys.size(); ++i) {
             keys[i] = Star::ByteArray(4, '\0');
             for (unsigned byte = 0; byte != 4; ++byte)
                 keys[i][byte] = static_cast<char>((i >> ((3 - byte) * 8)) & 255);
-            inserted[i] = diagnostic_payload(value_size, i, 1);
-            overwritten[i] = diagnostic_payload(value_size, i, 2);
+            inserted[i] = diagnostic_payload(valueSize, i, 1);
+            overwritten[i] = diagnostic_payload(valueSize, i, 2);
         }
         if (auto result = open(); !result)
             return result;
@@ -164,14 +164,14 @@ struct CommitDiagnosticFixture {
         auto bytes = Star::File::read_file(path);
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        seed_file = std::move(*bytes);
+        seedFile = std::move(*bytes);
         return {};
     }
 
     std::expected<void, Star::StarException> restore_and_stage() {
         if (auto result = close(); !result)
             return result;
-        if (auto result = Star::File::write_file(seed_file, path); !result)
+        if (auto result = Star::File::write_file(seedFile, path); !result)
             return result;
         if (auto result = open(); !result)
             return result;
@@ -262,8 +262,8 @@ void btree_commit_phase_diagnostic(benchmark::State& state) {
             state.ResumeTiming();
             break;
         }
-        if (fixture.device->phase != 3 || fixture.device->metrics[1].write_bytes != 17 ||
-            fixture.device->metrics[2].write_bytes != 1) {
+        if (fixture.device->phase != 3 || fixture.device->metrics[1].writeBytes != 17 ||
+            fixture.device->metrics[2].writeBytes != 1) {
             state.SkipWithError(
                 "Diagnostic did not observe three commit barriers and exact root/selector bytes");
             state.ResumeTiming();
@@ -271,13 +271,13 @@ void btree_commit_phase_diagnostic(benchmark::State& state) {
         }
         for (std::size_t i = 0; i != totals.size(); ++i) {
             auto const& metric = fixture.device->metrics[i];
-            totals[i].write_calls += metric.write_calls;
-            totals[i].write_bytes += metric.write_bytes;
-            totals[i].sync_calls += metric.sync_calls;
-            totals[i].write_ns += metric.write_ns;
-            totals[i].sync_ns += metric.sync_ns;
+            totals[i].writeCalls += metric.writeCalls;
+            totals[i].writeBytes += metric.writeBytes;
+            totals[i].syncCalls += metric.syncCalls;
+            totals[i].writeNs += metric.writeNs;
+            totals[i].syncNs += metric.syncNs;
         }
-        adjacent += fixture.device->adjacent_block_writes;
+        adjacent += fixture.device->adjacentBlockWrites;
         ++measured;
         auto verified = fixture.verify_reopen();
         state.ResumeTiming();
@@ -291,13 +291,13 @@ void btree_commit_phase_diagnostic(benchmark::State& state) {
         for (std::size_t i = 0; i != totals.size(); ++i) {
             auto const& metric = totals[i];
             state.counters[names[i] + "_write_calls"] =
-                static_cast<double>(metric.write_calls) / measured;
+                static_cast<double>(metric.writeCalls) / measured;
             state.counters[names[i] + "_write_bytes"] =
-                static_cast<double>(metric.write_bytes) / measured;
+                static_cast<double>(metric.writeBytes) / measured;
             state.counters[names[i] + "_sync_calls"] =
-                static_cast<double>(metric.sync_calls) / measured;
-            state.counters[names[i] + "_write_us"] = metric.write_ns / measured / 1000;
-            state.counters[names[i] + "_sync_us"] = metric.sync_ns / measured / 1000;
+                static_cast<double>(metric.syncCalls) / measured;
+            state.counters[names[i] + "_write_us"] = metric.writeNs / measured / 1000;
+            state.counters[names[i] + "_sync_us"] = metric.syncNs / measured / 1000;
         }
         state.counters["adjacent_block_pairs"] = static_cast<double>(adjacent) / measured;
     }

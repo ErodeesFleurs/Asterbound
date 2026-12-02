@@ -94,75 +94,76 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<WorldPainter>, StarException>
     create(Root& root);
 
-    [[nodiscard]] std::expected<void, StarException> renderInit(std::shared_ptr<Renderer> renderer);
+    [[nodiscard]] std::expected<void, StarException>
+    render_init(std::shared_ptr<Renderer> renderer);
 
-    void setCameraPosition(WorldGeometry const& worldGeometry, Vec2F const& position);
+    void set_camera_position(WorldGeometry const& worldGeometry, Vec2F const& position);
 
     WorldCamera& camera();
     // Borrowed preview provider, unavailable until renderInit creates the renderer.
-    std::optional<std::reference_wrapper<TileDrawer>> tileDrawer() const;
+    std::optional<std::reference_wrapper<TileDrawer>> tile_drawer() const;
 
     void update(float dt);
     [[nodiscard]] std::expected<void, StarException>
-    render(WorldRenderData& render_data,
-           std::function<std::expected<bool, StarException>()> light_waiter);
-    [[nodiscard]] std::expected<void, StarException> adjustLighting(WorldRenderData& render_data);
+    render(WorldRenderData& renderData,
+           std::function<std::expected<bool, StarException>()> lightWaiter);
+    [[nodiscard]] std::expected<void, StarException> adjust_lighting(WorldRenderData& renderData);
 private:
     explicit WorldPainter(Root& root);
-    [[nodiscard]] std::expected<void, StarException> initialize();
+    [[nodiscard]] std::expected<void, StarException> initialize_();
 
     struct ParticleDrawState {
         RectF viewport;
-        RectF render_window;
-        float pixel_ratio;
-        float text_pixel_size;
+        RectF renderWindow;
+        float pixelRatio;
+        float textPixelSize;
     };
 
     [[nodiscard]] std::expected<void, StarException>
-    render_particles(List<Particle> const& particles, Particle::Layer layer,
-                     ParticleDrawState const& state);
-    [[nodiscard]] std::expected<void, StarException> renderBars(WorldRenderData& render_data);
+    render_particles_(List<Particle> const& particles, Particle::Layer layer,
+                      ParticleDrawState const& state);
+    [[nodiscard]] std::expected<void, StarException> render_bars_(WorldRenderData& renderData);
 
     [[nodiscard]] std::expected<void, StarException>
-    draw_entity_layer(List<Drawable> const& drawables, EntityHighlightEffect highlight_effect);
+    draw_entity_layer_(List<Drawable> const& drawables, EntityHighlightEffect highlightEffect);
 
-    [[nodiscard]] std::expected<void, StarException> draw_drawable(Drawable const& drawable);
+    [[nodiscard]] std::expected<void, StarException> draw_drawable_(Drawable const& drawable);
     [[nodiscard]] std::expected<void, StarException>
-    draw_projected_drawable(Drawable const& drawable, Vec2F position, float pixel_ratio,
-                            RectF const& viewport);
+    draw_projected_drawable_(Drawable const& drawable, Vec2F position, float pixelRatio,
+                             RectF const& viewport);
     [[nodiscard]] std::expected<void, StarException>
-    draw_drawable_set(List<Drawable> const& drawables);
+    draw_drawable_set_(List<Drawable> const& drawables);
 
-    Root& m_root;
-    WorldCamera m_camera;
+    Root& root_;
+    WorldCamera camera_;
 
-    std::shared_ptr<Renderer> m_renderer;
+    std::shared_ptr<Renderer> renderer_;
 
-    std::shared_ptr<TextPainter> m_textPainter;
-    std::shared_ptr<DrawablePainter> m_drawablePainter;
-    std::shared_ptr<EnvironmentPainter> m_environmentPainter;
-    std::shared_ptr<TilePainter> m_tilePainter;
+    std::shared_ptr<TextPainter> textPainter_;
+    std::shared_ptr<DrawablePainter> drawablePainter_;
+    std::shared_ptr<EnvironmentPainter> environmentPainter_;
+    std::shared_ptr<TilePainter> tilePainter_;
 
-    Json m_highlight_config;
-    Map<EntityHighlightEffectType, std::pair<Directives, Directives>> m_highlight_directives;
-    FrameLayers<EntityDrawableGroup> m_entity_drawable_layers;
+    Json highlightConfig_;
+    Map<EntityHighlightEffectType, std::pair<Directives, Directives>> highlightDirectives_;
+    FrameLayers<EntityDrawableGroup> entityDrawableLayers_;
 
-    Vec2F m_entityBarOffset;
-    Vec2F m_entityBarSpacing;
-    Vec2F m_entityBarSize;
-    Vec2F m_entityBarIconOffset;
+    Vec2F entityBarOffset_;
+    Vec2F entityBarSpacing_;
+    Vec2F entityBarSize_;
+    Vec2F entityBarIconOffset_;
 
     // Updated every frame
 
-    std::shared_ptr<Assets const> m_assets;
-    std::shared_ptr<ImageMetadataDatabase const> m_image_metadata;
-    RectF m_worldScreenRect;
+    std::shared_ptr<Assets const> assets_;
+    std::shared_ptr<ImageMetadataDatabase const> imageMetadata_;
+    RectF worldScreenRect_;
 
-    Vec2F m_previous_camera_center;
-    Vec2F m_parallax_world_position;
+    Vec2F previousCameraCenter_;
+    Vec2F parallaxWorldPosition_;
 
-    RandomSource m_preloadRandom{0};
-    float m_preloadTextureChance;
+    RandomSource preloadRandom_{0};
+    float preloadTextureChance_;
 };
 
 }  // namespace Star

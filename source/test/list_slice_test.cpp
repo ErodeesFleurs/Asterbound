@@ -67,9 +67,9 @@ struct RecursiveValue {
 };
 static_assert(can_member_slice<List<RecursiveValue>>);
 
-constexpr auto reverse_plan = normalize_slice(5, std::nullopt, -5, -2);
-static_assert(reverse_plan.reverse && reverse_plan.start == 4 && reverse_plan.stride == 2 &&
-              reverse_plan.count == 3);
+constexpr auto REVERSE_PLAN = normalize_slice(5, std::nullopt, -5, -2);
+static_assert(REVERSE_PLAN.reverse && REVERSE_PLAN.start == 4 && REVERSE_PLAN.stride == 2 &&
+              REVERSE_PLAN.count == 3);
 static_assert(
     normalize_slice(std::numeric_limits<std::size_t>::max(), std::nullopt, std::nullopt, 1).count ==
     std::numeric_limits<std::size_t>::max());
@@ -139,17 +139,17 @@ TEST(ListSlice, NegativeStrideTraversesDefaultAndExplicitBounds) {
 }
 
 TEST(ListSlice, ExtremeIndexesAndStridesDoNotOverflow) {
-    constexpr int low = std::numeric_limits<int>::min();
-    constexpr int high = std::numeric_limits<int>::max();
+    constexpr int LOW = std::numeric_limits<int>::min();
+    constexpr int HIGH = std::numeric_limits<int>::max();
     List<int> values{0, 1, 2, 3, 4};
-    EXPECT_EQ(values.slice(low, high), values);
-    EXPECT_TRUE(values.slice(high, low).empty());
-    EXPECT_TRUE(values.slice(0, low).empty());
-    EXPECT_EQ(values.slice(high, low, -1), (List<int>{4, 3, 2, 1, 0}));
-    EXPECT_EQ(values.slice(low, std::nullopt, -1), (List<int>{0}));
-    EXPECT_EQ(values.slice(std::nullopt, std::nullopt, low), (List<int>{4}));
-    EXPECT_EQ(values.slice(std::nullopt, std::nullopt, high), (List<int>{0}));
-    EXPECT_EQ(values.slice(3, 0, low), (List<int>{3}));
+    EXPECT_EQ(values.slice(LOW, HIGH), values);
+    EXPECT_TRUE(values.slice(HIGH, LOW).empty());
+    EXPECT_TRUE(values.slice(0, LOW).empty());
+    EXPECT_EQ(values.slice(HIGH, LOW, -1), (List<int>{4, 3, 2, 1, 0}));
+    EXPECT_EQ(values.slice(LOW, std::nullopt, -1), (List<int>{0}));
+    EXPECT_EQ(values.slice(std::nullopt, std::nullopt, LOW), (List<int>{4}));
+    EXPECT_EQ(values.slice(std::nullopt, std::nullopt, HIGH), (List<int>{0}));
+    EXPECT_EQ(values.slice(3, 0, LOW), (List<int>{3}));
 }
 
 TEST(ListSlice, LargeVirtualSequencesKeepFullWidthIndexes) {
@@ -168,16 +168,16 @@ TEST(ListSlice, LargeVirtualSequencesKeepFullWidthIndexes) {
     EXPECT_EQ(visited, reverse);
 
     visited.clear();
-    constexpr auto maximum = std::numeric_limits<std::size_t>::max();
-    IndexedInput largest{maximum, visited};
+    constexpr auto MAXIMUM = std::numeric_limits<std::size_t>::max();
+    IndexedInput largest{MAXIMUM, visited};
     auto tail = Star::slice<std::vector<std::size_t>>(largest, -3);
-    EXPECT_EQ(tail, (std::vector<std::size_t>{maximum - 3, maximum - 2, maximum - 1}));
+    EXPECT_EQ(tail, (std::vector<std::size_t>{MAXIMUM - 3, MAXIMUM - 2, MAXIMUM - 1}));
     EXPECT_EQ(visited, tail);
 
     visited.clear();
-    auto reverse_tail = Star::slice<std::vector<std::size_t>>(largest, -1, -4, -1);
-    EXPECT_EQ(reverse_tail, (std::vector<std::size_t>{maximum - 1, maximum - 2, maximum - 3}));
-    EXPECT_EQ(visited, reverse_tail);
+    auto reverseTail = Star::slice<std::vector<std::size_t>>(largest, -1, -4, -1);
+    EXPECT_EQ(reverseTail, (std::vector<std::size_t>{MAXIMUM - 1, MAXIMUM - 2, MAXIMUM - 3}));
+    EXPECT_EQ(visited, reverseTail);
 }
 
 TEST(ListSlice, EmptyAndZeroStrideNeverIndexInput) {
@@ -216,15 +216,15 @@ TEST(ListSlice, BoundedOverflowRetainsOrderedPrefixAndFirstError) {
     // Full-width distances must not wrap the computed result size to zero.
     visited.clear();
     IndexedInput largest{std::numeric_limits<std::size_t>::max(), visited};
-    auto largest_forward = Star::slice<StaticList<std::size_t, 2>>(largest);
-    ASSERT_FALSE(largest_forward);
-    EXPECT_TRUE(largest_forward.error().is<StaticVectorSizeException>());
+    auto largestForward = Star::slice<StaticList<std::size_t, 2>>(largest);
+    ASSERT_FALSE(largestForward);
+    EXPECT_TRUE(largestForward.error().is<StaticVectorSizeException>());
     EXPECT_EQ(visited, (std::vector<std::size_t>{0, 1, 2}));
     visited.clear();
-    auto largest_reverse =
+    auto largestReverse =
         Star::slice<StaticList<std::size_t, 2>>(largest, std::nullopt, std::nullopt, -1);
-    ASSERT_FALSE(largest_reverse);
-    EXPECT_TRUE(largest_reverse.error().is<StaticVectorSizeException>());
+    ASSERT_FALSE(largestReverse);
+    EXPECT_TRUE(largestReverse.error().is<StaticVectorSizeException>());
     auto maximum = std::numeric_limits<std::size_t>::max();
     EXPECT_EQ(visited, (std::vector<std::size_t>{maximum - 1, maximum - 2, maximum - 3}));
 }

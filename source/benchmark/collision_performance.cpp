@@ -92,15 +92,15 @@ struct MovementCollisionBenchmarkAccess {
             return std::bit_cast<std::uint32_t>(x[0]) == std::bit_cast<std::uint32_t>(y[0]) &&
                    std::bit_cast<std::uint32_t>(x[1]) == std::bit_cast<std::uint32_t>(y[1]);
         };
-        bool same_id =
+        bool sameId =
             a.surfaceMovingCollisionId.has_value() == b.surfaceMovingCollisionId.has_value();
-        if (same_id && a.surfaceMovingCollisionId)
-            same_id = a.surfaceMovingCollisionId->physicsEntityId ==
-                          b.surfaceMovingCollisionId->physicsEntityId &&
-                      a.surfaceMovingCollisionId->collisionIndex ==
-                          b.surfaceMovingCollisionId->collisionIndex;
+        if (sameId && a.surfaceMovingCollisionId)
+            sameId = a.surfaceMovingCollisionId->physicsEntityId ==
+                         b.surfaceMovingCollisionId->physicsEntityId &&
+                     a.surfaceMovingCollisionId->collisionIndex ==
+                         b.surfaceMovingCollisionId->collisionIndex;
         return sameVector(a.movement, b.movement) && sameVector(a.correction, b.correction) &&
-               sameVector(a.groundSlope, b.groundSlope) && same_id && a.isStuck == b.isStuck &&
+               sameVector(a.groundSlope, b.groundSlope) && sameId && a.isStuck == b.isStuck &&
                a.onGround == b.onGround && a.collisionKind == b.collisionKind;
     }
 
@@ -240,9 +240,9 @@ struct MovementCollisionBenchmarkAccess {
 
     static void run(benchmark::State& state, PerformanceBenchmarkSession& session,
                     Fixture const& fixture) {
-        constexpr std::size_t BatchSize = 64;
-        std::array<List<Candidate>, BatchSize> candidates;
-        std::array<Result, BatchSize> results;
+        constexpr std::size_t BATCH_SIZE = 64;
+        std::array<List<Candidate>, BATCH_SIZE> candidates;
+        std::array<Result, BATCH_SIZE> results;
         for (auto& working : candidates)
             working = fixture.candidates;
         auto referenceCandidates = fixture.candidates;
@@ -296,7 +296,7 @@ struct MovementCollisionBenchmarkAccess {
             for (auto& working : candidates)
                 working = fixture.candidates;
             state.ResumeTiming();
-            for (std::size_t i = 0; i < BatchSize; ++i) {
+            for (std::size_t i = 0; i < BATCH_SIZE; ++i) {
                 results[i] = move(fixture, candidates[i]);
                 benchmark::DoNotOptimize(results[i]);
             }
@@ -314,14 +314,14 @@ struct MovementCollisionBenchmarkAccess {
             if (!valid)
                 break;
         }
-        auto moves = state.iterations() * static_cast<std::int64_t>(BatchSize);
+        auto moves = state.iterations() * static_cast<std::int64_t>(BATCH_SIZE);
         state.SetItemsProcessed(moves);
         state.counters["candidates/move"] = static_cast<double>(fixture.candidates.size());
     }
 };
 
 std::expected<void, StarException>
-registerCollisionPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
+register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) {
     for (bool stop : {false, true}) {
         benchmark::RegisterBenchmark(stop ? "GridRay/FirstCellStop" : "GridRay/EmptyVisitorLong",
                                      [stop, &session](benchmark::State& state) {

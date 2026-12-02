@@ -154,7 +154,7 @@ std::expected<void, StarException> ModsMenu::init_() {
     if (!workshopLinkButton)
         return std::unexpected(std::move(workshopLinkButton.error()));
     bool hasDesktopService =
-        static_cast<bool>(context().application_controller()->desktopService());
+        static_cast<bool>(context().application_controller()->desktop_service());
     (*workshopLinkButton)->set_enabled(hasDesktopService);
     if (auto result = linkButton_->set_visibility(hasDesktopService); !result)
         return std::unexpected(std::move(result.error()));
@@ -254,15 +254,15 @@ std::expected<void, StarException> ModsMenu::open_link_() {
         return std::unexpected(std::move(link.error()));
     if (link->empty())
         return {};
-    if (auto desktopService = context().application_controller()->desktopService())
-        desktopService->openUrl(*link);
+    if (auto desktopService = context().application_controller()->desktop_service())
+        desktopService->open_url(*link);
     else
         context().set_clipboard(*link);
     return {};
 }
 
 std::expected<void, StarException> ModsMenu::open_workshop_() {
-    if (auto desktopService = context().application_controller()->desktopService()) {
+    if (auto desktopService = context().application_controller()->desktop_service()) {
         auto assets = context().root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
@@ -272,7 +272,7 @@ std::expected<void, StarException> ModsMenu::open_workshop_() {
         auto link = config->to_string();
         if (!link)
             return std::unexpected(std::move(link.error()));
-        desktopService->openUrl(*link);
+        desktopService->open_url(*link);
     }
     return {};
 }

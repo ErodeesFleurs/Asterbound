@@ -123,50 +123,49 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
     if (!loader)
         return std::unexpected(std::move(loader.error()));
-    auto& root_loader = *loader;
-    root_loader.add_argument("dungeon", OptionParser::Required,
-                             "name of the dungeon to spawn in the world to benchmark");
-    auto seed_parameter = root_loader.add_parameter("seed", "seed", OptionParser::Optional,
-                                                    "world seed used to create the WorldTemplate");
-    if (!seed_parameter)
-        return std::unexpected(std::move(seed_parameter.error()));
-    auto steps_parameter =
-        root_loader.add_parameter("steps", "steps", OptionParser::Optional,
-                                  "number of steps to run the world for, defaults to 5,000");
-    if (!steps_parameter)
-        return std::unexpected(std::move(steps_parameter.error()));
-    auto times_parameter =
-        root_loader.add_parameter("times", "times", OptionParser::Optional,
-                                  "how many times to perform the run, defaults to once");
-    if (!times_parameter)
-        return std::unexpected(std::move(times_parameter.error()));
-    auto signal_parameter =
-        root_loader.add_parameter("signalevery", "signal steps", OptionParser::Optional,
-                                  "number of steps to wait between scanning and signaling all "
-                                  "entities to stay alive, default 120");
-    if (!signal_parameter)
-        return std::unexpected(std::move(signal_parameter.error()));
-    auto report_parameter =
-        root_loader.add_parameter("reportevery", "report steps", OptionParser::Optional,
-                                  "number of steps between each progress report, default 0 (do not "
-                                  "report progress)");
-    if (!report_parameter)
-        return std::unexpected(std::move(report_parameter.error()));
-    auto fidelity_parameter =
-        root_loader.add_parameter("fidelity", "server fidelity", OptionParser::Optional,
-                                  "fidelity to run the server with, default high");
-    if (!fidelity_parameter)
-        return std::unexpected(std::move(fidelity_parameter.error()));
-    auto profiling_switch =
-        root_loader
-            .add_switch("profiling",
-                        "whether to use lua profiling, prints the profile with info logging");
-    if (!profiling_switch)
-        return std::unexpected(std::move(profiling_switch.error()));
-    auto unsafe_switch = root_loader.add_switch("unsafe", "enables unsafe lua libraries");
-    if (!unsafe_switch)
-        return std::unexpected(std::move(unsafe_switch.error()));
-    auto initialized = root_loader.command_init_or_die(argv);
+    auto& rootLoader = *loader;
+    rootLoader.add_argument("dungeon", OptionParser::Required,
+                            "name of the dungeon to spawn in the world to benchmark");
+    auto seedParameter = rootLoader.add_parameter("seed", "seed", OptionParser::Optional,
+                                                  "world seed used to create the WorldTemplate");
+    if (!seedParameter)
+        return std::unexpected(std::move(seedParameter.error()));
+    auto stepsParameter =
+        rootLoader.add_parameter("steps", "steps", OptionParser::Optional,
+                                 "number of steps to run the world for, defaults to 5,000");
+    if (!stepsParameter)
+        return std::unexpected(std::move(stepsParameter.error()));
+    auto timesParameter =
+        rootLoader.add_parameter("times", "times", OptionParser::Optional,
+                                 "how many times to perform the run, defaults to once");
+    if (!timesParameter)
+        return std::unexpected(std::move(timesParameter.error()));
+    auto signalParameter =
+        rootLoader.add_parameter("signalevery", "signal steps", OptionParser::Optional,
+                                 "number of steps to wait between scanning and signaling all "
+                                 "entities to stay alive, default 120");
+    if (!signalParameter)
+        return std::unexpected(std::move(signalParameter.error()));
+    auto reportParameter =
+        rootLoader.add_parameter("reportevery", "report steps", OptionParser::Optional,
+                                 "number of steps between each progress report, default 0 (do not "
+                                 "report progress)");
+    if (!reportParameter)
+        return std::unexpected(std::move(reportParameter.error()));
+    auto fidelityParameter =
+        rootLoader.add_parameter("fidelity", "server fidelity", OptionParser::Optional,
+                                 "fidelity to run the server with, default high");
+    if (!fidelityParameter)
+        return std::unexpected(std::move(fidelityParameter.error()));
+    auto profilingSwitch =
+        rootLoader.add_switch("profiling",
+                              "whether to use lua profiling, prints the profile with info logging");
+    if (!profilingSwitch)
+        return std::unexpected(std::move(profilingSwitch.error()));
+    auto unsafeSwitch = rootLoader.add_switch("unsafe", "enables unsafe lua libraries");
+    if (!unsafeSwitch)
+        return std::unexpected(std::move(unsafeSwitch.error()));
+    auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& [root, options] = *initialized;
@@ -179,30 +178,30 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (auto written = Star::print(" done\n"); !written)
         return std::unexpected(std::move(written.error()));
 
-    auto dungeon_argument = options.arguments.first();
-    if (!dungeon_argument)
-        return std::unexpected(std::move(dungeon_argument.error()));
-    auto const& dungeon = dungeon_argument->get();
-    auto world_parameters = generate_floating_dungeon_world_parameters(*root, dungeon);
-    if (!world_parameters)
-        return std::unexpected(std::move(world_parameters.error()));
-    auto world_seed = numeric_option<std::uint64_t>(options, "seed", root->random().next_u64(),
-                                                    EmptyParameterList::Reject);
-    if (!world_seed)
-        return std::unexpected(std::move(world_seed.error()));
-    auto world_template =
-        WorldTemplate::create(*root, *world_parameters, SkyParameters(), *world_seed);
-    if (!world_template)
-        return std::unexpected(std::move(world_template.error()));
+    auto dungeonArgument = options.arguments.first();
+    if (!dungeonArgument)
+        return std::unexpected(std::move(dungeonArgument.error()));
+    auto const& dungeon = dungeonArgument->get();
+    auto worldParameters = generate_floating_dungeon_world_parameters(*root, dungeon);
+    if (!worldParameters)
+        return std::unexpected(std::move(worldParameters.error()));
+    auto worldSeed = numeric_option<std::uint64_t>(options, "seed", root->random().next_u64(),
+                                                   EmptyParameterList::Reject);
+    if (!worldSeed)
+        return std::unexpected(std::move(worldSeed.error()));
+    auto worldTemplate =
+        WorldTemplate::create(*root, *worldParameters, SkyParameters(), *worldSeed);
+    if (!worldTemplate)
+        return std::unexpected(std::move(worldTemplate.error()));
 
     auto configuration = root->configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     auto fidelity = options.first_parameter("fidelity");
-    auto configured_fidelity =
+    auto configuredFidelity =
         (*configuration)->set("serverFidelity", fidelity ? Json(fidelity->get()) : Json("high"));
-    if (!configured_fidelity)
-        return std::unexpected(std::move(configured_fidelity.error()));
+    if (!configuredFidelity)
+        return std::unexpected(std::move(configuredFidelity.error()));
     if (options.switches.contains("unsafe")) {
         auto configured = (*configuration)->set("safeScripts", false);
         if (!configured)
@@ -223,21 +222,21 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto steps = numeric_option<std::uint64_t>(options, "steps", 5000, EmptyParameterList::Reject);
     if (!steps)
         return std::unexpected(std::move(steps.error()));
-    auto signal_every =
+    auto signalEvery =
         numeric_option<std::uint64_t>(options, "signalevery", 120, EmptyParameterList::Reject);
-    if (!signal_every)
-        return std::unexpected(std::move(signal_every.error()));
-    auto report_every =
+    if (!signalEvery)
+        return std::unexpected(std::move(signalEvery.error()));
+    auto reportEvery =
         numeric_option<std::uint64_t>(options, "reportevery", 0, EmptyParameterList::Reject);
-    if (!report_every)
-        return std::unexpected(std::move(report_every.error()));
+    if (!reportEvery)
+        return std::unexpected(std::move(reportEvery.error()));
 
     std::chrono::duration<double> sumTime = std::chrono::duration<double>::zero();
     for (std::uint64_t i = 0; i < *times; ++i) {
         auto storage = File::ephemeral_file(root->random());
         if (!storage)
             return std::unexpected(std::move(storage.error()));
-        auto server = WorldServer::create(*root, *world_template, *storage);
+        auto server = WorldServer::create(*root, *worldTemplate, *storage);
         if (!server)
             return std::unexpected(std::move(server.error()));
         auto& worldServer = **server;
@@ -249,7 +248,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         auto lastReport = std::chrono::steady_clock::now();
         std::uint64_t entityCount = 0;
         for (std::uint64_t j = 0; j < *steps; ++j) {
-            if (j % *signal_every == 0) {
+            if (j % *signalEvery == 0) {
                 entityCount = 0;
                 auto signaled =
                     worldServer.for_each_entity(RectF(Vec2F(),
@@ -270,10 +269,10 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     return std::unexpected(std::move(signaled.error()));
             }
 
-            if (*report_every != 0 && j % *report_every == 0) {
-                float fps = *report_every / std::chrono::duration<double>(
-                                                std::chrono::steady_clock::now() - lastReport)
-                                                .count();
+            if (*reportEvery != 0 && j % *reportEvery == 0) {
+                float fps = *reportEvery / std::chrono::duration<double>(
+                                               std::chrono::steady_clock::now() - lastReport)
+                                               .count();
                 lastReport = std::chrono::steady_clock::now();
                 if (auto written = Star::print("[{}] {}s | FPS: {} | Entities: {}\n", j,
                                                std::chrono::duration<double>(
@@ -291,7 +290,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         std::chrono::duration<double> totalTime = std::chrono::steady_clock::now() - start;
         if (auto written = Star::print("Finished run of running dungeon world '{}' with seed {} "
                                        "for {} steps in {} seconds, average FPS: {}\n",
-                                       dungeon, *world_seed, *steps, totalTime.count(),
+                                       dungeon, *worldSeed, *steps, totalTime.count(),
                                        *steps / totalTime.count());
             !written)
             return std::unexpected(std::move(written.error()));

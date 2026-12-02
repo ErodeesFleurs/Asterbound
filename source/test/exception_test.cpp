@@ -28,7 +28,7 @@ static_assert(std::same_as<decltype(std::declval<StarException const&&>().what()
 
 struct LogFormattingProbe {
     unsigned& calls;
-    std::optional<std::reference_wrapper<std::function<void()> const>> on_format = {};
+    std::optional<std::reference_wrapper<std::function<void()> const>> onFormat = {};
 };
 
 template <typename Context>
@@ -45,8 +45,8 @@ struct std::formatter<LogFormattingProbe> : std::formatter<std::string_view> {
     auto format(LogFormattingProbe const& value, Context& context) const ->
         typename Context::iterator {
         ++value.calls;
-        if (value.on_format)
-            value.on_format->get()();
+        if (value.onFormat)
+            value.onFormat->get()();
         return std::formatter<std::string_view>::format("probe", context);
     }
 };
@@ -543,10 +543,10 @@ void exercise_reentrant_logging() {
             waitingFailed = true;
     });
     entered.wait();
-    std::function<void()> mark_formatted = [&] { formatted.count_down(); };
-    unsigned waiting_formats = 0;
+    std::function<void()> markFormatted = [&] { formatted.count_down(); };
+    unsigned waitingFormats = 0;
     std::thread waiter([&] {
-        if (!waiting.info("{}", LogFormattingProbe{waiting_formats, std::cref(mark_formatted)}))
+        if (!waiting.info("{}", LogFormattingProbe{waitingFormats, std::cref(markFormatted)}))
             waitingFailed = true;
     });
     formatted.wait();
@@ -555,7 +555,7 @@ void exercise_reentrant_logging() {
     holder.join();
     waiter.join();
     EXPECT_FALSE(waitingFailed.load());
-    EXPECT_EQ(waiting_formats, 1u);
+    EXPECT_EQ(waitingFormats, 1u);
     EXPECT_EQ(waitingCalls, 1u);
 }
 #endif
@@ -581,14 +581,14 @@ TEST(LoggingTest, SummaryCallbackChangesVisibilityOfFullDiagnostics) {
     logger.add_sink(sink);
     auto diagnostic =
         ExceptionDiagnostic(StarException("reason", false).with_context("full-only-marker"));
-    auto next_level = LogLevel::Debug;
+    auto nextLevel = LogLevel::Debug;
     unsigned summaries = 0;
     unsigned details = 0;
     sink->callback = [&](std::string_view message,
                          LogLevel level) -> std::expected<void, StarException> {
         if (level == LogLevel::Error) {
             ++summaries;
-            sink->set_level(next_level);
+            sink->set_level(nextLevel);
         } else {
             EXPECT_EQ(level, LogLevel::Debug);
             EXPECT_NE(message.find("full-only-marker"), std::string_view::npos);
@@ -600,7 +600,7 @@ TEST(LoggingTest, SummaryCallbackChangesVisibilityOfFullDiagnostics) {
     ASSERT_TRUE(logger.error_exception("operation", diagnostic));
     EXPECT_EQ(summaries, 1u);
     EXPECT_EQ(details, 1u);
-    next_level = LogLevel::Info;
+    nextLevel = LogLevel::Info;
     ASSERT_TRUE(logger.error_exception("operation", diagnostic));
     EXPECT_EQ(summaries, 2u);
     EXPECT_EQ(details, 1u);
@@ -618,10 +618,10 @@ TEST(LoggingTest, FailedOuterDeliveryPreservesReentrantReplacement) {
         logger.remove_stdout_sink();
         auto sink = std::make_shared<CallbackLogSink>();
         logger.add_sink(sink);
-        unsigned target_writes = 0;
+        unsigned targetWrites = 0;
         sink->callback = [&](std::string_view message,
                              LogLevel) -> std::expected<void, StarException> {
-            if (!message.starts_with("target:") || ++target_writes != 1)
+            if (!message.starts_with("target:") || ++targetWrites != 1)
                 return {};
             if (evict) {
                 for (unsigned i = 0; i < 128; ++i)
@@ -639,9 +639,9 @@ TEST(LoggingTest, FailedOuterDeliveryPreservesReentrantReplacement) {
         ASSERT_FALSE(outer);
         EXPECT_TRUE(outer.error().is<IOException>());
         EXPECT_EQ(outer.error().diagnostic_summary()->reason, "outer delivery failed");
-        ASSERT_EQ(target_writes, 2u);
+        ASSERT_EQ(targetWrites, 2u);
         ASSERT_TRUE(logger.error_exception("target", diagnostic));
-        EXPECT_EQ(target_writes, 2u);
+        EXPECT_EQ(targetWrites, 2u);
     }
 }
 
@@ -711,28 +711,28 @@ TEST(LoggingTest, DynamicLevelsFilterBeforeFormattingAndFirstFailureStopsDispatc
     lowering.remove_stdout_sink();
     auto x = std::make_shared<CallbackLogSink>();
     auto y = std::make_shared<CallbackLogSink>();
-    std::vector<unsigned> lowered_order;
+    std::vector<unsigned> loweredOrder;
     x->callback = [&](std::string_view, LogLevel) -> std::expected<void, StarException> {
-        lowered_order.push_back(0);
+        loweredOrder.push_back(0);
         return {};
     };
     y->callback = [&](std::string_view, LogLevel) -> std::expected<void, StarException> {
-        lowered_order.push_back(1);
+        loweredOrder.push_back(1);
         return {};
     };
     lowering.add_sink(x);
     lowering.add_sink(y);
     ASSERT_TRUE(lowering.info("discover threshold order"));
-    ASSERT_EQ(lowered_order.size(), 2u);
-    auto initially_filtered = lowered_order.front() == 0 ? x : y;
-    initially_filtered->set_level(LogLevel::Error);
-    lowered_order.clear();
-    std::function<void()> lower_threshold = [&] { initially_filtered->set_level(LogLevel::Info); };
-    unsigned lowering_formats = 0;
+    ASSERT_EQ(loweredOrder.size(), 2u);
+    auto initiallyFiltered = loweredOrder.front() == 0 ? x : y;
+    initiallyFiltered->set_level(LogLevel::Error);
+    loweredOrder.clear();
+    std::function<void()> lowerThreshold = [&] { initiallyFiltered->set_level(LogLevel::Info); };
+    unsigned loweringFormats = 0;
     ASSERT_TRUE(
-        lowering.info("{}", LogFormattingProbe{lowering_formats, std::cref(lower_threshold)}));
-    EXPECT_EQ(lowering_formats, 1u);
-    EXPECT_EQ(lowered_order.size(), 2u);
+        lowering.info("{}", LogFormattingProbe{loweringFormats, std::cref(lowerThreshold)}));
+    EXPECT_EQ(loweringFormats, 1u);
+    EXPECT_EQ(loweredOrder.size(), 2u);
 }
 
 TEST(LoggingTest, SpatialCapsKeepSuffixAndQueriesDrainWithoutChangingObservation) {
@@ -925,7 +925,7 @@ TEST(ExceptionTest, AliasedRvalueSummaryKeepsOriginalDiagnosticsIndependent) {
     auto original = ExceptionDiagnostic(source);
     auto proxy = Star::output_exception(original, false);
     auto originalText = std::string(copy.what());
-    auto const& original_what = copy.what();
+    auto const& originalWhat = copy.what();
     auto summary = *source.diagnostic_summary();
     summary.reason = "independent-summary";
     summary.operation = "summary-operation";
@@ -934,7 +934,7 @@ TEST(ExceptionTest, AliasedRvalueSummaryKeepsOriginalDiagnosticsIndependent) {
     EXPECT_EQ(enriched.diagnostic_summary()->reason, "independent-summary");
     EXPECT_EQ(copy.diagnostic_summary()->reason, "unchanged-original-details");
     EXPECT_EQ(original.diagnostic_summary()->reason, "unchanged-original-details");
-    EXPECT_EQ(std::addressof(copy.what()), std::addressof(original_what));
+    EXPECT_EQ(std::addressof(copy.what()), std::addressof(originalWhat));
     EXPECT_EQ(Star::print_exception(enriched, true), originalText);
     EXPECT_EQ(std::format("{}", proxy), originalText);
 
@@ -990,15 +990,15 @@ TEST(ExceptionTest, ConcurrentFirstRenderingAndCopiesAreDeterministic) {
         OutOfRangeException("concurrent-origin-marker")
             .with_context("concurrent-context-marker")
             .with_related(IOException("concurrent-secondary-marker"), "concurrent-related-marker");
-    constexpr std::size_t ThreadCount = 8;
-    std::array<std::string, ThreadCount> shorts;
-    std::array<std::string, ThreadCount> fulls;
-    std::array<std::string, ThreadCount> whats;
-    std::array<bool, ThreadCount> stable{};
-    std::barrier start(static_cast<std::ptrdiff_t>(ThreadCount));
+    constexpr std::size_t THREAD_COUNT = 8;
+    std::array<std::string, THREAD_COUNT> shorts;
+    std::array<std::string, THREAD_COUNT> fulls;
+    std::array<std::string, THREAD_COUNT> whats;
+    std::array<bool, THREAD_COUNT> stable{};
+    std::barrier start(static_cast<std::ptrdiff_t>(THREAD_COUNT));
     std::vector<std::thread> threads;
-    threads.reserve(ThreadCount);
-    for (std::size_t i = 0; i < ThreadCount; ++i) {
+    threads.reserve(THREAD_COUNT);
+    for (std::size_t i = 0; i < THREAD_COUNT; ++i) {
         threads.emplace_back([&, i, copy = shared] {
             start.arrive_and_wait();
             // Race both cold modes rather than warming either cache on the owner.
@@ -1022,7 +1022,7 @@ TEST(ExceptionTest, ConcurrentFirstRenderingAndCopiesAreDeterministic) {
     }
     for (auto& thread : threads)
         thread.join();
-    for (std::size_t i = 0; i < ThreadCount; ++i) {
+    for (std::size_t i = 0; i < THREAD_COUNT; ++i) {
         EXPECT_TRUE(stable[i]);
         EXPECT_EQ(shorts[i], shorts[0]);
         EXPECT_EQ(fulls[i], fulls[0]);

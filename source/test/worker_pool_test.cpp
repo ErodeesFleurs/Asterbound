@@ -24,37 +24,37 @@ struct ReleaseOnExit {
 
 TEST(WorkerPoolTest, All) {
     int counter = 0;
-    std::mutex counter_mutex;
+    std::mutex counterMutex;
     std::atomic<bool> started{false};
     std::atomic<bool> released{false};
 
-    auto inc_counter = [&]() -> std::expected<void, StarException> {
+    auto incCounter = [&]() -> std::expected<void, StarException> {
         started.store(true);
         started.notify_all();
         released.wait(false);
-        std::lock_guard locker(counter_mutex);
+        std::lock_guard locker(counterMutex);
         counter += 1;
         return {};
     };
 
     Deque<WorkerPoolHandle> handles;
 
-    WorkerPool worker_pool("WorkerPoolTest");
+    WorkerPool workerPool("WorkerPoolTest");
     // Keep the gate alive through pool teardown, but release it before any join
     // even when a fatal assertion exits the test early.
-    ReleaseOnExit release_on_exit{released};
+    ReleaseOnExit releaseOnExit{released};
 
     for (std::size_t i = 0; i < 10; ++i)
-        handles.push_back(worker_pool.add_work(inc_counter));
+        handles.push_back(workerPool.add_work(incCounter));
 
-    ASSERT_TRUE(worker_pool.start(10));
+    ASSERT_TRUE(workerPool.start(10));
     started.wait(false);
     EXPECT_EQ(counter, 0);
 
     for (std::size_t i = 0; i < 90; ++i)
-        handles.push_back(worker_pool.add_work(inc_counter));
+        handles.push_back(workerPool.add_work(incCounter));
 
-    release_on_exit.open();
+    releaseOnExit.open();
 
     while (handles.size() > 20) {
         auto handle = handles.take_front();
@@ -62,7 +62,7 @@ TEST(WorkerPoolTest, All) {
         ASSERT_TRUE(handle->finish());
     }
 
-    ASSERT_TRUE(worker_pool.finish());
+    ASSERT_TRUE(workerPool.finish());
 
     EXPECT_EQ(counter, 100);
 }
@@ -76,7 +76,7 @@ TEST(WorkerPoolTest, MoveOnlyTasksPublishResultsToAllWaiters) {
     std::atomic<bool> release{false};
     WorkerPool pool("move-only");
     ASSERT_TRUE(pool.start(2));
-    ReleaseOnExit release_on_exit{release};
+    ReleaseOnExit releaseOnExit{release};
     auto result = pool.add_producer<Payload>(
         [value = Payload(42), &release]() mutable -> std::expected<Payload, StarException> {
             release.wait(false);
@@ -100,7 +100,7 @@ TEST(WorkerPoolTest, MoveOnlyTasksPublishResultsToAllWaiters) {
         });
     }
     observing.wait();
-    release_on_exit.open();
+    releaseOnExit.open();
     for (auto& waiter : waiters)
         waiter.join();
     for (auto value : observations)
@@ -111,20 +111,20 @@ TEST(WorkerPoolTest, MoveOnlyTasksPublishResultsToAllWaiters) {
     ASSERT_TRUE(value);
     EXPECT_EQ(value->get().value, 42);
     auto empty = pool.add_work(UniqueFunction<std::expected<void, StarException>()>{});
-    auto empty_finish = empty.finish();
-    ASSERT_FALSE(empty_finish);
-    auto repeated_finish = empty.finish();
-    ASSERT_FALSE(repeated_finish);
-    EXPECT_EQ(repeated_finish.error().what(), empty_finish.error().what());
-    auto empty_producer =
+    auto emptyFinish = empty.finish();
+    ASSERT_FALSE(emptyFinish);
+    auto repeatedFinish = empty.finish();
+    ASSERT_FALSE(repeatedFinish);
+    EXPECT_EQ(repeatedFinish.error().what(), emptyFinish.error().what());
+    auto emptyProducer =
         pool.add_producer<int>(UniqueFunction<std::expected<int, StarException>()>{});
-    auto empty_value = empty_producer.get();
-    ASSERT_FALSE(empty_value);
+    auto emptyValue = emptyProducer.get();
+    ASSERT_FALSE(emptyValue);
     auto recovery =
         pool.add_producer<int>([]() -> std::expected<int, StarException> { return 19; });
-    auto recovered_value = recovery.get();
-    ASSERT_TRUE(recovered_value);
-    EXPECT_EQ(recovered_value->get(), 19);
+    auto recoveredValue = recovery.get();
+    ASSERT_TRUE(recoveredValue);
+    EXPECT_EQ(recoveredValue->get(), 19);
     ASSERT_TRUE(pool.finish());
 }
 
@@ -217,17 +217,17 @@ TEST(WorkerPoolTest, NullFunctionPointersPublishRepeatableErrorsAndDrainContinue
     auto observer = task;
     EXPECT_TRUE(observer.done());
     EXPECT_FALSE(observer.wait(0));
-    auto repeated_failure = observer.finish();
-    ASSERT_FALSE(repeated_failure);
-    EXPECT_EQ(failure.error().what(), repeated_failure.error().what());
+    auto repeatedFailure = observer.finish();
+    ASSERT_FALSE(repeatedFailure);
+    EXPECT_EQ(failure.error().what(), repeatedFailure.error().what());
     auto value = result.get();
     ASSERT_FALSE(value);
-    auto const result_observer = result;
-    EXPECT_TRUE(result_observer.done());
-    EXPECT_FALSE(result_observer.poll());
-    auto repeated_value = result_observer.get();
-    ASSERT_FALSE(repeated_value);
-    EXPECT_EQ(value.error().what(), repeated_value.error().what());
+    auto const resultObserver = result;
+    EXPECT_TRUE(resultObserver.done());
+    EXPECT_FALSE(resultObserver.poll());
+    auto repeatedValue = resultObserver.get();
+    ASSERT_FALSE(repeatedValue);
+    EXPECT_EQ(value.error().what(), repeatedValue.error().what());
     auto checked = failed.poll();
     ASSERT_FALSE(checked);
     EXPECT_EQ(checked.error().what(), diagnostic.what());
@@ -302,14 +302,14 @@ void exercise_capture_cleanup(WorkPath path) {
         ASSERT_TRUE(pool.stop());
     }
     destroyed.wait();  // Completion alone need not mean the capture has been released.
-    bool const should_run = path == WorkPath::Worker || path == WorkPath::Drain;
-    EXPECT_EQ(task.finish().has_value(), should_run);
-    EXPECT_EQ(calls, should_run ? 1 : 0);
+    bool const shouldRun = path == WorkPath::Worker || path == WorkPath::Drain;
+    EXPECT_EQ(task.finish().has_value(), shouldRun);
+    EXPECT_EQ(calls, shouldRun ? 1 : 0);
     EXPECT_FALSE(pool.is_worker_thread());
 }
 
 void exercise_cooperative_drain() {
-    std::latch busy(1), resume(1), tail_ran(1);
+    std::latch busy(1), resume(1), tailRan(1);
     auto const caller = std::this_thread::get_id();
     WorkerPool nested("nested-drain");
     WorkerPool pool("cooperative-drain");
@@ -331,12 +331,12 @@ void exercise_cooperative_drain() {
         EXPECT_FALSE(nested.is_worker_thread());
         EXPECT_TRUE(pool.is_worker_thread());
         resume.count_down();
-        tail_ran.wait();  // A threaded finisher must leave work for the actual worker.
+        tailRan.wait();  // A threaded finisher must leave work for the actual worker.
         return {};
     });
     auto tail = pool.add_work([&]() -> std::expected<void, StarException> {
         EXPECT_NE(std::this_thread::get_id(), caller);
-        tail_ran.count_down();
+        tailRan.count_down();
         return {};
     });
     ASSERT_TRUE(pool.finish());
@@ -371,9 +371,9 @@ TEST(WorkerPoolTest, CaptureDestructionAndNestedDrainsCanReenterWithoutDeadlock)
 TEST(WorkerPoolTest, StopCancelsQueuedWorkAndRestartUsesFreshWorkers) {
     std::atomic<bool> entered{false};
     std::atomic<bool> released{false};
-    int queued_calls = 0;
+    int queuedCalls = 0;
     WorkerPool pool("stop-restart");
-    ReleaseOnExit release_on_exit{released};
+    ReleaseOnExit releaseOnExit{released};
     ASSERT_TRUE(pool.start(1));
     auto running = pool.add_producer<int>([&]() -> std::expected<int, StarException> {
         entered.store(true);
@@ -383,19 +383,19 @@ TEST(WorkerPoolTest, StopCancelsQueuedWorkAndRestartUsesFreshWorkers) {
     });
     entered.wait(false);
     auto queued = pool.add_producer<int>([&]() -> std::expected<int, StarException> {
-        ++queued_calls;
+        ++queuedCalls;
         return 43;
     });
     std::optional<std::expected<void, StarException>> stopped;
     std::thread stopper([&] { stopped.emplace(pool.stop()); });
     auto cancelled = queued.wait(5000);
-    release_on_exit.open();
+    releaseOnExit.open();
     stopper.join();
     EXPECT_FALSE(cancelled);
     ASSERT_TRUE(stopped);
     ASSERT_TRUE(*stopped);
     EXPECT_FALSE(queued.get());
-    EXPECT_EQ(queued_calls, 0);
+    EXPECT_EQ(queuedCalls, 0);
     auto completed = running.get();
     ASSERT_TRUE(completed);
     EXPECT_EQ(completed->get(), 41);
@@ -417,17 +417,17 @@ TEST(WorkerPoolTest, ReconfigurationRetiresOnlyThePreviousWorkerGeneration) {
     WorkerPool pool("reconfigure");
     ASSERT_TRUE(pool.start(1));
     auto before = pool.add_producer<int>([]() -> std::expected<int, StarException> { return 59; });
-    auto before_ready = before.wait(5000);
-    EXPECT_TRUE(before_ready && *before_ready);
+    auto beforeReady = before.wait(5000);
+    EXPECT_TRUE(beforeReady && *beforeReady);
     ASSERT_TRUE(pool.start(3));
     auto after = pool.add_producer<int>([]() -> std::expected<int, StarException> { return 61; });
-    auto after_ready = after.wait(5000);
-    EXPECT_TRUE(after_ready && *after_ready);
+    auto afterReady = after.wait(5000);
+    EXPECT_TRUE(afterReady && *afterReady);
     ASSERT_TRUE(pool.finish());
-    auto before_value = before.get();
-    auto after_value = after.get();
-    ASSERT_TRUE(before_value);
-    ASSERT_TRUE(after_value);
-    EXPECT_EQ(before_value->get(), 59);
-    EXPECT_EQ(after_value->get(), 61);
+    auto beforeValue = before.get();
+    auto afterValue = after.get();
+    ASSERT_TRUE(beforeValue);
+    ASSERT_TRUE(afterValue);
+    EXPECT_EQ(beforeValue->get(), 59);
+    EXPECT_EQ(afterValue->get(), 61);
 }

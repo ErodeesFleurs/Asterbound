@@ -30,12 +30,12 @@ namespace Star {
 
 SteamUserGeneratedContentService::SteamUserGeneratedContentService(
     std::shared_ptr<PcPlatformServicesState> state)
-    : m_state(std::move(state)),
-      m_callbackDownloadResult(m_state->steamDispatch, *this,
-                               &SteamUserGeneratedContentService::onDownloadResult),
-      m_checkedUGC(false) {};
+    : state_(std::move(state)),
+      callbackDownloadResult_(state_->steamDispatch, *this,
+                              &SteamUserGeneratedContentService::on_download_result_),
+      checkedUgc_(false) {};
 
-StringList SteamUserGeneratedContentService::subscribedContentIds() const {
+StringList SteamUserGeneratedContentService::subscribed_content_ids() const {
     List<PublishedFileId_t> contentIds(SteamAPI_ISteamUGC_GetNumSubscribedItems(SteamAPI_SteamUGC(),
                                                                                 false),
                                        {});
@@ -45,7 +45,7 @@ StringList SteamUserGeneratedContentService::subscribedContentIds() const {
 }
 
 std::expected<std::optional<String>, StarException>
-SteamUserGeneratedContentService::contentDownloadDirectory(String const& contentId) const {
+SteamUserGeneratedContentService::content_download_directory(String const& contentId) const {
     auto parsed = lexical_cast<PublishedFileId_t>(contentId);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
@@ -64,16 +64,16 @@ SteamUserGeneratedContentService::contentDownloadDirectory(String const& content
 }
 
 std::expected<UserGeneratedContentService::UGCState, StarException>
-SteamUserGeneratedContentService::triggerContentDownload() {
-    if (m_downloadError)
-        return std::unexpected(*m_downloadError);
+SteamUserGeneratedContentService::trigger_content_download() {
+    if (downloadError_)
+        return std::unexpected(*downloadError_);
     List<PublishedFileId_t> contentIds(SteamAPI_ISteamUGC_GetNumSubscribedItems(SteamAPI_SteamUGC(),
                                                                                 false),
                                        {});
     SteamAPI_ISteamUGC_GetSubscribedItems(SteamAPI_SteamUGC(), contentIds.data(), contentIds.size(),
                                           false);
 
-    if (!m_checkedUGC) {
+    if (!checkedUgc_) {
         bool contentNeedsUpdate = false;
         for (uint64 contentId : contentIds) {
             uint32 itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
@@ -82,7 +82,7 @@ SteamUserGeneratedContentService::triggerContentDownload() {
                 contentNeedsUpdate = true;
             }
         }
-        m_checkedUGC = true;
+        checkedUgc_ = true;
         if (!contentNeedsUpdate) {
             // No download was needed
             return UserGeneratedContentService::UGCState::NoDownload;
@@ -90,29 +90,29 @@ SteamUserGeneratedContentService::triggerContentDownload() {
     }
 
     for (uint64 contentId : contentIds) {
-        if (!m_currentDownloadState.contains(contentId)) {
+        if (!currentDownloadState_.contains(contentId)) {
             uint32 itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
             if (!(itemState & k_EItemStateInstalled) || itemState & k_EItemStateNeedsUpdate) {
                 // DownloadItem has a return bool if it succeeds in attempting to download.
                 if (SteamAPI_ISteamUGC_DownloadItem(SteamAPI_SteamUGC(), contentId, true)) {
                     itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
-                    m_currentDownloadState[contentId] =
+                    currentDownloadState_[contentId] =
                         (itemState & k_EItemStateInstalled) &&
                         !(itemState & (k_EItemStateNeedsUpdate | k_EItemStateDownloading));
                 } else {
-                    m_downloadError =
+                    downloadError_ =
                         ApplicationException::format("Steam rejected download of content {}",
                                                      contentId);
-                    return std::unexpected(*m_downloadError);
+                    return std::unexpected(*downloadError_);
                 }
             } else {
-                m_currentDownloadState[contentId] = true;
+                currentDownloadState_[contentId] = true;
             }
         }
     }
 
     bool allDownloaded = true;
-    for (auto const& p : m_currentDownloadState) {
+    for (auto const& p : currentDownloadState_) {
         if (!p.second)
             allDownloaded = false;
     }
@@ -125,15 +125,15 @@ SteamUserGeneratedContentService::triggerContentDownload() {
 }
 
 std::expected<void, StarException>
-SteamUserGeneratedContentService::onDownloadResult(DownloadItemResult_t& result) {
+SteamUserGeneratedContentService::on_download_result_(DownloadItemResult_t& result) {
     PublishedFileId_t file = result.m_nPublishedFileId;
     if (result.m_eResult != k_EResultOK) {
-        m_downloadError =
+        downloadError_ =
             ApplicationException::format("Steam download of content {} failed with code {}", file,
                                          (int)result.m_eResult);
         return {};
     }
-    m_currentDownloadState[file] = true;
+    currentDownloadState_[file] = true;
     return {};
 }
 

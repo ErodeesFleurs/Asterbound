@@ -74,9 +74,9 @@ TEST(WeightedPoolTest, InvalidWeightsPreserveEntriesAndUnconsumedOwners) {
         auto original = pool.item(0);
         ASSERT_TRUE(original);
         EXPECT_EQ(*original->get(), 19);
-        auto original_weight = pool.weight(0);
-        ASSERT_TRUE(original_weight);
-        EXPECT_EQ(*original_weight, 1.0);
+        auto originalWeight = pool.weight(0);
+        ASSERT_TRUE(originalWeight);
+        EXPECT_EQ(*originalWeight, 1.0);
     }
     for (double weight : {0.0, -0.0, -2.0}) {
         auto ignored = std::make_unique<int>(53);
@@ -133,15 +133,15 @@ TEST(WeightedPoolTest, EmptyAndZeroCountOperationsPreserveRandomStreamContracts)
     EXPECT_EQ(empty.select_index(source), npos);
     (void)expected.uniform_double();
     EXPECT_EQ(source.next_u64(), expected.next_u64());
-    RandomService service(81), service_expected(81);
+    RandomService service(81), serviceExpected(81);
     EXPECT_EQ(empty.select(service), 0);
-    EXPECT_EQ(service.next_u64(), service_expected.next_u64());
+    EXPECT_EQ(service.next_u64(), serviceExpected.next_u64());
     EXPECT_EQ(empty.select_index(service), npos);
-    (void)service_expected.uniform_double();
-    EXPECT_EQ(service.next_u64(), service_expected.next_u64());
+    (void)serviceExpected.uniform_double();
+    EXPECT_EQ(service.next_u64(), serviceExpected.next_u64());
     EXPECT_TRUE(empty.select_unique(0, service).empty());
-    (void)service_expected.next_u64();
-    EXPECT_EQ(service.next_u64(), service_expected.next_u64());
+    (void)serviceExpected.next_u64();
+    EXPECT_EQ(service.next_u64(), serviceExpected.next_u64());
     EXPECT_FALSE(empty.at(0));
     EXPECT_FALSE(empty.item(0));
     EXPECT_FALSE(empty.weight(0));
@@ -225,14 +225,14 @@ TEST(WeightedPoolTest, RangeConstructionSupportsSinglePassAndStopsAtFirstError) 
     std::istringstream failing("1 2 3");
     // Keep the malformed input as runtime integer bits: finite-math compilation
     // can fold a conditional infinity literal to the finite branch before validation.
-    volatile std::uint64_t stored_infinity = 0x7ff0000000000000ull;
-    std::uint64_t infinity_bits = stored_infinity;
-    auto bad_values =
-        std::views::istream<int>(failing) | std::views::transform([infinity_bits](int value) {
-            auto bits = value == 2 ? infinity_bits : std::uint64_t{0x3ff0000000000000ull};
+    volatile std::uint64_t storedInfinity = 0x7ff0000000000000ull;
+    std::uint64_t infinityBits = storedInfinity;
+    auto badValues =
+        std::views::istream<int>(failing) | std::views::transform([infinityBits](int value) {
+            auto bits = value == 2 ? infinityBits : std::uint64_t{0x3ff0000000000000ull};
             return std::pair{std::bit_cast<double>(bits), value};
         });
-    auto rejected = WeightedPool<int>::from_range(bad_values);
+    auto rejected = WeightedPool<int>::from_range(badValues);
     ASSERT_FALSE(rejected);
     EXPECT_TRUE(rejected.error().is<WeightedPoolException>());
     int next = 0;
@@ -267,9 +267,9 @@ TEST(WeightedPoolTest, RangeTransferAndExplicitCopyConstructionRetainCapabilitie
     EXPECT_EQ(independent.select(std::uint64_t{1}).value, 31);
     EXPECT_EQ(assigned.select(std::uint64_t{1}).value, 31);
     WeightedPool<CopyFallback> unique;
-    CopyFallback first_copy(37), second_copy(41);
-    ASSERT_TRUE(unique.insert(1.0, first_copy));
-    ASSERT_TRUE(unique.insert(2.0, second_copy));
+    CopyFallback firstCopy(37), secondCopy(41);
+    ASSERT_TRUE(unique.insert(1.0, firstCopy));
+    ASSERT_TRUE(unique.insert(2.0, secondCopy));
     auto selected = unique.select_unique(2, std::uint64_t{1});
     ASSERT_EQ(selected.size(), 2u);
     EXPECT_EQ(selected[0].value, 37);
@@ -285,11 +285,11 @@ TEST(WeightedPoolTest, JsonRoundTripPreservesWeightsOrderAndFirstConversionError
     Json expected(JsonArray{JsonObject{{"weight", 2.0}, {"item", 17}},
                             JsonObject{{"weight", 3.0}, {"item", 23}}});
     EXPECT_EQ(*encoded, expected);
-    auto encoded_text = encoded->repr();
-    auto expected_text = expected.repr();
-    ASSERT_TRUE(encoded_text);
-    ASSERT_TRUE(expected_text);
-    EXPECT_EQ(*encoded_text, *expected_text);
+    auto encodedText = encoded->repr();
+    auto expectedText = expected.repr();
+    ASSERT_TRUE(encodedText);
+    ASSERT_TRUE(expectedText);
+    EXPECT_EQ(*encodedText, *expectedText);
 
     for (double weight : {0.0, -1.0}) {
         unsigned converted = 0;
@@ -320,26 +320,26 @@ TEST(WeightedPoolTest, JsonItemBorrowsSurviveSourceReplacement) {
 }
 
 TEST(WeightedPoolTest, JsonValidatesWeightBeforeItemAndRequiresItemAtZeroWeight) {
-    Json bad_weight(JsonArray{"invalid weight"});
-    Json short_pair(JsonArray{0.0});
-    Json missing_item(JsonObject{{"weight", 0.0}});
-    auto weight_error = bad_weight.get_double(0);
-    auto index_error = short_pair.get(1);
-    auto field_error = missing_item.get("item");
-    ASSERT_FALSE(weight_error);
-    ASSERT_FALSE(index_error);
-    ASSERT_FALSE(field_error);
+    Json badWeight(JsonArray{"invalid weight"});
+    Json shortPair(JsonArray{0.0});
+    Json missingItem(JsonObject{{"weight", 0.0}});
+    auto weightError = badWeight.get_double(0);
+    auto indexError = shortPair.get(1);
+    auto fieldError = missingItem.get("item");
+    ASSERT_FALSE(weightError);
+    ASSERT_FALSE(indexError);
+    ASSERT_FALSE(fieldError);
 
-    auto bad_weight_pool = json_to_weighted_pool<int>(JsonArray{bad_weight});
-    auto short_pair_pool = json_to_weighted_pool<int>(JsonArray{short_pair});
-    auto missing_item_pool = json_to_weighted_pool<int>(JsonArray{missing_item});
-    ASSERT_FALSE(bad_weight_pool);
-    ASSERT_FALSE(short_pair_pool);
-    ASSERT_FALSE(missing_item_pool);
-    EXPECT_EQ(bad_weight_pool.error().diagnostic_summary()->reason,
-              weight_error.error().diagnostic_summary()->reason);
-    EXPECT_EQ(short_pair_pool.error().diagnostic_summary()->reason,
-              index_error.error().diagnostic_summary()->reason);
-    EXPECT_EQ(missing_item_pool.error().diagnostic_summary()->reason,
-              field_error.error().diagnostic_summary()->reason);
+    auto badWeightPool = json_to_weighted_pool<int>(JsonArray{badWeight});
+    auto shortPairPool = json_to_weighted_pool<int>(JsonArray{shortPair});
+    auto missingItemPool = json_to_weighted_pool<int>(JsonArray{missingItem});
+    ASSERT_FALSE(badWeightPool);
+    ASSERT_FALSE(shortPairPool);
+    ASSERT_FALSE(missingItemPool);
+    EXPECT_EQ(badWeightPool.error().diagnostic_summary()->reason,
+              weightError.error().diagnostic_summary()->reason);
+    EXPECT_EQ(shortPairPool.error().diagnostic_summary()->reason,
+              indexError.error().diagnostic_summary()->reason);
+    EXPECT_EQ(missingItemPool.error().diagnostic_summary()->reason,
+              fieldError.error().diagnostic_summary()->reason);
 }

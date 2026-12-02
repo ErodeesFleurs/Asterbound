@@ -22,9 +22,9 @@ import star.uuid;
 import star.benchmark_byte_fingerprint;
 
 namespace {
-constexpr std::size_t batch_size = 64;
+constexpr std::size_t BATCH_SIZE = 64;
 
-using BenchmarkFixtures::fingerprint;
+using benchmark_fixtures::fingerprint;
 
 Star::ByteArray fixture(std::size_t size) {
     Star::ByteArray bytes;
@@ -58,7 +58,7 @@ void deserialize_string(benchmark::State& state) {
         state.SkipWithError(encoded.error().what());
         return;
     }
-    std::array<std::string, batch_size> decoded;
+    std::array<std::string, BATCH_SIZE> decoded;
     for (auto _ : state) {
         (void)_;
         bool valid = true;
@@ -81,17 +81,17 @@ void deserialize_string(benchmark::State& state) {
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size, size, fingerprint(encoded->span()),
+    account(state, BATCH_SIZE, size, fingerprint(encoded->span()),
             "lvalue encoded input; owning decoded strings");
 }
 
-enum class stream_kind { external, owning, functions };
+enum class StreamKind { external, owning, functions };
 
-void vlq_read(benchmark::State& state, stream_kind kind) {
+void vlq_read(benchmark::State& state, StreamKind kind) {
     auto width = static_cast<unsigned>(state.range(0));
-    std::array<std::uint64_t, batch_size> expected;
+    std::array<std::uint64_t, BATCH_SIZE> expected;
     Star::DataStreamBuffer encoder;
-    for (std::size_t i = 0; i != batch_size; ++i) {
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
         expected[i] = (std::uint64_t{1} << ((width - 1) * 7)) + i;
         auto written = encoder.write_vlq_u(expected[i]);
         if (!written) {
@@ -114,13 +114,13 @@ void vlq_read(benchmark::State& state, stream_kind kind) {
         },
         {});
     Star::DataStream& stream =
-        kind == stream_kind::external ? static_cast<Star::DataStream&>(external)
-        : kind == stream_kind::owning ? static_cast<Star::DataStream&>(owning)
-                                      : static_cast<Star::DataStream&>(functions);
-    std::array<std::uint64_t, batch_size> output{};
+        kind == StreamKind::external ? static_cast<Star::DataStream&>(external)
+        : kind == StreamKind::owning ? static_cast<Star::DataStream&>(owning)
+                                     : static_cast<Star::DataStream&>(functions);
+    std::array<std::uint64_t, BATCH_SIZE> output{};
     for (auto _ : state) {
         (void)_;
-        auto moved = kind == stream_kind::owning ? owning.seek(0) : external.seek(0);
+        auto moved = kind == StreamKind::owning ? owning.seek(0) : external.seek(0);
         if (!moved) {
             state.SkipWithError(moved.error().what());
             break;
@@ -140,22 +140,22 @@ void vlq_read(benchmark::State& state, stream_kind kind) {
         if (!valid)
             break;
         state.PauseTiming();
-        auto position = kind == stream_kind::external ? external.pos() : owning.pos();
+        auto position = kind == StreamKind::external ? external.pos() : owning.pos();
         valid = output == expected &&
-                (kind == stream_kind::functions ? cursor == bytes.size()
-                                                : position && *position == bytes.size());
+                (kind == StreamKind::functions ? cursor == bytes.size()
+                                               : position && *position == bytes.size());
         state.ResumeTiming();
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size, width, fingerprint(bytes.span()),
+    account(state, BATCH_SIZE, width, fingerprint(bytes.span()),
             "DataStream& dispatch; includes one rewind per batch");
 }
 
 void uuid_read(benchmark::State& state) {
-    auto bytes = fixture(batch_size * Star::UUID_SIZE);
+    auto bytes = fixture(BATCH_SIZE * Star::UUID_SIZE);
     Star::DataStreamReader stream(bytes.span());
-    std::vector<Star::Uuid> output(batch_size, Star::Uuid::nil());
+    std::vector<Star::Uuid> output(BATCH_SIZE, Star::Uuid::nil());
     for (auto _ : state) {
         (void)_;
         auto moved = stream.seek(0);
@@ -177,7 +177,7 @@ void uuid_read(benchmark::State& state) {
         if (!valid)
             break;
         state.PauseTiming();
-        for (std::size_t i = 0; i != batch_size; ++i)
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i)
             valid &= std::ranges::equal(output[i].span(),
                                         bytes.span().subspan(i * Star::UUID_SIZE, Star::UUID_SIZE));
         auto position = stream.pos();
@@ -186,13 +186,13 @@ void uuid_read(benchmark::State& state) {
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size, Star::UUID_SIZE, fingerprint(bytes.span()),
+    account(state, BATCH_SIZE, Star::UUID_SIZE, fingerprint(bytes.span()),
             "owning fixed UUID results");
 }
 
-enum class file_operation { write, directory, packed, packed_open_read };
+enum class FileOperation { write, directory, packed, packed_open_read };
 
-void file_io(benchmark::State& state, file_operation operation) {
+void file_io(benchmark::State& state, FileOperation operation) {
     auto random = Star::RandomService::create();
     if (!random) {
         state.SkipWithError(random.error().what());
@@ -217,21 +217,21 @@ void file_io(benchmark::State& state, file_operation operation) {
     }
     Star::Logger logger;
     std::shared_ptr<Star::AssetSource> source;
-    if (operation != file_operation::write) {
+    if (operation != FileOperation::write) {
         auto directory = Star::DirectoryAssetSource::create(logger, *temporary);
         if (!directory) {
             state.SkipWithError(directory.error().what());
             return;
         }
         source = *directory;
-        if (operation != file_operation::directory) {
-            auto packed_path = Star::File::relative_to(*temporary, "fixture.pak");
-            auto built = Star::PackedAssetSource::build(**directory, packed_path);
+        if (operation != FileOperation::directory) {
+            auto packedPath = Star::File::relative_to(*temporary, "fixture.pak");
+            auto built = Star::PackedAssetSource::build(**directory, packedPath);
             if (!built) {
                 state.SkipWithError(built.error().what());
                 return;
             }
-            auto packed = Star::PackedAssetSource::create(packed_path);
+            auto packed = Star::PackedAssetSource::create(packedPath);
             if (!packed) {
                 state.SkipWithError(packed.error().what());
                 return;
@@ -240,17 +240,17 @@ void file_io(benchmark::State& state, file_operation operation) {
         }
     }
     Star::ByteArray output;
-    if (operation == file_operation::packed_open_read)
+    if (operation == FileOperation::packed_open_read)
         output.resize(bytes.size());
     for (auto _ : state) {
         (void)_;
-        if (operation == file_operation::write) {
+        if (operation == FileOperation::write) {
             auto result = Star::File::write_file(bytes, path);
             if (!result) {
                 state.SkipWithError(result.error().what());
                 break;
             }
-        } else if (operation == file_operation::packed_open_read) {
+        } else if (operation == FileOperation::packed_open_read) {
             auto reader = source->open("/payload.bin");
             if (!reader) {
                 state.SkipWithError(reader.error().what());
@@ -272,7 +272,7 @@ void file_io(benchmark::State& state, file_operation operation) {
         benchmark::ClobberMemory();
         state.PauseTiming();
         bool valid;
-        if (operation == file_operation::write) {
+        if (operation == FileOperation::write) {
             auto actual = Star::File::read_file(path);
             valid = actual && *actual == bytes;
         } else {
@@ -283,31 +283,31 @@ void file_io(benchmark::State& state, file_operation operation) {
             break;
     }
     account(state, 1, bytes.size(), fingerprint(bytes.span()),
-            operation == file_operation::write
+            operation == FileOperation::write
                 ? "warm open/truncate/write/close; no durability sync"
                 : "warm complete asset payload read; not metadata query");
 }
 
 void external_vlq(benchmark::State& state) {
-    vlq_read(state, stream_kind::external);
+    vlq_read(state, StreamKind::external);
 }
 void owning_vlq(benchmark::State& state) {
-    vlq_read(state, stream_kind::owning);
+    vlq_read(state, StreamKind::owning);
 }
 void functions_vlq(benchmark::State& state) {
-    vlq_read(state, stream_kind::functions);
+    vlq_read(state, StreamKind::functions);
 }
 void write_file(benchmark::State& state) {
-    file_io(state, file_operation::write);
+    file_io(state, FileOperation::write);
 }
 void directory_read(benchmark::State& state) {
-    file_io(state, file_operation::directory);
+    file_io(state, FileOperation::directory);
 }
 void packed_read(benchmark::State& state) {
-    file_io(state, file_operation::packed);
+    file_io(state, FileOperation::packed);
 }
 void packed_open_read(benchmark::State& state) {
-    file_io(state, file_operation::packed_open_read);
+    file_io(state, FileOperation::packed_open_read);
 }
 
 BENCHMARK(deserialize_string)->Name("IO/DeserializeString")->Arg(64)->Arg(4096)->Arg(65536);
@@ -323,5 +323,5 @@ BENCHMARK(packed_open_read)->Name("IO/PackedOpenRead")->Arg(64)->Arg(65536)->Use
 }  // namespace
 
 int main(int argc, char** argv) {
-    return Star::run_benchmarks(argc, argv, {.require_matches = false});
+    return Star::run_benchmarks(argc, argv, {.requireMatches = false});
 }

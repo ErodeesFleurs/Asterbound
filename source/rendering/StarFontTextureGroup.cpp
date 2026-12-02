@@ -21,14 +21,14 @@ auto glyph_time() {
 }
 }  // namespace
 
-FontTextureGroup::FontTextureGroup(Root& root, std::shared_ptr<TextureGroup> texture_group)
-    : m_root(root),
-      m_texture_group(std::move(texture_group)) {}
+FontTextureGroup::FontTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
+    : root_(root),
+      textureGroup_(std::move(textureGroup)) {}
 
 void FontTextureGroup::cleanup(std::int64_t timeout) {
     auto now = glyph_time();
     auto age = std::chrono::milliseconds(timeout);
-    Star::erase_if(m_glyphs, [&](decltype(m_glyphs)::value_type const& entry) {
+    Star::erase_if(glyphs_, [&](decltype(glyphs_)::value_type const& entry) {
         return now - entry.second.time > age;
     });
 }
@@ -40,66 +40,66 @@ FontTextureGroup::FontSet::insert_or_assign(String name, std::shared_ptr<Font> f
     auto key = CaseInsensitiveString::create(std::move(name));
     if (!key)
         return std::unexpected(std::move(key.error()));
-    m_fonts.insert_or_assign(std::move(*key), std::move(font));
+    fonts_.insert_or_assign(std::move(*key), std::move(font));
     return {};
 }
 
 std::expected<std::shared_ptr<Font>, StarException>
-FontTextureGroup::FontSet::find(std::string_view name) const {
+FontTextureGroup::FontSet::find_(std::string_view name) const {
     auto key = CaseInsensitiveStringView::create(name);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    return m_fonts.value(*key);
+    return fonts_.value(*key);
 }
 
 std::expected<std::shared_ptr<Font>, StarException>
-FontTextureGroup::named_font(std::string_view name) const {
+FontTextureGroup::named_font_(std::string_view name) const {
     if (name.empty())
-        return m_default_font;
-    auto found = m_fonts.find(name);
+        return defaultFont_;
+    auto found = fonts_.find_(name);
     if (!found)
         return std::unexpected(std::move(found.error()));
-    return *found ? std::move(*found) : m_default_font;
+    return *found ? std::move(*found) : defaultFont_;
 }
 
 std::expected<void, StarException> FontTextureGroup::select_font(String const& name) {
-    if (name != m_font_name) {
-        auto selected = named_font(name.utf8());
+    if (name != fontName_) {
+        auto selected = named_font_(name.utf8());
         if (!selected)
             return std::unexpected(std::move(selected.error()));
-        m_active_font = std::move(*selected);
-        m_font_name = name;
+        activeFont_ = std::move(*selected);
+        fontName_ = name;
     }
     return {};
 }
 
 std::expected<void, StarException> FontTextureGroup::replace_fonts(FontSet&& fonts,
-                                                                   String const& default_name,
-                                                                   String const& fallback_name,
-                                                                   String const& emoji_name) {
-    auto default_font = fonts.find(default_name.utf8());
-    if (!default_font)
-        return std::unexpected(std::move(default_font.error()));
-    if (!*default_font)
-        return std::unexpected(FontException::format("Default font '{}' not found", default_name));
-    auto fallback_font = fonts.find(fallback_name.utf8());
-    if (!fallback_font)
-        return std::unexpected(std::move(fallback_font.error()));
-    auto emoji_font = fonts.find(emoji_name.utf8());
-    if (!emoji_font)
-        return std::unexpected(std::move(emoji_font.error()));
-    auto selected = m_font_name.empty() ? default_font : fonts.find(m_font_name.utf8());
+                                                                   String const& defaultName,
+                                                                   String const& fallbackName,
+                                                                   String const& emojiName) {
+    auto defaultFont = fonts.find_(defaultName.utf8());
+    if (!defaultFont)
+        return std::unexpected(std::move(defaultFont.error()));
+    if (!*defaultFont)
+        return std::unexpected(FontException::format("Default font '{}' not found", defaultName));
+    auto fallbackFont = fonts.find_(fallbackName.utf8());
+    if (!fallbackFont)
+        return std::unexpected(std::move(fallbackFont.error()));
+    auto emojiFont = fonts.find_(emojiName.utf8());
+    if (!emojiFont)
+        return std::unexpected(std::move(emojiFont.error()));
+    auto selected = fontName_.empty() ? defaultFont : fonts.find_(fontName_.utf8());
     if (!selected)
         return std::unexpected(std::move(selected.error()));
 
     // Missing named selections use this generation's default. Missing fallback
     // and emoji fonts are never inherited from the previous registry.
-    m_glyphs.clear();
-    m_fonts = std::move(fonts);
-    m_active_font = *selected ? std::move(*selected) : *default_font;
-    m_default_font = std::move(*default_font);
-    m_fallback_font = std::move(*fallback_font);
-    m_emoji_font = std::move(*emoji_font);
+    glyphs_.clear();
+    fonts_ = std::move(fonts);
+    activeFont_ = *selected ? std::move(*selected) : *defaultFont;
+    defaultFont_ = std::move(*defaultFont);
+    fallbackFont_ = std::move(*fallbackFont);
+    emojiFont_ = std::move(*emojiFont);
     return {};
 }
 
@@ -107,41 +107,41 @@ std::expected<std::reference_wrapper<FontTextureGroup::GlyphTexture const>, Star
 FontTextureGroup::glyph_texture(String::Char c, unsigned size,
                                 std::optional<std::reference_wrapper<Directives const>> directives,
                                 GlyphDirectivePolicy policy) & {
-    auto font = resolve_font(m_active_font, c);
+    auto font = resolve_font_(activeFont_, c);
     if (!font)
         return std::unexpected(std::move(font.error()));
-    return glyph_texture(font->get(), c, size, directives, policy);
+    return glyph_texture_(font->get(), c, size, directives, policy);
 }
 
 std::expected<std::reference_wrapper<FontTextureGroup::GlyphTexture const>, StarException>
-FontTextureGroup::glyph_texture(
+FontTextureGroup::glyph_texture_(
     std::shared_ptr<Font> const& font, String::Char c, unsigned size,
-    std::optional<std::reference_wrapper<Directives const>> processing_directives,
+    std::optional<std::reference_wrapper<Directives const>> processingDirectives,
     GlyphDirectivePolicy policy) {
     static Directives const empty;
     auto const& source =
-        font != m_emoji_font && processing_directives ? processing_directives->get() : empty;
-    bool apply_directives = !source.empty();
-    if (!apply_directives)
+        font != emojiFont_ && processingDirectives ? processingDirectives->get() : empty;
+    bool applyDirectives = !source.empty();
+    if (!applyDirectives)
         policy = GlyphDirectivePolicy::Default;
     GlyphLookup lookup{c, size, source, policy, font};
-    if (auto cached = m_glyphs.find_ref(lookup)) {
+    if (auto cached = glyphs_.find_ref(lookup)) {
         cached->get().time = glyph_time();
         return std::cref(cached->get());
     }
 
-    auto pixel_size = font->set_pixel_size(size);
-    if (!pixel_size)
-        return std::unexpected(std::move(pixel_size.error()));
+    auto pixelSize = font->set_pixel_size(size);
+    if (!pixelSize)
+        return std::unexpected(std::move(pixelSize.error()));
     auto rendered = font->render(c);
     if (!rendered)
         return std::unexpected(std::move(rendered.error()));
     auto& image = rendered->image;
-    GlyphTexture glyph_texture;
+    GlyphTexture glyphTexture;
     GlyphKey key{c, size, source, policy, font};
-    if (apply_directives) {
+    if (applyDirectives) {
         auto const& directives = key.directives;
-        Vec2F pre_size(image.size());
+        Vec2F preSize(image.size());
         bool broken = false;
         for (auto const& entry : directives.entries()) {
             auto const& operation = directives.entry_operation(entry);
@@ -149,8 +149,8 @@ FontTextureGroup::glyph_texture(
                 auto const& error = std::get<ErrorImageOperation>(operation);
                 auto reported =
                     directives.report_error(entry, [&]() -> std::expected<void, StarException> {
-                        return m_root.logger().error("Error in parsed font directives: {}",
-                                                     error.cause.what());
+                        return root_.logger().error("Error in parsed font directives: {}",
+                                                    error.cause.what());
                     });
                 if (!reported)
                     return std::unexpected(std::move(reported.error()));
@@ -159,9 +159,9 @@ FontTextureGroup::glyph_texture(
                 auto processed = [&]() -> std::expected<void, StarException> {
                     if (policy == GlyphDirectivePolicy::Text &&
                         std::holds_alternative<BorderImageOperation>(operation)) {
-                        ImageOperation text_operation = std::get<BorderImageOperation>(operation);
-                        std::get<BorderImageOperation>(text_operation).includeTransparent = true;
-                        return process_image_operation(text_operation, image);
+                        ImageOperation textOperation = std::get<BorderImageOperation>(operation);
+                        std::get<BorderImageOperation>(textOperation).includeTransparent = true;
+                        return process_image_operation(textOperation, image);
                     }
                     return process_image_operation(operation, image);
                 }();
@@ -171,7 +171,7 @@ FontTextureGroup::glyph_texture(
                     if (!character)
                         return std::unexpected(std::move(character.error()));
                     auto logged =
-                        m_root.logger()
+                        root_.logger()
                             .error("Exception processing font directives for {}px '{}': {}", size,
                                    *character, processed.error().what());
                     if (!logged)
@@ -180,41 +180,41 @@ FontTextureGroup::glyph_texture(
             }
         }
         if (broken) {
-            glyph_texture.colored = true;
+            glyphTexture.colored = true;
             image.for_each_pixel([](unsigned x, unsigned y, Vec4B& pixel) {
                 pixel =
                     ((x + y) % 2 == 0) ? Vec4B(255, 0, 255, pixel[3]) : Vec4B(0, 0, 0, pixel[3]);
             });
         }
-        glyph_texture.offset = (pre_size - Vec2F(image.size())) / 2;
+        glyphTexture.offset = (preSize - Vec2F(image.size())) / 2;
     }
-    glyph_texture.colored |= rendered->colored;
-    glyph_texture.offset += Vec2F(rendered->offset);
-    auto texture = m_texture_group->create(image);
+    glyphTexture.colored |= rendered->colored;
+    glyphTexture.offset += Vec2F(rendered->offset);
+    auto texture = textureGroup_->create(image);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    glyph_texture.texture = std::move(*texture);
-    glyph_texture.time = glyph_time();
-    auto entry = m_glyphs.try_emplace(std::move(key), std::move(glyph_texture)).first;
+    glyphTexture.texture = std::move(*texture);
+    glyphTexture.time = glyph_time();
+    auto entry = glyphs_.try_emplace(std::move(key), std::move(glyphTexture)).first;
     return std::cref(entry->second);
 }
 
 std::expected<unsigned, StarException> FontTextureGroup::glyph_width(String::Char c,
                                                                      unsigned size) const {
-    return glyph_width(m_active_font, c, size);
+    return glyph_width_(activeFont_, c, size);
 }
 
 std::expected<unsigned, StarException>
-FontTextureGroup::glyph_width(std::shared_ptr<Font> const& active, String::Char c,
-                              unsigned size) const {
-    auto font = resolve_font(active, c);
+FontTextureGroup::glyph_width_(std::shared_ptr<Font> const& active, String::Char c,
+                               unsigned size) const {
+    auto font = resolve_font_(active, c);
     if (!font)
         return std::unexpected(std::move(font.error()));
     return font->get()->width(c, size);
 }
 
 std::expected<std::reference_wrapper<std::shared_ptr<Font> const>, StarException>
-FontTextureGroup::resolve_font(std::shared_ptr<Font> const& active, String::Char c) const {
+FontTextureGroup::resolve_font_(std::shared_ptr<Font> const& active, String::Char c) const {
     if (!active)
         return std::unexpected(FontException("No default font is configured"));
     if (((c >= 0x1F600 && c <= 0x1F64F) ||  // Emoticons
@@ -228,16 +228,16 @@ FontTextureGroup::resolve_font(std::shared_ptr<Font> const& active, String::Char
          (c >= 0x1F018 && c <= 0x1F270) ||  // Various asian characters
          (c >= 9100 && c <= 9300) ||        // Misc items
          (c >= 8400 && c <= 8447))) {       // Combining Diacritical Marks for Symbols
-        if (!m_emoji_font)
+        if (!emojiFont_)
             return std::unexpected(FontException("No emoji font is configured"));
-        if (m_emoji_font->exists(c))
-            return std::cref(m_emoji_font);
-        if (active == m_emoji_font)
-            return std::cref(m_fallback_font ? m_fallback_font : active);
+        if (emojiFont_->exists(c))
+            return std::cref(emojiFont_);
+        if (active == emojiFont_)
+            return std::cref(fallbackFont_ ? fallbackFont_ : active);
     }
-    if (!m_fallback_font || active == m_fallback_font || active->exists(c))
+    if (!fallbackFont_ || active == fallbackFont_ || active->exists(c))
         return std::cref(active);
-    return std::cref(m_fallback_font);
+    return std::cref(fallbackFont_);
 }
 
 }  // namespace Star

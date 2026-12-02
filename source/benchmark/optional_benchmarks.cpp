@@ -9,9 +9,9 @@ import star.string;
 
 namespace {
 
-constexpr std::int64_t known_identity = 0x123456789abcdef;
-constexpr std::string_view short_payload("seed\0\xc3\xa9", 7);
-constexpr auto long_bytes =
+constexpr std::int64_t KNOWN_IDENTITY = 0x123456789abcdef;
+constexpr std::string_view SHORT_PAYLOAD("seed\0\xc3\xa9", 7);
+constexpr auto LONG_BYTES =
     std::to_array("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -29,7 +29,7 @@ constexpr auto long_bytes =
                   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                   "/asset\0\xc3\xa9");
-constexpr std::string_view long_payload(long_bytes.data(), long_bytes.size() - 1);
+constexpr std::string_view LONG_PAYLOAD(LONG_BYTES.data(), LONG_BYTES.size() - 1);
 
 struct OwningRecord {
     std::int64_t identity;
@@ -53,52 +53,52 @@ concept diagnostic_factory =
     };
 
 template <bench_value T>
-T make_value(bool long_text) {
-    auto bytes = long_text ? long_payload : short_payload;
+T make_value(bool longText) {
+    auto bytes = longText ? LONG_PAYLOAD : SHORT_PAYLOAD;
     if constexpr (std::same_as<T, std::int64_t>)
-        return known_identity;
+        return KNOWN_IDENTITY;
     else if constexpr (std::same_as<T, std::string>)
         return std::string(bytes);
     else if constexpr (std::same_as<T, Star::String>)
         return Star::String(bytes);
     else
-        return {known_identity, Star::String(bytes), {17, -23, 0, 91}};
+        return {KNOWN_IDENTITY, Star::String(bytes), {17, -23, 0, 91}};
 }
 
 template <bench_value T>
-bool validate_value(T const& value, bool long_text) {
-    auto expected = long_text ? long_payload : short_payload;
+bool validate_value(T const& value, bool longText) {
+    auto expected = longText ? LONG_PAYLOAD : SHORT_PAYLOAD;
     if constexpr (std::same_as<T, std::int64_t>)
-        return value == known_identity;
+        return value == KNOWN_IDENTITY;
     else if constexpr (std::same_as<T, std::string>)
         return std::string_view(value) == expected;
     else if constexpr (std::same_as<T, Star::String>)
         return std::string_view(value.utf8()) == expected;
     else
-        return value.identity == known_identity &&
+        return value.identity == KNOWN_IDENTITY &&
                std::string_view(value.payload.utf8()) == expected &&
                value.coordinates == std::array<std::int64_t, 4>{17, -23, 0, 91};
 }
 
 template <bench_value T>
-void extract_engaged(benchmark::State& state, bool long_text) {
-    std::optional<T> fixture(std::in_place, make_value<T>(long_text));
-    if (!validate_value(*fixture, long_text)) {
+void extract_engaged(benchmark::State& state, bool longText) {
+    std::optional<T> fixture(std::in_place, make_value<T>(longText));
+    if (!validate_value(*fixture, longText)) {
         state.SkipWithError("extraction fixture differs from complete known value");
         return;
     }
     {
         // Validate after the copied optional's destruction, not merely while its
         // storage is still alive. The timed kernel below is identical for all types.
-        bool source_reset = false;
+        bool sourceReset = false;
         auto result = [&] {
             auto source = fixture;
             auto extracted = Star::take_optional(source);
-            source_reset = !source;
+            sourceReset = !source;
             return extracted;
         }();
-        if (!source_reset || !result || !validate_value(*result, long_text) ||
-            !validate_value(*fixture, long_text)) {
+        if (!sourceReset || !result || !validate_value(*result, longText) ||
+            !validate_value(*fixture, longText)) {
             state.SkipWithError(
                 "extraction did not reset source and retain independent complete owning value");
             return;
@@ -264,8 +264,8 @@ std::uint64_t fingerprint(std::string_view bytes) {
 }
 
 template <diagnostic_factory Factory>
-void diagnostic_output(benchmark::State& state, Factory make_source, std::string_view expected) {
-    auto source = make_source();
+void diagnostic_output(benchmark::State& state, Factory makeSource, std::string_view expected) {
+    auto source = makeSource();
     {
         auto result = std::format("{}", Star::output_optional(source));
         if (std::string_view(result) != expected) {
@@ -297,17 +297,17 @@ void diagnostic_output(benchmark::State& state, Factory make_source, std::string
 }
 
 template <bench_value T>
-void register_extraction(std::string_view element, bool long_text) {
+void register_extraction(std::string_view element, bool longText) {
     auto name = std::format("Optional/Take/{}/SourceCopyExtractDestroy", element);
-    benchmark::RegisterBenchmark(name.c_str(), [long_text](benchmark::State& state) {
-        extract_engaged<T>(state, long_text);
+    benchmark::RegisterBenchmark(name.c_str(), [longText](benchmark::State& state) {
+        extract_engaged<T>(state, longText);
     });
 }
 
 template <bench_owner Owner>
-void register_borrow(std::string_view owner_name) {
+void register_borrow(std::string_view ownerName) {
     for (bool present : {false, true}) {
-        auto name = std::format("Optional/Borrow/{}/{}/BorrowDestroy", owner_name,
+        auto name = std::format("Optional/Borrow/{}/{}/BorrowDestroy", ownerName,
                                 present ? "PresentZero" : "Empty");
         benchmark::RegisterBenchmark(name.c_str(), [present](benchmark::State& state) {
             borrow_owner<Owner>(state, present);
@@ -316,11 +316,11 @@ void register_borrow(std::string_view owner_name) {
 }
 
 template <diagnostic_factory Factory>
-void register_diagnostic(std::string_view label, Factory make_source, std::string expected) {
+void register_diagnostic(std::string_view label, Factory makeSource, std::string expected) {
     auto name = std::format("Optional/Diagnostic/{}/FormatDestroy", label);
-    benchmark::RegisterBenchmark(name.c_str(), [make_source, expected = std::move(expected)](
+    benchmark::RegisterBenchmark(name.c_str(), [makeSource, expected = std::move(expected)](
                                                    benchmark::State& state) {
-        diagnostic_output(state, make_source, expected);
+        diagnostic_output(state, makeSource, expected);
     });
 }
 
@@ -354,17 +354,17 @@ void register_workloads() {
         [] { return std::optional<std::optional<bool>>(std::in_place, std::in_place, false); },
         "Just (Just (0))");
     register_diagnostic(
-        "StdStringShort", [] { return std::optional<std::string>(std::in_place, short_payload); },
-        std::string("Just (") + std::string(short_payload) + ")");
+        "StdStringShort", [] { return std::optional<std::string>(std::in_place, SHORT_PAYLOAD); },
+        std::string("Just (") + std::string(SHORT_PAYLOAD) + ")");
     register_diagnostic(
-        "StdStringLong", [] { return std::optional<std::string>(std::in_place, long_payload); },
-        std::string("Just (") + std::string(long_payload) + ")");
+        "StdStringLong", [] { return std::optional<std::string>(std::in_place, LONG_PAYLOAD); },
+        std::string("Just (") + std::string(LONG_PAYLOAD) + ")");
     register_diagnostic(
-        "StarStringShort", [] { return std::optional<Star::String>(std::in_place, short_payload); },
-        std::string("Just (") + std::string(short_payload) + ")");
+        "StarStringShort", [] { return std::optional<Star::String>(std::in_place, SHORT_PAYLOAD); },
+        std::string("Just (") + std::string(SHORT_PAYLOAD) + ")");
     register_diagnostic(
-        "StarStringLong", [] { return std::optional<Star::String>(std::in_place, long_payload); },
-        std::string("Just (") + std::string(long_payload) + ")");
+        "StarStringLong", [] { return std::optional<Star::String>(std::in_place, LONG_PAYLOAD); },
+        std::string("Just (") + std::string(LONG_PAYLOAD) + ")");
 }
 
 }  // namespace

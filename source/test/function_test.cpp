@@ -132,67 +132,67 @@ TEST(StoredFunctionTest, All) {
     auto function = ParametricFunction<double, double>::create(values, InterpolationMode::Linear,
                                                                BoundMode::Clamp);
     ASSERT_TRUE(function);
-    auto leveling_function = StoredFunction::create(*function);
-    ASSERT_TRUE(leveling_function);
+    auto levelingFunction = StoredFunction::create(*function);
+    ASSERT_TRUE(levelingFunction);
 
     auto interpolated = function->interpolate(2.5f);
     ASSERT_TRUE(interpolated);
     EXPECT_LT(std::fabs(*interpolated - 6.5f), 0.001f);
 
-    auto result = (*leveling_function)->search(16.0f);
+    auto result = (*levelingFunction)->search(16.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 16.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 4.0f), 0.001f);
 
-    result = (*leveling_function)->search(0.0f);
+    result = (*levelingFunction)->search(0.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 0.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 0.0f), 0.001f);
 
-    result = (*leveling_function)->search(6.5f);
+    result = (*levelingFunction)->search(6.5f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 6.5f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 2.5f), 0.001f);
 
-    List<std::pair<double, double>> swords_values = {{0.0f, 0.0f},
-                                                     {1.0f, 10.0f},
-                                                     {100.0f, 500.0f},
-                                                     {9999.0f, 9999999.0f}};
-    auto swords_function =
-        ParametricFunction<double, double>::create(swords_values, InterpolationMode::Linear,
+    List<std::pair<double, double>> swordsValues = {{0.0f, 0.0f},
+                                                    {1.0f, 10.0f},
+                                                    {100.0f, 500.0f},
+                                                    {9999.0f, 9999999.0f}};
+    auto swordsFunction =
+        ParametricFunction<double, double>::create(swordsValues, InterpolationMode::Linear,
                                                    BoundMode::Clamp);
-    ASSERT_TRUE(swords_function);
-    auto swords_leveling_function = StoredFunction::create(*swords_function);
-    ASSERT_TRUE(swords_leveling_function);
+    ASSERT_TRUE(swordsFunction);
+    auto swordsLevelingFunction = StoredFunction::create(*swordsFunction);
+    ASSERT_TRUE(swordsLevelingFunction);
 
-    result = (*swords_leveling_function)->search(0.0f);
+    result = (*swordsLevelingFunction)->search(0.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 0.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 0.0f), 0.001f);
 
-    result = (*swords_leveling_function)->search(10.0f);
+    result = (*swordsLevelingFunction)->search(10.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 10.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 1.0f), 0.001f);
 
-    result = (*swords_leveling_function)->search(500.0f);
+    result = (*swordsLevelingFunction)->search(500.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 500.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 100.0f), 0.001f);
 
-    result = (*swords_leveling_function)->search(501.0f);
+    result = (*swordsLevelingFunction)->search(501.0f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 501.0f), 0.001f);
     EXPECT_LT(std::fabs(result->solution - 100.0f), 0.001f);
 
-    result = (*swords_leveling_function)->search(500.01f);
+    result = (*swordsLevelingFunction)->search(500.01f);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->found);
     EXPECT_LT(std::fabs(result->value - 500.01f), 0.001f);
@@ -210,14 +210,14 @@ make_curve(std::initializer_list<std::pair<double, double>> points,
 }
 
 #pragma float_control(precise, on, push)
-const GameTestRegistration invalid_searches(
+const GameTestRegistration INVALID_SEARCHES(
     "StoredCurveContract", "RejectsInvalidSearchArgumentsAndSamples", [](GameTest&) {
         auto curve = make_curve({{0, 0}, {1, 10}});
         if (!GameTest::check(curve.has_value(), "create a direction-preserving curve"))
             return;
-        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-        constexpr double infinity = std::numeric_limits<double>::infinity();
-        for (double invalid : {nan, infinity, -infinity}) {
+        constexpr double NAN = std::numeric_limits<double>::quiet_NaN();
+        constexpr double INFINITY = std::numeric_limits<double>::infinity();
+        for (double invalid : {NAN, INFINITY, -INFINITY}) {
             GameTest::check(!(*curve)->search(invalid), "reject nonfinite search target");
             GameTest::check(!(*curve)->search(5, invalid), "reject nonfinite search tolerance");
         }
@@ -227,17 +227,17 @@ const GameTestRegistration invalid_searches(
         GameTest::check(reversal && (*reversal)->monotonicity() == Monotonicity::None &&
                             !(*reversal)->search(0),
                         "direction-changing samples fail inverse search even at an endpoint");
-        auto nonfinite = make_curve({{0, 0}, {1, infinity}, {2, infinity}});
+        auto nonfinite = make_curve({{0, 0}, {1, INFINITY}, {2, INFINITY}});
         GameTest::check(nonfinite && !(*nonfinite)->search(0),
                         "nonfinite table sample fails inverse search");
-        constexpr double largest = std::numeric_limits<double>::max();
-        auto overflowing_span = make_curve({{-largest, 0}, {largest, 10}});
-        GameTest::check(overflowing_span && !(*overflowing_span)->search(5),
+        constexpr double LARGEST = std::numeric_limits<double>::max();
+        auto overflowingSpan = make_curve({{-LARGEST, 0}, {LARGEST, 10}});
+        GameTest::check(overflowingSpan && !(*overflowingSpan)->search(5),
                         "reject a span that overflows the forward index mapping");
     });
 #pragma float_control(pop)
 
-const GameTestRegistration flat_and_declining(
+const GameTestRegistration FLAT_AND_DECLINING(
     "StoredCurveContract", "SearchesSingletonFlatDecliningAndPlateauCurves", [](GameTest&) {
         auto single = make_curve({{4, 7}}, InterpolationMode::Cubic);
         auto flat = make_curve({{0, 7}, {8, 7}});
@@ -270,7 +270,7 @@ const GameTestRegistration flat_and_declining(
     });
 
 const GameTestRegistration
-    cubic_search("StoredCurveContract", "SearchUsesActualCubicInterpolant", [](GameTest&) {
+    CUBIC_SEARCH("StoredCurveContract", "SearchUsesActualCubicInterpolant", [](GameTest&) {
         auto curve = make_curve({{0, 0}, {1, 0}, {2, 1}, {6, 100}}, InterpolationMode::Cubic);
         if (!GameTest::check(curve && (*curve)->monotonicity() == Monotonicity::Increasing,
                              "the sampled values only increase despite interior reversal"))
@@ -294,13 +294,13 @@ const GameTestRegistration
                   "search returns a root of forward Cubic evaluation, not a linear approximation");
     });
 
-const GameTestRegistration search_resolution(
+const GameTestRegistration SEARCH_RESOLUTION(
     "StoredCurveContract", "SearchHandlesJumpsAndFloatingPointStagnation", [](GameTest&) {
         auto step = make_curve({{0, 0}, {1, 10}}, InterpolationMode::HalfStep);
-        constexpr double epsilon = std::numeric_limits<double>::epsilon();
-        auto adjacent = make_curve({{1, 0}, {1 + epsilon, 10}});
-        constexpr double largest = std::numeric_limits<double>::max();
-        auto large = make_curve({{largest / 2, 0}, {largest, 10}});
+        constexpr double EPSILON = std::numeric_limits<double>::epsilon();
+        auto adjacent = make_curve({{1, 0}, {1 + EPSILON, 10}});
+        constexpr double LARGEST = std::numeric_limits<double>::max();
+        auto large = make_curve({{LARGEST / 2, 0}, {LARGEST, 10}});
         if (!GameTest::check(step && adjacent && large,
                              "create jump, adjacent-coordinate, and huge-coordinate curves"))
             return;
@@ -313,12 +313,12 @@ const GameTestRegistration search_resolution(
         GameTest::check(stalled && !stalled->found && stalled->solution == 1 && stalled->value == 0,
                         "adjacent coordinates terminate with the closer value");
         auto midpoint = (*large)->search(5);
-        constexpr double middle_index = largest / 2 + largest / 4;
-        GameTest::check(midpoint && midpoint->found && midpoint->solution == middle_index,
+        constexpr double MIDDLE_INDEX = LARGEST / 2 + LARGEST / 4;
+        GameTest::check(midpoint && midpoint->found && midpoint->solution == MIDDLE_INDEX,
                         "huge same-sign coordinates do not overflow the midpoint");
     });
 
-const GameTestRegistration inline_curve(
+const GameTestRegistration INLINE_CURVE(
     "StoredCurveContract", "InlineCurvePreservesModesAndOwnsSamples", [](GameTest& fixture) {
         auto database = fixture.root().function_database();
         if (!GameTest::check(database.has_value(), "load function catalog"))
@@ -341,7 +341,7 @@ const GameTestRegistration inline_curve(
     });
 
 #pragma float_control(precise, on, push)
-const GameTestRegistration config_bins(
+const GameTestRegistration CONFIG_BINS(
     "StoredCurveContract", "ConfigBinsValidateThenTruncateKeysAndQueries", [](GameTest& fixture) {
         auto database = fixture.root().function_database();
         if (!GameTest::check(database.has_value(), "load function catalog"))
@@ -373,22 +373,22 @@ const GameTestRegistration config_bins(
                             "negative fractional query truncates toward zero, not down");
         }
 
-        constexpr std::int64_t minimum = std::numeric_limits<int>::min();
-        constexpr std::int64_t maximum = std::numeric_limits<int>::max();
+        constexpr std::int64_t MINIMUM = std::numeric_limits<int>::min();
+        constexpr std::int64_t MAXIMUM = std::numeric_limits<int>::max();
         auto limits = (*database)->config_function(JsonArray{
-            JsonArray{minimum, "first"},
+            JsonArray{MINIMUM, "first"},
             JsonArray{0, "middle"},
-            JsonArray{maximum, "last"},
+            JsonArray{MAXIMUM, "last"},
         });
         if (!GameTest::check(limits.has_value(),
                              "both integer descriptor boundary keys are accepted"))
             return;
-        auto smallest = (*limits)->get(static_cast<double>(minimum) - 0.75);
-        auto largest = (*limits)->get(static_cast<double>(maximum) + 0.75);
+        auto smallest = (*limits)->get(static_cast<double>(MINIMUM) - 0.75);
+        auto largest = (*limits)->get(static_cast<double>(MAXIMUM) + 0.75);
         GameTest::
             check(smallest && *smallest == Json("first") && largest && *largest == Json("middle"),
                   "fractions beyond the endpoints are accepted when the truncated value is an int");
-        for (auto invalid : {minimum - 1, maximum + 1}) {
+        for (auto invalid : {MINIMUM - 1, MAXIMUM + 1}) {
             GameTest::check(!(*limits)->get(static_cast<double>(invalid)),
                             "queries beyond the truncated integer range are rejected");
             GameTest::check(!(*database)->config_function(
@@ -398,9 +398,9 @@ const GameTestRegistration config_bins(
                                 JsonArray{JsonArray{static_cast<double>(invalid), "out of range"}}),
                             "floating-point descriptor keys outside the int range are rejected");
         }
-        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-        constexpr double infinity = std::numeric_limits<double>::infinity();
-        for (double invalid : {nan, infinity, -infinity}) {
+        constexpr double NAN = std::numeric_limits<double>::quiet_NaN();
+        constexpr double INFINITY = std::numeric_limits<double>::infinity();
+        for (double invalid : {NAN, INFINITY, -INFINITY}) {
             GameTest::check(!(*limits)->get(invalid), "nonfinite config query is rejected");
             GameTest::check(!(*database)->config_function(
                                 JsonArray{JsonArray{invalid, "nonfinite"}}),
@@ -409,7 +409,7 @@ const GameTestRegistration config_bins(
     });
 #pragma float_control(pop)
 
-const GameTestRegistration inline_grid(
+const GameTestRegistration INLINE_GRID(
     "StoredCurveContract", "InlineGridPreservesAxesAndSampleLayout", [](GameTest& fixture) {
         auto database = fixture.root().function_database();
         if (!GameTest::check(database.has_value(), "load function catalog"))
@@ -437,7 +437,7 @@ const GameTestRegistration inline_grid(
         }
     });
 
-const GameTestRegistration duplicate_and_empty_axes(
+const GameTestRegistration DUPLICATE_AND_EMPTY_AXES(
     "StoredCurveContract", "DuplicateAxesAndEmptyAxesKeepForwardSemantics", [](GameTest& fixture) {
         MultiTable2D table;
         if (GameTest::check(table.set_range(0, {1, 1}) && table.set_range(1, {2}) &&
@@ -465,10 +465,10 @@ const GameTestRegistration duplicate_and_empty_axes(
             GameTest::check(value && *value == 3,
                             "inline grid also chooses lower equal coordinates");
         }
-        for (auto const& empty_axis :
+        for (auto const& emptyAxis :
              {JsonArray{JsonArray{Json()}, JsonArray{2, JsonArray{}}},
               JsonArray{JsonArray{Json(), 1}}, JsonArray{JsonArray{Json()}}}) {
-            auto empty = (*database)->function_2d(JsonArray{"Linear", "Clamp", empty_axis});
+            auto empty = (*database)->function_2d(JsonArray{"Linear", "Clamp", emptyAxis});
             GameTest::check(empty && !(*empty)->evaluate(1, 2),
                             "inline empty axes parse but fail on the first sample");
         }

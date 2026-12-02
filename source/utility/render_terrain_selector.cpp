@@ -48,46 +48,46 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, false, {}});
     if (!loader)
         return std::unexpected(std::move(loader.error()));
-    auto& root_loader = *loader;
-    root_loader.set_summary(
+    auto& rootLoader = *loader;
+    rootLoader.set_summary(
         "Generate a heatmap image visualizing the output of a given terrain selector");
 
-    auto selector_parameter =
-        root_loader.add_parameter("selector", "selector", OptionParser::Required,
-                                  "name of the terrain selector to be rendered");
-    if (!selector_parameter)
-        return std::unexpected(std::move(selector_parameter.error()));
-    auto size_parameter = root_loader.add_parameter("size", "size", OptionParser::Required,
-                                                    "x,y size of the region to be rendered");
-    if (!size_parameter)
-        return std::unexpected(std::move(size_parameter.error()));
-    auto seed_parameter = root_loader.add_parameter("seed", "seed", OptionParser::Optional,
-                                                    "seed value for the selector");
-    if (!seed_parameter)
-        return std::unexpected(std::move(seed_parameter.error()));
-    auto commonality_parameter =
-        root_loader.add_parameter("commonality", "commonality", OptionParser::Optional,
-                                  "commonality value for the selector (default 1)");
-    if (!commonality_parameter)
-        return std::unexpected(std::move(commonality_parameter.error()));
-    auto scale_parameter = root_loader.add_parameter("scale", "scale", OptionParser::Optional,
-                                                     "maximum distance from 0 for color range");
-    if (!scale_parameter)
-        return std::unexpected(std::move(scale_parameter.error()));
-    auto mode_parameter = root_loader.add_parameter("mode", "mode", OptionParser::Optional,
-                                                    "color mode: heatmap, terrain");
-    if (!mode_parameter)
-        return std::unexpected(std::move(mode_parameter.error()));
+    auto selectorParameter =
+        rootLoader.add_parameter("selector", "selector", OptionParser::Required,
+                                 "name of the terrain selector to be rendered");
+    if (!selectorParameter)
+        return std::unexpected(std::move(selectorParameter.error()));
+    auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Required,
+                                                  "x,y size of the region to be rendered");
+    if (!sizeParameter)
+        return std::unexpected(std::move(sizeParameter.error()));
+    auto seedParameter = rootLoader.add_parameter("seed", "seed", OptionParser::Optional,
+                                                  "seed value for the selector");
+    if (!seedParameter)
+        return std::unexpected(std::move(seedParameter.error()));
+    auto commonalityParameter =
+        rootLoader.add_parameter("commonality", "commonality", OptionParser::Optional,
+                                 "commonality value for the selector (default 1)");
+    if (!commonalityParameter)
+        return std::unexpected(std::move(commonalityParameter.error()));
+    auto scaleParameter = rootLoader.add_parameter("scale", "scale", OptionParser::Optional,
+                                                   "maximum distance from 0 for color range");
+    if (!scaleParameter)
+        return std::unexpected(std::move(scaleParameter.error()));
+    auto modeParameter = rootLoader.add_parameter("mode", "mode", OptionParser::Optional,
+                                                  "color mode: heatmap, terrain");
+    if (!modeParameter)
+        return std::unexpected(std::move(modeParameter.error()));
 
-    auto initialized = root_loader.command_init_or_die(argv);
+    auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& [root, options] = *initialized;
 
-    auto size_text = options.first_parameter("size");
-    if (!size_text)
+    auto sizeText = options.first_parameter("size");
+    if (!sizeText)
         return std::unexpected(OptionParserException("Missing required parameter '-size'"));
-    auto components = size_text->get().split(",");
+    auto components = sizeText->get().split(",");
     if (!components)
         return std::unexpected(std::move(components.error()));
     auto widthText = components->at(0);
@@ -112,17 +112,17 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         numeric_option<float>(options, "commonality", 1.0f, EmptyParameterList::UseFallback);
     if (!commonality)
         return std::unexpected(std::move(commonality.error()));
-    auto scale_text = options.first_parameter("scale");
+    auto scaleText = options.first_parameter("scale");
     float scale = 1.0f;
-    if (scale_text) {
-        auto parsed = lexical_cast<float>(scale_text->get());
+    if (scaleText) {
+        auto parsed = lexical_cast<float>(scaleText->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         scale = *parsed;
     }
 
-    auto mode_text = options.first_parameter("mode");
-    std::string_view mode = mode_text ? std::string_view(mode_text->get().utf8()) : "heatmap";
+    auto modeText = options.first_parameter("mode");
+    std::string_view mode = modeText ? std::string_view(modeText->get().utf8()) : "heatmap";
 
     auto selectorParameters =
         TerrainSelectorParameters::create(JsonObject{{"worldWidth", size[0]},
@@ -134,11 +134,11 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto terrainDatabase = root->terrain_database();
     if (!terrainDatabase)
         return std::unexpected(std::move(terrainDatabase.error()));
-    auto selector_name = options.first_parameter("selector");
-    if (!selector_name)
+    auto selectorName = options.first_parameter("selector");
+    if (!selectorName)
         return std::unexpected(OptionParserException("Missing required parameter '-selector'"));
     auto selector =
-        (*terrainDatabase)->create_named_selector(selector_name->get(), *selectorParameters);
+        (*terrainDatabase)->create_named_selector(selectorName->get(), *selectorParameters);
     if (!selector)
         return std::unexpected(std::move(selector.error()));
 
@@ -149,7 +149,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
             if (!value)
                 return std::unexpected(std::move(value.error()));
             terrainResult(x, y) = *value;
-            if (!scale_text)
+            if (!scaleText)
                 scale = std::max(scale, std::abs(*value));
         }
     }
@@ -181,13 +181,13 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         }
     }
 
-    File output_file("terrain.png");
-    if (auto opened = output_file.open(IOMode::Write); !opened)
+    File outputFile("terrain.png");
+    if (auto opened = outputFile.open(IOMode::Write); !opened)
         return std::unexpected(std::move(opened.error()));
-    auto written = outputImage->write_png(root->logger(), output_file);
+    auto written = outputImage->write_png(root->logger(), outputFile);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    return output_file.close();
+    return outputFile.close();
 }
 
 int main(int argc, char** argv) {

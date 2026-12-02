@@ -17,14 +17,14 @@ using namespace Star;
 using curve25519::SecretKey;
 
 namespace {
-thread_local bool fail_entropy_read = false;
-thread_local bool shorten_next_write = false;
-thread_local unsigned shortened_writes = 0;
+thread_local bool gFailEntropyRead = false;
+thread_local bool gShortenNextWrite = false;
+thread_local unsigned gShortenedWrites = 0;
 }  // namespace
 
 extern "C" ssize_t __real_read(int, void*, size_t);
 extern "C" ssize_t __wrap_read(int descriptor, void* output, size_t size) {
-    if (std::exchange(fail_entropy_read, false)) {
+    if (std::exchange(gFailEntropyRead, false)) {
         errno = EIO;
         return -1;
     }
@@ -33,9 +33,9 @@ extern "C" ssize_t __wrap_read(int descriptor, void* output, size_t size) {
 
 extern "C" ssize_t __real_write(int fd, void const* buffer, size_t count);
 extern "C" ssize_t __wrap_write(int fd, void const* buffer, size_t count) {
-    if (shorten_next_write && count > 0) {
-        shorten_next_write = false;
-        ++shortened_writes;
+    if (gShortenNextWrite && count > 0) {
+        gShortenNextWrite = false;
+        ++gShortenedWrites;
         return __real_write(fd, buffer, count - 1);
     }
     return __real_write(fd, buffer, count);
@@ -50,13 +50,13 @@ TEST(FileTest, LogSinkRejectsShortWriteWithoutRetrying) {
     auto path = File::relative_to(*directory, "short-log-write.log");
     auto sink = FileLogSink::create(path, LogLevel::Info, true);
     ASSERT_TRUE(sink);
-    shortened_writes = 0;
-    shorten_next_write = true;
+    gShortenedWrites = 0;
+    gShortenNextWrite = true;
     auto result = (*sink)->log("short-write-marker", LogLevel::Info);
-    shorten_next_write = false;
+    gShortenNextWrite = false;
     ASSERT_FALSE(result);
     EXPECT_TRUE(result.error().is<EofException>());
-    EXPECT_EQ(shortened_writes, 1u);
+    EXPECT_EQ(gShortenedWrites, 1u);
     auto written = File::read_file_string(path);
     ASSERT_TRUE(written);
     EXPECT_TRUE(written->utf8().ends_with("short-write-marker"));
@@ -83,13 +83,13 @@ TEST(FileTest, LogSinkCountsPartialWritesBeforeTheNextRotation) {
     auto limit = 2 * probe->utf8_size() - 1;
     auto sink = FileLogSink::create(path, LogLevel::Info, true, limit, 1);
     ASSERT_TRUE(sink);
-    shortened_writes = 0;
-    shorten_next_write = true;
+    gShortenedWrites = 0;
+    gShortenNextWrite = true;
     auto result = (*sink)->log("short", LogLevel::Info);
-    shorten_next_write = false;
+    gShortenNextWrite = false;
     ASSERT_FALSE(result);
     EXPECT_TRUE(result.error().is<EofException>());
-    EXPECT_EQ(shortened_writes, 1u);
+    EXPECT_EQ(gShortenedWrites, 1u);
     ASSERT_TRUE((*sink)->log("whole", LogLevel::Info));
     auto boundary = File::read_file_string(path);
     ASSERT_TRUE(boundary);
@@ -106,9 +106,9 @@ TEST(FileTest, LogSinkCountsPartialWritesBeforeTheNextRotation) {
 TEST(Curve25519Test, EntropyFailureCannotCreateAnIdentity) {
     // Finish native initialization before the scoped OS-read failure.
     ASSERT_TRUE(curve25519::KeySet::from_seed(SecretKey{}));
-    fail_entropy_read = true;
+    gFailEntropyRead = true;
     auto generated = curve25519::KeySet::create();
-    fail_entropy_read = false;
+    gFailEntropyRead = false;
     EXPECT_FALSE(generated);
     auto recovered = curve25519::KeySet::create();
     ASSERT_TRUE(recovered) << recovered.error().what();

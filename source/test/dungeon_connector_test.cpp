@@ -30,7 +30,7 @@ bool check_result(GameTest& fixture, std::expected<Value, StarException> const& 
     return fixture.check(false, std::string(operation) + ": " + result.error().what());
 }
 
-const GameTestRegistration connector_candidates(
+const GameTestRegistration CONNECTOR_CANDIDATES(
     "DungeonConnectorTest", "PrisonBucketsMatchOrderedFullScan", [](GameTest& fixture) {
         auto definitions = fixture.root().dungeon_definitions();
         if (!check_result(fixture, definitions, "load dungeon definitions"))
@@ -41,9 +41,9 @@ const GameTestRegistration connector_candidates(
 
         struct Entry {
             std::reference_wrapper<dungeon::Connector const> connection;
-            bool forward_only;
+            bool forwardOnly;
         };
-        std::vector<Entry> full_scan;
+        std::vector<Entry> fullScan;
         for (auto const& [name, part] : (*definition)->parts()) {
             std::size_t index = 0;
             auto visited = part->for_each_tile(
@@ -59,7 +59,7 @@ const GameTestRegistration connector_candidates(
                                       name.utf8() + ": connector offset matches tile position");
                     if (tile.connector->value != connection.value())
                         fixture.check(false, name.utf8() + ": connector value matches tile");
-                    full_scan.push_back({std::cref(connection), tile.connector->forwardOnly});
+                    fullScan.push_back({std::cref(connection), tile.connector->forwardOnly});
                     return false;
                 });
             if (!check_result(fixture, visited, "visit part tiles"))
@@ -69,25 +69,25 @@ const GameTestRegistration connector_candidates(
                 return;
         }
 
-        bool saw_multiple_matches = false;
-        bool saw_direction_mismatch = false;
+        bool sawMultipleMatches = false;
+        bool sawDirectionMismatch = false;
         dungeon::ConnectorCandidates indexed;
-        for (auto source : full_scan) {
+        for (auto source : fullScan) {
             auto const& connector = source.connection.get();
             auto found = (*definition)->find_connectable_parts(connector, indexed);
             if (!check_result(fixture, found, "find ordered connector candidates"))
                 return;
-            auto source_step = connector.position_adjustment();
+            auto sourceStep = connector.position_adjustment();
             std::size_t matched = 0;
-            for (auto entry : full_scan) {
+            for (auto entry : fullScan) {
                 auto const& candidate = entry.connection.get();
-                if (candidate.part().does_not_connect_to(connector.part()) || entry.forward_only ||
+                if (candidate.part().does_not_connect_to(connector.part()) || entry.forwardOnly ||
                     candidate.value() != connector.value())
                     continue;
-                auto candidate_step = candidate.position_adjustment();
-                if (source_step != Vec2I(0, 0) && candidate_step != Vec2I(0, 0) &&
-                    candidate_step != -source_step) {
-                    saw_direction_mismatch = true;
+                auto candidateStep = candidate.position_adjustment();
+                if (sourceStep != Vec2I(0, 0) && candidateStep != Vec2I(0, 0) &&
+                    candidateStep != -sourceStep) {
+                    sawDirectionMismatch = true;
                     continue;
                 }
                 if (!fixture.check(matched < indexed.size(),
@@ -97,13 +97,13 @@ const GameTestRegistration connector_candidates(
                               "candidate identity and order match the full scan");
             }
             fixture.check(matched == indexed.size(), "ordered lookup has no extra candidates");
-            saw_multiple_matches |= matched > 1;
+            sawMultipleMatches |= matched > 1;
         }
-        fixture.check(saw_multiple_matches, "exercise sources with multiple eligible candidates");
-        fixture.check(saw_direction_mismatch, "exercise direction mismatch filtering");
-        if (!fixture.check(!full_scan.empty(), "find at least one prison connector"))
+        fixture.check(sawMultipleMatches, "exercise sources with multiple eligible candidates");
+        fixture.check(sawDirectionMismatch, "exercise direction mismatch filtering");
+        if (!fixture.check(!fullScan.empty(), "find at least one prison connector"))
             return;
-        auto first = full_scan.front().connection;
+        auto first = fullScan.front().connection;
         dungeon::Connector const missing(first.get().part(), "connector-test-missing-value", false,
                                          dungeon::Direction::Any, {});
         indexed.push_back(first);
@@ -128,7 +128,7 @@ public:
     std::expected<void, StarException>
     clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions, bool) override {
         calls.emplace_back(FacadeCall::Clear, bounds.min());
-        clear_positions.push_back(positions);
+        clearPositions.push_back(positions);
         return {};
     }
 
@@ -145,31 +145,31 @@ public:
     }
 
     std::expected<void, StarException> set_liquid(Vec2I const& pos, LiquidStore const&) override {
-        liquids_cleared.add(pos);
+        liquidsCleared.add(pos);
         return {};
     }
 
     std::expected<void, StarException> set_dungeon_id_at(Vec2I const& pos, DungeonId) override {
-        dungeon_ids.add(pos);
+        dungeonIds.add(pos);
         return {};
     }
 
     std::optional<Vec2I> blocked;
     std::vector<RecordedCall> calls;
-    std::vector<Set<Vec2I>> clear_positions;
+    std::vector<Set<Vec2I>> clearPositions;
     Set<Vec2I> painted;
-    Set<Vec2I> liquids_cleared;
-    Set<Vec2I> dungeon_ids;
+    Set<Vec2I> liquidsCleared;
+    Set<Vec2I> dungeonIds;
 };
 
 struct ConnectorTile {
     String value;
     Vec2I offset;
     String direction = "any";
-    bool outward_only = false;
+    bool outwardOnly = false;
 };
 
-const GameTestRegistration connector_placement(
+const GameTestRegistration CONNECTOR_PLACEMENT(
     "DungeonConnectorTest", "RadiusBoundsAndOverridePlacementOrder", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!check_result(fixture, directory, "create connector test directory"))
@@ -189,7 +189,7 @@ const GameTestRegistration connector_placement(
         };
 
         // Tiled layers can sit outside the one-tile nominal rectangle.
-        JsonObject tile_properties{{"0", JsonObject{{"front", "dirt"}}}};
+        JsonObject tileProperties{{"0", JsonObject{{"front", "dirt"}}}};
         auto map = [&](String const& name, std::initializer_list<ConnectorTile> connectors,
                        Vec2I paint = {}) {
             auto layer = [](Vec2I pos, std::size_t gid) {
@@ -203,12 +203,12 @@ const GameTestRegistration connector_placement(
             };
             JsonArray layers{layer(paint, 1)};
             for (auto const& connector : connectors) {
-                auto const index = tile_properties.size();
-                tile_properties[String(std::to_string(index))] =
+                auto const index = tileProperties.size();
+                tileProperties[String(std::to_string(index))] =
                     JsonObject{{"connector", connector.value},
                                {"connectDirection", connector.direction},
                                {"connectForwardOnly",
-                                std::string_view(connector.outward_only ? "true" : "false")}};
+                                std::string_view(connector.outwardOnly ? "true" : "false")}};
                 layers.push_back(layer(connector.offset, index + 1));
             }
             return put(name + ".json",
@@ -221,9 +221,9 @@ const GameTestRegistration connector_placement(
                                                         {"firstgid", 1}}}},
                                   {"layers", std::move(layers)}});
         };
-        auto part = [](String const& name, bool always = false, bool ignore_maximum = false) {
+        auto part = [](String const& name, bool always = false, bool ignoreMaximum = false) {
             JsonArray rules;
-            if (ignore_maximum)
+            if (ignoreMaximum)
                 rules.push_back(JsonArray{"ignorePartMaximumRule"});
             return JsonObject{{"name", name},
                               {"rules", std::move(rules)},
@@ -246,28 +246,28 @@ const GameTestRegistration connector_placement(
             !map("diagonal", {{"diagonal", {0, 0}}}) || !map("shell", {{"shell", {0, 0}}}) ||
             !map("zero", {{"zero", {0, 0}}}, {0, 1}))
             return;
-        JsonArray const radius_parts{part("radius_anchor"), part("diagonal"), part("shell"),
-                                     part("zero")};
-        if (!definition("connector_radius_one", 1, "radius_anchor", radius_parts) ||
-            !definition("connector_radius_negative", -1, "radius_anchor", radius_parts))
+        JsonArray const radiusParts{part("radius_anchor"), part("diagonal"), part("shell"),
+                                    part("zero")};
+        if (!definition("connector_radius_one", 1, "radius_anchor", radiusParts) ||
+            !definition("connector_radius_negative", -1, "radius_anchor", radiusParts))
             return;
 
-        constexpr int first = std::numeric_limits<int>::min();
-        constexpr int last = std::numeric_limits<int>::max();
-        if (!map("limit_anchor", {{"large", {last, 1}, "any", true},
-                                  {"far", {last, 2}, "any", true},
-                                  {"sum", {last, last}, "any", true},
+        constexpr int FIRST = std::numeric_limits<int>::min();
+        constexpr int LAST = std::numeric_limits<int>::max();
+        if (!map("limit_anchor", {{"large", {LAST, 1}, "any", true},
+                                  {"far", {LAST, 2}, "any", true},
+                                  {"sum", {LAST, LAST}, "any", true},
                                   {"source_overflow", {-2, 3}, "any", true},
                                   {"end_overflow", {0, 4}, "right", true},
                                   {"origin_overflow", {0, 5}, "any", true},
                                   {"final_fits", {0, 6}, "left", true}}) ||
-            !map("large", {{"large", {0, 0}}}) || !map("far", {{"far", {-last, 0}}}) ||
+            !map("large", {{"large", {0, 0}}}) || !map("far", {{"far", {-LAST, 0}}}) ||
             !map("sum", {{"sum", {0, 0}}}) ||
             !map("source_overflow", {{"source_overflow", {2, 0}}}) ||
             !map("end_overflow", {{"end_overflow", {-3, 0}, "left"}}) ||
             !map("origin_overflow", {{"origin_overflow", {2, 0}}}) ||
             !map("final_fits", {{"final_fits", {1, 0}, "right"}}) ||
-            !definition("connector_limits", last, "limit_anchor",
+            !definition("connector_limits", LAST, "limit_anchor",
                         {part("limit_anchor"), part("large"), part("far"), part("sum"),
                          part("source_overflow", false, true), part("end_overflow", false, true),
                          part("origin_overflow", false, true), part("final_fits", false, true)}))
@@ -283,13 +283,13 @@ const GameTestRegistration connector_placement(
                          part("wrapped_near")}) ||
             !definition("connector_blocked", 200, "override_anchor", {part("override_anchor")}))
             return;
-        auto const tile_count = tile_properties.size();
+        auto const tileCount = tileProperties.size();
         if (!put("connector_test_tiles.json",
-                 JsonObject{{"tilecount", tile_count},
-                            {"tileproperties", std::move(tile_properties)}}))
+                 JsonObject{{"tilecount", tileCount},
+                            {"tileproperties", std::move(tileProperties)}}))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile.reset();
@@ -305,7 +305,7 @@ const GameTestRegistration connector_placement(
         auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
         if (!check_result(fixture, world, "create connector test world"))
             return;
-        auto close_world = make_scope_exit(
+        auto closeWorld = make_scope_exit(
             [&] { check_result(fixture, (*world)->close(), "close connector test world"); });
         auto generate =
             [&](RecordingConnectorWorld& facade, String const& name, Vec2I surface,
@@ -317,7 +317,7 @@ const GameTestRegistration connector_placement(
             return generator->generate(facade, surface, false, force);
         };
 
-        auto expect_painted = [&](String const& name, Vec2I surface, Set<Vec2I> const& expected) {
+        auto expectPainted = [&](String const& name, Vec2I surface, Set<Vec2I> const& expected) {
             RecordingConnectorWorld facade(**world);
             auto result = generate(facade, name, surface);
             if (!check_result(fixture, result, name.utf8()) ||
@@ -325,17 +325,17 @@ const GameTestRegistration connector_placement(
                 return;
             fixture.check((**result).modifiedTiles == expected,
                           name.utf8() + ": return exactly the accepted placement tiles");
-            fixture.check(facade.dungeon_ids == expected,
+            fixture.check(facade.dungeonIds == expected,
                           name.utf8() + ": write raw accepted dungeon ID positions");
         };
-        expect_painted("connector_radius_one", {10, 11}, {{10, 10}, {11, 11}, {10, 11}});
-        expect_painted("connector_radius_negative", {10, 11}, {{10, 10}});
-        expect_painted("connector_limits", {first, 1}, {{first, 0}, {-1, 1}, {first, 6}});
+        expectPainted("connector_radius_one", {10, 11}, {{10, 10}, {11, 11}, {10, 11}});
+        expectPainted("connector_radius_negative", {10, 11}, {{10, 10}});
+        expectPainted("connector_limits", {FIRST, 1}, {{FIRST, 0}, {-1, 1}, {FIRST, 6}});
 
         RecordingConnectorWorld invalid(**world);
-        fixture.check(!generate(invalid, "connector_radius_one", {last, 11}),
+        fixture.check(!generate(invalid, "connector_radius_one", {LAST, 11}),
                       "reject the overflowing exclusive root bound");
-        fixture.check(!generate(invalid, "connector_radius_one", {10, first}),
+        fixture.check(!generate(invalid, "connector_radius_one", {10, FIRST}),
                       "reject the underflowing root vertical shift");
         fixture.check(invalid.calls.empty(), "coordinate errors precede all facade calls");
 
@@ -372,49 +372,49 @@ const GameTestRegistration connector_placement(
                                   "probe, clear and mark order");
             fixture.check((**placed).modifiedTiles == Set<Vec2I>{base, near, far},
                           "override candidate stays rejected and both raw endpoints place");
-            fixture.check(facade.dungeon_ids == (**placed).modifiedTiles,
+            fixture.check(facade.dungeonIds == (**placed).modifiedTiles,
                           "dungeon IDs retain raw coordinates");
-            fixture.check(facade.clear_positions ==
+            fixture.check(facade.clearPositions ==
                               std::vector<Set<Vec2I>>{{{127, 20}}, {near}, {near}},
                           "entity clear positions wrap by world width");
             fixture.check(facade.painted == Set<Vec2I>{{127, 20}, near},
                           "painting wraps by world width");
-            fixture.check(facade.liquids_cleared == facade.painted,
+            fixture.check(facade.liquidsCleared == facade.painted,
                           "solid paint clears liquids at wrapped tiles");
         }
     });
 
-const GameTestRegistration connector_metadata(
+const GameTestRegistration CONNECTOR_METADATA(
     "DungeonConnectorTest", "DefinitionPlacementIntegersAreCheckedBeforeNarrowing",
     [](GameTest& fixture) {
-        constexpr auto first = std::numeric_limits<int>::min();
-        constexpr auto last = std::numeric_limits<int>::max();
+        constexpr auto FIRST = std::numeric_limits<int>::min();
+        constexpr auto LAST = std::numeric_limits<int>::max();
         JsonObject const metadata{{"name", "connector_test_integer_limits"},
                                   {"species", "human"},
                                   {"anchor", JsonArray{}},
-                                  {"maxRadius", first},
+                                  {"maxRadius", FIRST},
                                   {"maxParts", -1},
-                                  {"extendSurfaceFreeSpace", last}};
-        auto make_definition = [&](JsonObject const& fields) {
+                                  {"extendSurfaceFreeSpace", LAST}};
+        auto makeDefinition = [&](JsonObject const& fields) {
             return DungeonDefinition::create(fixture.root(),
                                              JsonObject{{"metadata", fields},
                                                         {"parts", JsonArray{}}},
                                              "/");
         };
-        auto valid = make_definition(metadata);
+        auto valid = makeDefinition(metadata);
         if (!check_result(fixture, valid, "load in-range placement metadata"))
             return;
-        fixture.check((*valid)->max_radius() == first, "preserve minimum signed radius");
+        fixture.check((*valid)->max_radius() == FIRST, "preserve minimum signed radius");
         fixture.check((*valid)->max_parts() == -1, "preserve negative maxParts");
-        fixture.check((*valid)->extend_surface_free_space() == last,
+        fixture.check((*valid)->extend_surface_free_space() == LAST,
                       "preserve maximum surface extension");
         for (String const& key :
              std::array<String, 3>{"maxRadius", "maxParts", "extendSurfaceFreeSpace"}) {
             auto fields = metadata;
             for (auto value :
-                 {static_cast<std::int64_t>(first) - 1, static_cast<std::int64_t>(last) + 1}) {
+                 {static_cast<std::int64_t>(FIRST) - 1, static_cast<std::int64_t>(LAST) + 1}) {
                 fields[key] = value;
-                auto invalid = make_definition(fields);
+                auto invalid = makeDefinition(fields);
                 if (!fixture.check(!invalid,
                                    key.utf8() + ": reject out-of-range placement metadata"))
                     return;

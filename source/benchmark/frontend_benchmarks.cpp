@@ -23,7 +23,7 @@ using namespace Star;
 
 namespace {
 
-std::expected<void, StarException> requirePrivateStorage(String const& storage) {
+std::expected<void, StarException> require_private_storage(String const& storage) {
     for (std::string_view name : {"player", "universe"}) {
         auto exists = File::exists(File::relative_to(storage, name));
         if (!exists)
@@ -58,7 +58,7 @@ bool bubble_preflight() {
                  {0, 44, 10, 54});
 }
 
-std::expected<bool, StarException> keybindingPreflight(Root& root) {
+std::expected<bool, StarException> keybinding_preflight(Root& root) {
     auto config = Json::parse_json(R"JSON({
     "PlayerLeft": [{"type":"key","value":"A","mods":[]}],
     "PlayerRight": [{"type":"key","value":"A","mods":["LShift"]}],
@@ -136,7 +136,7 @@ void separate_bubbles(benchmark::State& state, BubbleFixture const& fixture) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(fixture.boxes.size()));
 }
 
-void resolveGameplayChords(benchmark::State& state, KeyBindings const& bindings) {
+void resolve_gameplay_chords(benchmark::State& state, KeyBindings const& bindings) {
     // Measure the production resolver, not a copy of ClientApplication's cache.
     state.SetLabel("Explicit representative fixture: 8 base bindings + 4 modified overrides; not "
                    "client defaults");
@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
             return 1;
         return 1;
     }
-    Star::BenchmarkLifetime benchmark_lifetime(argc, argv);
+    Star::BenchmarkLifetime benchmarkLifetime(argc, argv);
     auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
     if (!loader) {
         if (!Star::print(*stderr, "{}\n", loader.error().what()))
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto& settings = parsed->first;
-    if (auto storage = requirePrivateStorage(settings.storageDirectory); !storage) {
+    if (auto storage = require_private_storage(settings.storageDirectory); !storage) {
         if (!Star::print(*stderr, "{}\n", storage.error().what()))
             return 1;
         return 1;
@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
             return 1;
         return 1;
     }
-    auto keysValid = keybindingPreflight(**root);
+    auto keysValid = keybinding_preflight(**root);
     if (!keysValid) {
         if (!Star::print(*stderr, "{}\n", keysValid.error().what()))
             return 1;
@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
         ->UseRealTime();
     benchmark::RegisterBenchmark("KeyBindings/ResolveRepresentativeGameplayChords",
                                  [&](benchmark::State& state) {
-                                     resolveGameplayChords(state, *bindings);
+                                     resolve_gameplay_chords(state, *bindings);
                                  })
         ->MinTime(0.2)
         ->UseRealTime();

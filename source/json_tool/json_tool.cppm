@@ -58,37 +58,37 @@ class JsonInputFormat {
 public:
     virtual ~JsonInputFormat() {}
     [[nodiscard]] virtual std::expected<FormattedJson, StarException>
-    toJson(String const& input) const = 0;
+    to_json(String const& input) const = 0;
     [[nodiscard]] virtual std::expected<String, StarException>
-    fromJson(FormattedJson const& json) const = 0;
-    [[nodiscard]] virtual std::expected<FormattedJson, StarException> getDefault() const = 0;
+    from_json(FormattedJson const& json) const = 0;
+    [[nodiscard]] virtual std::expected<FormattedJson, StarException> get_default() const = 0;
 };
 
 class GenericInputFormat : public JsonInputFormat {
 public:
     [[nodiscard]] std::expected<FormattedJson, StarException>
-    toJson(String const& input) const override;
+    to_json(String const& input) const override;
     [[nodiscard]] std::expected<String, StarException>
-    fromJson(FormattedJson const& json) const override;
-    [[nodiscard]] std::expected<FormattedJson, StarException> getDefault() const override;
+    from_json(FormattedJson const& json) const override;
+    [[nodiscard]] std::expected<FormattedJson, StarException> get_default() const override;
 };
 
 class CommaSeparatedStrings : public JsonInputFormat {
 public:
     [[nodiscard]] std::expected<FormattedJson, StarException>
-    toJson(String const& input) const override;
+    to_json(String const& input) const override;
     [[nodiscard]] std::expected<String, StarException>
-    fromJson(FormattedJson const& json) const override;
-    [[nodiscard]] std::expected<FormattedJson, StarException> getDefault() const override;
+    from_json(FormattedJson const& json) const override;
+    [[nodiscard]] std::expected<FormattedJson, StarException> get_default() const override;
 };
 
 class StringInputFormat : public JsonInputFormat {
 public:
     [[nodiscard]] std::expected<FormattedJson, StarException>
-    toJson(String const& input) const override;
+    to_json(String const& input) const override;
     [[nodiscard]] std::expected<String, StarException>
-    fromJson(FormattedJson const& json) const override;
-    [[nodiscard]] std::expected<FormattedJson, StarException> getDefault() const override;
+    from_json(FormattedJson const& json) const override;
+    [[nodiscard]] std::expected<FormattedJson, StarException> get_default() const override;
 };
 
 class Output {
@@ -97,7 +97,7 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException> out(FormattedJson const& json) = 0;
     [[nodiscard]] virtual std::expected<void, StarException> flush() = 0;
 
-    std::function<std::expected<void, StarException>(FormattedJson const&)> toFunction() {
+    std::function<std::expected<void, StarException>(FormattedJson const&)> to_function() {
         return [&output = *this](FormattedJson const& json) { return output.out(json); };
     }
 };
@@ -110,13 +110,13 @@ public:
 
 class ArrayOutput : public Output {
 public:
-    ArrayOutput(bool unique) : m_unique(unique), m_results() {}
+    ArrayOutput(bool unique) : unique_(unique), results_() {}
 
     [[nodiscard]] std::expected<void, StarException> out(FormattedJson const& json) override;
     [[nodiscard]] std::expected<void, StarException> flush() override;
 private:
-    bool m_unique;
-    List<FormattedJson> m_results;
+    bool unique_;
+    List<FormattedJson> results_;
 };
 
 struct Options {
@@ -153,11 +153,11 @@ struct ParsedArgs {
 };
 
 [[nodiscard]] std::expected<FormattedJson, StarException>
-addOrSet(bool add, std::shared_ptr<json_path::Path> path, FormattedJson const& input,
-         InsertLocation insertLocation, FormattedJson const& value);
-[[nodiscard]] std::expected<String, StarException> reprWithLineEnding(FormattedJson const& json);
-[[nodiscard]] std::expected<StringList, StarException> findFiles(Logger& logger,
-                                                                 FindInput const& findArgs);
+add_or_set(bool add, std::shared_ptr<json_path::Path> path, FormattedJson const& input,
+           InsertLocation insertLocation, FormattedJson const& value);
+[[nodiscard]] std::expected<String, StarException> repr_with_line_ending(FormattedJson const& json);
+[[nodiscard]] std::expected<StringList, StarException> find_files(Logger& logger,
+                                                                  FindInput const& findArgs);
 
 }  // namespace Star
 
@@ -188,7 +188,7 @@ using ::Star::FileInput;
 using ::Star::FindInput;
 using ::Star::Input;
 using ::Star::ParsedArgs;
-using ::Star::addOrSet;
-using ::Star::reprWithLineEnding;
-using ::Star::findFiles;
+using ::Star::add_or_set;
+using ::Star::repr_with_line_ending;
+using ::Star::find_files;
 }  // namespace Star

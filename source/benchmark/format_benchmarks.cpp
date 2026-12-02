@@ -118,5 +118,5 @@ int main(int argc, char** argv) {
                                     register_workloads();
                                     return 0;
                                 },
-                                {.report_runtime_error = false});
+                                {.reportRuntimeError = false});
 }

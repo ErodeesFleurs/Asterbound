@@ -16,33 +16,33 @@ namespace flat_storage = Star;
 
 namespace {
 
-std::uint64_t runtime_salt;
+std::uint64_t gRuntimeSalt;
 
-using string_map = flat_storage::FlatHashMap<Star::String, std::uint64_t>;
-using expensive_value = std::vector<std::uint64_t>;
-using expensive_map = flat_storage::FlatHashMap<Star::String, expensive_value>;
-using owning_set = flat_storage::FlatHashSet<Star::String>;
+using StringMap = flat_storage::FlatHashMap<Star::String, std::uint64_t>;
+using ExpensiveValue = std::vector<std::uint64_t>;
+using ExpensiveMap = flat_storage::FlatHashMap<Star::String, ExpensiveValue>;
+using OwningSet = flat_storage::FlatHashSet<Star::String>;
 
-struct inline_payload {
+struct InlinePayload {
     std::array<std::uint64_t, 32> words;
-    bool operator==(inline_payload const&) const = default;
+    bool operator==(InlinePayload const&) const = default;
 };
 
-struct constant_hash {
+struct ConstantHash {
     std::size_t operator()(std::uint64_t) const {
         return 7;
     }
 };
 
-using inline_map = flat_storage::FlatHashMap<std::uint64_t, inline_payload>;
-using collision_map = flat_storage::FlatHashMap<std::uint64_t, inline_payload, constant_hash>;
+using InlineMap = flat_storage::FlatHashMap<std::uint64_t, InlinePayload>;
+using CollisionMap = flat_storage::FlatHashMap<std::uint64_t, InlinePayload, ConstantHash>;
 
 template <typename T>
-concept benchmark_map = std::same_as<T, string_map> || std::same_as<T, expensive_map> ||
-                        std::same_as<T, inline_map> || std::same_as<T, collision_map>;
+concept benchmark_map = std::same_as<T, StringMap> || std::same_as<T, ExpensiveMap> ||
+                        std::same_as<T, InlineMap> || std::same_as<T, CollisionMap>;
 
 template <benchmark_map Map>
-using expected_entries = std::vector<std::pair<typename Map::key_type, typename Map::mapped_type>>;
+using ExpectedEntries = std::vector<std::pair<typename Map::key_type, typename Map::mapped_type>>;
 
 bool require(benchmark::State& state, bool condition, char const* message) {
     if (!condition)
@@ -53,7 +53,7 @@ bool require(benchmark::State& state, bool condition, char const* message) {
 // Independent ordered membership also examines every iterated complete value;
 // size alone would not detect duplicate iteration or a wrong mapped payload.
 template <benchmark_map Map>
-bool validate_map(Map const& actual, expected_entries<Map> const& expected) {
+bool validate_map(Map const& actual, ExpectedEntries<Map> const& expected) {
     std::map<typename Map::key_type, typename Map::mapped_type> remaining(expected.begin(),
                                                                           expected.end());
     if (remaining.size() != expected.size() || actual.size() != expected.size())
@@ -74,7 +74,7 @@ bool validate_map(Map const& actual, expected_entries<Map> const& expected) {
     return true;
 }
 
-bool validate_set(owning_set const& actual, std::vector<Star::String> const& expected) {
+bool validate_set(OwningSet const& actual, std::vector<Star::String> const& expected) {
     std::set<Star::String> remaining(expected.begin(), expected.end());
     if (actual.size() != expected.size() || remaining.size() != expected.size())
         return false;
@@ -91,63 +91,63 @@ bool validate_set(owning_set const& actual, std::vector<Star::String> const& exp
     return true;
 }
 
-Star::String make_key(std::size_t index, std::size_t extra_bytes = 48) {
-    auto bytes = std::format("/flat/{:08}/{:08}/", runtime_salt, index);
+Star::String make_key(std::size_t index, std::size_t extraBytes = 48) {
+    auto bytes = std::format("/flat/{:08}/{:08}/", gRuntimeSalt, index);
     bytes.push_back('\0');
     bytes += "\xc3\xa9/";
-    bytes.append(extra_bytes, static_cast<char>('a' + index % 26));
+    bytes.append(extraBytes, static_cast<char>('a' + index % 26));
     return Star::String(std::string_view(bytes));
 }
 
-inline_payload make_payload(std::size_t index) {
-    inline_payload result;
+InlinePayload make_payload(std::size_t index) {
+    InlinePayload result;
     for (std::size_t i = 0; i != result.words.size(); ++i)
-        result.words[i] = (index + 1) * 0x9e3779b97f4a7c15ULL + i * 17 + runtime_salt;
+        result.words[i] = (index + 1) * 0x9e3779b97f4a7c15ULL + i * 17 + gRuntimeSalt;
     return result;
 }
 
-expected_entries<inline_map> inline_entries(std::size_t count, std::size_t offset = 0,
-                                            std::size_t stride = 1) {
-    expected_entries<inline_map> result;
+ExpectedEntries<InlineMap> inline_entries(std::size_t count, std::size_t offset = 0,
+                                          std::size_t stride = 1) {
+    ExpectedEntries<InlineMap> result;
     result.reserve(count);
     for (std::size_t i = 0; i != count; ++i) {
         auto index = offset + i * stride;
-        result.emplace_back(index + runtime_salt, make_payload(index));
+        result.emplace_back(index + gRuntimeSalt, make_payload(index));
     }
     return result;
 }
 
-using BenchmarkFixtures::fill_map;
+using benchmark_fixtures::fill_map;
 
 void count_items(benchmark::State& state, std::size_t count) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-template <bool Reserved, bool Ordinary = false>
+template <bool reserved, bool ordinary = false>
 void new_string_insert(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    expected_entries<string_map> input;
+    ExpectedEntries<StringMap> input;
     input.reserve(count);
     for (std::size_t i = 0; i != count; ++i)
-        input.emplace_back(make_key(i), i + runtime_salt);
-    std::vector<string_map::value_type> candidates;
-    if constexpr (Ordinary) {
+        input.emplace_back(make_key(i), i + gRuntimeSalt);
+    std::vector<StringMap::value_type> candidates;
+    if constexpr (ordinary) {
         candidates.reserve(count);
         for (auto const& entry : input)
             candidates.emplace_back(entry.first, entry.second);
     }
     auto create = [&] {
-        auto fill = [&](string_map& result) -> std::size_t {
+        auto fill = [&](StringMap& result) -> std::size_t {
             std::size_t inserted = 0;
-            if constexpr (Ordinary) {
-                for (string_map::value_type const& candidate : candidates)
+            if constexpr (ordinary) {
+                for (StringMap::value_type const& candidate : candidates)
                     inserted += result.insert(candidate).second;
             } else {
                 inserted = fill_map(result, input);
             }
             return inserted;
         };
-        return BenchmarkFixtures::make_filled_map<string_map, Reserved>(count, fill);
+        return benchmark_fixtures::make_filled_map<StringMap, reserved>(count, fill);
     };
     {
         auto probe = create();
@@ -169,28 +169,27 @@ void new_string_insert(benchmark::State& state) {
     count_items(state, count);
 }
 
-template <bool Hinted>
+template <bool hinted>
 void expensive_duplicate(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    expected_entries<expensive_map> expected;
-    std::vector<expensive_map::value_type> candidates;
+    ExpectedEntries<ExpensiveMap> expected;
+    std::vector<ExpensiveMap::value_type> candidates;
     expected.reserve(count);
     candidates.reserve(count);
     for (std::size_t i = 0; i != count; ++i) {
-        expensive_value resident(512, i + runtime_salt);
+        ExpensiveValue resident(512, i + gRuntimeSalt);
         resident.back() ^= 0xdeadbeef;
         expected.emplace_back(make_key(i), std::move(resident));
         // Deliberately different duplicate values must never replace residents.
-        candidates.emplace_back(expected.back().first,
-                                expensive_value(512, i + runtime_salt + 999));
+        candidates.emplace_back(expected.back().first, ExpensiveValue(512, i + gRuntimeSalt + 999));
     }
-    expensive_map owner;
+    ExpensiveMap owner;
     fill_map(owner, expected);
     auto duplicate = [&] {
         std::uint64_t observed = 0;
         // const is essential: mutable value_type could select the forwarding API.
-        for (expensive_map::value_type const& candidate : candidates) {
-            if constexpr (Hinted) {
+        for (ExpensiveMap::value_type const& candidate : candidates) {
+            if constexpr (hinted) {
                 auto found = owner.insert(owner.cend(), candidate);
                 observed += found->second.back();
             } else {
@@ -219,17 +218,17 @@ void expensive_duplicate(benchmark::State& state) {
     count_items(state, count);
 }
 
-template <bool Range>
+template <bool range>
 void owning_set_duplicates(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     std::vector<Star::String> input;
     input.reserve(count);
     for (std::size_t i = 0; i != count; ++i)
         input.push_back(make_key(i, 1024));
-    owning_set owner;
+    OwningSet owner;
     owner.insert(input.cbegin(), input.cend());
     auto duplicate = [&] {
-        if constexpr (Range)
+        if constexpr (range)
             owner.insert(input.cbegin(), input.cend());
         else {
             std::size_t inserted = 0;
@@ -259,9 +258,9 @@ void owning_set_duplicates(benchmark::State& state) {
 void collision_rehash(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     auto input = inline_entries(count);
-    collision_map fixture;
+    CollisionMap fixture;
     fill_map(fixture, input);
-    collision_map owner;
+    CollisionMap owner;
     if (!require(state, validate_map(fixture, input),
                  "collision fixture lost full keys or payloads"))
         return;
@@ -288,27 +287,27 @@ void collision_rehash(benchmark::State& state) {
     count_items(state, count);
 }
 
-template <bool Hit>
+template <bool hit>
 void string_lookup(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    expected_entries<string_map> expected;
+    ExpectedEntries<StringMap> expected;
     std::vector<Star::String> queries;
     expected.reserve(count);
     queries.reserve(count);
     for (std::size_t i = 0; i != count; ++i) {
-        expected.emplace_back(make_key(i), i + runtime_salt);
-        queries.push_back(make_key(Hit ? i : count + i));
+        expected.emplace_back(make_key(i), i + gRuntimeSalt);
+        queries.push_back(make_key(hit ? i : count + i));
     }
-    string_map owner;
+    StringMap owner;
     fill_map(owner, expected);
     auto validate = [&] {
         if (!validate_map(owner, expected))
             return false;
         for (std::size_t i = 0; i != count; ++i) {
             auto found = owner.find(queries[i]);
-            if constexpr (Hit) {
+            if constexpr (hit) {
                 if (found == owner.end() || found->first != queries[i] ||
-                    found->second != i + runtime_salt)
+                    found->second != i + gRuntimeSalt)
                     return false;
             } else if (found != owner.end())
                 return false;
@@ -338,14 +337,14 @@ void inline_churn(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     auto first = inline_entries(count);
     auto second = inline_entries(count, count);
-    inline_map owner;
+    InlineMap owner;
     fill_map(owner, first);
-    auto churn = [&](expected_entries<inline_map> const& old_entries,
-                     expected_entries<inline_map> const& new_entries) {
+    auto churn = [&](ExpectedEntries<InlineMap> const& oldEntries,
+                     ExpectedEntries<InlineMap> const& newEntries) {
         std::size_t operations = 0;
         for (std::size_t i = 0; i != count; ++i) {
-            operations += owner.erase(old_entries[i].first);
-            operations += owner.try_emplace(new_entries[i].first, new_entries[i].second).second;
+            operations += owner.erase(oldEntries[i].first);
+            operations += owner.try_emplace(newEntries[i].first, newEntries[i].second).second;
         }
         return operations;
     };
@@ -380,12 +379,12 @@ void retained_clear_reuse(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     auto burst = inline_entries(count * 16);
     auto input = inline_entries(count);
-    inline_map owner;
+    InlineMap owner;
     fill_map(owner, burst);
     if (!require(state, validate_map(owner, burst), "clear/reuse burst full membership mismatch"))
         return;
     owner.clear();
-    if (!require(state, validate_map(owner, expected_entries<inline_map>{}),
+    if (!require(state, validate_map(owner, ExpectedEntries<InlineMap>{}),
                  "clear retained live entries"))
         return;
     fill_map(owner, input);
@@ -412,7 +411,7 @@ void sparse_iteration(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
     auto burst = inline_entries(count * 16);
     auto expected = inline_entries(count, 0, 16);
-    inline_map owner;
+    InlineMap owner;
     fill_map(owner, burst);
     for (std::size_t i = 0; i != burst.size(); ++i)
         if (i % 16 != 0)
@@ -441,8 +440,8 @@ void sparse_iteration(benchmark::State& state) {
 int main(int argc, char** argv) {
     return Star::run_benchmarks(argc, argv, [](int) {
         // Independent of command-line filters and executable path in before/after.
-        runtime_salt = 73;
-        benchmark::DoNotOptimize(runtime_salt);
+        gRuntimeSalt = 73;
+        benchmark::DoNotOptimize(gRuntimeSalt);
         benchmark::RegisterBenchmark("FlatHash/StringMap/NewInsertGrowConstructDestroy",
                                      &new_string_insert<false>)
             ->Arg(128)

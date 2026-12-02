@@ -23,7 +23,7 @@ TEST(SetTest, All) {
 namespace {
 
 template <typename Container>
-void expectFilteredCopyContract(Container const& input) {
+void expect_filtered_copy_contract(Container const& input) {
     std::vector<int> const original{1, 2, 1, 3};
     auto sorted = input.sorted();
     static_assert(std::same_as<decltype(sorted), Container>);
@@ -91,7 +91,7 @@ void expectFilteredCopyContract(Container const& input) {
 }
 
 template <typename Container>
-void expectMoveOnlyFilterContract() {
+void expect_move_only_filter_contract() {
     Container input;
     std::vector<int*> original;
     for (int value : {1, 2, 3, 4, 5}) {
@@ -129,21 +129,21 @@ struct RemovalProbe {
 }  // namespace
 
 TEST(ListTest, FilteredCopyPreservesContainerAndPredicateContract) {
-    ASSERT_NO_FATAL_FAILURE(expectFilteredCopyContract(List<int>{1, 2, 1, 3}));
+    ASSERT_NO_FATAL_FAILURE(expect_filtered_copy_contract(List<int>{1, 2, 1, 3}));
     auto bounded = StaticList<int, 4>::create({1, 2, 1, 3});
     ASSERT_TRUE(bounded);
-    ASSERT_NO_FATAL_FAILURE(expectFilteredCopyContract(*bounded));
-    ASSERT_NO_FATAL_FAILURE(expectFilteredCopyContract(SmallList<int, 2>{1, 2, 1, 3}));
-    ASSERT_NO_FATAL_FAILURE(expectFilteredCopyContract(Deque<int>{1, 2, 1, 3}));
-    ASSERT_NO_FATAL_FAILURE(expectFilteredCopyContract(LinkedList<int>{1, 2, 1, 3}));
+    ASSERT_NO_FATAL_FAILURE(expect_filtered_copy_contract(*bounded));
+    ASSERT_NO_FATAL_FAILURE(expect_filtered_copy_contract(SmallList<int, 2>{1, 2, 1, 3}));
+    ASSERT_NO_FATAL_FAILURE(expect_filtered_copy_contract(Deque<int>{1, 2, 1, 3}));
+    ASSERT_NO_FATAL_FAILURE(expect_filtered_copy_contract(LinkedList<int>{1, 2, 1, 3}));
 }
 
 TEST(ListTest, FilteringRetainsMoveOnlyOwnershipAndStableOrder) {
-    expectMoveOnlyFilterContract<List<std::unique_ptr<int>>>();
-    expectMoveOnlyFilterContract<StaticList<std::unique_ptr<int>, 5>>();
-    expectMoveOnlyFilterContract<SmallList<std::unique_ptr<int>, 2>>();
-    expectMoveOnlyFilterContract<Deque<std::unique_ptr<int>>>();
-    expectMoveOnlyFilterContract<LinkedList<std::unique_ptr<int>>>();
+    expect_move_only_filter_contract<List<std::unique_ptr<int>>>();
+    expect_move_only_filter_contract<StaticList<std::unique_ptr<int>, 5>>();
+    expect_move_only_filter_contract<SmallList<std::unique_ptr<int>, 2>>();
+    expect_move_only_filter_contract<Deque<std::unique_ptr<int>>>();
+    expect_move_only_filter_contract<LinkedList<std::unique_ptr<int>>>();
 }
 
 TEST(ListTest, RemovalObservesAliasingAndImmediateDestruction) {

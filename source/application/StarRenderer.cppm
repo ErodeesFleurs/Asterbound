@@ -32,18 +32,18 @@ struct OutputPreferenceRejectedTag {
 using OutputPreferenceRejected = StarError<OutputPreferenceRejectedTag, RendererException>;
 
 // FNV-1a-64 of legacy GLSL bytes, treating CRLF as LF without changing other bytes.
-std::uint64_t legacyShaderSourceFingerprint(std::string_view source) noexcept;
+std::uint64_t legacy_shader_source_fingerprint(std::string_view source) noexcept;
 
 class Texture;
 using TexturePtr = RefPtr<Texture>;
 
 enum class TextureAddressing { Clamp, Wrap };
-inline constexpr auto TextureAddressingNames =
+inline constexpr auto TEXTURE_ADDRESSING_NAMES =
     sorted_enum_names(std::to_array<std::pair<TextureAddressing, std::string_view>>(
         {{TextureAddressing::Clamp, "Clamp"}, {TextureAddressing::Wrap, "Wrap"}}));
 
 enum class TextureFiltering { Nearest, Linear };
-inline constexpr auto TextureFilteringNames =
+inline constexpr auto TEXTURE_FILTERING_NAMES =
     sorted_enum_names(std::to_array<std::pair<TextureFiltering, std::string_view>>(
         {{TextureFiltering::Nearest, "Nearest"}, {TextureFiltering::Linear, "Linear"}}));
 
@@ -101,12 +101,12 @@ public:
     List<RenderVertex> vertexes;
 };
 
-RenderQuad renderTexturedRect(TexturePtr texture, Vec2F minScreen, float textureScale = 1.0f,
-                              Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
-RenderQuad renderTexturedRect(TexturePtr texture, RectF const& screenCoords,
-                              Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
-RenderQuad renderFlatRect(RectF const& rect, Vec4B color, float param1 = 0.0f);
-RenderPoly renderFlatPoly(PolyF const& poly, Vec4B color, float param1 = 0.0f);
+RenderQuad render_textured_rect(TexturePtr texture, Vec2F minScreen, float textureScale = 1.0f,
+                                Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
+RenderQuad render_textured_rect(TexturePtr texture, RectF const& screenCoords,
+                                Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
+RenderQuad render_flat_rect(RectF const& rect, Vec4B color, float param1 = 0.0f);
+RenderPoly render_flat_poly(PolyF const& poly, Vec4B color, float param1 = 0.0f);
 
 using RenderPrimitive = std::variant<RenderTriangle, RenderQuad, RenderPoly>;
 
@@ -174,7 +174,7 @@ public:
 using RenderEffectParameter = std::variant<float, int, Vec4F, Vec3F, Vec2F, bool>;
 
 enum class RenderOutputMode { Legacy, Sdr, Hdr10 };
-inline constexpr auto RenderOutputModeNames =
+inline constexpr auto RENDER_OUTPUT_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<RenderOutputMode, std::string_view>>(
         {{RenderOutputMode::Legacy, "legacy"},
          {RenderOutputMode::Sdr, "sdr"},
@@ -189,12 +189,12 @@ struct RenderOutputSettings {
 };
 
 [[nodiscard]] std::expected<void, StarException>
-validateRenderOutputSettings(RenderOutputSettings const& settings);
+validate_render_output_settings(RenderOutputSettings const& settings);
 // Reads the persistent renderOutput/renderExposure/hdrPaperWhite/hdrPeakLuminance
 // keys, validating their original numeric values before narrowing to floats.
 [[nodiscard]] std::expected<RenderOutputSettings, StarException>
-renderOutputSettingsFromJson(Json const& config);
-[[nodiscard]] std::expected<double, StarException> validatedRenderFpsLimit(Json const& value);
+render_output_settings_from_json(Json const& config);
+[[nodiscard]] std::expected<double, StarException> validated_render_fps_limit(Json const& value);
 
 class Renderer;
 
@@ -216,75 +216,75 @@ struct RenderPreferences {
 
     [[nodiscard]] std::expected<List<std::string_view>, StarException> observe(Json const& config);
     [[nodiscard]] std::expected<void, StarException>
-    applyOutput(Renderer& renderer, RenderOutputSettings const& requested);
-    void resetBackend() {
-        if (m_appliedOutput) {
-            m_appliedOutput.reset();
-            m_observed.reset();  // Reconsider a persisted request on a new backend.
+    apply_output(Renderer& renderer, RenderOutputSettings const& requested);
+    void reset_backend() {
+        if (appliedOutput_) {
+            appliedOutput_.reset();
+            observed_.reset();  // Reconsider a persisted request on a new backend.
         }
     }
 private:
-    std::shared_ptr<JsonObject const> m_observed;
-    std::optional<RenderOutputSettings> m_appliedOutput;
+    std::shared_ptr<JsonObject const> observed_;
+    std::optional<RenderOutputSettings> appliedOutput_;
 };
 
 class Renderer {
 public:
     virtual ~Renderer() = default;
 
-    virtual Vec2U screenSize() const = 0;
+    virtual Vec2U screen_size() const = 0;
 
-    [[nodiscard]] virtual std::expected<void, StarException> loadConfig(Json const& config) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> load_config(Json const& config) = 0;
 
     // Replaces this effect's shader configuration. Loading recompiles the
     // Vulkan shaders, so don't call it every frame.
     [[nodiscard]] virtual std::expected<void, StarException>
-    loadEffectConfig(String const& name, Json const& effectConfig,
-                     StringMap<String> const& shaders) = 0;
+    load_effect_config(String const& name, Json const& effectConfig,
+                       StringMap<String> const& shaders) = 0;
 
     // The effect config will specify named parameters and textures which can be
     // set here.
     [[nodiscard]] virtual std::expected<void, StarException>
-    setEffectParameter(String const& parameterName, RenderEffectParameter const& parameter) = 0;
+    set_effect_parameter(String const& parameterName, RenderEffectParameter const& parameter) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    setEffectScriptableParameter(String const& effectName, String const& parameterName,
-                                 RenderEffectParameter const& parameter) = 0;
+    set_effect_scriptable_parameter(String const& effectName, String const& parameterName,
+                                    RenderEffectParameter const& parameter) = 0;
     virtual std::optional<RenderEffectParameter>
-    getEffectScriptableParameter(String const& effectName, String const& parameterName) = 0;
+    get_effect_scriptable_parameter(String const& effectName, String const& parameterName) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    setEffectTexture(String const& textureName, ImageView const& image) = 0;
+    set_effect_texture(String const& textureName, ImageView const& image) = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
-    switchEffectConfig(String const& name) = 0;
+    switch_effect_config(String const& name) = 0;
 
     // Any further rendering will be scissored based on this rect, specified in
     // pixels
     [[nodiscard]] virtual std::expected<void, StarException>
-    setScissorRect(std::optional<RectI> const& scissorRect) = 0;
-    virtual std::optional<RectI> scissorRect() const = 0;
+    set_scissor_rect(std::optional<RectI> const& scissorRect) = 0;
+    virtual std::optional<RectI> scissor_rect() const = 0;
 
     [[nodiscard]] virtual std::expected<TexturePtr, StarException>
-    createTexture(Image const& texture, TextureAddressing addressing = TextureAddressing::Clamp,
-                  TextureFiltering filtering = TextureFiltering::Nearest) = 0;
-    virtual void setSizeLimitEnabled(bool enabled) = 0;
-    virtual void setMultiTexturingEnabled(bool enabled) = 0;
+    create_texture(Image const& texture, TextureAddressing addressing = TextureAddressing::Clamp,
+                   TextureFiltering filtering = TextureFiltering::Nearest) = 0;
+    virtual void set_size_limit_enabled(bool enabled) = 0;
+    virtual void set_multi_texturing_enabled(bool enabled) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    setMultiSampling(unsigned multiSampling) = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> setMainHDR(bool enabled) = 0;
+    set_multi_sampling(unsigned multiSampling) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> set_main_hdr(bool enabled) = 0;
     // Only OutputPreferenceRejected guarantees a usable old output. Other
     // errors, including failed restoration, must reach the renderer boundary.
     [[nodiscard]] virtual std::expected<void, StarException>
-    setOutputSettings(RenderOutputSettings const& settings) = 0;
+    set_output_settings(RenderOutputSettings const& settings) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<TextureGroup>, StarException>
-    createTextureGroup(TextureGroupSize size = TextureGroupSize::Medium,
-                       TextureFiltering filtering = TextureFiltering::Nearest) = 0;
+    create_texture_group(TextureGroupSize size = TextureGroupSize::Medium,
+                         TextureFiltering filtering = TextureFiltering::Nearest) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<RenderBuffer>, StarException>
-    createRenderBuffer() = 0;
+    create_render_buffer() = 0;
 
-    virtual List<RenderPrimitive>& immediatePrimitives() = 0;
+    virtual List<RenderPrimitive>& immediate_primitives() = 0;
     virtual void render(RenderPrimitive primitive) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    renderBuffer(std::shared_ptr<RenderBuffer> const& renderBuffer,
-                 Mat3F const& transformation = Mat3F::identity()) = 0;
+    render_buffer(std::shared_ptr<RenderBuffer> const& renderBuffer,
+                  Mat3F const& transformation = Mat3F::identity()) = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException>
     flush(Mat3F const& transformation = Mat3F::identity()) = 0;
@@ -295,13 +295,13 @@ public:
 class NativeRenderer : public Renderer {
 public:
     [[nodiscard]] virtual std::expected<void, StarException>
-    appendImmediate(DetachedRenderGeometry const& geometry) = 0;
+    append_immediate(DetachedRenderGeometry const& geometry) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    setRenderBuffer(std::shared_ptr<RenderBuffer> const& buffer,
-                    DetachedRenderGeometry const& geometry) = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> setScreenSize(Vec2U size) = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> startFrame() = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> finishFrame() = 0;
+    set_render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
+                      DetachedRenderGeometry const& geometry) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> set_screen_size(Vec2U size) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> start_frame() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> finish_frame() = 0;
 };
 
 }  // namespace Star
@@ -312,7 +312,7 @@ export namespace Star {
 using ::Star::RendererExceptionTag;
 using ::Star::RendererException;
 using ::Star::OutputPreferenceRejected;
-using ::Star::legacyShaderSourceFingerprint;
+using ::Star::legacy_shader_source_fingerprint;
 using ::Star::Texture;
 using ::Star::TexturePtr;
 using ::Star::TextureGroup;
@@ -320,26 +320,26 @@ using ::Star::RenderBuffer;
 using ::Star::Renderer;
 using ::Star::NativeRenderer;
 using ::Star::TextureAddressing;
-using ::Star::TextureAddressingNames;
+using ::Star::TEXTURE_ADDRESSING_NAMES;
 using ::Star::TextureFiltering;
-using ::Star::TextureFilteringNames;
+using ::Star::TEXTURE_FILTERING_NAMES;
 using ::Star::TextureGroupSize;
 using ::Star::RenderVertex;
 using ::Star::RenderTriangle;
 using ::Star::RenderQuad;
 using ::Star::RenderPoly;
-using ::Star::renderTexturedRect;
-using ::Star::renderFlatRect;
-using ::Star::renderFlatPoly;
+using ::Star::render_textured_rect;
+using ::Star::render_flat_rect;
+using ::Star::render_flat_poly;
 using ::Star::RenderPrimitive;
 using ::Star::DetachedRenderPrimitive;
 using ::Star::DetachedRenderGeometry;
 using ::Star::RenderEffectParameter;
 using ::Star::RenderOutputMode;
-using ::Star::RenderOutputModeNames;
+using ::Star::RENDER_OUTPUT_MODE_NAMES;
 using ::Star::RenderOutputSettings;
-using ::Star::validateRenderOutputSettings;
-using ::Star::renderOutputSettingsFromJson;
-using ::Star::validatedRenderFpsLimit;
+using ::Star::validate_render_output_settings;
+using ::Star::render_output_settings_from_json;
+using ::Star::validated_render_fps_limit;
 using ::Star::RenderPreferences;
 }  // namespace Star

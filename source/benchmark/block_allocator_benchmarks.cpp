@@ -11,33 +11,33 @@ namespace {
 namespace allocator_api = Star;
 namespace vector_api = Star;
 
-constexpr std::size_t small_batch = 64;
-constexpr std::uint64_t guard_value = 0x94e7a9f10c38bd62ull;
+constexpr std::size_t SMALL_BATCH = 64;
+constexpr std::uint64_t GUARD_VALUE = 0x94e7a9f10c38bd62ull;
 
-struct tiny_value {
+struct TinyValue {
     std::uint8_t byte;
-    bool operator==(tiny_value const&) const = default;
+    bool operator==(TinyValue const&) const = default;
 };
-struct odd_value {
+struct OddValue {
     std::array<std::uint8_t, 3> bytes;
-    bool operator==(odd_value const&) const = default;
+    bool operator==(OddValue const&) const = default;
 };
-struct alignas(64) aligned_value {
+struct alignas(64) AlignedValue {
     std::array<std::uint64_t, 8> words;
-    aligned_value() = default;
-    aligned_value(std::uint64_t number) {
+    AlignedValue() = default;
+    AlignedValue(std::uint64_t number) {
         for (std::size_t i = 0; i != words.size(); ++i)
             words[i] = number ^ ((i + 1) * 0x9e3779b97f4a7c15ull);
     }
-    bool operator==(aligned_value const&) const = default;
+    bool operator==(AlignedValue const&) const = default;
 };
-static_assert(sizeof(tiny_value) == 1 && sizeof(odd_value) == 3 && alignof(aligned_value) == 64);
+static_assert(sizeof(TinyValue) == 1 && sizeof(OddValue) == 3 && alignof(AlignedValue) == 64);
 
 template <typename T>
-concept benchmark_value = std::same_as<T, tiny_value> || std::same_as<T, odd_value> ||
-                          std::same_as<T, std::uint64_t> || std::same_as<T, aligned_value>;
+concept benchmark_value = std::same_as<T, TinyValue> || std::same_as<T, OddValue> ||
+                          std::same_as<T, std::uint64_t> || std::same_as<T, AlignedValue>;
 template <typename T>
-concept vector_value = std::same_as<T, std::uint64_t> || std::same_as<T, aligned_value>;
+concept vector_value = std::same_as<T, std::uint64_t> || std::same_as<T, AlignedValue>;
 
 constexpr std::uint32_t number(std::size_t index) {
     return static_cast<std::uint32_t>(1009 + index * 17);
@@ -45,16 +45,16 @@ constexpr std::uint32_t number(std::size_t index) {
 
 template <benchmark_value T>
 T make_value(std::uint64_t value) {
-    if constexpr (std::same_as<T, tiny_value>)
+    if constexpr (std::same_as<T, TinyValue>)
         return {static_cast<std::uint8_t>(value)};
-    else if constexpr (std::same_as<T, odd_value>)
+    else if constexpr (std::same_as<T, OddValue>)
         return {{{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
                   static_cast<std::uint8_t>(value >> 16)}}};
     else
         return T(value);
 }
 
-struct fingerprint {
+struct Fingerprint {
     std::uint64_t value = 14695981039346656037ull;
     void add(std::uint64_t word) {
         for (unsigned shift = 0; shift != 64; shift += 8)
@@ -62,12 +62,12 @@ struct fingerprint {
     }
     template <benchmark_value T>
     void add_value(T const& object) {
-        if constexpr (std::same_as<T, tiny_value>)
+        if constexpr (std::same_as<T, TinyValue>)
             add(object.byte);
-        else if constexpr (std::same_as<T, odd_value>) {
+        else if constexpr (std::same_as<T, OddValue>) {
             for (auto byte : object.bytes)
                 add(byte);
-        } else if constexpr (std::same_as<T, aligned_value>) {
+        } else if constexpr (std::same_as<T, AlignedValue>) {
             for (auto word : object.words)
                 add(word);
         } else
@@ -101,38 +101,37 @@ concept guarded_value =
     };
 
 template <guarded_value T>
-class guarded_array {
+class GuardedArray {
 public:
-    guarded_array(std::size_t size, T sentinel)
-        : m_storage(size + 2),
-          m_sentinel(std::move(sentinel)) {
-        m_storage.front() = m_sentinel;
-        m_storage.back() = m_sentinel;
+    GuardedArray(std::size_t size, T sentinel)
+        : storage_(size + 2),
+          sentinel_(std::move(sentinel)) {
+        storage_.front() = sentinel_;
+        storage_.back() = sentinel_;
     }
     std::span<T> elements() {
-        return std::span(m_storage).subspan(1, m_storage.size() - 2);
+        return std::span(storage_).subspan(1, storage_.size() - 2);
     }
     std::span<T const> elements() const {
-        return std::span(m_storage).subspan(1, m_storage.size() - 2);
+        return std::span(storage_).subspan(1, storage_.size() - 2);
     }
     bool intact() const {
-        return guard_equal(m_storage.front(), m_sentinel) &&
-               guard_equal(m_storage.back(), m_sentinel);
+        return guard_equal(storage_.front(), sentinel_) && guard_equal(storage_.back(), sentinel_);
     }
 private:
-    std::vector<T> m_storage;
-    T m_sentinel;
+    std::vector<T> storage_;
+    T sentinel_;
 };
 
 template <benchmark_value T>
-struct fixture {
-    guarded_array<T> values;
-    guarded_array<std::size_t> order;
-    fingerprint hash;
+struct Fixture {
+    GuardedArray<T> values;
+    GuardedArray<std::size_t> order;
+    Fingerprint hash;
 
-    explicit fixture(std::size_t count)
-        : values(count * 2, make_value<T>(guard_value)),
-          order(count, static_cast<std::size_t>(guard_value)) {
+    explicit Fixture(std::size_t count)
+        : values(count * 2, make_value<T>(GUARD_VALUE)),
+          order(count, static_cast<std::size_t>(GUARD_VALUE)) {
         for (std::size_t i = 0; i != values.elements().size(); ++i) {
             values.elements()[i] = make_value<T>(number(i));
             hash.add_value(values.elements()[i]);
@@ -161,7 +160,7 @@ bool require(benchmark::State& state, bool condition) {
     return condition;
 }
 
-void label(benchmark::State& state, fingerprint input, fingerprint output, std::size_t batch,
+void label(benchmark::State& state, Fingerprint input, Fingerprint output, std::size_t batch,
            std::string_view detail) {
     state.SetLabel(std::format("fixture-fnv1a={:016x}; complete-content-fnv1a={:016x}; batch={}; "
                                "ns/batch (divide by batch for "
@@ -171,29 +170,29 @@ void label(benchmark::State& state, fingerprint input, fingerprint output, std::
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch));
 }
 
-enum class metadata_operation { empty, rebind };
-template <metadata_operation Op>
-concept metadata_workload = Op == metadata_operation::empty || Op == metadata_operation::rebind;
+enum class MetadataOperation { empty, rebind };
+template <MetadataOperation op>
+concept metadata_workload = op == MetadataOperation::empty || op == MetadataOperation::rebind;
 
-template <benchmark_value T, metadata_operation Op>
-requires metadata_workload<Op>
+template <benchmark_value T, MetadataOperation op>
+requires metadata_workload<op>
 void measure_metadata(benchmark::State& state) {
     using allocator_type = allocator_api::BlockAllocator<T, 1024>;
-    using base_type = allocator_api::BlockAllocator<std::uint32_t, 1024>;
-    std::array<std::optional<base_type>, small_batch> bases;
-    std::array<std::optional<allocator_type>, small_batch> output;
+    using BaseType = allocator_api::BlockAllocator<std::uint32_t, 1024>;
+    std::array<std::optional<BaseType>, SMALL_BATCH> bases;
+    std::array<std::optional<allocator_type>, SMALL_BATCH> output;
     auto reset = [&] {
         for (auto& item : output)
             item.reset();
-        if constexpr (Op == metadata_operation::rebind)
+        if constexpr (op == MetadataOperation::rebind)
             for (auto& base : bases) {
                 base.reset();
                 base.emplace();
             }
     };
     auto apply = [&] {
-        for (std::size_t i = 0; i != small_batch; ++i) {
-            if constexpr (Op == metadata_operation::empty)
+        for (std::size_t i = 0; i != SMALL_BATCH; ++i) {
+            if constexpr (op == MetadataOperation::empty)
                 output[i].emplace();
             else
                 output[i].emplace(*bases[i]);
@@ -202,14 +201,14 @@ void measure_metadata(benchmark::State& state) {
         benchmark::ClobberMemory();
     };
     auto validate = [&] {
-        for (std::size_t i = 0; i != small_batch; ++i) {
+        for (std::size_t i = 0; i != SMALL_BATCH; ++i) {
             if (!output[i])
                 return false;
             auto copy = *output[i];
             if (!(copy == *output[i]))
                 return false;
-            if constexpr (Op == metadata_operation::rebind) {
-                base_type back(*output[i]);
+            if constexpr (op == MetadataOperation::rebind) {
+                BaseType back(*output[i]);
                 if (!(back == *bases[i]))
                     return false;
             }
@@ -231,41 +230,41 @@ void measure_metadata(benchmark::State& state) {
         if (!require(state, valid))
             return;
     }
-    fingerprint input;
+    Fingerprint input;
     input.add(sizeof(T));
     input.add(alignof(T));
-    fingerprint output_hash;
-    for (std::size_t i = 0; i != small_batch; ++i) {
-        output_hash.add(i);
-        output_hash.add(1);
+    Fingerprint outputHash;
+    for (std::size_t i = 0; i != SMALL_BATCH; ++i) {
+        outputHash.add(i);
+        outputHash.add(1);
     }
-    label(state, input, output_hash, small_batch,
-          Op == metadata_operation::empty ? "64 independent allocator constructions included; "
-                                            "allocation(1), destruction and reset excluded"
-                                          : "64 first cross-type rebind constructions included; "
-                                            "source construction, destruction and reset excluded");
+    label(state, input, outputHash, SMALL_BATCH,
+          op == MetadataOperation::empty ? "64 independent allocator constructions included; "
+                                           "allocation(1), destruction and reset excluded"
+                                         : "64 first cross-type rebind constructions included; "
+                                           "source construction, destruction and reset excluded");
 }
 
-enum class pool_operation { cold_single, reuse, random_release };
-template <pool_operation Op>
-concept pool_workload = Op == pool_operation::cold_single || Op == pool_operation::reuse ||
-                        Op == pool_operation::random_release;
+enum class PoolOperation { cold_single, reuse, random_release };
+template <PoolOperation op>
+concept pool_workload = op == PoolOperation::cold_single || op == PoolOperation::reuse ||
+                        op == PoolOperation::random_release;
 
-template <benchmark_value T, std::size_t BlockSize, pool_operation Op>
-requires pool_workload<Op> && (BlockSize > 0)
+template <benchmark_value T, std::size_t blockSize, PoolOperation op>
+requires pool_workload<op> && (blockSize > 0)
 void measure_pool(benchmark::State& state) {
-    using allocator_type = allocator_api::BlockAllocator<T, BlockSize>;
-    using traits = std::allocator_traits<allocator_type>;
+    using allocator_type = allocator_api::BlockAllocator<T, blockSize>;
+    using Traits = std::allocator_traits<allocator_type>;
     auto count =
-        Op == pool_operation::cold_single ? small_batch : static_cast<std::size_t>(state.range(0));
-    fixture<T> input(count);
+        op == PoolOperation::cold_single ? SMALL_BATCH : static_cast<std::size_t>(state.range(0));
+    Fixture<T> input(count);
     // The pool owns storage; these optional references own no allocations.
-    T sentinel = make_value<T>(guard_value);
-    using borrow = std::optional<std::reference_wrapper<T>>;
-    guarded_array<borrow> live(count, std::ref(sentinel));
-    guarded_array<std::uintptr_t> addresses(count, static_cast<std::uintptr_t>(guard_value));
+    T sentinel = make_value<T>(GUARD_VALUE);
+    using Borrow = std::optional<std::reference_wrapper<T>>;
+    GuardedArray<Borrow> live(count, std::ref(sentinel));
+    GuardedArray<std::uintptr_t> addresses(count, static_cast<std::uintptr_t>(GUARD_VALUE));
     auto owners =
-        std::vector<std::optional<allocator_type>>(Op == pool_operation::cold_single ? count : 1);
+        std::vector<std::optional<allocator_type>>(op == PoolOperation::cold_single ? count : 1);
     auto reset = [&] {
         for (auto& owner : owners) {
             owner.reset();
@@ -273,7 +272,7 @@ void measure_pool(benchmark::State& state) {
         }
     };
     auto allocator = [&](std::size_t index) -> allocator_type& {
-        if constexpr (Op == pool_operation::cold_single)
+        if constexpr (op == PoolOperation::cold_single)
             return *owners[index];
         else
             return *owners[0];
@@ -283,8 +282,8 @@ void measure_pool(benchmark::State& state) {
         benchmark::ClobberMemory();
         for (std::size_t i = 0; i != count; ++i) {
             auto& owner = allocator(i);
-            auto address = traits::allocate(owner, 1);
-            traits::construct(owner, address, input.values.elements()[i]);
+            auto address = Traits::allocate(owner, 1);
+            Traits::construct(owner, address, input.values.elements()[i]);
             live.elements()[i] = std::ref(*address);
             benchmark::DoNotOptimize(address);
         }
@@ -292,20 +291,20 @@ void measure_pool(benchmark::State& state) {
     };
     auto release = [&] {
         for (std::size_t position = 0; position != count; ++position) {
-            auto index = Op == pool_operation::random_release ? input.order.elements()[position]
-                                                              : count - 1 - position;
+            auto index = op == PoolOperation::random_release ? input.order.elements()[position]
+                                                             : count - 1 - position;
             auto& owner = allocator(index);
             auto address = std::addressof(live.elements()[index]->get());
-            traits::destroy(owner, address);
-            traits::deallocate(owner, address, 1);
+            Traits::destroy(owner, address);
+            Traits::deallocate(owner, address, 1);
             live.elements()[index].reset();
             benchmark::DoNotOptimize(owner);
         }
         benchmark::ClobberMemory();
     };
-    auto validate = [&](fingerprint& result) {
+    auto validate = [&](Fingerprint& result) {
         if (!input.intact() || !live.intact() || !addresses.intact() ||
-            sentinel != make_value<T>(guard_value))
+            sentinel != make_value<T>(GUARD_VALUE))
             return false;
         for (std::size_t i = 0; i != count; ++i) {
             if (!live.elements()[i])
@@ -325,20 +324,20 @@ void measure_pool(benchmark::State& state) {
     };
     reset();
     allocate();
-    fingerprint content;
+    Fingerprint content;
     bool valid = validate(content);
     release();
     if (!require(state, valid))
         return;
-    if constexpr (Op == pool_operation::cold_single)
+    if constexpr (op == PoolOperation::cold_single)
         reset();
     for (auto _ : state) {
         (void)_;
         allocate();
         state.PauseTiming();
-        fingerprint ignored;
+        Fingerprint ignored;
         valid = validate(ignored);
-        if constexpr (Op == pool_operation::cold_single) {
+        if constexpr (op == PoolOperation::cold_single) {
             release();
             reset();
             state.ResumeTiming();
@@ -351,40 +350,40 @@ void measure_pool(benchmark::State& state) {
     }
     if (!require(state, input.intact() && live.intact() &&
                             std::ranges::all_of(live.elements(),
-                                                [](borrow const& item) { return !item; })))
+                                                [](Borrow const& item) { return !item; })))
         return;
     label(state, input.hash, content, count,
-          Op == pool_operation::cold_single
+          op == PoolOperation::cold_single
               ? "64 fresh pools; allocate(1)+allocator_traits::construct included; "
                 "destroy/deallocate, pool destruction/reset excluded"
-          : Op == pool_operation::reuse
+          : op == PoolOperation::reuse
               ? "warm retained block; allocate(1)+construct+reverse destroy/deallocate "
                 "included; pool destruction/reset excluded"
               : "allocate(1)+construct+fixed random destroy/deallocate included; first sweep "
                 "untimed; pool destruction/reset excluded");
 }
 
-template <bool Ordered>
-using node_container = std::conditional_t<
-    Ordered,
+template <bool ordered>
+using NodeContainer = std::conditional_t<
+    ordered,
     std::map<std::uint64_t, std::uint64_t, std::less<std::uint64_t>,
              allocator_api::BlockAllocator<std::pair<std::uint64_t const, std::uint64_t>, 1024>>,
     std::list<std::uint64_t, allocator_api::BlockAllocator<std::uint64_t, 1024>>>;
 
-enum class node_operation { cold, churn };
-template <node_operation Op>
-concept node_workload = Op == node_operation::cold || Op == node_operation::churn;
+enum class NodeOperation { cold, churn };
+template <NodeOperation op>
+concept node_workload = op == NodeOperation::cold || op == NodeOperation::churn;
 
-template <bool Ordered, node_operation Op>
-requires node_workload<Op>
+template <bool ordered, NodeOperation op>
+requires node_workload<op>
 void measure_nodes(benchmark::State& state) {
     auto count = static_cast<std::size_t>(state.range(0));
-    fixture<std::uint64_t> input(count);
-    std::optional<node_container<Ordered>> nodes;
+    Fixture<std::uint64_t> input(count);
+    std::optional<NodeContainer<ordered>> nodes;
     auto fill = [&] {
         nodes.emplace();
         for (auto index : input.order.elements()) {
-            if constexpr (Ordered)
+            if constexpr (ordered)
                 nodes->emplace(index, input.values.elements()[index]);
             else
                 nodes->push_back(input.values.elements()[index]);
@@ -395,7 +394,7 @@ void measure_nodes(benchmark::State& state) {
     auto churn = [&](std::size_t window) {
         for (auto index : input.order.elements()) {
             auto replacement = window * count + index;
-            if constexpr (Ordered) {
+            if constexpr (ordered) {
                 nodes->erase((window ^ 1) * count + index);
                 nodes->emplace(replacement, input.values.elements()[replacement]);
             } else {
@@ -406,13 +405,13 @@ void measure_nodes(benchmark::State& state) {
         benchmark::DoNotOptimize(*nodes);
         benchmark::ClobberMemory();
     };
-    auto validate = [&](std::size_t window, fingerprint& result) {
+    auto validate = [&](std::size_t window, Fingerprint& result) {
         if (!input.intact() || !nodes || nodes->size() != count)
             return false;
         std::size_t position = 0;
         for (auto const& item : *nodes) {
-            auto index = window * count + (Ordered ? position : input.order.elements()[position]);
-            if constexpr (Ordered) {
+            auto index = window * count + (ordered ? position : input.order.elements()[position]);
+            if constexpr (ordered) {
                 if (item.first != index || item.second != number(index))
                     return false;
                 result.add(item.first);
@@ -428,29 +427,29 @@ void measure_nodes(benchmark::State& state) {
     };
     fill();
     std::size_t window = 0;
-    if constexpr (Op == node_operation::churn) {
+    if constexpr (op == NodeOperation::churn) {
         window = 1;
         churn(window);
     }
-    fingerprint content;
+    Fingerprint content;
     if (!require(state, validate(window, content)))
         return;
     nodes.reset();
     window = 0;
-    if constexpr (Op == node_operation::churn)
+    if constexpr (op == NodeOperation::churn)
         fill();
     for (auto _ : state) {
         (void)_;
-        if constexpr (Op == node_operation::cold)
+        if constexpr (op == NodeOperation::cold)
             fill();
         else {
             window ^= 1;
             churn(window);
         }
         state.PauseTiming();
-        fingerprint ignored;
+        Fingerprint ignored;
         bool valid = validate(window, ignored);
-        if constexpr (Op == node_operation::cold)
+        if constexpr (op == NodeOperation::cold)
             nodes.reset();
         state.ResumeTiming();
         if (!require(state, valid))
@@ -458,7 +457,7 @@ void measure_nodes(benchmark::State& state) {
     }
     // The timed iteration count may differ across builds. Canonicalize the
     // alternating churn state off-clock before producing a comparable hash.
-    if constexpr (Op == node_operation::churn) {
+    if constexpr (op == NodeOperation::churn) {
         if (window == 0)
             churn(1);
         content = {};
@@ -466,58 +465,58 @@ void measure_nodes(benchmark::State& state) {
             return;
     }
     label(state, input.hash, content, count,
-          Op == node_operation::cold
+          op == NodeOperation::cold
               ? "default std node allocator; container construction+node insert/allocation "
                 "included; clear/destruction/reset excluded"
               : "warm real std nodes; full erase+insert sweep included (map lookup included); "
                 "clear/destruction/reset excluded");
 }
 
-enum class vector_operation { push, initializer, cross_copy, range, fill, copy };
-template <vector_operation Op>
-concept vector_workload = Op == vector_operation::push || Op == vector_operation::initializer ||
-                          Op == vector_operation::cross_copy || Op == vector_operation::range ||
-                          Op == vector_operation::fill || Op == vector_operation::copy;
+enum class VectorOperation { push, initializer, cross_copy, range, fill, copy };
+template <VectorOperation op>
+concept vector_workload = op == VectorOperation::push || op == VectorOperation::initializer ||
+                          op == VectorOperation::cross_copy || op == VectorOperation::range ||
+                          op == VectorOperation::fill || op == VectorOperation::copy;
 
-template <vector_value T, vector_operation Op>
-requires vector_workload<Op>
+template <vector_value T, VectorOperation op>
+requires vector_workload<op>
 void measure_vector(benchmark::State& state) {
-    using vector_type = vector_api::SmallVector<T, 8>;
-    auto count = Op == vector_operation::initializer ? std::size_t(9)
-                                                     : static_cast<std::size_t>(state.range(0));
-    fixture<T> input(count);
-    vector_type source(input.values.elements().begin(), input.values.elements().begin() + count);
-    vector_api::SmallVector<std::uint32_t, 8> cross_source;
+    using VectorType = vector_api::SmallVector<T, 8>;
+    auto count = op == VectorOperation::initializer ? std::size_t(9)
+                                                    : static_cast<std::size_t>(state.range(0));
+    Fixture<T> input(count);
+    VectorType source(input.values.elements().begin(), input.values.elements().begin() + count);
+    vector_api::SmallVector<std::uint32_t, 8> crossSource;
     for (std::size_t i = 0; i != count; ++i)
-        cross_source.push_back(number(i));
-    struct guarded_vector {
-        std::uint64_t before = guard_value;
-        std::optional<vector_type> object;
-        std::uint64_t after = guard_value;
+        crossSource.push_back(number(i));
+    struct GuardedVector {
+        std::uint64_t before = GUARD_VALUE;
+        std::optional<VectorType> object;
+        std::uint64_t after = GUARD_VALUE;
     };
-    std::array<guarded_vector, small_batch> output;
+    std::array<GuardedVector, SMALL_BATCH> output;
     auto construct = [&] {
         benchmark::DoNotOptimize(input.values.elements().data());
         benchmark::DoNotOptimize(source);
-        benchmark::DoNotOptimize(cross_source);
+        benchmark::DoNotOptimize(crossSource);
         benchmark::ClobberMemory();
         for (auto& holder : output) {
             auto& slot = holder.object;
-            if constexpr (Op == vector_operation::push) {
+            if constexpr (op == VectorOperation::push) {
                 slot.emplace();
                 for (std::size_t i = 0; i != count; ++i)
                     slot->push_back(input.values.elements()[i]);
-            } else if constexpr (Op == vector_operation::initializer) {
+            } else if constexpr (op == VectorOperation::initializer) {
                 auto values = input.values.elements();
                 slot.emplace(std::initializer_list<T>{values[0], values[1], values[2], values[3],
                                                       values[4], values[5], values[6], values[7],
                                                       values[8]});
-            } else if constexpr (Op == vector_operation::cross_copy)
-                slot.emplace(cross_source);
-            else if constexpr (Op == vector_operation::range)
+            } else if constexpr (op == VectorOperation::cross_copy)
+                slot.emplace(crossSource);
+            else if constexpr (op == VectorOperation::range)
                 slot.emplace(input.values.elements().begin(),
                              input.values.elements().begin() + count);
-            else if constexpr (Op == vector_operation::fill)
+            else if constexpr (op == VectorOperation::fill)
                 slot.emplace(count, input.values.elements()[0]);
             else
                 slot.emplace(source);
@@ -529,11 +528,11 @@ void measure_vector(benchmark::State& state) {
         for (auto& holder : output)
             holder.object.reset();
     };
-    auto validate = [&](fingerprint& result) {
+    auto validate = [&](Fingerprint& result) {
         if (!input.intact())
             return false;
         for (auto const& holder : output) {
-            if (holder.before != guard_value || holder.after != guard_value)
+            if (holder.before != GUARD_VALUE || holder.after != GUARD_VALUE)
                 return false;
             auto const& slot = holder.object;
             if (!slot || slot->size() != count ||
@@ -541,22 +540,22 @@ void measure_vector(benchmark::State& state) {
                 reinterpret_cast<std::uintptr_t>(std::to_address(slot->begin())) % alignof(T) != 0)
                 return false;
             for (std::size_t i = 0; i != count; ++i) {
-                auto expected = make_value<T>(number(Op == vector_operation::fill ? 0 : i));
+                auto expected = make_value<T>(number(op == VectorOperation::fill ? 0 : i));
                 if ((*slot)[i] != expected)
                     return false;
                 result.add_value((*slot)[i]);
             }
         }
         // Check every source value as well as the destination and its boundaries.
-        if (source.size() != count || cross_source.size() != count)
+        if (source.size() != count || crossSource.size() != count)
             return false;
         for (std::size_t i = 0; i != count; ++i)
-            if (source[i] != make_value<T>(number(i)) || cross_source[i] != number(i))
+            if (source[i] != make_value<T>(number(i)) || crossSource[i] != number(i))
                 return false;
         return true;
     };
     construct();
-    fingerprint content;
+    Fingerprint content;
     bool valid = validate(content);
     reset();
     if (!require(state, valid))
@@ -565,19 +564,19 @@ void measure_vector(benchmark::State& state) {
         (void)_;
         construct();
         state.PauseTiming();
-        fingerprint ignored;
+        Fingerprint ignored;
         valid = validate(ignored);
         reset();
         state.ResumeTiming();
         if (!require(state, valid))
             return;
     }
-    if (!require(state, std::ranges::all_of(output, [](guarded_vector const& holder) {
-                     return holder.before == guard_value && holder.after == guard_value &&
+    if (!require(state, std::ranges::all_of(output, [](GuardedVector const& holder) {
+                     return holder.before == GUARD_VALUE && holder.after == GUARD_VALUE &&
                             !holder.object;
                  })))
         return;
-    label(state, input.hash, content, small_batch,
+    label(state, input.hash, content, SMALL_BATCH,
           "SmallVector<T,8>; 64 complete vector constructions, element copies/moves and spill "
           "allocations included; "
           "clear/destruction/reset excluded; amortized ns/vector, not ns/element");
@@ -586,39 +585,39 @@ void measure_vector(benchmark::State& state) {
 template <benchmark_value T>
 void register_pool(std::string_view type) {
     benchmark::RegisterBenchmark(std::format("BlockAllocator/{}/Empty", type).c_str(),
-                                 measure_metadata<T, metadata_operation::empty>);
+                                 measure_metadata<T, MetadataOperation::empty>);
     benchmark::RegisterBenchmark(std::format("BlockAllocator/{}/RebindCold", type).c_str(),
-                                 measure_metadata<T, metadata_operation::rebind>);
+                                 measure_metadata<T, MetadataOperation::rebind>);
     benchmark::RegisterBenchmark(std::format("BlockAllocator/{}/AllocateCold", type).c_str(),
-                                 measure_pool<T, 1024, pool_operation::cold_single>);
+                                 measure_pool<T, 1024, PoolOperation::cold_single>);
     benchmark::RegisterBenchmark(std::format("BlockAllocator/{}/Reuse/1024", type).c_str(),
-                                 measure_pool<T, 1024, pool_operation::reuse>)
+                                 measure_pool<T, 1024, PoolOperation::reuse>)
         ->Arg(64);
     benchmark::RegisterBenchmark(std::format("BlockAllocator/{}/RandomRelease/4", type).c_str(),
-                                 measure_pool<T, 4, pool_operation::random_release>)
+                                 measure_pool<T, 4, PoolOperation::random_release>)
         ->Arg(257);
 }
 
 template <vector_value T>
 void register_vectors(std::string_view type) {
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/Push", type).c_str(),
-                                 measure_vector<T, vector_operation::push>)
+                                 measure_vector<T, VectorOperation::push>)
         ->Arg(8)
         ->Arg(9)
         ->Arg(64);
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/Initializer", type).c_str(),
-                                 measure_vector<T, vector_operation::initializer>);
+                                 measure_vector<T, VectorOperation::initializer>);
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/CrossCopy", type).c_str(),
-                                 measure_vector<T, vector_operation::cross_copy>)
+                                 measure_vector<T, VectorOperation::cross_copy>)
         ->Arg(64);
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/KnownLengthRange", type).c_str(),
-                                 measure_vector<T, vector_operation::range>)
+                                 measure_vector<T, VectorOperation::range>)
         ->Arg(64);
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/KnownLengthFill", type).c_str(),
-                                 measure_vector<T, vector_operation::fill>)
+                                 measure_vector<T, VectorOperation::fill>)
         ->Arg(64);
     benchmark::RegisterBenchmark(std::format("SmallVector/{}/Copy", type).c_str(),
-                                 measure_vector<T, vector_operation::copy>)
+                                 measure_vector<T, VectorOperation::copy>)
         ->Arg(64);
 }
 
@@ -626,36 +625,36 @@ void register_vectors(std::string_view type) {
 
 int main(int argc, char** argv) {
     return Star::run_benchmarks(argc, argv, [](int) {
-        register_pool<tiny_value>("Tiny1");
-        register_pool<odd_value>("Odd3");
+        register_pool<TinyValue>("Tiny1");
+        register_pool<OddValue>("Odd3");
         register_pool<std::uint64_t>("U64");
-        register_pool<aligned_value>("Align64");
+        register_pool<AlignedValue>("Align64");
         benchmark::RegisterBenchmark("BlockAllocator/U64/RandomRelease/1024",
                                      measure_pool<std::uint64_t, 1024,
-                                                  pool_operation::random_release>)
+                                                  PoolOperation::random_release>)
             ->Arg(1024)
             ->Arg(1025)
             ->Arg(20000);
         benchmark::RegisterBenchmark("BlockAllocator/Align64/RandomRelease/1024",
-                                     measure_pool<aligned_value, 1024,
-                                                  pool_operation::random_release>)
+                                     measure_pool<AlignedValue, 1024,
+                                                  PoolOperation::random_release>)
             ->Arg(1024)
             ->Arg(1025)
             ->Arg(20000);
-        benchmark::RegisterBenchmark("StdList/Cold", measure_nodes<false, node_operation::cold>)
+        benchmark::RegisterBenchmark("StdList/Cold", measure_nodes<false, NodeOperation::cold>)
             ->Arg(64)
             ->Arg(1025);
-        benchmark::RegisterBenchmark("StdList/Churn", measure_nodes<false, node_operation::churn>)
+        benchmark::RegisterBenchmark("StdList/Churn", measure_nodes<false, NodeOperation::churn>)
             ->Arg(64)
             ->Arg(1025);
-        benchmark::RegisterBenchmark("StdMap/Cold", measure_nodes<true, node_operation::cold>)
+        benchmark::RegisterBenchmark("StdMap/Cold", measure_nodes<true, NodeOperation::cold>)
             ->Arg(64)
             ->Arg(1025);
-        benchmark::RegisterBenchmark("StdMap/Churn", measure_nodes<true, node_operation::churn>)
+        benchmark::RegisterBenchmark("StdMap/Churn", measure_nodes<true, NodeOperation::churn>)
             ->Arg(64)
             ->Arg(1025);
         register_vectors<std::uint64_t>("U64");
-        register_vectors<aligned_value>("Align64");
+        register_vectors<AlignedValue>("Align64");
         return 0;
     });
 }

@@ -67,8 +67,8 @@ import star.algorithm;
 namespace Star {
 
 #ifdef STAR_SYSTEM_WINDOWS
-static bool copyDibToClipboard(std::span<std::uint8_t const> buf, unsigned int width,
-                               unsigned int height) {
+static bool copy_dib_to_clipboard(std::span<std::uint8_t const> buf, unsigned int width,
+                                  unsigned int height) {
     std::size_t size = (std::size_t)(width * height * 4u);
 
     BITMAPV5HEADER hV5{};
@@ -114,7 +114,7 @@ static bool copyDibToClipboard(std::span<std::uint8_t const> buf, unsigned int w
     return false;
 }
 
-static bool copyPngToClipboard(std::span<char const> buf) {
+static bool copy_png_to_clipboard(std::span<char const> buf) {
     if (std::unique_ptr<std::remove_pointer_t<HGLOBAL>, decltype(&GlobalFree)>
             handle(GlobalAlloc(GMEM_MOVEABLE, buf.size()), GlobalFree);
         handle) {
@@ -133,7 +133,7 @@ static bool copyPngToClipboard(std::span<char const> buf) {
 }
 
 [[nodiscard]] static std::expected<bool, StarException>
-duringClipboard(SDL_Window* window, std::function<std::expected<void, StarException>()> task) {
+during_clipboard(SDL_Window* window, std::function<std::expected<void, StarException>()> task) {
     auto props = SDL_GetWindowProperties(window);
     auto handle = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
     if (!handle || !OpenClipboard(handle))
@@ -146,7 +146,7 @@ duringClipboard(SDL_Window* window, std::function<std::expected<void, StarExcept
     return true;
 }
 
-[[nodiscard]] static std::expected<bool, StarException> copyFileToClipboard(String const& path) {
+[[nodiscard]] static std::expected<bool, StarException> copy_file_to_clipboard(String const& path) {
     DROPFILES drop{};
     drop.pFiles = sizeof(DROPFILES);
     drop.pt = {0, 0};
@@ -178,8 +178,8 @@ duringClipboard(SDL_Window* window, std::function<std::expected<void, StarExcept
 }
 #endif
 
-std::optional<Key> keyFromSdlKeyCode(SDL_Keycode sym) {
-    static HashMap<int, Key> KeyCodeMap{{SDLK_BACKSPACE, Key::Backspace},
+std::optional<Key> key_from_sdl_key_code(SDL_Keycode sym) {
+    static HashMap<int, Key> keyCodeMap{{SDLK_BACKSPACE, Key::Backspace},
                                         {SDLK_TAB, Key::Tab},
                                         {SDLK_CLEAR, Key::Clear},
                                         {SDLK_RETURN, Key::Return},
@@ -320,11 +320,11 @@ std::optional<Key> keyFromSdlKeyCode(SDL_Keycode sym) {
                                         {SDLK_MENU, Key::Menu},
                                         {SDLK_POWER, Key::Power}};
 
-    return KeyCodeMap.maybe(sym);
+    return keyCodeMap.maybe(sym);
 }
 
-std::optional<Key> keyFromSdlScancode(SDL_Scancode scancode) {
-    static HashMap<int, Key> ScanCodeMap{
+std::optional<Key> key_from_sdl_scancode(SDL_Scancode scancode) {
+    static HashMap<int, Key> scanCodeMap{
         {SDL_SCANCODE_A, Key::A},
         {SDL_SCANCODE_B, Key::B},
         {SDL_SCANCODE_C, Key::C},
@@ -449,14 +449,14 @@ std::optional<Key> keyFromSdlScancode(SDL_Scancode scancode) {
         {SDL_SCANCODE_SYSREQ, Key::SysReq},
     };
 
-    return ScanCodeMap.maybe(scancode);
+    return scanCodeMap.maybe(scancode);
 }
 
-KeyMod keyModsFromSdlKeyMods(std::uint16_t mod) {
+KeyMod key_mods_from_sdl_key_mods(std::uint16_t mod) {
     return static_cast<KeyMod>(mod);
 }
 
-MouseButton mouseButtonFromSdlMouseButton(std::uint8_t button) {
+MouseButton mouse_button_from_sdl_mouse_button(std::uint8_t button) {
     switch (button) {
         case SDL_BUTTON_LEFT:
             return MouseButton::Left;
@@ -471,7 +471,7 @@ MouseButton mouseButtonFromSdlMouseButton(std::uint8_t button) {
     }
 }
 
-ControllerAxis controllerAxisFromSdlControllerAxis(std::uint8_t axis) {
+ControllerAxis controller_axis_from_sdl_controller_axis(std::uint8_t axis) {
     switch (axis) {
         case SDL_GAMEPAD_AXIS_LEFTX:
             return ControllerAxis::LeftX;
@@ -490,7 +490,7 @@ ControllerAxis controllerAxisFromSdlControllerAxis(std::uint8_t axis) {
     }
 }
 
-ControllerButton controllerButtonFromSdlControllerButton(std::uint8_t button) {
+ControllerButton controller_button_from_sdl_controller_button(std::uint8_t button) {
     switch (button) {
         case SDL_GAMEPAD_BUTTON_SOUTH:
             return ControllerButton::A;
@@ -543,8 +543,8 @@ class SdlPlatform {
     class ImguiContextScope {
     public:
         explicit ImguiContextScope(ImGuiContext* target = nullptr) noexcept
-            : m_previous(ImGui::GetCurrentContext()) {
-            if (target && target != m_previous)
+            : previous_(ImGui::GetCurrentContext()) {
+            if (target && target != previous_)
                 ImGui::SetCurrentContext(target);
         }
 
@@ -552,16 +552,16 @@ class SdlPlatform {
         ImguiContextScope& operator=(ImguiContextScope const&) = delete;
 
         ~ImguiContextScope() {
-            if (ImGui::GetCurrentContext() != m_previous)
-                ImGui::SetCurrentContext(m_previous);
+            if (ImGui::GetCurrentContext() != previous_)
+                ImGui::SetCurrentContext(previous_);
         }
     private:
-        ImGuiContext* m_previous;
+        ImGuiContext* previous_;
     };
 public:
     explicit SdlPlatform(std::unique_ptr<Application> application)
-        : m_cursorCache(m_cursorRandom),
-          m_application(std::move(application)) {}
+        : cursorCache_(cursorRandom_),
+          application_(std::move(application)) {}
 
     [[nodiscard]] std::expected<void, StarException> initialize(StringList cmdLineArgs) {
         if (cmdLineArgs.empty())
@@ -571,7 +571,7 @@ public:
         cmdLineArgs.erase(cmdLineArgs.begin());
         // SDL changes cwd and the platform consumes flags below. Preserve the
         // original launch context only when a packaged updater is actually present.
-        m_standaloneUpdate.captureLaunch(cmdLineArgs);
+        standaloneUpdate_.capture_launch(cmdLineArgs);
 
         StringList platformArguments;
         for (auto it = cmdLineArgs.begin(); it != cmdLineArgs.end();) {
@@ -585,10 +585,10 @@ public:
                 ++it;
             }
         }
-        if (auto result = m_cursorRandom.seed(); !result)
+        if (auto result = cursorRandom_.seed(); !result)
             return std::unexpected(std::move(result.error()));
 
-        auto nativeBase = m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
+        auto nativeBase = dispatcher_.invoke([&]() -> std::expected<void, StarException> {
             SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "Asterbound");
             SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING,
                                        "io.github.erodeesfleurs.asterbound");
@@ -600,7 +600,7 @@ public:
             if (!SDL_Init(0))
                 return std::unexpected(ApplicationException(
                     Star::format("Couldn't initialize SDL: {}", SDL_GetError())));
-            m_sdlInitialized = true;
+            sdlInitialized_ = true;
 
             if (auto basePath = SDL_GetBasePath()) {
                 auto result = File::change_directory(String(std::string_view(basePath)));
@@ -613,28 +613,28 @@ public:
         if (!nativeBase)
             return std::unexpected(std::move(nativeBase.error()));
 
-        auto signal_handler = SignalHandler::create();
-        if (!signal_handler)
-            return std::unexpected(std::move(signal_handler.error()));
-        m_signal_handler.emplace(std::move(*signal_handler));
+        auto signalHandler = SignalHandler::create();
+        if (!signalHandler)
+            return std::unexpected(std::move(signalHandler.error()));
+        signalHandler_.emplace(std::move(*signalHandler));
 
         EmergencyLog::info("Application: startup...");
-        if (auto result = m_application->startup(cmdLineArgs); !result)
+        if (auto result = application_->startup(cmdLineArgs); !result)
             return std::unexpected(ApplicationException("Application failed during startup",
                                                         ExceptionDiagnostic(result.error())));
-        m_applicationStarted = true;
-        m_logger = std::ref(m_application->logger());
+        applicationStarted_ = true;
+        logger_ = std::ref(application_->logger());
 
-        return m_dispatcher.invoke(
-            [&] { return initializeNative(applicationPath, platformArguments); });
+        return dispatcher_.invoke(
+            [&] { return initialize_native(applicationPath, platformArguments); });
     }
 
 #ifdef STAR_SYSTEM_LINUX
-    std::expected<Image, StarException> readWindowIcon(String const& path) {
+    std::expected<Image, StarException> read_window_icon(String const& path) {
         File device(path);
         if (auto opened = device.open(IOMode::Read); !opened)
             return std::unexpected(std::move(opened.error()));
-        auto image = Image::read_png(m_logger->get(), device);
+        auto image = Image::read_png(logger_->get(), device);
         if (!image)
             return std::unexpected(std::move(image.error()));
         return process_image_operations(List<ImageOperation>{FlipImageOperation{
@@ -642,7 +642,7 @@ public:
                                         image->convert(PixelFormat::RGBA32));
     }
 
-    static std::expected<bool, StarException> installXdgIcon(String const& source) {
+    static std::expected<bool, StarException> install_xdg_icon(String const& source) {
         auto home = std::getenv("XDG_DATA_HOME");
         std::string_view suffix = "/icons";
         if (!home || !*home) {
@@ -670,18 +670,18 @@ public:
         return true;
     }
 
-    std::expected<void, StarException> initializeWindowIcon() {
+    std::expected<void, StarException> initialize_window_icon() {
         String const path = ".icon/asterbound.png";
         auto present = File::is_regular_file(path);
         if (!present)
-            return m_logger->get().warn("Could not inspect window icon '{}': {}", path,
-                                        present.error().what());
+            return logger_->get().warn("Could not inspect window icon '{}': {}", path,
+                                       present.error().what());
         if (!*present)
             return {};
-        auto image = readWindowIcon(path);
+        auto image = read_window_icon(path);
         if (!image)
-            return m_logger->get().warn("Could not read window icon '{}': {}", path,
-                                        image.error().what());
+            return logger_->get().warn("Could not read window icon '{}': {}", path,
+                                       image.error().what());
         std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
             surface(SDL_CreateSurfaceFrom(static_cast<int>(image->width()),
                                           static_cast<int>(image->height()),
@@ -689,286 +689,286 @@ public:
                                           static_cast<int>(image->width() *
                                                            image->bytes_per_pixel())),
                     SDL_DestroySurface);
-        if (!surface || !SDL_SetWindowIcon(m_sdlWindow.get(), surface.get())) {
-            if (auto logged = m_logger->get().warn("Could not set window icon '{}': {}", path,
-                                                   SDL_GetError());
+        if (!surface || !SDL_SetWindowIcon(sdlWindow_.get(), surface.get())) {
+            if (auto logged =
+                    logger_->get().warn("Could not set window icon '{}': {}", path, SDL_GetError());
                 !logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        auto installed = installXdgIcon(path);
+        auto installed = install_xdg_icon(path);
         if (!installed)
-            return m_logger->get().warn("Could not install XDG icon '{}': {}", path,
-                                        installed.error().what());
+            return logger_->get().warn("Could not install XDG icon '{}': {}", path,
+                                       installed.error().what());
         if (*installed)
-            return m_logger->get().info("Application: Installed Icon to XDG Icons Directory");
+            return logger_->get().info("Application: Installed Icon to XDG Icons Directory");
         return {};
     }
 #endif
 
     [[nodiscard]] std::expected<void, StarException>
-    initializeNative(String const& applicationPath, StringList const& platformArguments) {
+    initialize_native(String const& applicationPath, StringList const& platformArguments) {
 #ifdef STAR_SYSTEM_LINUX
         SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
 #endif
 
-        if (auto result = m_logger->get().info("Application: Initializing SDL Video"); !result)
+        if (auto result = logger_->get().info("Application: Initializing SDL Video"); !result)
             return std::unexpected(std::move(result.error()));
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
             return std::unexpected(ApplicationException(
                 Star::format("Couldn't initialize SDL Video: {}", SDL_GetError())));
 
-        if (auto result = m_logger->get().info("Application: using Video Driver '{}'",
-                                               SDL_GetCurrentVideoDriver());
+        if (auto result = logger_->get().info("Application: using Video Driver '{}'",
+                                              SDL_GetCurrentVideoDriver());
             !result)
             return std::unexpected(std::move(result.error()));
 
-        if (auto result = m_logger->get().info("Application: Initializing SDL Controller"); !result)
+        if (auto result = logger_->get().info("Application: Initializing SDL Controller"); !result)
             return std::unexpected(std::move(result.error()));
-        m_gamepadsAvailable = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-        if (m_gamepadsAvailable) {
+        gamepadsAvailable_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        if (gamepadsAvailable_) {
             SDL_SetJoystickEventsEnabled(true);
         } else if (auto logged =
-                       m_logger->get().warn("Controller input unavailable: {}", SDL_GetError());
+                       logger_->get().warn("Controller input unavailable: {}", SDL_GetError());
                    !logged) {
             return std::unexpected(std::move(logged.error()));
         }
 
-        if (auto result = m_logger->get().info("Application: Initializing SDL Audio"); !result)
+        if (auto result = logger_->get().info("Application: Initializing SDL Audio"); !result)
             return std::unexpected(std::move(result.error()));
-        m_audioAvailable = SDL_InitSubSystem(SDL_INIT_AUDIO);
-        if (!m_audioAvailable) {
-            if (auto logged = m_logger->get().warn("Audio playback and capture unavailable: {}",
-                                                   SDL_GetError());
+        audioAvailable_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+        if (!audioAvailable_) {
+            if (auto logged = logger_->get().warn("Audio playback and capture unavailable: {}",
+                                                  SDL_GetError());
                 !logged)
                 return std::unexpected(std::move(logged.error()));
-        } else if (auto logged = m_logger->get().info("Application: using Audio Driver '{}'",
-                                                      SDL_GetCurrentAudioDriver());
+        } else if (auto logged = logger_->get().info("Application: using Audio Driver '{}'",
+                                                     SDL_GetCurrentAudioDriver());
                    !logged) {
             return std::unexpected(std::move(logged.error()));
         }
 
         auto platformServices =
-            PcPlatformServices::create(m_logger->get(), applicationPath, platformArguments);
+            PcPlatformServices::create(logger_->get(), applicationPath, platformArguments);
         if (!platformServices)
             return std::unexpected(std::move(platformServices.error()));
-        m_platformServices = std::move(*platformServices);
-        if (m_platformServices) {
-            m_mainThreadServices.emplace(
-                MainThreadServices::create(m_dispatcher, m_platformServices->statisticsService(),
-                                           m_platformServices->p2pNetworkingService(),
-                                           m_platformServices->userGeneratedContentService(),
-                                           m_platformServices->desktopService()));
-            m_steamIsFlatpak = m_platformServices->steamIsFlatpak();
+        platformServices_ = std::move(*platformServices);
+        if (platformServices_) {
+            mainThreadServices_.emplace(
+                MainThreadServices::create(dispatcher_, platformServices_->statistics_service(),
+                                           platformServices_->p2p_networking_service(),
+                                           platformServices_->user_generated_content_service(),
+                                           platformServices_->desktop_service()));
+            steamIsFlatpak_ = platformServices_->steam_is_flatpak();
         }
-        if (!m_platformServices)
-            if (auto result = m_logger->get().info("Application: No platform services available");
+        if (!platformServices_)
+            if (auto result = logger_->get().info("Application: No platform services available");
                 !result)
                 return std::unexpected(std::move(result.error()));
 
-        if (auto result = m_logger->get().info("Application: Creating SDL window"); !result)
+        if (auto result = logger_->get().info("Application: Creating SDL window"); !result)
             return std::unexpected(std::move(result.error()));
         SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN;
 #ifndef STAR_SYSTEM_MACOS
         windowFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
-        m_sdlWindow.reset(SDL_CreateWindow(m_windowTitle.utf8().c_str(), m_windowSize[0],
-                                           m_windowSize[1], windowFlags));
-        if (!m_sdlWindow)
+        sdlWindow_.reset(SDL_CreateWindow(windowTitle_.utf8().c_str(), windowSize_[0],
+                                          windowSize_[1], windowFlags));
+        if (!sdlWindow_)
             return std::unexpected(
                 ApplicationException::format("Application: Could not create SDL Window: {}",
                                              SDL_GetError()));
 
 #ifndef STAR_SYSTEM_MACOS
-        m_displayScale = SDL_GetWindowDisplayScale(m_sdlWindow.get());
+        displayScale_ = SDL_GetWindowDisplayScale(sdlWindow_.get());
 #endif
 
 #ifdef STAR_SYSTEM_LINUX
-        if (auto icon = initializeWindowIcon(); !icon)
+        if (auto icon = initialize_window_icon(); !icon)
             return std::unexpected(std::move(icon.error()));
 
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "asterbound");
 #endif
 
-        SDL_ShowWindow(m_sdlWindow.get());
-        SDL_RaiseWindow(m_sdlWindow.get());
+        SDL_ShowWindow(sdlWindow_.get());
+        SDL_RaiseWindow(sdlWindow_.get());
 
         int width;
         int height;
-        SDL_GetWindowSize(m_sdlWindow.get(), &width, &height);
-        m_windowSize = Vec2U(width, height);
+        SDL_GetWindowSize(sdlWindow_.get(), &width, &height);
+        windowSize_ = Vec2U(width, height);
 
-        SDL_StopTextInput(m_sdlWindow.get());
+        SDL_StopTextInput(sdlWindow_.get());
 
-        if (m_audioAvailable) {
-            if (auto result = m_logger->get().info("Application: Opening audio device"); !result)
+        if (audioAvailable_) {
+            if (auto result = logger_->get().info("Application: Opening audio device"); !result)
                 return std::unexpected(std::move(result.error()));
-            m_audioOutputData.clear();
+            audioOutputData_.clear();
             SDL_AudioSpec desired = {.format = SDL_AUDIO_S16, .channels = 2, .freq = 44100};
-            m_sdlAudioOutputStream.reset(SDL_OpenAudioDeviceStream(
+            sdlAudioOutputStream_.reset(SDL_OpenAudioDeviceStream(
                 SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired,
                 [](void* userdata, SDL_AudioStream* stream, int len, int) {
                     if (len > 0) {
                         auto& sdlPlatform = *static_cast<SdlPlatform*>(userdata);
-                        sdlPlatform.m_audioOutputData.resize(len / sizeof(std::int16_t));
-                        auto result = sdlPlatform.getAudioData(sdlPlatform.m_audioOutputData);
+                        sdlPlatform.audioOutputData_.resize(len / sizeof(std::int16_t));
+                        auto result = sdlPlatform.get_audio_data_(sdlPlatform.audioOutputData_);
                         if (!result) {
-                            sdlPlatform.recordAudioError(std::move(result.error()));
+                            sdlPlatform.record_audio_error_(std::move(result.error()));
                             return;
                         }
-                        SDL_PutAudioStreamData(stream, sdlPlatform.m_audioOutputData.data(), len);
+                        SDL_PutAudioStreamData(stream, sdlPlatform.audioOutputData_.data(), len);
                     }
                 },
                 this));
-            if (!m_sdlAudioOutputStream) {
-                if (auto result = m_logger->get().error(
+            if (!sdlAudioOutputStream_) {
+                if (auto result = logger_->get().error(
                         "Application: Could not open audio device, no sound available!");
                     !result)
                     return std::unexpected(std::move(result.error()));
             } else {
-                if (auto result = m_logger->get().info("Application: Opened default audio device "
-                                                       "with 44.1khz / 16 bit stereo audio");
+                if (auto result = logger_->get().info("Application: Opened default audio device "
+                                                      "with 44.1khz / 16 bit stereo audio");
                     !result)
                     return std::unexpected(std::move(result.error()));
-                SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(m_sdlAudioOutputStream.get()));
+                SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(sdlAudioOutputStream_.get()));
             }
         }
 
-        auto renderer = VulkanRenderer::create(m_logger->get(), *m_sdlWindow, true);
+        auto renderer = VulkanRenderer::create(logger_->get(), *sdlWindow_, true);
         if (!renderer)
             return std::unexpected(std::move(renderer.error()));
-        m_vulkanRenderer = std::move(*renderer);
-        if (auto result = m_vulkanRenderer->setScreenSize(m_windowSize); !result)
+        vulkanRenderer_ = std::move(*renderer);
+        if (auto result = vulkanRenderer_->set_screen_size(windowSize_); !result)
             return std::unexpected(std::move(result.error()));
-        m_renderer = std::make_shared<ThreadedRenderer>(m_vulkanRenderer, m_dispatcher);
+        renderer_ = std::make_shared<ThreadedRenderer>(vulkanRenderer_, dispatcher_);
 
-        m_cursorCache.set_time_to_live(std::chrono::milliseconds(30000));
+        cursorCache_.set_time_to_live(std::chrono::milliseconds(30000));
 
         IMGUI_CHECKVERSION();
-        m_savedImguiContext.emplace();
-        m_imguiContext.reset(ImGui::CreateContext());
-        if (!m_imguiContext)
+        savedImguiContext_.emplace();
+        imguiContext_.reset(ImGui::CreateContext());
+        if (!imguiContext_)
             return std::unexpected(
                 ApplicationException("Application: Could not create ImGui context"));
-        ImGui::SetCurrentContext(m_imguiContext.get());
+        ImGui::SetCurrentContext(imguiContext_.get());
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigNavCaptureKeyboard = false;
 
         ImGui::StyleColorsDark();
         ImGuiStyle& style = ImGui::GetStyle();
-        float main_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-        style.ScaleAllSizes(main_scale);
+        float mainScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+        style.ScaleAllSizes(mainScale);
 
-        m_imguiSdlInitialized = ImGui_ImplSDL3_InitForVulkan(m_sdlWindow.get());
-        if (!m_imguiSdlInitialized)
+        imguiSdlInitialized_ = ImGui_ImplSDL3_InitForVulkan(sdlWindow_.get());
+        if (!imguiSdlInitialized_)
             return std::unexpected(
                 ApplicationException::
                     format("Application: Could not initialize ImGui SDL backend: {}",
                            SDL_GetError()));
-        if (!m_gamepadsAvailable)
+        if (!gamepadsAvailable_)
             ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
-        installImguiPlatformCallbacks();
-        if (auto initialized = m_vulkanRenderer->initializeGui(); !initialized)
+        install_imgui_platform_callbacks_();
+        if (auto initialized = vulkanRenderer_->initialize_gui(); !initialized)
             return std::unexpected(std::move(initialized.error()));
 
-        m_renderTicker.reset();
-        m_focused.store((SDL_GetWindowFlags(m_sdlWindow.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
-                        std::memory_order_relaxed);
-        m_pollingEnabled = true;
+        renderTicker_.reset();
+        focused_.store((SDL_GetWindowFlags(sdlWindow_.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
+                       std::memory_order_relaxed);
+        pollingEnabled_ = true;
         return {};
     }
 
     ~SdlPlatform() {
-        releaseResources();
+        release_resources_();
     }
 
     using AudioCallback = ApplicationController::AudioCallback;
     [[nodiscard]] std::expected<bool, StarException>
-    openAudioInputDevice(SDL_AudioDeviceID deviceId, int freq, int channels,
-                         AudioCallback callback) {
-        closeAudioInputDevice();
+    open_audio_input_device(SDL_AudioDeviceID deviceId, int freq, int channels,
+                            AudioCallback callback) {
+        close_audio_input_device();
         if (!callback) {
             if (auto result =
-                    m_logger->get().error("Cannot open audio input with an empty callback");
+                    logger_->get().error("Cannot open audio input with an empty callback");
                 !result)
                 return std::unexpected(std::move(result.error()));
             return false;
         }
-        if (!m_audioAvailable)
+        if (!audioAvailable_)
             return false;
-        m_audioInputCallback = std::move(callback);
+        audioInputCallback_ = std::move(callback);
         SDL_AudioSpec desired = {.format = SDL_AUDIO_S16, .channels = channels, .freq = freq};
-        m_sdlAudioInputStream.reset(SDL_OpenAudioDeviceStream(
+        sdlAudioInputStream_.reset(SDL_OpenAudioDeviceStream(
             deviceId, &desired,
             [](void* userdata, SDL_AudioStream* stream, int len, int) {
                 if (len > 0) {
                     auto& sdlPlatform = *static_cast<SdlPlatform*>(userdata);
-                    sdlPlatform.m_audioInputData.resize(len);
+                    sdlPlatform.audioInputData_.resize(len);
                     int received =
-                        SDL_GetAudioStreamData(stream, sdlPlatform.m_audioInputData.data(), len);
+                        SDL_GetAudioStreamData(stream, sdlPlatform.audioInputData_.data(), len);
                     if (received > 0)
-                        sdlPlatform.m_audioInputCallback(
-                            std::span(sdlPlatform.m_audioInputData).first(received));
+                        sdlPlatform.audioInputCallback_(
+                            std::span(sdlPlatform.audioInputData_).first(received));
                     else if (received < 0)
                         if (auto result =
-                                sdlPlatform.m_logger->get()
+                                sdlPlatform.logger_->get()
                                     .error("Could not read audio input stream: {}", SDL_GetError());
                             !result)
-                            sdlPlatform.recordAudioError(std::move(result.error()));
+                            sdlPlatform.record_audio_error_(std::move(result.error()));
                 }
             },
             this));
 
-        if (!m_sdlAudioInputStream) {
-            m_audioInputCallback = {};
+        if (!sdlAudioInputStream_) {
+            audioInputCallback_ = {};
             if (auto result =
-                    m_logger->get().warn("Failed to open audio input device: {}", SDL_GetError());
+                    logger_->get().warn("Failed to open audio input device: {}", SDL_GetError());
                 !result)
                 return std::unexpected(std::move(result.error()));
             return false;
         }
-        auto id = SDL_GetAudioStreamDevice(m_sdlAudioInputStream.get());
+        auto id = SDL_GetAudioStreamDevice(sdlAudioInputStream_.get());
         if (!SDL_ResumeAudioDevice(id)) {
             auto logged =
-                m_logger->get().warn("Failed to start audio input device: {}", SDL_GetError());
-            closeAudioInputDevice();
+                logger_->get().warn("Failed to start audio input device: {}", SDL_GetError());
+            close_audio_input_device();
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             return false;
         }
         auto name = SDL_GetAudioDeviceName(id);
         if (auto result =
-                m_logger->get().info("Opened audio input device '{}'", name ? name : "(unknown)");
+                logger_->get().info("Opened audio input device '{}'", name ? name : "(unknown)");
             !result) {
-            closeAudioInputDevice();
+            close_audio_input_device();
             return std::unexpected(std::move(result.error()));
         }
         return true;
     }
 
-    bool closeAudioInputDevice() {
-        if (m_sdlAudioInputStream) {
-            if (auto result = m_logger->get().info("Closing audio input device"); !result)
+    bool close_audio_input_device() {
+        if (sdlAudioInputStream_) {
+            if (auto result = logger_->get().info("Closing audio input device"); !result)
                 EmergencyLog::error("Application: cleanup logging failed: {}",
                                     Star::output_exception(ExceptionDiagnostic(result.error()),
                                                            true));
             // Detaching takes the stream lock and waits for an in-flight callback.
-            SDL_SetAudioStreamPutCallback(m_sdlAudioInputStream.get(), nullptr, nullptr);
-            m_sdlAudioInputStream.reset();
-            m_audioInputCallback = {};
+            SDL_SetAudioStreamPutCallback(sdlAudioInputStream_.get(), nullptr, nullptr);
+            sdlAudioInputStream_.reset();
+            audioInputCallback_ = {};
             return true;
         }
         return false;
     }
 
     [[nodiscard]] std::expected<void, StarException> cleanup() {
-        if (auto result = m_cursorCache.find_ref(m_currentCursor); !result)
+        if (auto result = cursorCache_.find_ref(currentCursor_); !result)
             return std::unexpected(std::move(result.error()));
-        m_cursorCache.cleanup();
+        cursorCache_.cleanup();
         return {};
     }
 
-    bool failureReported() const {
-        return m_failureReported;
+    bool failure_reported() const {
+        return failureReported_;
     }
 
     [[nodiscard]] std::expected<void, StarException> run(StringList cmdLineArgs) {
@@ -978,88 +978,88 @@ public:
                               cmdLineArgs)]() mutable -> std::expected<void, StarException> {
                        auto result = initialize(std::move(arguments));
                        if (result)
-                           result = runOwner();
-                       m_standaloneUpdate.shutdown();  // EOF cancels preparation on ordinary quit
+                           result = run_owner_();
+                       standaloneUpdate_.shutdown();  // EOF cancels preparation on ordinary quit
                        // Cleanup participates in the same owned error channel; log only once
                        // after all native owners that borrow the Root logger have been joined.
 
                        // Detach and join audio callbacks before the mixer/application disappear.
-                       m_dispatcher.invoke([&] {
-                           m_pollingEnabled = false;
-                           closeAudioOutputDevice();
-                           closeAudioInputDevice();
+                       dispatcher_.invoke([&] {
+                           pollingEnabled_ = false;
+                           close_audio_output_device_();
+                           close_audio_input_device();
                        });
-                       if (auto error = takeAudioError(); error && result)
+                       if (auto error = take_audio_error_(); error && result)
                            result = std::unexpected(std::move(*error));
-                       if (m_applicationStarted) {
-                           if (auto stopped = m_application->shutdown(); !stopped && result)
+                       if (applicationStarted_) {
+                           if (auto stopped = application_->shutdown(); !stopped && result)
                                result = std::unexpected(std::move(stopped.error()));
                        }
                        // Application destruction releases its last frontend handles on this
                        // owner. Drain those retirements while main still pumps native calls.
-                       if (m_renderer) {
-                           if (auto drained = m_renderer->drain(); !drained && result)
+                       if (renderer_) {
+                           if (auto drained = renderer_->drain(); !drained && result)
                                result = std::unexpected(std::move(drained.error()));
                        }
                        // SDK callbacks and native diagnostics borrow the Root logger. Join/release
                        // their native owners while the worker is paused and Root is still alive.
                        auto nativeReleased =
-                           m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
-                               m_mainThreadServices.reset();
-                               m_platformServices.reset();
-                               auto released = m_renderer ? m_renderer->releaseResources()
-                                                          : std::expected<void, StarException>{};
-                               releaseNativeRenderer();
+                           dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                               mainThreadServices_.reset();
+                               platformServices_.reset();
+                               auto released = renderer_ ? renderer_->release_resources()
+                                                         : std::expected<void, StarException>{};
+                               release_native_renderer_();
                                return released;
                            });
                        if (!nativeReleased && result)
                            result = std::unexpected(std::move(nativeReleased.error()));
-                       if (!result && m_logger) {
-                           if (auto logged = m_logger->get().error_exception("Application: failed",
-                                                                             ExceptionDiagnostic(
-                                                                                 result.error()));
+                       if (!result && logger_) {
+                           if (auto logged = logger_->get().error_exception("Application: failed",
+                                                                            ExceptionDiagnostic(
+                                                                                result.error()));
                                !logged) {
                                EmergencyLog::error("{}", Star::exception_report(result.error()));
                                EmergencyLog::error("Application: failure logging failed: {}",
                                                    Star::exception_report(logged.error()));
                            }
-                           m_failureReported = true;
+                           failureReported_ = true;
                        }
-                       m_application.reset();
-                       m_logger.reset();
-                       if (m_renderer) {
-                           if (auto drained = m_renderer->drain(); !drained && result)
+                       application_.reset();
+                       logger_.reset();
+                       if (renderer_) {
+                           if (auto drained = renderer_->drain(); !drained && result)
                                result = std::unexpected(std::move(drained.error()));
                        }
-                       m_ownerDone.store(true, std::memory_order_release);
-                       m_dispatcher.wake();
+                       ownerDone_.store(true, std::memory_order_release);
+                       dispatcher_.wake();
                        return result;
                    });
         if (!worker)
             return std::unexpected(std::move(worker.error()));
 
-        while (!m_ownerDone.load(std::memory_order_acquire)) {
-            auto observed = m_dispatcher.generation();
-            if (m_pollingEnabled)
-                pollNativeEvents();
+        while (!ownerDone_.load(std::memory_order_acquire)) {
+            auto observed = dispatcher_.generation();
+            if (pollingEnabled_)
+                poll_native_events_();
             // A worker may already have queued a getter for N+1. Consume N before
             // draining it, so partial command flushes cannot overtake this frame.
-            consumePendingFrame();
+            consume_pending_frame_();
             {
                 // Publication and native dispatch share only this short boundary, not
                 // a world/update lock. A frame published after our first check wins
                 // over any N+1 synchronous getter queued immediately afterward.
-                std::lock_guard boundary(m_pipelineMutex);
-                if (!m_pendingFrame)
-                    m_dispatcher.drain();
+                std::lock_guard boundary(pipelineMutex_);
+                if (!pendingFrame_)
+                    dispatcher_.drain();
             }
-            m_dispatcher.wait(observed, std::chrono::milliseconds(2));
+            dispatcher_.wait(observed, std::chrono::milliseconds(2));
         }
-        consumePendingFrame();
-        m_dispatcher.drain();
+        consume_pending_frame_();
+        dispatcher_.drain();
         auto result = worker->finish();
-        m_renderer.reset();
-        releaseResources();
+        renderer_.reset();
+        release_resources_();
         return result;
     }
 private:
@@ -1072,19 +1072,19 @@ private:
 
     // SDL owns BackendPlatformUserData and callers may own every public UserData
     // slot. Keep our context association separately instead of replacing either.
-    static SdlPlatform& imguiPlatform(ImGuiContext* context) {
-        std::lock_guard lock(s_imguiPlatformMutex);
-        auto* platform = s_imguiPlatforms;
-        while (platform && platform->m_imguiCallbackContext != context)
-            platform = platform->m_nextImguiPlatform;
+    static SdlPlatform& imgui_platform_(ImGuiContext* context) {
+        std::lock_guard lock(gImguiPlatformMutex);
+        auto* platform = gImguiPlatforms;
+        while (platform && platform->imguiCallbackContext_ != context)
+            platform = platform->nextImguiPlatform_;
         IM_ASSERT(platform != nullptr && "ImGui platform callback outlived its owner");
         return *platform;
     }
 
     template <typename Function>
-    auto dispatchImguiCallback(ImGuiContext* context, Function&& function)
+    auto dispatch_imgui_callback_(ImGuiContext* context, Function&& function)
         -> std::invoke_result_t<Function&> {
-        return m_dispatcher.invoke([&]() -> std::invoke_result_t<Function&> {
+        return dispatcher_.invoke([&]() -> std::invoke_result_t<Function&> {
             // The core caller is synchronously paused. SDL's callbacks use the current
             // context's backend data rather than their ctx argument, so preserve both.
             ImguiContextScope scope(context);
@@ -1092,71 +1092,71 @@ private:
         });
     }
 
-    void installImguiPlatformCallbacks() {
+    void install_imgui_platform_callbacks_() {
         auto& platformIo = ImGui::GetPlatformIO();
-        m_originalImguiCallbacks = {platformIo.Platform_GetClipboardTextFn,
-                                    platformIo.Platform_SetClipboardTextFn,
-                                    platformIo.Platform_SetImeDataFn,
-                                    platformIo.Platform_OpenInShellFn};
+        originalImguiCallbacks_ = {platformIo.Platform_GetClipboardTextFn,
+                                   platformIo.Platform_SetClipboardTextFn,
+                                   platformIo.Platform_SetImeDataFn,
+                                   platformIo.Platform_OpenInShellFn};
         {
-            std::lock_guard lock(s_imguiPlatformMutex);
-            m_imguiCallbackContext = m_imguiContext.get();
-            m_nextImguiPlatform = s_imguiPlatforms;
-            s_imguiPlatforms = this;
+            std::lock_guard lock(gImguiPlatformMutex);
+            imguiCallbackContext_ = imguiContext_.get();
+            nextImguiPlatform_ = gImguiPlatforms;
+            gImguiPlatforms = this;
         }
-        if (m_originalImguiCallbacks.getClipboardText)
+        if (originalImguiCallbacks_.getClipboardText)
             platformIo.Platform_GetClipboardTextFn = [](ImGuiContext* context) -> const char* {
-                auto& platform = imguiPlatform(context);
-                return platform.dispatchImguiCallback(context, [&] {
-                    return platform.m_originalImguiCallbacks.getClipboardText(context);
+                auto& platform = imgui_platform_(context);
+                return platform.dispatch_imgui_callback_(context, [&] {
+                    return platform.originalImguiCallbacks_.getClipboardText(context);
                 });
             };
-        if (m_originalImguiCallbacks.setClipboardText)
+        if (originalImguiCallbacks_.setClipboardText)
             platformIo.Platform_SetClipboardTextFn = [](ImGuiContext* context, const char* text) {
-                auto& platform = imguiPlatform(context);
-                platform.dispatchImguiCallback(context, [&] {
-                    platform.m_originalImguiCallbacks.setClipboardText(context, text);
+                auto& platform = imgui_platform_(context);
+                platform.dispatch_imgui_callback_(context, [&] {
+                    platform.originalImguiCallbacks_.setClipboardText(context, text);
                 });
             };
-        if (m_originalImguiCallbacks.setImeData)
+        if (originalImguiCallbacks_.setImeData)
             platformIo.Platform_SetImeDataFn = [](ImGuiContext* context, ImGuiViewport* viewport,
                                                   ImGuiPlatformImeData* data) {
-                auto& platform = imguiPlatform(context);
-                platform.dispatchImguiCallback(context, [&] {
-                    platform.m_originalImguiCallbacks.setImeData(context, viewport, data);
+                auto& platform = imgui_platform_(context);
+                platform.dispatch_imgui_callback_(context, [&] {
+                    platform.originalImguiCallbacks_.setImeData(context, viewport, data);
                 });
             };
-        if (m_originalImguiCallbacks.openInShell)
+        if (originalImguiCallbacks_.openInShell)
             platformIo.Platform_OpenInShellFn = [](ImGuiContext* context, const char* path) {
-                auto& platform = imguiPlatform(context);
-                return platform.dispatchImguiCallback(context, [&] {
-                    return platform.m_originalImguiCallbacks.openInShell(context, path);
+                auto& platform = imgui_platform_(context);
+                return platform.dispatch_imgui_callback_(context, [&] {
+                    return platform.originalImguiCallbacks_.openInShell(context, path);
                 });
             };
     }
 
-    void uninstallImguiPlatformCallbacks() {
-        if (!m_imguiCallbackContext)
+    void uninstall_imgui_platform_callbacks_() {
+        if (!imguiCallbackContext_)
             return;
         // The owner has joined. Restore SDL's callbacks before Shutdown clears the
         // platform handlers and destroys their backend data/clipboard allocation.
         auto& platformIo = ImGui::GetPlatformIO();
-        platformIo.Platform_GetClipboardTextFn = m_originalImguiCallbacks.getClipboardText;
-        platformIo.Platform_SetClipboardTextFn = m_originalImguiCallbacks.setClipboardText;
-        platformIo.Platform_SetImeDataFn = m_originalImguiCallbacks.setImeData;
-        platformIo.Platform_OpenInShellFn = m_originalImguiCallbacks.openInShell;
+        platformIo.Platform_GetClipboardTextFn = originalImguiCallbacks_.getClipboardText;
+        platformIo.Platform_SetClipboardTextFn = originalImguiCallbacks_.setClipboardText;
+        platformIo.Platform_SetImeDataFn = originalImguiCallbacks_.setImeData;
+        platformIo.Platform_OpenInShellFn = originalImguiCallbacks_.openInShell;
         {
-            std::lock_guard lock(s_imguiPlatformMutex);
-            auto** link = &s_imguiPlatforms;
+            std::lock_guard lock(gImguiPlatformMutex);
+            auto** link = &gImguiPlatforms;
             while (*link != this) {
                 IM_ASSERT(*link != nullptr);
-                link = &(*link)->m_nextImguiPlatform;
+                link = &(*link)->nextImguiPlatform_;
             }
-            *link = m_nextImguiPlatform;
-            m_imguiCallbackContext = nullptr;
-            m_nextImguiPlatform = nullptr;
+            *link = nextImguiPlatform_;
+            imguiCallbackContext_ = nullptr;
+            nextImguiPlatform_ = nullptr;
         }
-        m_originalImguiCallbacks = {};
+        originalImguiCallbacks_ = {};
     }
 
     struct PresentedFrame {
@@ -1169,23 +1169,23 @@ private:
         bool captureMouse = false;
     };
 
-    void consumePendingFrame() {
+    void consume_pending_frame_() {
         std::optional<PresentedFrame> frame;
         {
-            std::lock_guard lock(m_pipelineMutex);
-            if (!m_pendingFrame)
+            std::lock_guard lock(pipelineMutex_);
+            if (!pendingFrame_)
                 return;
-            frame = std::move(m_pendingFrame);
-            m_pendingFrame.reset();
+            frame = std::move(pendingFrame_);
+            pendingFrame_.reset();
         }
         auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-        auto result = m_renderer->consumeFrame(frame->ticket);
+        auto result = renderer_->consume_frame(frame->ticket);
         auto presentStart = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
         bool presented = false;
         if (result) {
-            auto nativePresent = m_vulkanRenderer->present(*frame->drawData);
+            auto nativePresent = vulkanRenderer_->present(*frame->drawData);
             if (!nativePresent)
                 result = std::unexpected(std::move(nativePresent.error()));
             else
@@ -1194,97 +1194,97 @@ private:
         auto presentEnd = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
         if (presented) {
-            m_captureKeyboard = frame->captureKeyboard;
-            m_captureText = frame->captureText;
-            m_captureMouse = frame->captureMouse;
+            captureKeyboard_ = frame->captureKeyboard;
+            captureText_ = frame->captureText;
+            captureMouse_ = frame->captureMouse;
         }
         frame->timings.finish += (presentStart - finishStart).count();
         frame->timings.present = (presentEnd - presentStart).count();
         frame->timings.total = (presentEnd - frame->started).count();
-        float rate = presented ? m_renderTicker.tick() : m_completedRenderRate;
+        float rate = presented ? renderTicker_.tick() : completedRenderRate_;
         {
-            std::lock_guard lock(m_pipelineMutex);
-            m_completedTimings = frame->timings;
-            m_completedRenderRate = rate;
+            std::lock_guard lock(pipelineMutex_);
+            completedTimings_ = frame->timings;
+            completedRenderRate_ = rate;
             if (!result)
-                m_pipelineError.emplace(std::move(result.error()));
-            m_frameCompleted = true;
-            m_framePresented = presented;
+                pipelineError_.emplace(std::move(result.error()));
+            frameCompleted_ = true;
+            framePresented_ = presented;
         }
-        m_dispatcher.wake();
+        dispatcher_.wake();
     }
 
-    [[nodiscard]] std::expected<void, StarException> acknowledgeFrame(bool wait) {
-        while (m_ownerFrame) {
-            auto observed = m_dispatcher.generation();
+    [[nodiscard]] std::expected<void, StarException> acknowledge_frame_(bool wait) {
+        while (ownerFrame_) {
+            auto observed = dispatcher_.generation();
             bool completed;
             bool presented = false;
             std::optional<StarException> error;
             {
-                std::lock_guard lock(m_pipelineMutex);
-                completed = m_frameCompleted;
+                std::lock_guard lock(pipelineMutex_);
+                completed = frameCompleted_;
                 if (completed) {
-                    m_frameCompleted = false;
-                    m_renderRate = m_completedRenderRate;
-                    presented = m_framePresented;
-                    m_application->recordFrameTimings(m_completedTimings);
-                    error = std::move(m_pipelineError);
-                    m_pipelineError.reset();
+                    frameCompleted_ = false;
+                    renderRate_ = completedRenderRate_;
+                    presented = framePresented_;
+                    application_->record_frame_timings(completedTimings_);
+                    error = std::move(pipelineError_);
+                    pipelineError_.reset();
                 }
             }
             if (!completed) {
                 if (!wait)
                     return {};
-                m_dispatcher.wait(observed, std::chrono::milliseconds(10));
+                dispatcher_.wait(observed, std::chrono::milliseconds(10));
                 continue;
             }
-            auto ticket = *m_ownerFrame;
-            m_ownerFrame.reset();
-            auto retired = m_renderer->retire(ticket);
+            auto ticket = *ownerFrame_;
+            ownerFrame_.reset();
+            auto retired = renderer_->retire(ticket);
             if (error)
                 return std::unexpected(std::move(*error));
             if (!retired)
                 return std::unexpected(std::move(retired.error()));
             if (presented) {
-                if (auto acknowledged = m_application->framePresented(); !acknowledged)
+                if (auto acknowledged = application_->frame_presented(); !acknowledged)
                     return std::unexpected(std::move(acknowledged.error()));
             }
         }
         return {};
     }
 
-    [[nodiscard]] std::expected<void, StarException> runOwner() {
+    [[nodiscard]] std::expected<void, StarException> run_owner_() {
         bool imguiFrameActive = false;
         auto result = [&]() -> std::expected<void, StarException> {
             if (auto initialized =
-                    m_application->applicationInit(std::make_shared<Controller>(*this));
+                    application_->application_init(std::make_shared<Controller>(*this));
                 !initialized)
                 return std::unexpected(std::move(initialized.error()));
-            if (auto initialized = m_application->renderInit(m_renderer); !initialized)
+            if (auto initialized = application_->render_init(renderer_); !initialized)
                 return std::unexpected(std::move(initialized.error()));
-            m_updateTicker.reset();
-            m_scheduler.reset(std::chrono::time_point_cast<std::chrono::microseconds>(
+            updateTicker_.reset();
+            scheduler_.reset(std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500)));
-            while (!m_quitRequested) {
-                auto observed = m_dispatcher.generation();
+            while (!quitRequested_) {
+                auto observed = dispatcher_.generation();
                 auto frameStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                if (auto acknowledged = acknowledgeFrame(false); !acknowledged)
+                if (auto acknowledged = acknowledge_frame_(false); !acknowledged)
                     return std::unexpected(std::move(acknowledged.error()));
-                if (auto error = takeAudioError())
+                if (auto error = take_audio_error_())
                     return std::unexpected(std::move(*error));
-                if (auto events = processOwnerEvents(); !events)
+                if (auto events = process_owner_events_(); !events)
                     return std::unexpected(std::move(events.error()));
                 auto updateStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                unsigned updatesDue = m_scheduler.updatesDue(updateStart, m_maxFrameSkip);
-                auto epoch = m_scheduler.updateEpoch();
+                unsigned updatesDue = scheduler_.updates_due(updateStart, maxFrameSkip_);
+                auto epoch = scheduler_.update_epoch();
                 unsigned updateCount = 0;
                 for (; updateCount < updatesDue; ++updateCount) {
-                    if (auto updated = m_application->update(); !updated)
+                    if (auto updated = application_->update(); !updated)
                         return std::unexpected(std::move(updated.error()));
-                    m_updateRate = m_updateTicker.tick();
-                    if (m_scheduler.updateEpoch() != epoch) {
+                    updateRate_ = updateTicker_.tick();
+                    if (scheduler_.update_epoch() != epoch) {
                         ++updateCount;
                         break;
                     }
@@ -1293,42 +1293,42 @@ private:
                 auto renderStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
                 bool prepared = false;
-                bool renderSuspended = m_renderSuspended.load(std::memory_order_relaxed);
-                if (!renderSuspended && !m_ownerFrame && !m_quitRequested &&
-                    m_scheduler.beginRender(renderStart)) {
+                bool renderSuspended = renderSuspended_.load(std::memory_order_relaxed);
+                if (!renderSuspended && !ownerFrame_ && !quitRequested_ &&
+                    scheduler_.begin_render(renderStart)) {
                     // Only backend setup touches SDL/GPU. Main owns IO until this call
                     // returns; afterward it does not touch ImGui until consuming us.
-                    m_dispatcher.invoke([&] {
-                        processImguiEvents();
-                        m_vulkanRenderer->newGuiFrame();
+                    dispatcher_.invoke([&] {
+                        process_imgui_events_();
+                        vulkanRenderer_->new_gui_frame();
                         ImGui_ImplSDL3_NewFrame();
                     });
                     ImGui::NewFrame();
                     imguiFrameActive = true;
-                    if (auto started = m_renderer->startFrame(); !started)
+                    if (auto started = renderer_->start_frame(); !started)
                         return std::unexpected(std::move(started.error()));
                     // Backend setup can wait on main. Sample presentation only once that
                     // handshake and renderer setup have completed, without moving either
                     // the fixed-update deadline or the frame-start render reservation.
-                    m_renderInterpolation = m_scheduler.interpolation(
+                    renderInterpolation_ = scheduler_.interpolation(
                         std::chrono::time_point_cast<std::chrono::microseconds>(
                             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500)));
                     setImguiPresentationActive(true);
-                    auto rendered = m_application->render();
+                    auto rendered = application_->render();
                     setImguiPresentationActive(false);
                     if (!rendered)
                         return std::unexpected(std::move(rendered.error()));
                     auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                    if (auto finished = m_renderer->finishFrame(); !finished)
+                    if (auto finished = renderer_->finish_frame(); !finished)
                         return std::unexpected(std::move(finished.error()));
                     auto guiStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
                     ImGui::Render();
                     imguiFrameActive = false;
                     auto& io = ImGui::GetIO();
-                    auto ticket = m_renderer->frameTicket();
-                    m_ownerFrame = ticket;
+                    auto ticket = renderer_->frame_ticket();
+                    ownerFrame_ = ticket;
                     PresentedFrame frame{ticket,
                                          ImGui::GetDrawData(),
                                          {(updateStart - frameStart).count(),
@@ -1346,32 +1346,32 @@ private:
                                          io.WantTextInput,
                                          io.WantCaptureMouse};
                     {
-                        std::lock_guard lock(m_pipelineMutex);
-                        m_pendingFrame.emplace(std::move(frame));
+                        std::lock_guard lock(pipelineMutex_);
+                        pendingFrame_.emplace(std::move(frame));
                     }
-                    m_dispatcher.wake();
+                    dispatcher_.wake();
                     prepared = true;
                 }
-                if (m_signal_handler->interrupted())
-                    m_quitRequested = true;
-                if (!m_quitRequested && m_standaloneUpdate.poll())
-                    m_quitRequested = true;
+                if (signalHandler_->interrupted())
+                    quitRequested_ = true;
+                if (!quitRequested_ && standaloneUpdate_.poll())
+                    quitRequested_ = true;
                 auto throttleStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                if (!m_quitRequested) {
-                    auto sleep = m_ownerFrame || renderSuspended
-                                     ? m_scheduler.updateSleepTime(throttleStart)
-                                     : m_scheduler.sleepTime(throttleStart);
+                if (!quitRequested_) {
+                    auto sleep = ownerFrame_ || renderSuspended
+                                     ? scheduler_.update_sleep_time(throttleStart)
+                                     : scheduler_.sleep_time(throttleStart);
                     if (sleep > std::chrono::duration<double>::zero())
-                        m_dispatcher.wait(observed, sleep);
+                        dispatcher_.wait(observed, sleep);
                 }
                 if (!prepared) {
                     auto end = std::chrono::time_point_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-                    m_application->recordFrameTimings({(updateStart - frameStart).count(),
-                                                       (renderStart - updateStart).count(), 0, 0, 0,
-                                                       0, (end - throttleStart).count(),
-                                                       (end - frameStart).count(), updateCount});
+                    application_->record_frame_timings({(updateStart - frameStart).count(),
+                                                        (renderStart - updateStart).count(), 0, 0,
+                                                        0, 0, (end - throttleStart).count(),
+                                                        (end - frameStart).count(), updateCount});
                 }
             }
             return {};
@@ -1379,17 +1379,17 @@ private:
         setImguiPresentationActive(false);
         if (imguiFrameActive)
             ImGui::EndFrame();
-        if (auto acknowledged = acknowledgeFrame(true); !acknowledged && result)
+        if (auto acknowledged = acknowledge_frame_(true); !acknowledged && result)
             result = std::unexpected(std::move(acknowledged.error()));
         return result;
     }
 private:
-    void recordAudioError(StarException error) {
-        std::lock_guard lock(m_audioErrorMutex);
-        if (!m_audioError)
-            m_audioError.emplace(std::move(error));
-        else if (auto logged = m_logger->get().error_exception("Application: audio callback failed",
-                                                               ExceptionDiagnostic(error));
+    void record_audio_error_(StarException error) {
+        std::lock_guard lock(audioErrorMutex_);
+        if (!audioError_)
+            audioError_.emplace(std::move(error));
+        else if (auto logged = logger_->get().error_exception("Application: audio callback failed",
+                                                              ExceptionDiagnostic(error));
                  !logged) {
             EmergencyLog::error("Application: audio callback failed: {}",
                                 Star::output_exception(ExceptionDiagnostic(error), true));
@@ -1398,53 +1398,53 @@ private:
         }
     }
 
-    std::optional<StarException> takeAudioError() {
-        std::lock_guard lock(m_audioErrorMutex);
-        return std::exchange(m_audioError, {});
+    std::optional<StarException> take_audio_error_() {
+        std::lock_guard lock(audioErrorMutex_);
+        return std::exchange(audioError_, {});
     }
 
-    void closeAudioOutputDevice() {
-        if (m_sdlAudioOutputStream) {
-            SDL_SetAudioStreamGetCallback(m_sdlAudioOutputStream.get(), nullptr, nullptr);
-            m_sdlAudioOutputStream.reset();
+    void close_audio_output_device_() {
+        if (sdlAudioOutputStream_) {
+            SDL_SetAudioStreamGetCallback(sdlAudioOutputStream_.get(), nullptr, nullptr);
+            sdlAudioOutputStream_.reset();
         }
     }
 
-    void releaseNativeRenderer() {
-        if (m_vulkanRenderer) {
-            ImguiContextScope scope(m_imguiContext.get());
-            m_vulkanRenderer->shutdownGui();
+    void release_native_renderer_() {
+        if (vulkanRenderer_) {
+            ImguiContextScope scope(imguiContext_.get());
+            vulkanRenderer_->shutdown_gui();
         }
-        m_vulkanRenderer.reset();
+        vulkanRenderer_.reset();
     }
 
-    void releaseResources() {
-        if (!m_sdlInitialized) {
-            m_application.reset();
+    void release_resources_() {
+        if (!sdlInitialized_) {
+            application_.reset();
             return;
         }
-        if (m_imguiContext)
-            ImGui::SetCurrentContext(m_imguiContext.get());
-        closeAudioOutputDevice();
-        closeAudioInputDevice();
-        m_mainThreadServices.reset();
-        m_platformServices.reset();
-        m_renderer.reset();
-        releaseNativeRenderer();
-        if (std::exchange(m_imguiSdlInitialized, false)) {
-            uninstallImguiPlatformCallbacks();
+        if (imguiContext_)
+            ImGui::SetCurrentContext(imguiContext_.get());
+        close_audio_output_device_();
+        close_audio_input_device();
+        mainThreadServices_.reset();
+        platformServices_.reset();
+        renderer_.reset();
+        release_native_renderer_();
+        if (std::exchange(imguiSdlInitialized_, false)) {
+            uninstall_imgui_platform_callbacks_();
             ImGui_ImplSDL3_Shutdown();
         }
-        m_imguiContext.reset();
-        m_savedImguiContext.reset();
-        m_SdlControllers.clear();
+        imguiContext_.reset();
+        savedImguiContext_.reset();
+        sdlControllers_.clear();
         SDL_SetCursor(nullptr);
-        m_cursorCache.clear();
-        m_sdlWindow.reset();
+        cursorCache_.clear();
+        sdlWindow_.reset();
         // Restore any SDL-installed dispositions while SDL is still initialized.
-        m_signal_handler.reset();
+        signalHandler_.reset();
         SDL_Quit();
-        m_sdlInitialized = false;
+        sdlInitialized_ = false;
     }
 
     using CursorDescriptor = std::tuple<float, Vec2I, String>;
@@ -1452,12 +1452,12 @@ private:
     struct Controller : public ApplicationController {
         Controller(SdlPlatform& parent) : parent(parent) {}
 
-        bool hasClipboard() override {
-            return parent.m_dispatcher.invoke([&]() -> bool { return SDL_HasClipboardText(); });
+        bool has_clipboard() override {
+            return parent.dispatcher_.invoke([&]() -> bool { return SDL_HasClipboardText(); });
         }
 
-        std::optional<String> getClipboard() override {
-            return parent.m_dispatcher.invoke([&]() -> std::optional<String> {
+        std::optional<String> get_clipboard() override {
+            return parent.dispatcher_.invoke([&]() -> std::optional<String> {
                 std::optional<String> string;
                 if (SDL_HasClipboardText()) {
                     if (auto text = SDL_GetClipboardText()) {
@@ -1470,9 +1470,9 @@ private:
             });
         }
 
-        std::optional<std::string> getClipboardImageBytes() override {
-            return parent.m_dispatcher.invoke([&]() -> std::optional<std::string> {
-                if (!parent.m_focused.load(std::memory_order_relaxed))
+        std::optional<std::string> get_clipboard_image_bytes() override {
+            return parent.dispatcher_.invoke([&]() -> std::optional<std::string> {
+                if (!parent.focused_.load(std::memory_order_relaxed))
                     return {};
                 // Prefer original animation to a clipboard provider's static preview.
                 for (auto mime : {"image/gif", "image/webp", "image/png", "image/jpeg", "image/bmp",
@@ -1490,9 +1490,9 @@ private:
             });
         }
 
-        std::optional<std::string> getClipboardFileReference() override {
-            return parent.m_dispatcher.invoke([&]() -> std::optional<std::string> {
-                if (!parent.m_focused.load(std::memory_order_relaxed))
+        std::optional<std::string> get_clipboard_file_reference() override {
+            return parent.dispatcher_.invoke([&]() -> std::optional<std::string> {
+                if (!parent.focused_.load(std::memory_order_relaxed))
                     return {};
                 for (std::string_view mime : {"text/uri-list", "x-special/gnome-copied-files"}) {
                     if (!SDL_HasClipboardData(mime.data()))
@@ -1525,74 +1525,74 @@ private:
             });
         }
 
-        bool setClipboard(String text) override {
-            return parent.m_dispatcher.invoke(
+        bool set_clipboard(String text) override {
+            return parent.dispatcher_.invoke(
                 [&]() -> bool { return SDL_SetClipboardText(text.utf8().c_str()); });
         }
 
-        bool setClipboardData(StringMap<ByteArray> data) override {
-            return parent.m_dispatcher.invoke(
-                [&]() -> bool { return parent.setClipboardData(std::move(data)); });
+        bool set_clipboard_data(StringMap<ByteArray> data) override {
+            return parent.dispatcher_.invoke(
+                [&]() -> bool { return parent.set_clipboard_data_(std::move(data)); });
         }
 
         [[nodiscard]] std::expected<bool, StarException>
-        setClipboardImage(Image const& image, std::optional<std::reference_wrapper<ByteArray>> png,
-                          std::optional<std::reference_wrapper<String const>> path) override {
-            return parent.m_dispatcher.invoke([&]() -> std::expected<bool, StarException> {
-                return parent.setClipboardImage(image, png, path);
+        set_clipboard_image(Image const& image,
+                            std::optional<std::reference_wrapper<ByteArray>> png,
+                            std::optional<std::reference_wrapper<String const>> path) override {
+            return parent.dispatcher_.invoke([&]() -> std::expected<bool, StarException> {
+                return parent.set_clipboard_image_(image, png, path);
             });
         }
 
         [[nodiscard]] std::expected<bool, StarException>
-        setClipboardFile(String const& path) override {
-            return parent.m_dispatcher.invoke([&]() -> std::expected<bool, StarException> {
-                return parent.setClipboardFile(path);
+        set_clipboard_file(String const& path) override {
+            return parent.dispatcher_.invoke([&]() -> std::expected<bool, StarException> {
+                return parent.set_clipboard_file_(path);
             });
         }
 
-        bool isFocused() const override {
-            return parent.m_focused.load(std::memory_order_relaxed);
+        bool is_focused() const override {
+            return parent.focused_.load(std::memory_order_relaxed);
         }
 
-        void setTargetUpdateRate(float targetUpdateRate) override {
-            parent.m_scheduler
-                .setUpdateRate(targetUpdateRate,
-                               std::chrono::time_point_cast<std::chrono::microseconds>(
-                                   std::chrono::steady_clock::now() +
-                                   std::chrono::nanoseconds(500)));
+        void set_target_update_rate(float targetUpdateRate) override {
+            parent.scheduler_
+                .set_update_rate(targetUpdateRate,
+                                 std::chrono::time_point_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now() +
+                                     std::chrono::nanoseconds(500)));
         }
 
-        void setTargetRenderRate(float rate) override {
-            parent.m_scheduler
-                .setRenderRate(rate, std::chrono::time_point_cast<std::chrono::microseconds>(
-                                         std::chrono::steady_clock::now() +
-                                         std::chrono::nanoseconds(500)));
+        void set_target_render_rate(float rate) override {
+            parent.scheduler_
+                .set_render_rate(rate, std::chrono::time_point_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() +
+                                           std::chrono::nanoseconds(500)));
         }
 
-        float renderInterpolation() const override {
-            return parent.m_renderInterpolation;
+        float render_interpolation() const override {
+            return parent.renderInterpolation_;
         }
 
-        std::uint64_t renderEpoch() const override {
-            return parent.m_scheduler.epoch();
+        std::uint64_t render_epoch() const override {
+            return parent.scheduler_.epoch();
         }
 
-        void setApplicationTitle(String title) override {
-            parent.m_dispatcher.invoke([&]() {
-                parent.m_windowTitle = std::move(title);
-                if (parent.m_sdlWindow)
-                    SDL_SetWindowTitle(parent.m_sdlWindow.get(),
-                                       parent.m_windowTitle.utf8().c_str());
+        void set_application_title(String title) override {
+            parent.dispatcher_.invoke([&]() {
+                parent.windowTitle_ = std::move(title);
+                if (parent.sdlWindow_)
+                    SDL_SetWindowTitle(parent.sdlWindow_.get(), parent.windowTitle_.utf8().c_str());
             });
         }
 
         [[nodiscard]] std::expected<void, StarException>
-        setFullscreenWindow(Vec2U fullScreenResolution) override {
+        set_fullscreen_window(Vec2U fullScreenResolution) override {
             std::optional<std::pair<WindowMode, Vec2U>> changed;
-            auto result = parent.m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
-                if (parent.m_windowMode != WindowMode::Fullscreen ||
-                    parent.m_windowSize != fullScreenResolution) {
-                    int currentDisplayIndex = SDL_GetDisplayForWindow(parent.m_sdlWindow.get());
+            auto result = parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                if (parent.windowMode_ != WindowMode::Fullscreen ||
+                    parent.windowSize_ != fullScreenResolution) {
+                    int currentDisplayIndex = SDL_GetDisplayForWindow(parent.sdlWindow_.get());
 
                     SDL_DisplayMode closestDisplayMode;
                     if (SDL_GetClosestFullscreenDisplayMode(currentDisplayIndex,
@@ -1601,21 +1601,20 @@ private:
                                                             static_cast<int>(
                                                                 fullScreenResolution[1]),
                                                             0.f, true, &closestDisplayMode)) {
-                        if (SDL_SetWindowFullscreenMode(parent.m_sdlWindow.get(),
+                        if (SDL_SetWindowFullscreenMode(parent.sdlWindow_.get(),
                                                         &closestDisplayMode)) {
-                            if (parent.m_windowMode == WindowMode::Fullscreen)
-                                SDL_SetWindowFullscreen(parent.m_sdlWindow.get(), 0);
-                            else if (parent.m_windowMode == WindowMode::Borderless)
-                                SDL_SetWindowBordered(parent.m_sdlWindow.get(), true);
-                            else if (parent.m_windowMode == WindowMode::Maximized)
-                                SDL_RestoreWindow(parent.m_sdlWindow.get());
+                            if (parent.windowMode_ == WindowMode::Fullscreen)
+                                SDL_SetWindowFullscreen(parent.sdlWindow_.get(), 0);
+                            else if (parent.windowMode_ == WindowMode::Borderless)
+                                SDL_SetWindowBordered(parent.sdlWindow_.get(), true);
+                            else if (parent.windowMode_ == WindowMode::Maximized)
+                                SDL_RestoreWindow(parent.sdlWindow_.get());
 
-                            parent.m_windowMode = WindowMode::Fullscreen;
-                            SDL_SetWindowFullscreen(parent.m_sdlWindow.get(),
-                                                    SDL_WINDOW_FULLSCREEN);
+                            parent.windowMode_ = WindowMode::Fullscreen;
+                            SDL_SetWindowFullscreen(parent.sdlWindow_.get(), SDL_WINDOW_FULLSCREEN);
                         } else {
                             if (auto result =
-                                    parent.m_logger->get()
+                                    parent.logger_->get()
                                         .warn("Failed to set resolution {}, {}",
                                               static_cast<unsigned>(closestDisplayMode.w),
                                               static_cast<unsigned>(closestDisplayMode.h));
@@ -1624,7 +1623,7 @@ private:
                         }
                     } else {
                         if (auto result =
-                                parent.m_logger->get()
+                                parent.logger_->get()
                                     .warn("Unable to set requested display resolution {}, {}",
                                           static_cast<int>(fullScreenResolution[0]),
                                           static_cast<int>(fullScreenResolution[1]));
@@ -1632,15 +1631,15 @@ private:
                             return std::unexpected(std::move(result.error()));
                     }
 
-                    if (auto displayMode = SDL_GetWindowFullscreenMode(parent.m_sdlWindow.get())) {
-                        parent.m_windowSize = {static_cast<unsigned>(displayMode->w),
-                                               static_cast<unsigned>(displayMode->h)};
+                    if (auto displayMode = SDL_GetWindowFullscreenMode(parent.sdlWindow_.get())) {
+                        parent.windowSize_ = {static_cast<unsigned>(displayMode->w),
+                                              static_cast<unsigned>(displayMode->h)};
 
                         // call these manually since no SDL_WindowEvent is triggered when changing between fullscreen resolutions for some reason
-                        changed = std::pair{parent.m_windowMode, parent.m_windowSize};
+                        changed = std::pair{parent.windowMode_, parent.windowSize_};
                     } else {
                         if (auto result =
-                                parent.m_logger->get().error("Couldn't get window display mode!");
+                                parent.logger_->get().error("Couldn't get window display mode!");
                             !result)
                             return std::unexpected(std::move(result.error()));
                     }
@@ -1650,23 +1649,22 @@ private:
             if (!result)
                 return std::unexpected(std::move(result.error()));
             if (changed) {
-                if (auto resized = parent.m_renderer->setScreenSize(changed->second); !resized)
+                if (auto resized = parent.renderer_->set_screen_size(changed->second); !resized)
                     return std::unexpected(std::move(resized.error()));
-                return parent.m_application->windowChanged(changed->first, changed->second);
+                return parent.application_->window_changed(changed->first, changed->second);
             }
             return {};
         }
 
-        void setNormalWindow(Vec2U windowSize) override {
-            parent.m_dispatcher.invoke([&]() {
-                auto const& window = parent.m_sdlWindow;
-                if (parent.m_windowMode != WindowMode::Normal ||
-                    parent.m_windowSize != windowSize) {
-                    if (parent.m_windowMode == WindowMode::Fullscreen)
+        void set_normal_window(Vec2U windowSize) override {
+            parent.dispatcher_.invoke([&]() {
+                auto const& window = parent.sdlWindow_;
+                if (parent.windowMode_ != WindowMode::Normal || parent.windowSize_ != windowSize) {
+                    if (parent.windowMode_ == WindowMode::Fullscreen)
                         SDL_SetWindowFullscreen(window.get(), 0);
-                    else if (parent.m_windowMode == WindowMode::Borderless)
+                    else if (parent.windowMode_ == WindowMode::Borderless)
                         SDL_SetWindowBordered(window.get(), true);
-                    else if (parent.m_windowMode == WindowMode::Maximized)
+                    else if (parent.windowMode_ == WindowMode::Maximized)
                         SDL_RestoreWindow(window.get());
 
                     SDL_SetWindowBordered(window.get(), true);
@@ -1674,48 +1672,48 @@ private:
                     SDL_SetWindowPosition(window.get(), SDL_WINDOWPOS_CENTERED,
                                           SDL_WINDOWPOS_CENTERED);
 
-                    parent.m_windowMode = WindowMode::Normal;
-                    parent.m_windowSize = windowSize;
+                    parent.windowMode_ = WindowMode::Normal;
+                    parent.windowSize_ = windowSize;
                 }
             });
         }
 
-        void setMaximizedWindow() override {
-            parent.m_dispatcher.invoke([&]() {
-                if (parent.m_windowMode != WindowMode::Maximized) {
-                    if (parent.m_windowMode == WindowMode::Fullscreen)
-                        SDL_SetWindowFullscreen(parent.m_sdlWindow.get(), 0);
-                    else if (parent.m_windowMode == WindowMode::Borderless)
-                        SDL_SetWindowBordered(parent.m_sdlWindow.get(), true);
+        void set_maximized_window() override {
+            parent.dispatcher_.invoke([&]() {
+                if (parent.windowMode_ != WindowMode::Maximized) {
+                    if (parent.windowMode_ == WindowMode::Fullscreen)
+                        SDL_SetWindowFullscreen(parent.sdlWindow_.get(), 0);
+                    else if (parent.windowMode_ == WindowMode::Borderless)
+                        SDL_SetWindowBordered(parent.sdlWindow_.get(), true);
 
-                    SDL_RestoreWindow(parent.m_sdlWindow.get());
-                    SDL_MaximizeWindow(parent.m_sdlWindow.get());
-                    parent.m_windowMode = WindowMode::Maximized;
+                    SDL_RestoreWindow(parent.sdlWindow_.get());
+                    SDL_MaximizeWindow(parent.sdlWindow_.get());
+                    parent.windowMode_ = WindowMode::Maximized;
                 }
             });
         }
 
-        [[nodiscard]] std::expected<void, StarException> setBorderlessWindow() override {
+        [[nodiscard]] std::expected<void, StarException> set_borderless_window() override {
             std::optional<std::pair<WindowMode, Vec2U>> changed;
-            auto result = parent.m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
-                if (parent.m_windowMode != WindowMode::Borderless) {
-                    if (parent.m_windowMode == WindowMode::Fullscreen)
-                        SDL_SetWindowFullscreen(parent.m_sdlWindow.get(), 0);
-                    else if (parent.m_windowMode == WindowMode::Maximized)
-                        SDL_RestoreWindow(parent.m_sdlWindow.get());
+            auto result = parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                if (parent.windowMode_ != WindowMode::Borderless) {
+                    if (parent.windowMode_ == WindowMode::Fullscreen)
+                        SDL_SetWindowFullscreen(parent.sdlWindow_.get(), 0);
+                    else if (parent.windowMode_ == WindowMode::Maximized)
+                        SDL_RestoreWindow(parent.sdlWindow_.get());
 
-                    SDL_SetWindowBordered(parent.m_sdlWindow.get(), false);
-                    parent.m_windowMode = WindowMode::Borderless;
+                    SDL_SetWindowBordered(parent.sdlWindow_.get(), false);
+                    parent.windowMode_ = WindowMode::Borderless;
 
                     if (auto displayMode = SDL_GetDesktopDisplayMode(
-                            SDL_GetDisplayForWindow(parent.m_sdlWindow.get()))) {
-                        parent.m_windowSize = {static_cast<unsigned>(displayMode->w),
-                                               static_cast<unsigned>(displayMode->h)};
+                            SDL_GetDisplayForWindow(parent.sdlWindow_.get()))) {
+                        parent.windowSize_ = {static_cast<unsigned>(displayMode->w),
+                                              static_cast<unsigned>(displayMode->h)};
 #ifdef STAR_SYSTEM_WINDOWS
-                        if (m_borderlessWorkaround) {  // breaks brightness on some setups god what the fuck fuck microsoft fuck nvidia
+                        if (borderlessWorkaround) {  // breaks brightness on some setups god what the fuck fuck microsoft fuck nvidia
                             auto handle =
                                 (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(
-                                                                 parent.m_sdlWindow.get()),
+                                                                 parent.sdlWindow_.get()),
                                                              SDL_PROP_WINDOW_WIN32_HWND_POINTER,
                                                              NULL);
                             SetWindowLongPtr(handle, GWL_STYLE, WS_OVERLAPPED);
@@ -1724,13 +1722,13 @@ private:
                                          SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
                         }  // fuck everything dude it's all so fucked. everything is so fucked
 #endif
-                        SDL_SetWindowPosition(parent.m_sdlWindow.get(), 0, 0);
-                        SDL_SetWindowSize(parent.m_sdlWindow.get(), parent.m_windowSize[0],
-                                          parent.m_windowSize[1]);
-                        changed = std::pair{parent.m_windowMode, parent.m_windowSize};
+                        SDL_SetWindowPosition(parent.sdlWindow_.get(), 0, 0);
+                        SDL_SetWindowSize(parent.sdlWindow_.get(), parent.windowSize_[0],
+                                          parent.windowSize_[1]);
+                        changed = std::pair{parent.windowMode_, parent.windowSize_};
                     } else {
                         if (auto result =
-                                parent.m_logger->get().error("Couldn't get desktop display mode!");
+                                parent.logger_->get().error("Couldn't get desktop display mode!");
                             !result)
                             return std::unexpected(std::move(result.error()));
                     }
@@ -1740,291 +1738,292 @@ private:
             if (!result)
                 return std::unexpected(std::move(result.error()));
             if (changed) {
-                if (auto resized = parent.m_renderer->setScreenSize(changed->second); !resized)
+                if (auto resized = parent.renderer_->set_screen_size(changed->second); !resized)
                     return std::unexpected(std::move(resized.error()));
-                return parent.m_application->windowChanged(changed->first, changed->second);
+                return parent.application_->window_changed(changed->first, changed->second);
             }
             return {};
         }
 
 #ifdef STAR_SYSTEM_WINDOWS
-        bool m_borderlessWorkaround = false;
-        void setBorderlessWorkaround(bool enabled) override {
-            m_borderlessWorkaround = enabled;
+        bool borderlessWorkaround = false;
+        void set_borderless_workaround(bool enabled) override {
+            borderlessWorkaround = enabled;
         }
 #endif
 
-        [[nodiscard]] std::expected<void, StarException> setVSyncEnabled(bool vSync) override {
-            return parent.m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
-                return parent.m_vulkanRenderer->setVSyncEnabled(vSync);
+        [[nodiscard]] std::expected<void, StarException> set_v_sync_enabled(bool vSync) override {
+            return parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                return parent.vulkanRenderer_->set_v_sync_enabled(vSync);
             });
         }
 
-        void setMaxFrameSkip(unsigned maxFrameSkip) override {
-            parent.m_maxFrameSkip = maxFrameSkip;
+        void set_max_frame_skip(unsigned maxFrameSkip) override {
+            parent.maxFrameSkip_ = maxFrameSkip;
         }
 
-        void setCursorVisible(bool cursorVisible) override {
-            if (m_requestedCursorVisible == cursorVisible)
+        void set_cursor_visible(bool cursorVisible) override {
+            if (requestedCursorVisible == cursorVisible)
                 return;
-            m_requestedCursorVisible = cursorVisible;
-            m_cursorDescriptor.reset();
+            requestedCursorVisible = cursorVisible;
+            cursorDescriptor.reset();
             {
-                std::lock_guard lock(parent.m_eventMutex);
-                parent.m_nativeState.cursorVisible = cursorVisible;
+                std::lock_guard lock(parent.eventMutex_);
+                parent.nativeState_.cursorVisible = cursorVisible;
             }
-            parent.m_dispatcher.wake();
+            parent.dispatcher_.wake();
         }
 
-        void setCursorPosition(Vec2I cursorPosition) override {
+        void set_cursor_position(Vec2I cursorPosition) override {
             {
-                std::lock_guard lock(parent.m_eventMutex);
-                parent.m_nativeState.cursorPosition = cursorPosition;
+                std::lock_guard lock(parent.eventMutex_);
+                parent.nativeState_.cursorPosition = cursorPosition;
             }
-            parent.m_dispatcher.wake();
+            parent.dispatcher_.wake();
         }
 
-        void setCursorHardware(bool hardware) override {
-            if (m_requestedHardware == hardware)
+        void set_cursor_hardware(bool hardware) override {
+            if (requestedHardware == hardware)
                 return;
-            m_requestedHardware = hardware;
-            m_cursorDescriptor.reset();
+            requestedHardware = hardware;
+            cursorDescriptor.reset();
             {
-                std::lock_guard lock(parent.m_eventMutex);
-                parent.m_nativeState.cursorHardware = hardware;
+                std::lock_guard lock(parent.eventMutex_);
+                parent.nativeState_.cursorHardware = hardware;
             }
-            parent.m_dispatcher.wake();
+            parent.dispatcher_.wake();
         }
 
         [[nodiscard]] std::expected<bool, StarException>
-        setCursorImage(const String& id, const std::shared_ptr<Image const>& image, float scale,
-                       const Vec2I& offset) override {
-            if (m_cursorDescriptor && *m_cursorDescriptor == std::tie(scale, offset, id))
-                return m_cursorResult;
-            auto result = parent.m_dispatcher.invoke([&]() {
-                parent.applyNativeState();
-                return parent.setCursorImage(id, image, scale, offset);
+        set_cursor_image(const String& id, const std::shared_ptr<Image const>& image, float scale,
+                         const Vec2I& offset) override {
+            if (cursorDescriptor && *cursorDescriptor == std::tie(scale, offset, id))
+                return cursorResult;
+            auto result = parent.dispatcher_.invoke([&]() {
+                parent.apply_native_state_();
+                return parent.set_cursor_image_(id, image, scale, offset);
             });
             if (result) {
-                m_cursorDescriptor.emplace(scale, offset, id);
-                m_cursorResult = *result;
-                m_requestedCursorVisible = *result;
+                cursorDescriptor.emplace(scale, offset, id);
+                cursorResult = *result;
+                requestedCursorVisible = *result;
             }
             return result;
         }
 
-        void setAcceptingTextInput(bool acceptingTextInput) override {
-            if (m_requestedTextInput == acceptingTextInput)
+        void set_accepting_text_input(bool acceptingTextInput) override {
+            if (requestedTextInput == acceptingTextInput)
                 return;
-            m_requestedTextInput = acceptingTextInput;
+            requestedTextInput = acceptingTextInput;
             {
-                std::lock_guard lock(parent.m_eventMutex);
-                parent.m_nativeState.acceptingTextInput = acceptingTextInput;
+                std::lock_guard lock(parent.eventMutex_);
+                parent.nativeState_.acceptingTextInput = acceptingTextInput;
             }
-            parent.m_dispatcher.wake();
+            parent.dispatcher_.wake();
         }
 
-        void setTextArea(std::optional<std::pair<RectI, int>> area) override {
-            if (m_textAreaKnown && m_requestedTextArea == area)
+        void set_text_area(std::optional<std::pair<RectI, int>> area) override {
+            if (textAreaKnown && requestedTextArea == area)
                 return;
-            m_textAreaKnown = true;
-            m_requestedTextArea = area;
+            textAreaKnown = true;
+            requestedTextArea = area;
             {
-                std::lock_guard lock(parent.m_eventMutex);
-                parent.m_nativeState.textInputArea.emplace(std::move(area));
+                std::lock_guard lock(parent.eventMutex_);
+                parent.nativeState_.textInputArea.emplace(std::move(area));
             }
-            parent.m_dispatcher.wake();
+            parent.dispatcher_.wake();
         }
 
-        AudioFormat enableAudio() override {
-            parent.m_audioEnabled.store(true, std::memory_order_release);
-            parent.m_dispatcher.invoke([&] {
-                if (parent.m_sdlAudioOutputStream)
+        AudioFormat enable_audio() override {
+            parent.audioEnabled_.store(true, std::memory_order_release);
+            parent.dispatcher_.invoke([&] {
+                if (parent.sdlAudioOutputStream_)
                     SDL_ResumeAudioDevice(
-                        SDL_GetAudioStreamDevice(parent.m_sdlAudioOutputStream.get()));
+                        SDL_GetAudioStreamDevice(parent.sdlAudioOutputStream_.get()));
             });
             return AudioFormat{44100, 2};
         }
 
-        void disableAudio() override {
-            parent.m_audioEnabled.store(false, std::memory_order_release);
-            parent.m_dispatcher.invoke([&] {
-                if (parent.m_sdlAudioOutputStream)
+        void disable_audio() override {
+            parent.audioEnabled_.store(false, std::memory_order_release);
+            parent.dispatcher_.invoke([&] {
+                if (parent.sdlAudioOutputStream_)
                     SDL_PauseAudioDevice(
-                        SDL_GetAudioStreamDevice(parent.m_sdlAudioOutputStream.get()));
+                        SDL_GetAudioStreamDevice(parent.sdlAudioOutputStream_.get()));
             });
         }
 
         [[nodiscard]] std::expected<bool, StarException>
-        openAudioInputDevice(std::uint32_t deviceId, int freq, int channels,
-                             AudioCallback callback) override {
-            return parent.m_dispatcher.invoke([&]() -> std::expected<bool, StarException> {
-                return parent.openAudioInputDevice(deviceId, freq, channels, callback);
+        open_audio_input_device(std::uint32_t deviceId, int freq, int channels,
+                                AudioCallback callback) override {
+            return parent.dispatcher_.invoke([&]() -> std::expected<bool, StarException> {
+                return parent.open_audio_input_device(deviceId, freq, channels, callback);
             });
         };
 
-        bool closeAudioInputDevice() override {
-            return parent.m_dispatcher.invoke(
-                [&]() -> bool { return parent.closeAudioInputDevice(); });
+        bool close_audio_input_device() override {
+            return parent.dispatcher_.invoke(
+                [&]() -> bool { return parent.close_audio_input_device(); });
         };
 
-        float updateRate() const override {
-            return parent.m_updateRate;
+        float update_rate() const override {
+            return parent.updateRate_;
         }
 
-        float renderFps() const override {
-            return parent.m_renderRate;
+        float render_fps() const override {
+            return parent.renderRate_;
         }
 
-        float getDisplayScale() const override {
-            return parent.m_displayScale.load(std::memory_order_relaxed);
+        float get_display_scale() const override {
+            return parent.displayScale_.load(std::memory_order_relaxed);
         }
 
-        std::shared_ptr<StatisticsService> statisticsService() const override {
-            return parent.m_mainThreadServices ? parent.m_mainThreadServices->statistics : nullptr;
+        std::shared_ptr<StatisticsService> statistics_service() const override {
+            return parent.mainThreadServices_ ? parent.mainThreadServices_->statistics : nullptr;
         }
 
-        std::shared_ptr<P2PNetworkingService> p2pNetworkingService() const override {
-            return parent.m_mainThreadServices ? parent.m_mainThreadServices->p2p : nullptr;
+        std::shared_ptr<P2PNetworkingService> p2p_networking_service() const override {
+            return parent.mainThreadServices_ ? parent.mainThreadServices_->p2p : nullptr;
         }
 
-        std::shared_ptr<UserGeneratedContentService> userGeneratedContentService() const override {
-            return parent.m_mainThreadServices ? parent.m_mainThreadServices->ugc : nullptr;
+        std::shared_ptr<UserGeneratedContentService>
+        user_generated_content_service() const override {
+            return parent.mainThreadServices_ ? parent.mainThreadServices_->ugc : nullptr;
         }
 
-        std::shared_ptr<DesktopService> desktopService() const override {
-            return parent.m_mainThreadServices ? parent.m_mainThreadServices->desktop : nullptr;
+        std::shared_ptr<DesktopService> desktop_service() const override {
+            return parent.mainThreadServices_ ? parent.mainThreadServices_->desktop : nullptr;
         }
 
-        bool openReleasePage() override {
-            return parent.m_dispatcher.invoke([] {
+        bool open_release_page() override {
+            return parent.dispatcher_.invoke([] {
                 return SDL_OpenURL("https://github.com/ErodeesFleurs/Asterbound/releases/latest");
             });
         }
 
-        StandaloneUpdateState standaloneUpdateState() const override {
-            return parent.m_standaloneUpdate.state();
+        StandaloneUpdateState standalone_update_state() const override {
+            return parent.standaloneUpdate_.state();
         }
 
-        void startStandaloneUpdate(String const& targetVersion) override {
-            parent.m_standaloneUpdate.start(targetVersion);
+        void start_standalone_update(String const& targetVersion) override {
+            parent.standaloneUpdate_.start(targetVersion);
         }
 
-        void cancelStandaloneUpdate() override {
-            parent.m_standaloneUpdate.cancel();
+        void cancel_standalone_update() override {
+            parent.standaloneUpdate_.cancel();
         }
 
-        bool steamIsFlatpak() const override {
-            return parent.m_steamIsFlatpak;
+        bool steam_is_flatpak() const override {
+            return parent.steamIsFlatpak_;
         }
 
         void quit() override {
-            parent.m_quitRequested = true;
+            parent.quitRequested_ = true;
         }
 
-        std::optional<CursorDescriptor> m_cursorDescriptor;
-        bool m_cursorResult = false;
-        bool m_requestedHardware = true;
-        std::optional<bool> m_requestedCursorVisible;
-        bool m_requestedTextInput = false;
-        bool m_textAreaKnown = false;
-        std::optional<std::pair<RectI, int>> m_requestedTextArea;
+        std::optional<CursorDescriptor> cursorDescriptor;
+        bool cursorResult = false;
+        bool requestedHardware = true;
+        std::optional<bool> requestedCursorVisible;
+        bool requestedTextInput = false;
+        bool textAreaKnown = false;
+        std::optional<std::pair<RectI, int>> requestedTextArea;
         SdlPlatform& parent;
     };
 
-    void pollNativeEvents() {
-        applyNativeState();
-        if (m_platformServices)
-            if (auto updated = m_platformServices->update(); !updated)
-                recordNativeError(std::move(updated.error()));
-        m_focused.store((SDL_GetWindowFlags(m_sdlWindow.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
-                        std::memory_order_relaxed);
+    void poll_native_events_() {
+        apply_native_state_();
+        if (platformServices_)
+            if (auto updated = platformServices_->update(); !updated)
+                record_native_error_(std::move(updated.error()));
+        focused_.store((SDL_GetWindowFlags(sdlWindow_.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
+                       std::memory_order_relaxed);
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (!m_gamepadsAvailable && event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+            if (!gamepadsAvailable_ && event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION &&
                 event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
                 continue;
-            SDL_ConvertEventToRenderCoordinates(SDL_GetRenderer(m_sdlWindow.get()), &event);
-            queueImguiEvent(event);
+            SDL_ConvertEventToRenderCoordinates(SDL_GetRenderer(sdlWindow_.get()), &event);
+            queue_imgui_event_(event);
             std::optional<InputEvent> starEvent;
             if (event.type == SDL_EVENT_WINDOW_MAXIMIZED ||
                 event.type == SDL_EVENT_WINDOW_RESTORED) {
-                auto windowFlags = SDL_GetWindowFlags(m_sdlWindow.get());
+                auto windowFlags = SDL_GetWindowFlags(sdlWindow_.get());
 
                 if (windowFlags & SDL_WINDOW_MAXIMIZED)
-                    m_windowMode = WindowMode::Maximized;
+                    windowMode_ = WindowMode::Maximized;
                 else if (windowFlags & SDL_WINDOW_FULLSCREEN)
-                    m_windowMode = WindowMode::Fullscreen;
+                    windowMode_ = WindowMode::Fullscreen;
                 else if (windowFlags & SDL_WINDOW_BORDERLESS)
-                    m_windowMode = WindowMode::Borderless;
+                    windowMode_ = WindowMode::Borderless;
                 else
-                    m_windowMode = WindowMode::Normal;
+                    windowMode_ = WindowMode::Normal;
 
-                queueWindowChanged();
+                queue_window_changed_();
             } else if (event.type == SDL_EVENT_WINDOW_RESIZED ||
                        event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                m_windowSize = Vec2U(event.window.data1, event.window.data2);
-                queueWindowChanged();
+                windowSize_ = Vec2U(event.window.data1, event.window.data2);
+                queue_window_changed_();
             }
 #ifndef STAR_SYSTEM_MACOS
             else if (event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-                m_displayScale = SDL_GetWindowDisplayScale(m_sdlWindow.get());
+                displayScale_ = SDL_GetWindowDisplayScale(sdlWindow_.get());
             }
 #endif
-            else if (event.type == SDL_EVENT_KEY_DOWN && (!m_captureKeyboard || !m_captureText)) {
+            else if (event.type == SDL_EVENT_KEY_DOWN && (!captureKeyboard_ || !captureText_)) {
                 if (!event.key.repeat) {
-                    auto key = keyFromSdlKeyCode(event.key.key);
+                    auto key = key_from_sdl_key_code(event.key.key);
                     if (!key)
-                        key = keyFromSdlScancode(event.key.scancode);
+                        key = key_from_sdl_scancode(event.key.scancode);
                     if (key)
-                        starEvent.emplace(KeyDownEvent{*key, keyModsFromSdlKeyMods(event.key.mod)});
+                        starEvent.emplace(
+                            KeyDownEvent{*key, key_mods_from_sdl_key_mods(event.key.mod)});
                 }
             } else if (event.type == SDL_EVENT_KEY_UP) {
-                auto key = keyFromSdlKeyCode(event.key.key);
+                auto key = key_from_sdl_key_code(event.key.key);
                 if (!key)
-                    key = keyFromSdlScancode(event.key.scancode);
+                    key = key_from_sdl_scancode(event.key.scancode);
                 if (key)
                     starEvent.emplace(KeyUpEvent{*key});
-            } else if (event.type == SDL_EVENT_TEXT_INPUT && !m_captureText) {
+            } else if (event.type == SDL_EVENT_TEXT_INPUT && !captureText_) {
                 starEvent.emplace(TextInputEvent{String(std::string_view(event.text.text))});
             } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                starEvent.emplace(MouseMoveEvent{{event.motion.xrel, -event.motion.yrel},
+                                                 {event.motion.x, static_cast<int>(windowSize_[1]) -
+                                                                      event.motion.y}});
+            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !captureMouse_) {
                 starEvent.emplace(
-                    MouseMoveEvent{{event.motion.xrel, -event.motion.yrel},
-                                   {event.motion.x,
-                                    static_cast<int>(m_windowSize[1]) - event.motion.y}});
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !m_captureMouse) {
-                starEvent.emplace(
-                    MouseButtonDownEvent{mouseButtonFromSdlMouseButton(event.button.button),
+                    MouseButtonDownEvent{mouse_button_from_sdl_mouse_button(event.button.button),
                                          {event.button.x,
-                                          static_cast<int>(m_windowSize[1]) - event.button.y}});
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && !m_captureMouse) {
+                                          static_cast<int>(windowSize_[1]) - event.button.y}});
+            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && !captureMouse_) {
                 starEvent.emplace(
-                    MouseButtonUpEvent{mouseButtonFromSdlMouseButton(event.button.button),
+                    MouseButtonUpEvent{mouse_button_from_sdl_mouse_button(event.button.button),
                                        {event.button.x,
-                                        static_cast<int>(m_windowSize[1]) - event.button.y}});
-            } else if (event.type == SDL_EVENT_MOUSE_WHEEL && !m_captureMouse) {
+                                        static_cast<int>(windowSize_[1]) - event.button.y}});
+            } else if (event.type == SDL_EVENT_MOUSE_WHEEL && !captureMouse_) {
                 starEvent.emplace(
                     MouseWheelEvent{event.wheel.y < 0 ? MouseWheel::Down : MouseWheel::Up,
                                     {event.wheel.mouse_x,
-                                     static_cast<int>(m_windowSize[1]) - event.wheel.mouse_y}});
+                                     static_cast<int>(windowSize_[1]) - event.wheel.mouse_y}});
             } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
                 starEvent.emplace(
                     ControllerAxisEvent{static_cast<ControllerId>(event.gaxis.which),
-                                        controllerAxisFromSdlControllerAxis(event.gaxis.axis),
+                                        controller_axis_from_sdl_controller_axis(event.gaxis.axis),
                                         static_cast<float>(event.gaxis.value) / 32768.0f});
             } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 starEvent.emplace(
                     ControllerButtonDownEvent{static_cast<ControllerId>(event.gbutton.which),
-                                              controllerButtonFromSdlControllerButton(
+                                              controller_button_from_sdl_controller_button(
                                                   event.gbutton.button)});
             } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
                 starEvent.emplace(
                     ControllerButtonUpEvent{static_cast<ControllerId>(event.gbutton.which),
-                                            controllerButtonFromSdlControllerButton(
+                                            controller_button_from_sdl_controller_button(
                                                 event.gbutton.button)});
             } else if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
                 auto insertion =
-                    m_SdlControllers
+                    sdlControllers_
                         .insert_or_assign(event.gdevice.which,
                                           std::unique_ptr<
                                               SDL_Gamepad,
@@ -2032,58 +2031,58 @@ private:
                                                                                event.gdevice.which),
                                                                            SDL_CloseGamepad));
                 if (SDL_Gamepad* controller = insertion.first->second.get())
-                    if (auto result = m_logger->get().info("Controller device '{}' added",
-                                                           SDL_GetGamepadName(controller));
+                    if (auto result = logger_->get().info("Controller device '{}' added",
+                                                          SDL_GetGamepadName(controller));
                         !result)
-                        recordNativeError(std::move(result.error()));
+                        record_native_error_(std::move(result.error()));
             } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
-                auto find = m_SdlControllers.find(event.gdevice.which);
-                if (find != m_SdlControllers.end()) {
+                auto find = sdlControllers_.find(event.gdevice.which);
+                if (find != sdlControllers_.end()) {
                     if (SDL_Gamepad* controller = find->second.get())
-                        if (auto result = m_logger->get().info("Controller device '{}' removed",
-                                                               SDL_GetGamepadName(controller));
+                        if (auto result = logger_->get().info("Controller device '{}' removed",
+                                                              SDL_GetGamepadName(controller));
                             !result)
-                            recordNativeError(std::move(result.error()));
-                    m_SdlControllers.erase(event.gdevice.which);
+                            record_native_error_(std::move(result.error()));
+                    sdlControllers_.erase(event.gdevice.which);
                 }
             } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST &&
-                       event.window.windowID == SDL_GetWindowID(m_sdlWindow.get())) {
-                std::lock_guard lock(m_eventMutex);
-                m_ownerEvents.emplace_back(OwnerEvent{.focus_lost = true});
+                       event.window.windowID == SDL_GetWindowID(sdlWindow_.get())) {
+                std::lock_guard lock(eventMutex_);
+                ownerEvents_.emplace_back(OwnerEvent{.focusLost = true});
             } else if (event.type == SDL_EVENT_QUIT) {
-                std::lock_guard lock(m_eventMutex);
-                m_ownerEvents.emplace_back(OwnerEvent{.quit = true});
+                std::lock_guard lock(eventMutex_);
+                ownerEvents_.emplace_back(OwnerEvent{.quit = true});
                 starEvent.reset();
             }
 
             if (starEvent) {
-                std::lock_guard lock(m_eventMutex);
-                m_ownerEvents.emplace_back(OwnerEvent{.input = std::move(starEvent)});
+                std::lock_guard lock(eventMutex_);
+                ownerEvents_.emplace_back(OwnerEvent{.input = std::move(starEvent)});
             }
         }
-        auto flags = SDL_GetWindowFlags(m_sdlWindow.get());
+        auto flags = SDL_GetWindowFlags(sdlWindow_.get());
         bool suspended = (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) ||
-                         m_windowSize[0] == 0 || m_windowSize[1] == 0;
-        if (m_renderSuspended.exchange(suspended, std::memory_order_relaxed) != suspended)
-            m_dispatcher.wake();
+                         windowSize_[0] == 0 || windowSize_[1] == 0;
+        if (renderSuspended_.exchange(suspended, std::memory_order_relaxed) != suspended)
+            dispatcher_.wake();
 
-        if (m_cursorVisible || (m_platformServices && m_platformServices->overlayActive()))
+        if (cursorVisible_ || (platformServices_ && platformServices_->overlay_active()))
             SDL_ShowCursor();
         else
             SDL_HideCursor();
         if (auto cleaned = cleanup(); !cleaned)
-            recordNativeError(std::move(cleaned.error()));
+            record_native_error_(std::move(cleaned.error()));
         {
-            std::lock_guard lock(m_eventMutex);
-            if (!m_ownerEvents.empty() || m_nativeError)
-                m_dispatcher.wake();
+            std::lock_guard lock(eventMutex_);
+            if (!ownerEvents_.empty() || nativeError_)
+                dispatcher_.wake();
         }
     }
 
     struct OwnerEvent {
         std::optional<InputEvent> input = std::nullopt;
         std::optional<std::pair<WindowMode, Vec2U>> window = std::nullopt;
-        bool focus_lost = false;
+        bool focusLost = false;
         bool quit = false;
     };
 
@@ -2092,7 +2091,7 @@ private:
         std::string text;
     };
 
-    void queueImguiEvent(SDL_Event const& event) {
+    void queue_imgui_event_(SDL_Event const& event) {
         // Only events consumed by the SDL ImGui backend cross its deferred phase.
         // Text is the only pointer payload in this set and must outlive SDL_PollEvent.
         switch (event.type) {
@@ -2109,10 +2108,10 @@ private:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             case SDL_EVENT_GAMEPAD_ADDED:
             case SDL_EVENT_GAMEPAD_REMOVED:
-                m_imguiEvents.emplace_back(ImguiEvent{event, {}});
+                imguiEvents_.emplace_back(ImguiEvent{event, {}});
                 break;
             case SDL_EVENT_TEXT_INPUT:
-                m_imguiEvents.emplace_back(
+                imguiEvents_.emplace_back(
                     ImguiEvent{event, event.text.text ? event.text.text : ""});
                 break;
             default:
@@ -2120,51 +2119,51 @@ private:
         }
     }
 
-    void processImguiEvents() {
-        for (auto& queued : m_imguiEvents) {
+    void process_imgui_events_() {
+        for (auto& queued : imguiEvents_) {
             if (queued.event.type == SDL_EVENT_TEXT_INPUT)
                 queued.event.text.text = queued.text.c_str();
             ImGui_ImplSDL3_ProcessEvent(&queued.event);
         }
-        m_imguiEvents.clear();
+        imguiEvents_.clear();
     }
 
-    void queueWindowChanged() {
-        std::lock_guard lock(m_eventMutex);
-        m_ownerEvents.emplace_back(OwnerEvent{.window = std::pair{m_windowMode, m_windowSize}});
+    void queue_window_changed_() {
+        std::lock_guard lock(eventMutex_);
+        ownerEvents_.emplace_back(OwnerEvent{.window = std::pair{windowMode_, windowSize_}});
     }
 
-    void recordNativeError(StarException error) {
-        std::lock_guard lock(m_eventMutex);
-        if (!m_nativeError)
-            m_nativeError.emplace(std::move(error));
-        m_dispatcher.wake();
+    void record_native_error_(StarException error) {
+        std::lock_guard lock(eventMutex_);
+        if (!nativeError_)
+            nativeError_.emplace(std::move(error));
+        dispatcher_.wake();
     }
 
-    [[nodiscard]] std::expected<void, StarException> processOwnerEvents() {
+    [[nodiscard]] std::expected<void, StarException> process_owner_events_() {
         {
-            std::lock_guard lock(m_eventMutex);
-            if (m_nativeError)
-                return std::unexpected(std::move(*std::exchange(m_nativeError, {})));
-            m_ownerEvents.swap(m_ownerEventScratch);
+            std::lock_guard lock(eventMutex_);
+            if (nativeError_)
+                return std::unexpected(std::move(*std::exchange(nativeError_, {})));
+            ownerEvents_.swap(ownerEventScratch_);
         }
-        for (auto const& event : m_ownerEventScratch) {
+        for (auto const& event : ownerEventScratch_) {
             if (event.window) {
                 auto const& [mode, size] = *event.window;
-                if (auto resized = m_renderer->setScreenSize(size); !resized)
+                if (auto resized = renderer_->set_screen_size(size); !resized)
                     return std::unexpected(std::move(resized.error()));
-                if (auto changed = m_application->windowChanged(mode, size); !changed)
+                if (auto changed = application_->window_changed(mode, size); !changed)
                     return std::unexpected(std::move(changed.error()));
             }
-            if (event.focus_lost)
-                m_application->window_focus_lost();
+            if (event.focusLost)
+                application_->window_focus_lost();
             if (event.input)
-                if (auto processed = m_application->processInput(*event.input); !processed)
+                if (auto processed = application_->process_input(*event.input); !processed)
                     return std::unexpected(std::move(processed.error()));
             if (event.quit)
-                m_quitRequested = true;
+                quitRequested_ = true;
         }
-        m_ownerEventScratch.clear();
+        ownerEventScratch_.clear();
         return {};
     }
 
@@ -2176,52 +2175,53 @@ private:
         std::optional<std::optional<std::pair<RectI, int>>> textInputArea;
     };
 
-    void applyNativeState() {
+    void apply_native_state_() {
         NativeState state;
         {
-            std::lock_guard lock(m_eventMutex);
-            std::swap(state, m_nativeState);
+            std::lock_guard lock(eventMutex_);
+            std::swap(state, nativeState_);
         }
         if (state.cursorVisible)
-            m_cursorVisible = *state.cursorVisible;
+            cursorVisible_ = *state.cursorVisible;
         if (state.cursorHardware)
-            m_cursorHardware = *state.cursorHardware;
+            cursorHardware_ = *state.cursorHardware;
         if (state.cursorPosition)
-            SDL_WarpMouseInWindow(m_sdlWindow.get(), (*state.cursorPosition)[0],
+            SDL_WarpMouseInWindow(sdlWindow_.get(), (*state.cursorPosition)[0],
                                   (*state.cursorPosition)[1]);
-        if (state.acceptingTextInput && *state.acceptingTextInput != m_acceptingTextInput) {
-            m_acceptingTextInput = *state.acceptingTextInput;
-            if (m_acceptingTextInput)
-                SDL_StartTextInput(m_sdlWindow.get());
+        if (state.acceptingTextInput && *state.acceptingTextInput != acceptingTextInput_) {
+            acceptingTextInput_ = *state.acceptingTextInput;
+            if (acceptingTextInput_)
+                SDL_StartTextInput(sdlWindow_.get());
             else
-                SDL_StopTextInput(m_sdlWindow.get());
+                SDL_StopTextInput(sdlWindow_.get());
         }
-        if (state.textInputArea && *state.textInputArea != m_textInputArea) {
-            m_textInputArea = std::move(*state.textInputArea);
-            if (m_textInputArea) {
-                auto const& [r, cursor] = *m_textInputArea;
+        if (state.textInputArea && *state.textInputArea != textInputArea_) {
+            textInputArea_ = std::move(*state.textInputArea);
+            if (textInputArea_) {
+                auto const& [r, cursor] = *textInputArea_;
                 SDL_Rect rect{.x = r.x_min(),
-                              .y = static_cast<int>(m_windowSize.y()) - r.y_max(),
+                              .y = static_cast<int>(windowSize_.y()) - r.y_max(),
                               .w = r.width(),
                               .h = r.height()};
-                SDL_SetTextInputArea(m_sdlWindow.get(), &rect, cursor);
+                SDL_SetTextInputArea(sdlWindow_.get(), &rect, cursor);
             } else {
-                SDL_SetTextInputArea(m_sdlWindow.get(), nullptr, 0);
+                SDL_SetTextInputArea(sdlWindow_.get(), nullptr, 0);
             }
         }
     }
 
-    [[nodiscard]] std::expected<void, StarException> getAudioData(std::span<std::int16_t> samples) {
-        if (m_audioEnabled.load(std::memory_order_acquire))
-            return m_application->getAudioData(samples, samples.size() / 2);
+    [[nodiscard]] std::expected<void, StarException>
+    get_audio_data_(std::span<std::int16_t> samples) {
+        if (audioEnabled_.load(std::memory_order_acquire))
+            return application_->get_audio_data(samples, samples.size() / 2);
         std::ranges::fill(samples, 0);
         return {};
     }
 
-    inline static constexpr unsigned MaxCursorSize = 128;
+    inline static constexpr unsigned MAX_CURSOR_SIZE = 128;
 
-    static std::expected<Image, StarException> rasterizeCursor(Image const& image, Vec2U size,
-                                                               float scale) {
+    static std::expected<Image, StarException> rasterize_cursor_(Image const& image, Vec2U size,
+                                                                 float scale) {
         if (scale == std::floor(scale)) {
             List<ImageOperation> operations;
             if (scale != 1)
@@ -2260,7 +2260,7 @@ private:
             return static_cast<unsigned>((2 * std::uint64_t(index) + 1) * sourceExtent /
                                          (2 * destExtent));
         };
-        std::array<unsigned, MaxCursorSize> columns;
+        std::array<unsigned, MAX_CURSOR_SIZE> columns;
         for (unsigned x = 0; x < size[0]; ++x)
             columns[x] = sourceIndex(x, image.width(), size[0]);
         for (unsigned y = 0; y < size[1]; ++y) {
@@ -2276,30 +2276,30 @@ private:
     }
 
     [[nodiscard]] std::expected<bool, StarException>
-    setCursorImage(const String& id, const std::shared_ptr<Image const>& image, float scale,
-                   const Vec2I& offset) {
+    set_cursor_image_(const String& id, const std::shared_ptr<Image const>& image, float scale,
+                      const Vec2I& offset) {
         Vec2U imageSize;
-        if (m_cursorHardware && scale > 0 && !image->empty() && offset.min() >= 0 &&
+        if (cursorHardware_ && scale > 0 && !image->empty() && offset.min() >= 0 &&
             static_cast<unsigned>(offset[0]) < image->width() &&
             static_cast<unsigned>(offset[1]) < image->height()) {
             if (auto size = scaled_image_size(image->size(), Vec2F::filled(scale)); size)
                 imageSize = *size;
         }
-        if (!imageSize.min() || imageSize.max() > MaxCursorSize) {
+        if (!imageSize.min() || imageSize.max() > MAX_CURSOR_SIZE) {
             if (auto defaultCursor = SDL_GetDefaultCursor()) {
                 if (SDL_GetCursor() != defaultCursor && !SDL_SetCursor(defaultCursor))
                     return std::unexpected(
                         ApplicationException::format("Could not restore default cursor: {}",
                                                      SDL_GetError()));
             }
-            return m_cursorVisible = false;
+            return cursorVisible_ = false;
         }
 
-        auto entryResult = m_cursorCache.get(
-            m_currentCursor = {scale, offset, id},
+        auto entryResult = cursorCache_.get(
+            currentCursor_ = {scale, offset, id},
             [&](auto const&) -> std::expected<std::shared_ptr<CursorEntry>, StarException> {
                 auto entry = std::make_shared<CursorEntry>();
-                auto processed = rasterizeCursor(*image, imageSize, scale);
+                auto processed = rasterize_cursor_(*image, imageSize, scale);
                 if (!processed)
                     return std::unexpected(std::move(processed.error()));
                 entry->image = std::make_shared<Image>(std::move(*processed));
@@ -2355,17 +2355,17 @@ private:
             return std::unexpected(
                 ApplicationException::format("Could not activate color cursor: {}",
                                              SDL_GetError()));
-        return m_cursorVisible = true;
+        return cursorVisible_ = true;
     }
 
-    bool setClipboardData(StringMap<ByteArray> data) {
+    bool set_clipboard_data_(StringMap<ByteArray> data) {
         auto heldData = std::make_unique<StringMap<ByteArray>>(std::move(data));
         std::vector<const char*> types;
         for (auto&& entry : *heldData)
             types.push_back(entry.first.utf8().c_str());
-        auto request = [](void* userdata, const char* mime_type, std::size_t* size) -> const void* {
+        auto request = [](void* userdata, const char* mimeType, std::size_t* size) -> const void* {
             if (auto entry = static_cast<StringMap<ByteArray>*>(userdata)->find_ref(
-                    String(std::string_view(mime_type)))) {
+                    String(std::string_view(mimeType)))) {
                 *size = entry->get().size();
                 return entry->get().span().data();
             }
@@ -2381,19 +2381,19 @@ private:
     }
 
     [[nodiscard]] std::expected<bool, StarException>
-    setClipboardImage(Image const& image, std::optional<std::reference_wrapper<ByteArray>> png,
-                      std::optional<std::reference_wrapper<String const>> path) {
+    set_clipboard_image_(Image const& image, std::optional<std::reference_wrapper<ByteArray>> png,
+                         std::optional<std::reference_wrapper<String const>> path) {
 #ifdef STAR_SYSTEM_WINDOWS  // wow, SDL3's implementation is so bad!!
-        return duringClipboard(m_sdlWindow.get(), [&]() -> std::expected<void, StarException> {
+        return during_clipboard(sdlWindow_.get(), [&]() -> std::expected<void, StarException> {
             if (path) {
-                auto result = copyFileToClipboard(path->get());
+                auto result = copy_file_to_clipboard(path->get());
                 if (!result)
                     return std::unexpected(std::move(result.error()));
             }
             if (png)
-                copyPngToClipboard(png->get().span());
+                copy_png_to_clipboard(png->get().span());
             auto converted = image.convert(PixelFormat::RGBA32);
-            copyDibToClipboard(converted.span(), converted.width(), converted.height());
+            copy_dib_to_clipboard(converted.span(), converted.width(), converted.height());
             return {};
         });
 #else
@@ -2401,16 +2401,16 @@ private:
         ((void)(path));
         if (png) {
             StringMap<ByteArray> clipboardData = {{"image/png", std::move(png->get())}};
-            return setClipboardData(std::move(clipboardData));
+            return set_clipboard_data_(std::move(clipboardData));
         }
         return false;
 #endif
     }
 
-    [[nodiscard]] std::expected<bool, StarException> setClipboardFile(String const& path) {
+    [[nodiscard]] std::expected<bool, StarException> set_clipboard_file_(String const& path) {
 #ifdef STAR_SYSTEM_WINDOWS
-        return duringClipboard(m_sdlWindow.get(), [&]() -> std::expected<void, StarException> {
-            auto result = copyFileToClipboard(path);
+        return during_clipboard(sdlWindow_.get(), [&]() -> std::expected<void, StarException> {
+            auto result = copy_file_to_clipboard(path);
             if (!result)
                 return std::unexpected(std::move(result.error()));
             return {};
@@ -2421,36 +2421,36 @@ private:
 #endif
     }
 
-    std::optional<SignalHandler> m_signal_handler;
-    StandaloneUpdate m_standaloneUpdate;
+    std::optional<SignalHandler> signalHandler_;
+    StandaloneUpdate standaloneUpdate_;
 
-    FixedScheduler m_scheduler;
-    float m_renderInterpolation = 1.0f;
-    TickRateMonitor m_updateTicker = TickRateMonitor(1.0f);
-    float m_updateRate = 0.0f;
-    TickRateMonitor m_renderTicker = TickRateMonitor(1.0f);
-    float m_renderRate = 0.0f;
+    FixedScheduler scheduler_;
+    float renderInterpolation_ = 1.0f;
+    TickRateMonitor updateTicker_ = TickRateMonitor(1.0f);
+    float updateRate_ = 0.0f;
+    TickRateMonitor renderTicker_ = TickRateMonitor(1.0f);
+    float renderRate_ = 0.0f;
 
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_sdlWindow{nullptr,
-                                                                          SDL_DestroyWindow};
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> sdlWindow_{nullptr,
+                                                                         SDL_DestroyWindow};
     std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)>
-        m_imguiContext{nullptr, ImGui::DestroyContext};
-    bool m_imguiSdlInitialized = false;
-    bool m_sdlInitialized = false;
-    bool m_gamepadsAvailable = false;
-    bool m_audioAvailable = false;
+        imguiContext_{nullptr, ImGui::DestroyContext};
+    bool imguiSdlInitialized_ = false;
+    bool sdlInitialized_ = false;
+    bool gamepadsAvailable_ = false;
+    bool audioAvailable_ = false;
     std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>
-        m_sdlAudioOutputStream{nullptr, SDL_DestroyAudioStream};
+        sdlAudioOutputStream_{nullptr, SDL_DestroyAudioStream};
     std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>
-        m_sdlAudioInputStream{nullptr, SDL_DestroyAudioStream};
-    AudioCallback m_audioInputCallback;
-    std::vector<std::uint8_t> m_audioInputData;
-    std::vector<std::int16_t> m_audioOutputData;
-    std::mutex m_audioErrorMutex;
-    std::optional<StarException> m_audioError;
-    std::optional<std::pair<RectI, int>> m_textInputArea;
+        sdlAudioInputStream_{nullptr, SDL_DestroyAudioStream};
+    AudioCallback audioInputCallback_;
+    std::vector<std::uint8_t> audioInputData_;
+    std::vector<std::int16_t> audioOutputData_;
+    std::mutex audioErrorMutex_;
+    std::optional<StarException> audioError_;
+    std::optional<std::pair<RectI, int>> textInputArea_;
 
-    StableHashMap<int, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>> m_SdlControllers;
+    StableHashMap<int, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>> sdlControllers_;
 
     struct CursorEntry {
         std::shared_ptr<Image const> image = nullptr;
@@ -2464,63 +2464,63 @@ private:
     };
 
     // Native cursor-cache expiry jitter belongs to this platform, not gameplay.
-    RandomService m_cursorRandom{0};
-    HashTtlCache<CursorDescriptor, std::shared_ptr<CursorEntry>> m_cursorCache;
-    CursorDescriptor m_currentCursor;
+    RandomService cursorRandom_{0};
+    HashTtlCache<CursorDescriptor, std::shared_ptr<CursorEntry>> cursorCache_;
+    CursorDescriptor currentCursor_;
 
-    Vec2U m_windowSize = {800, 600};
-    WindowMode m_windowMode = WindowMode::Normal;
+    Vec2U windowSize_ = {800, 600};
+    WindowMode windowMode_ = WindowMode::Normal;
 
-    String m_windowTitle = "Asterbound";
-    unsigned m_maxFrameSkip = 5;
-    bool m_cursorVisible = true;
-    bool m_cursorHardware = true;
-    bool m_acceptingTextInput = false;
-    std::atomic<bool> m_audioEnabled = false;
-    bool m_quitRequested = false;
-    bool m_applicationStarted = false;
-    bool m_failureReported = false;
-    std::atomic<float> m_displayScale = 1.0f;
+    String windowTitle_ = "Asterbound";
+    unsigned maxFrameSkip_ = 5;
+    bool cursorVisible_ = true;
+    bool cursorHardware_ = true;
+    bool acceptingTextInput_ = false;
+    std::atomic<bool> audioEnabled_ = false;
+    bool quitRequested_ = false;
+    bool applicationStarted_ = false;
+    bool failureReported_ = false;
+    std::atomic<float> displayScale_ = 1.0f;
 
-    std::shared_ptr<ThreadedRenderer> m_renderer;
-    std::shared_ptr<VulkanRenderer> m_vulkanRenderer;
-    std::optional<ImguiContextScope> m_savedImguiContext;
-    std::optional<std::reference_wrapper<Logger>> m_logger;
-    MainThreadDispatcher m_dispatcher;
-    std::atomic<bool> m_ownerDone = false;
-    bool m_pollingEnabled = false;
-    bool m_steamIsFlatpak = false;
-    std::atomic<bool> m_focused = false;
-    std::atomic<bool> m_renderSuspended = false;
+    std::shared_ptr<ThreadedRenderer> renderer_;
+    std::shared_ptr<VulkanRenderer> vulkanRenderer_;
+    std::optional<ImguiContextScope> savedImguiContext_;
+    std::optional<std::reference_wrapper<Logger>> logger_;
+    MainThreadDispatcher dispatcher_;
+    std::atomic<bool> ownerDone_ = false;
+    bool pollingEnabled_ = false;
+    bool steamIsFlatpak_ = false;
+    std::atomic<bool> focused_ = false;
+    std::atomic<bool> renderSuspended_ = false;
     // Main-owned capture policy of the last successfully presented ImGui frame.
-    bool m_captureKeyboard = false;
-    bool m_captureText = false;
-    bool m_captureMouse = false;
-    std::mutex m_pipelineMutex;
-    std::optional<PresentedFrame> m_pendingFrame;
-    std::optional<ThreadedRenderer::FrameTicket> m_ownerFrame;
-    Application::FrameTimings m_completedTimings;
-    float m_completedRenderRate = 0.0f;
-    bool m_frameCompleted = false;
-    bool m_framePresented = false;
-    std::optional<StarException> m_pipelineError;
-    std::mutex m_eventMutex;
-    std::vector<OwnerEvent> m_ownerEvents;
-    std::vector<OwnerEvent> m_ownerEventScratch;
-    std::vector<ImguiEvent> m_imguiEvents;
-    std::optional<StarException> m_nativeError;
-    NativeState m_nativeState;
-    std::optional<MainThreadServices> m_mainThreadServices;
-    ImguiPlatformCallbacks m_originalImguiCallbacks;
-    ImGuiContext* m_imguiCallbackContext = nullptr;
-    SdlPlatform* m_nextImguiPlatform = nullptr;
-    inline static std::mutex s_imguiPlatformMutex;
-    inline static SdlPlatform* s_imguiPlatforms = nullptr;
-    std::unique_ptr<Application> m_application;
-    std::unique_ptr<PcPlatformServices> m_platformServices;
+    bool captureKeyboard_ = false;
+    bool captureText_ = false;
+    bool captureMouse_ = false;
+    std::mutex pipelineMutex_;
+    std::optional<PresentedFrame> pendingFrame_;
+    std::optional<ThreadedRenderer::FrameTicket> ownerFrame_;
+    Application::FrameTimings completedTimings_;
+    float completedRenderRate_ = 0.0f;
+    bool frameCompleted_ = false;
+    bool framePresented_ = false;
+    std::optional<StarException> pipelineError_;
+    std::mutex eventMutex_;
+    std::vector<OwnerEvent> ownerEvents_;
+    std::vector<OwnerEvent> ownerEventScratch_;
+    std::vector<ImguiEvent> imguiEvents_;
+    std::optional<StarException> nativeError_;
+    NativeState nativeState_;
+    std::optional<MainThreadServices> mainThreadServices_;
+    ImguiPlatformCallbacks originalImguiCallbacks_;
+    ImGuiContext* imguiCallbackContext_ = nullptr;
+    SdlPlatform* nextImguiPlatform_ = nullptr;
+    inline static std::mutex gImguiPlatformMutex;
+    inline static SdlPlatform* gImguiPlatforms = nullptr;
+    std::unique_ptr<Application> application_;
+    std::unique_ptr<PcPlatformServices> platformServices_;
 };
 
-int runMainApplication(std::unique_ptr<Application> application, StringList cmdLineArgs) {
+int run_main_application(std::unique_ptr<Application> application, StringList cmdLineArgs) {
     auto reportError = [](StarException const& error, bool diagnosticReported) {
         auto diagnostic = Star::exception_summary(error);
         EmergencyLog::error("{}", diagnosticReported ? diagnostic : Star::exception_report(error));
@@ -2531,7 +2531,7 @@ int runMainApplication(std::unique_ptr<Application> application, StringList cmdL
     auto result = [&]() -> std::expected<void, StarException> {
         SdlPlatform platform(std::move(application));
         auto result = platform.run(std::move(cmdLineArgs));
-        diagnosticReported = platform.failureReported();
+        diagnosticReported = platform.failure_reported();
         return result;
     }();
     if (!result)

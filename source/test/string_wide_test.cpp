@@ -18,10 +18,10 @@ import star.random;
 using namespace Star;
 
 TEST(StringWideTest, BoundedNativeTextRoundTripsUnicodeScalarsAndNuls) {
-    constexpr wchar_t units[] = L"A\0\u6c34\U00010000\U0001f600\U0010ffff\0";
-    constexpr char bytes[] = "A\0\xe6\xb0\xb4\xf0\x90\x80\x80\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf\0";
-    std::wstring_view wide(units, std::size(units) - 1);
-    std::string_view utf8(bytes, std::size(bytes) - 1);
+    constexpr wchar_t UNITS[] = L"A\0\u6c34\U00010000\U0001f600\U0010ffff\0";
+    constexpr char BYTES[] = "A\0\xe6\xb0\xb4\xf0\x90\x80\x80\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf\0";
+    std::wstring_view wide(UNITS, std::size(UNITS) - 1);
+    std::string_view utf8(BYTES, std::size(BYTES) - 1);
     auto text = String::from_wstring(wide);
     ASSERT_TRUE(text);
     EXPECT_EQ(text->utf8(), utf8);
@@ -30,9 +30,9 @@ TEST(StringWideTest, BoundedNativeTextRoundTripsUnicodeScalarsAndNuls) {
     EXPECT_EQ(*converted, wide);
     auto empty = String::from_wstring({});
     ASSERT_TRUE(empty);
-    auto empty_wide = empty->to_wstring();
-    ASSERT_TRUE(empty_wide);
-    EXPECT_TRUE(empty_wide->empty());
+    auto emptyWide = empty->to_wstring();
+    ASSERT_TRUE(emptyWide);
+    EXPECT_TRUE(emptyWide->empty());
 }
 
 TEST(StringWideTest, NativeConversionsRejectMalformedInputWithoutNarrowingTheStringCodec) {

@@ -33,7 +33,7 @@ public:
     }
 };
 
-std::vector<std::reference_wrapper<GameTestRegistration const>>& gameTestRegistrations() {
+std::vector<std::reference_wrapper<GameTestRegistration const>>& game_test_registrations() {
     static std::vector<std::reference_wrapper<GameTestRegistration const>> registrations;
     return registrations;
 }
@@ -41,63 +41,63 @@ std::vector<std::reference_wrapper<GameTestRegistration const>>& gameTestRegistr
 }  // namespace
 
 GameTestEnvironment::GameTestEnvironment(Root::Settings settings)
-    : m_settings(std::move(settings)) {}
+    : settings_(std::move(settings)) {}
 
 void GameTestEnvironment::SetUp() {
-    auto root = Root::create(m_settings);
+    auto root = Root::create(settings_);
     ASSERT_TRUE(root) << root.error().what();
-    m_root = std::move(*root);
-    m_root->logger().add_sink(std::make_shared<ErrorLogSink>());
-    auto configuration = m_root->configuration();
+    root_ = std::move(*root);
+    root_->logger().add_sink(std::make_shared<ErrorLogSink>());
+    auto configuration = root_->configuration();
     ASSERT_TRUE(configuration) << configuration.error().what();
     auto clearUniverse = (*configuration)->set("clearUniverseFiles", true);
     ASSERT_TRUE(clearUniverse) << clearUniverse.error().what();
     auto clearPlayer = (*configuration)->set("clearPlayerFiles", true);
     ASSERT_TRUE(clearPlayer) << clearPlayer.error().what();
-    m_ready = true;
+    ready_ = true;
 }
 
 void GameTestEnvironment::TearDown() {
-    m_root.reset();
-    m_ready = false;
+    root_.reset();
+    ready_ = false;
 }
 
 GameTest::GameTest(GameTestEnvironment& environment, Body body)
-    : m_environment(environment),
-      m_body(body) {}
+    : environment_(environment),
+      body_(body) {}
 
 Root& GameTest::root() const {
-    return *m_environment.m_root;
+    return *environment_.root_;
 }
 
-Root::Settings const& GameTest::rootSettings() const {
-    return m_environment.m_settings;
+Root::Settings const& GameTest::root_settings() const {
+    return environment_.settings_;
 }
 
 void GameTest::TestBody() {
-    if (!m_environment.m_ready)
+    if (!environment_.ready_)
         GTEST_SKIP() << "Game test environment setup failed";
-    m_body(*this);
+    body_(*this);
 }
 
 GameTestRegistration::GameTestRegistration(std::string_view suite, std::string_view name,
                                            GameTest::Body body, std::source_location location)
-    : m_suite(suite),
-      m_name(name),
-      m_body(body),
-      m_location(location) {
-    gameTestRegistrations().push_back(std::cref(*this));
+    : suite_(suite),
+      name_(name),
+      body_(body),
+      location_(location) {
+    game_test_registrations().push_back(std::cref(*this));
 }
 
 void GameTestRegistration::bind(GameTestEnvironment& environment) const {
-    testing::RegisterTest(m_suite.data(), m_name.data(), nullptr, nullptr, m_location.file_name(),
-                          static_cast<int>(m_location.line()), [&environment, body = m_body]() {
+    testing::RegisterTest(suite_.data(), name_.data(), nullptr, nullptr, location_.file_name(),
+                          static_cast<int>(location_.line()), [&environment, body = body_]() {
                               return new GameTest(environment, body);
                           });
 }
 
-void registerGameTests(GameTestEnvironment& environment) {
-    for (auto const& registration : gameTestRegistrations())
+void register_game_tests(GameTestEnvironment& environment) {
+    for (auto const& registration : game_test_registrations())
         registration.get().bind(environment);
 }
 

@@ -58,7 +58,7 @@ struct ManualApi {
     }
 };
 
-thread_local std::optional<std::reference_wrapper<ManualApi>> api;
+thread_local std::optional<std::reference_wrapper<ManualApi>> gApi;
 
 struct StatsObserver {
     std::vector<uint64> received;
@@ -88,13 +88,13 @@ struct ResultObserver {
 class SteamDispatchTest : public testing::Test {
 protected:
     void SetUp() override {
-        api = std::ref(runtime);
+        gApi = std::ref(runtime);
         ASSERT_TRUE(dispatch.initialize());
     }
     void TearDown() override {
         EXPECT_FALSE(runtime.outstanding);
         EXPECT_TRUE(runtime.callbacks.empty());
-        api.reset();
+        gApi.reset();
     }
     ManualApi runtime;
     Star::SteamDispatch dispatch;
@@ -110,29 +110,29 @@ S_API HSteamPipe S_CALLTYPE SteamAPI_GetHSteamPipe() {
 S_API void S_CALLTYPE SteamAPI_ReleaseCurrentThreadMemory() {}
 S_API void S_CALLTYPE SteamAPI_ManualDispatch_RunFrame(HSteamPipe) {}
 S_API bool S_CALLTYPE SteamAPI_ManualDispatch_GetNextCallback(HSteamPipe, CallbackMsg_t* out) {
-    EXPECT_FALSE(api->get().outstanding);
-    if (api->get().outstanding || api->get().callbacks.empty())
+    EXPECT_FALSE(gApi->get().outstanding);
+    if (gApi->get().outstanding || gApi->get().callbacks.empty())
         return false;
-    auto& packet = api->get().callbacks.front();
+    auto& packet = gApi->get().callbacks.front();
     out->m_hSteamUser = 1;
     out->m_iCallback = packet.callback;
     out->m_pubParam = packet.payload.data();
     out->m_cubParam = static_cast<int>(packet.payload.size());
-    api->get().outstanding = true;
+    gApi->get().outstanding = true;
     return true;
 }
 S_API void S_CALLTYPE SteamAPI_ManualDispatch_FreeLastCallback(HSteamPipe) {
-    EXPECT_TRUE(api->get().outstanding);
-    if (api->get().outstanding) {
-        api->get().callbacks.pop_front();
-        api->get().outstanding = false;
+    EXPECT_TRUE(gApi->get().outstanding);
+    if (gApi->get().outstanding) {
+        gApi->get().callbacks.pop_front();
+        gApi->get().outstanding = false;
     }
 }
 S_API bool S_CALLTYPE SteamAPI_ManualDispatch_GetAPICallResult(HSteamPipe, SteamAPICall_t call,
                                                                void* out, int size, int callback,
                                                                bool* failed) {
-    auto found = api->get().results.find(call);
-    if (found == api->get().results.end() || found->second.packet.callback != callback ||
+    auto found = gApi->get().results.find(call);
+    if (found == gApi->get().results.end() || found->second.packet.callback != callback ||
         found->second.packet.payload.size() != static_cast<std::size_t>(size))
         return false;
     std::memcpy(out, found->second.packet.payload.data(), size);
@@ -149,11 +149,11 @@ TEST_F(SteamDispatchTest, CancellationDuringDeliveryPreservesRemainingCallbacks)
     controller.action = [&]() -> std::expected<void, Star::StarException> {
         current.reset();
         removed.reset();
-        return dispatch.runCallbacks();
+        return dispatch.run_callbacks();
     };
     runtime.stats(11);
     runtime.stats(12);
-    ASSERT_TRUE(dispatch.runCallbacks());
+    ASSERT_TRUE(dispatch.run_callbacks());
     EXPECT_EQ(controller.received, (std::vector<uint64>{11}));
     EXPECT_EQ(victim.received, (std::vector<uint64>{}));
     EXPECT_EQ(survivor.received, (std::vector<uint64>{11, 12}));
@@ -168,14 +168,14 @@ TEST_F(SteamDispatchTest, ErrorDoesNotPoisonNextPumpOrRetainCallbackStorage) {
     };
     runtime.stats(13);
     runtime.stats(14);
-    auto failed = dispatch.runCallbacks();
+    auto failed = dispatch.run_callbacks();
     ASSERT_FALSE(failed);
     EXPECT_TRUE(failed.error().is<Star::StarException>());
     EXPECT_NE(std::string_view(failed.error().what()).find("handler failure"),
               std::string_view::npos);
     EXPECT_FALSE(runtime.outstanding);
     observer.action = {};
-    ASSERT_TRUE(dispatch.runCallbacks());
+    ASSERT_TRUE(dispatch.run_callbacks());
     EXPECT_EQ(observer.received, (std::vector<uint64>{13, 14}));
 }
 
@@ -200,7 +200,7 @@ TEST_F(SteamDispatchTest, OneShotResultsCanRearmAndPropagateIoFailure) {
     runtime.complete(2);
     runtime.complete(1);
     runtime.complete(3);
-    ASSERT_TRUE(dispatch.runCallbacks());
+    ASSERT_TRUE(dispatch.run_callbacks());
     EXPECT_EQ(observer.received,
               (std::vector<std::pair<PublishedFileId_t, bool>>{{101, false}, {202, true}}));
 }
@@ -218,15 +218,15 @@ TEST_F(SteamDispatchTest, IncorrectPayloadSizesReportErrorsWithoutLosingValidRes
     runtime.result(4, 404, false);
     runtime.complete(4, sizeof(CreateItemResult_t) - 1);
     runtime.complete(4);
-    auto invalidStats = dispatch.runCallbacks();
+    auto invalidStats = dispatch.run_callbacks();
     ASSERT_FALSE(invalidStats);
     EXPECT_TRUE(invalidStats.error().is<Star::StarException>());
     EXPECT_FALSE(runtime.outstanding);
-    auto invalidResult = dispatch.runCallbacks();
+    auto invalidResult = dispatch.run_callbacks();
     ASSERT_FALSE(invalidResult);
     EXPECT_TRUE(invalidResult.error().is<Star::StarException>());
     EXPECT_FALSE(runtime.outstanding);
-    ASSERT_TRUE(dispatch.runCallbacks());
+    ASSERT_TRUE(dispatch.run_callbacks());
     EXPECT_EQ(stats.received, (std::vector<uint64>{16}));
     EXPECT_EQ(result.received, (std::vector<std::pair<PublishedFileId_t, bool>>{{404, false}}));
 }

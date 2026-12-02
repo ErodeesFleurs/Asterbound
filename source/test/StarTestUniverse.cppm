@@ -42,40 +42,40 @@ public:
     // Publishes only a fully connected fixture; failed setup tears down its
     // partially created client, server, and temporary storage.
     [[nodiscard]] static std::expected<std::unique_ptr<TestUniverse>, StarException>
-    create(Root& root, Vec2U clientWindowSize, bool force_legacy = false,
-           String const& saved_chunks = {});
+    create(Root& root, Vec2U clientWindowSize, bool forceLegacy = false,
+           String const& savedChunks = {});
     ~TestUniverse();
 
-    [[nodiscard]] std::expected<void, StarException> warpPlayer(WorldId worldId);
-    WorldId currentPlayerWorld() const;
+    [[nodiscard]] std::expected<void, StarException> warp_player(WorldId worldId);
+    WorldId current_player_world() const;
 
     [[nodiscard]] std::expected<void, StarException> update(unsigned times = 1);
     std::shared_ptr<UniverseClient> const& client() const {
-        return m_client;
+        return client_;
     }
     std::shared_ptr<UniverseServer> const& server() const {
-        return m_server;
+        return server_;
     }
     String const& storage_directory() const {
-        return m_storagePath;
+        return storagePath_;
     }
-    std::shared_ptr<WorldClient> worldClient() const;
+    std::shared_ptr<WorldClient> world_client() const;
 
-    [[nodiscard]] std::expected<List<Drawable>, StarException> currentClientDrawables();
+    [[nodiscard]] std::expected<List<Drawable>, StarException> current_client_drawables();
     // Wait for active world sectors and observed NPC/coordinator script schedules,
     // then acknowledge a real post-update world message before rendering.
     [[nodiscard]] std::expected<ReadyWorld, StarException>
-    waitForWorldReady(std::int64_t timeoutMilliseconds = 60000);
+    wait_for_world_ready(std::int64_t timeoutMilliseconds = 60000);
     // Call before releasing the fixture to assert teardown failures. Destruction
     // still completes cleanup, reporting otherwise unobserved errors urgently.
     [[nodiscard]] std::expected<void, StarException> close();
 private:
     explicit TestUniverse(Vec2U clientWindowSize);
-    Vec2U m_clientWindowSize;
-    String m_storagePath;
-    std::shared_ptr<UniverseServer> m_server;
-    std::shared_ptr<UniverseClient> m_client;
-    std::shared_ptr<Player> m_mainPlayer;
+    Vec2U clientWindowSize_;
+    String storagePath_;
+    std::shared_ptr<UniverseServer> server_;
+    std::shared_ptr<UniverseClient> client_;
+    std::shared_ptr<Player> mainPlayer_;
 };
 
 }  // namespace Star

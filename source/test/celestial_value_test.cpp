@@ -83,11 +83,11 @@ TEST(CelestialCoordinate, LegacyWireBytesAndTransactionalHierarchyCheck) {
     CelestialCoordinate const moon({-1, 2, 3}, 4, 5);
     DataStreamBuffer stream;
     ASSERT_TRUE(stream.write(moon));
-    constexpr std::array<unsigned char, 20> wire{255, 255, 255, 255, 0, 0, 0, 2, 0, 0,
+    constexpr std::array<unsigned char, 20> WIRE{255, 255, 255, 255, 0, 0, 0, 2, 0, 0,
                                                  0,   3,   0,   0,   0, 4, 0, 0, 0, 5};
-    ASSERT_EQ(stream.size(), wire.size());
-    for (std::size_t i = 0; i < wire.size(); ++i)
-        EXPECT_EQ(static_cast<unsigned char>(stream.span()[i]), wire[i]);
+    ASSERT_EQ(stream.size(), WIRE.size());
+    for (std::size_t i = 0; i < WIRE.size(); ++i)
+        EXPECT_EQ(static_cast<unsigned char>(stream.span()[i]), WIRE[i]);
     ASSERT_TRUE(stream.seek(0));
     CelestialCoordinate result;
     ASSERT_TRUE(stream.read(result));
@@ -140,8 +140,8 @@ TEST(CelestialParameters, KeepsLegacyNamedAndUnnamedSeededChoices) {
 }
 
 TEST(CelestialParameters, BothRangeEntriesRejectMalformedBounds) {
-    volatile std::uint64_t infinity_bits = 0x7ff0000000000000ull;
-    auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinity_bits));
+    volatile std::uint64_t infinityBits = 0x7ff0000000000000ull;
+    auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinityBits));
     int sample = 0;
     for (JsonArray const& range :
          {JsonArray{}, JsonArray{1}, JsonArray{1, 2, 3}, JsonArray{0, -1}, JsonArray{3.5, 2.5},

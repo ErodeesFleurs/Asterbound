@@ -24,8 +24,8 @@ public:
     private:
         friend class FontTextureGroup;
         [[nodiscard]] std::expected<std::shared_ptr<Font>, StarException>
-        find(std::string_view name) const;
-        CaseInsensitiveStringMap<std::shared_ptr<Font>> m_fonts;
+        find_(std::string_view name) const;
+        CaseInsensitiveStringMap<std::shared_ptr<Font>> fonts_;
     };
 
     struct GlyphTexture {
@@ -35,11 +35,11 @@ public:
         Vec2F offset;
     };
 
-    FontTextureGroup(Root& root, std::shared_ptr<TextureGroup> texture_group);
+    FontTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup);
     [[nodiscard]] std::expected<void, StarException> replace_fonts(FontSet&& fonts,
-                                                                   String const& default_name,
-                                                                   String const& fallback_name,
-                                                                   String const& emoji_name);
+                                                                   String const& defaultName,
+                                                                   String const& fallbackName,
+                                                                   String const& emojiName);
     [[nodiscard]] std::expected<void, StarException> select_font(String const& name);
     [[nodiscard]] std::expected<unsigned, StarException> glyph_width(String::Char c,
                                                                      unsigned size) const;
@@ -85,25 +85,25 @@ private:
         }
     };
     [[nodiscard]] std::expected<std::shared_ptr<Font>, StarException>
-    named_font(std::string_view name) const;
+    named_font_(std::string_view name) const;
     [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Font> const>, StarException>
-    resolve_font(std::shared_ptr<Font> const& active, String::Char c) const;
+    resolve_font_(std::shared_ptr<Font> const& active, String::Char c) const;
     [[nodiscard]] std::expected<unsigned, StarException>
-    glyph_width(std::shared_ptr<Font> const& active, String::Char c, unsigned size) const;
+    glyph_width_(std::shared_ptr<Font> const& active, String::Char c, unsigned size) const;
     [[nodiscard]] std::expected<std::reference_wrapper<GlyphTexture const>, StarException>
-    glyph_texture(std::shared_ptr<Font> const& font, String::Char c, unsigned size,
-                  std::optional<std::reference_wrapper<Directives const>> directives,
-                  GlyphDirectivePolicy policy);
+    glyph_texture_(std::shared_ptr<Font> const& font, String::Char c, unsigned size,
+                   std::optional<std::reference_wrapper<Directives const>> directives,
+                   GlyphDirectivePolicy policy);
 
-    Root& m_root;
-    FontSet m_fonts;
-    String m_font_name;
-    std::shared_ptr<Font> m_active_font;
-    std::shared_ptr<Font> m_default_font;
-    std::shared_ptr<Font> m_fallback_font;
-    std::shared_ptr<Font> m_emoji_font;
-    std::shared_ptr<TextureGroup> m_texture_group;
-    HashMap<GlyphKey, GlyphTexture, GlyphHash, GlyphEqual> m_glyphs;
+    Root& root_;
+    FontSet fonts_;
+    String fontName_;
+    std::shared_ptr<Font> activeFont_;
+    std::shared_ptr<Font> defaultFont_;
+    std::shared_ptr<Font> fallbackFont_;
+    std::shared_ptr<Font> emojiFont_;
+    std::shared_ptr<TextureGroup> textureGroup_;
+    HashMap<GlyphKey, GlyphTexture, GlyphHash, GlyphEqual> glyphs_;
 };
 
 }  // namespace Star

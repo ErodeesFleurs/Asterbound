@@ -137,7 +137,7 @@ TEST(FormattedJsonTest, Parsing) {
     EXPECT_TRUE((*result22).is_type(Json::Type::String));
 }
 
-List<String> keyOrder(FormattedJson const& json) {
+List<String> key_order(FormattedJson const& json) {
     List<String> keys;
     for (JsonElement const& elem : json.elements()) {
         if (std::holds_alternative<ObjectKeyElement>(elem))
@@ -150,7 +150,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     FormattedJson json = FormattedJson::of_type(Json::Type::Object);
     List<String> expectedKeys;
 
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result201 = FormattedJson::create(Json{"bar"});
     ASSERT_TRUE(result201);
@@ -158,7 +158,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result23);
     json = (*result23);
     expectedKeys.push_back("foo");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result202 = FormattedJson::create(Json{"..."});
     ASSERT_TRUE(result202);
@@ -166,7 +166,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result24);
     json = (*result24);
     expectedKeys.push_back("baz");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result203 = FormattedJson::create(Json{"world"});
     ASSERT_TRUE(result203);
@@ -174,7 +174,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result25);
     json = (*result25);
     expectedKeys.insert_at(0, "hello");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result204 = FormattedJson::create(Json{"alal"});
     ASSERT_TRUE(result204);
@@ -182,7 +182,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result26);
     json = (*result26);
     expectedKeys.insert_at(1, "lala");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result205 = FormattedJson::create(Json{"ipsum"});
     ASSERT_TRUE(result205);
@@ -190,7 +190,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result27);
     json = (*result27);
     expectedKeys.insert_at(3, "lorem");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto result206 = FormattedJson::create(Json{"sit amet"});
     ASSERT_TRUE(result206);
@@ -198,7 +198,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     ASSERT_TRUE(result28);
     json = (*result28);
     expectedKeys.push_back("dolor");
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     // If the key already exists, the key order doesn't change.
     auto result207 = FormattedJson::create(Json{123});
@@ -214,7 +214,7 @@ TEST(FormattedJsonTest, ObjectInsertion) {
     auto result31 = (*result30).insert_after("dolor", (*result209), "baz");
     ASSERT_TRUE(result31);
     json = (*result31);
-    EXPECT_EQ(keyOrder(json), expectedKeys);
+    EXPECT_EQ(key_order(json), expectedKeys);
 
     auto numberElement = FormattedJson::create(Json{123});
     ASSERT_TRUE(numberElement);
@@ -727,13 +727,13 @@ TEST(FormattedJsonTest, NumberFormatPreservation) {
 }
 
 TEST(FormattedJsonTest, LargeFlatContainersRetainValuesIndexesAndOldSnapshots) {
-    constexpr std::size_t Count = 4096;
+    constexpr std::size_t COUNT = 4096;
     for (bool object : {false, true}) {
         std::string original = object ? "{" : "[";
         std::string changed = original;
         JsonArray array;
         JsonObject entries;
-        for (std::size_t i = 0; i < Count; ++i) {
+        for (std::size_t i = 0; i < COUNT; ++i) {
             if (i) {
                 original += ',';
                 changed += ',';
@@ -744,7 +744,7 @@ TEST(FormattedJsonTest, LargeFlatContainersRetainValuesIndexesAndOldSnapshots) {
                 changed += '"' + key + "\":";
             }
             original += std::to_string(i);
-            changed += i == Count / 2 ? "-0.00e+0" : std::to_string(i);
+            changed += i == COUNT / 2 ? "-0.00e+0" : std::to_string(i);
             if (object)
                 entries[String(key)] = Json(i);
             else
@@ -770,9 +770,9 @@ TEST(FormattedJsonTest, LargeFlatContainersRetainValuesIndexesAndOldSnapshots) {
         auto replacement = FormattedJson::parse("-0.00e+0");
         ASSERT_TRUE(replacement);
         auto updated =
-            object ? parsed->set("k002048", *replacement) : parsed->set(Count / 2, *replacement);
+            object ? parsed->set("k002048", *replacement) : parsed->set(COUNT / 2, *replacement);
         auto changedCreated =
-            object ? created->set("k002048", *replacement) : created->set(Count / 2, *replacement);
+            object ? created->set("k002048", *replacement) : created->set(COUNT / 2, *replacement);
         ASSERT_TRUE(changedCreated);
         auto createdOriginalText = createdSnapshot.repr();
         ASSERT_TRUE(createdOriginalText);
@@ -781,19 +781,19 @@ TEST(FormattedJsonTest, LargeFlatContainersRetainValuesIndexesAndOldSnapshots) {
         ASSERT_TRUE(updated);
         auto size = updated->size();
         ASSERT_TRUE(size);
-        EXPECT_EQ(*size, Count);
-        for (std::size_t i : {std::size_t(0), Count / 2, Count - 1}) {
+        EXPECT_EQ(*size, COUNT);
+        for (std::size_t i : {std::size_t(0), COUNT / 2, COUNT - 1}) {
             auto key = String(std::format("k{:06}", i));
             auto value = object ? updated->get(key) : updated->get(i);
             auto createdValue = object ? changedCreated->get(key) : changedCreated->get(i);
             ASSERT_TRUE(createdValue);
             auto createdInteger = createdValue->to_json().to_int();
             ASSERT_TRUE(createdInteger);
-            EXPECT_EQ(*createdInteger, i == Count / 2 ? 0 : static_cast<std::int64_t>(i));
+            EXPECT_EQ(*createdInteger, i == COUNT / 2 ? 0 : static_cast<std::int64_t>(i));
             ASSERT_TRUE(value);
             auto integer = value->to_json().to_int();
             ASSERT_TRUE(integer);
-            EXPECT_EQ(*integer, i == Count / 2 ? 0 : static_cast<std::int64_t>(i));
+            EXPECT_EQ(*integer, i == COUNT / 2 ? 0 : static_cast<std::int64_t>(i));
         }
         auto updatedText = updated->repr();
         auto originalText = parsed->repr();
@@ -930,9 +930,9 @@ TEST(FormattedJsonTest, CreateRetainsExactNestedValuesAndFloatingTags) {
     EXPECT_EQ(created->to_json(), expectedInput);
     input = Json();
     oldSnapshot = Json();
-    auto after_source_release = created->repr();
-    ASSERT_TRUE(after_source_release);
-    EXPECT_EQ(*after_source_release, *output);
+    auto afterSourceRelease = created->repr();
+    ASSERT_TRUE(afterSourceRelease);
+    EXPECT_EQ(*afterSourceRelease, *output);
 }
 
 TEST(FormattedJsonTest, Utf8WriterPreservesKeyQuirksAndValueNuls) {
@@ -962,14 +962,14 @@ TEST(FormattedJsonTest, UnicodeFailuresKeepTheirFirstError) {
     ASSERT_FALSE(invalidObject);
     EXPECT_TRUE(invalidObject.error().is<UnicodeException>());
 
-    String invalid_value(std::string_view("text\0\xff", 6));
-    auto invalid_utf8 = utf8_length(invalid_value.utf8());
-    ASSERT_FALSE(invalid_utf8);
-    auto invalid_nested = FormattedJson::create(JsonArray{1, JsonObject{{"value", invalid_value}}});
-    ASSERT_FALSE(invalid_nested);
-    EXPECT_TRUE(invalid_nested.error().is<UnicodeException>());
-    EXPECT_EQ(std::string_view(invalid_nested.error().what()),
-              std::string_view(invalid_utf8.error().what()));
+    String invalidValue(std::string_view("text\0\xff", 6));
+    auto invalidUtf8 = utf8_length(invalidValue.utf8());
+    ASSERT_FALSE(invalidUtf8);
+    auto invalidNested = FormattedJson::create(JsonArray{1, JsonObject{{"value", invalidValue}}});
+    ASSERT_FALSE(invalidNested);
+    EXPECT_TRUE(invalidNested.error().is<UnicodeException>());
+    EXPECT_EQ(std::string_view(invalidNested.error().what()),
+              std::string_view(invalidUtf8.error().what()));
 
     std::string malformed = "{\"a\":,\"b\":\"";
     malformed.push_back(static_cast<char>(0xff));
@@ -979,7 +979,7 @@ TEST(FormattedJsonTest, UnicodeFailuresKeepTheirFirstError) {
     EXPECT_TRUE(parsed.error().is<JsonParsingException>());
     EXPECT_FALSE(parsed.error().is<UnicodeException>());
 
-    auto invalidScalar = FormattedJson::create(Json(invalid_value));
+    auto invalidScalar = FormattedJson::create(Json(invalidValue));
     ASSERT_TRUE(invalidScalar);
     TextBuffer output;
     output.append("unchanged");
@@ -1059,10 +1059,10 @@ TEST(FormattedJsonTest, DirectArrayReprPreservesBytesAndCanReuseSource) {
     ASSERT_TRUE(emitted);
     ASSERT_TRUE(repeated);
     ASSERT_TRUE(document);
-    auto document_text = document->repr();
-    ASSERT_TRUE(document_text);
+    auto documentText = document->repr();
+    ASSERT_TRUE(documentText);
     EXPECT_EQ(emitted->utf8(), expected);
-    EXPECT_EQ(*emitted, *document_text);
+    EXPECT_EQ(*emitted, *documentText);
     EXPECT_EQ(*repeated, *emitted);
 }
 
@@ -1085,16 +1085,16 @@ TEST(FormattedJsonTest, BatchArrayUnicodeFailureDoesNotWritePartialOutput) {
     ASSERT_FALSE(direct);
     EXPECT_TRUE(direct.error().is<UnicodeException>());
     EXPECT_EQ(std::string_view(direct.error().what()), std::string_view(written.error().what()));
-    auto valid_after_failure = FormattedJson::repr_array(std::span(values).first(1));
-    ASSERT_TRUE(valid_after_failure);
-    EXPECT_EQ(*valid_after_failure, "[{ \"value\": 1.00 }]");
+    auto validAfterFailure = FormattedJson::repr_array(std::span(values).first(1));
+    ASSERT_TRUE(validAfterFailure);
+    EXPECT_EQ(*validAfterFailure, "[{ \"value\": 1.00 }]");
 }
 
 TEST(FormattedJsonTest, ErasingAroundCommentRunsPreservesHistoricalTriviaOwnership) {
     struct Case {
-        std::string_view m_input;
-        std::size_t m_index;
-        std::string_view m_expected;
+        std::string_view input;
+        std::size_t index;
+        std::string_view expected;
     };
     for (
         auto const& entry : std::array<Case, 8>{
@@ -1112,31 +1112,31 @@ TEST(FormattedJsonTest, ErasingAroundCommentRunsPreservesHistoricalTriviaOwnersh
              {R"({ /*lead*/ "a":1 /*one*/, /*between*/ "b":2 /*two*/, /*last*/ "c" /*key*/ : /*value*/ 3 /*tail*/ })",
               2, R"({ /*lead*/ "a":1 /*one*/, /*between*/ "b":2 /*two*/ /*tail*/ })"},
              {R"({ /*lead*/ "a" /*key*/ : /*value*/ 1 /*tail*/ })", 0, "{ /*tail*/ }"}}}) {
-        SCOPED_TRACE(entry.m_input);
-        auto parsed = FormattedJson::parse(String(entry.m_input));
+        SCOPED_TRACE(entry.input);
+        auto parsed = FormattedJson::parse(String(entry.input));
         ASSERT_TRUE(parsed);
         auto snapshot = *parsed;
         auto erased = parsed->type() == Json::Type::Array
-                          ? parsed->erase(entry.m_index)
-                          : parsed->erase(List<String>{"a", "b", "c"}[entry.m_index]);
+                          ? parsed->erase(entry.index)
+                          : parsed->erase(List<String>{"a", "b", "c"}[entry.index]);
         ASSERT_TRUE(erased);
         auto output = erased->repr();
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output, entry.m_expected);
-        auto expected = FormattedJson::parse(String(entry.m_expected));
+        EXPECT_EQ(*output, entry.expected);
+        auto expected = FormattedJson::parse(String(entry.expected));
         ASSERT_TRUE(expected);
         EXPECT_EQ(erased->to_json(), expected->to_json());
-        auto original_output = snapshot.repr();
-        ASSERT_TRUE(original_output);
-        EXPECT_EQ(*original_output, entry.m_input);
+        auto originalOutput = snapshot.repr();
+        ASSERT_TRUE(originalOutput);
+        EXPECT_EQ(*originalOutput, entry.input);
     }
 }
 
 TEST(FormattedJsonTest, InsertingAroundCommentRunsPreservesLearnedStyle) {
     struct Case {
-        std::string_view m_input;
-        std::size_t m_index;
-        std::string_view m_expected;
+        std::string_view input;
+        std::size_t index;
+        std::string_view expected;
     };
     for (auto const& entry : std::array<Case, 8>{
              {{"[ /*lead*/ 1, /*between*/ 2 /*tail*/ ]", 0,
@@ -1153,26 +1153,26 @@ TEST(FormattedJsonTest, InsertingAroundCommentRunsPreservesLearnedStyle) {
               {R"({ /*lead*/ "a":1, /*between*/ "b":2 /*tail*/ })", 2,
                R"({ /*lead*/ "a":1, /*between*/ "b":2, /*between*/ "new":9 /*tail*/ })"},
               {"{ /*empty*/ }", 0, R"({ /*empty*/ "new":9 /*empty*/ })"}}}) {
-        SCOPED_TRACE(entry.m_input);
-        auto parsed = FormattedJson::parse(String(entry.m_input));
+        SCOPED_TRACE(entry.input);
+        auto parsed = FormattedJson::parse(String(entry.input));
         auto value = FormattedJson::parse("9");
         ASSERT_TRUE(parsed);
         ASSERT_TRUE(value);
         auto snapshot = *parsed;
-        auto inserted = parsed->type() == Json::Type::Array ? parsed->insert(entry.m_index, *value)
-                        : entry.m_index == 0                ? parsed->prepend("new", *value)
-                        : entry.m_index == 1 ? parsed->insert_before("new", *value, "b")
-                                             : parsed->append("new", *value);
+        auto inserted = parsed->type() == Json::Type::Array ? parsed->insert(entry.index, *value)
+                        : entry.index == 0                  ? parsed->prepend("new", *value)
+                        : entry.index == 1 ? parsed->insert_before("new", *value, "b")
+                                           : parsed->append("new", *value);
         ASSERT_TRUE(inserted);
         auto output = inserted->repr();
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output, entry.m_expected);
-        auto expected = FormattedJson::parse(String(entry.m_expected));
+        EXPECT_EQ(*output, entry.expected);
+        auto expected = FormattedJson::parse(String(entry.expected));
         ASSERT_TRUE(expected);
         EXPECT_EQ(inserted->to_json(), expected->to_json());
-        auto original_output = snapshot.repr();
-        ASSERT_TRUE(original_output);
-        EXPECT_EQ(*original_output, entry.m_input);
+        auto originalOutput = snapshot.repr();
+        ASSERT_TRUE(originalOutput);
+        EXPECT_EQ(*originalOutput, entry.input);
     }
 }
 
@@ -1200,8 +1200,8 @@ TEST(FormattedJsonTest, RepeatedInsertEraseRebuildsRetainEveryRawNumberSpelling)
             EXPECT_EQ(*output, original);
             EXPECT_EQ(current.to_json(), snapshot.to_json());
         }
-        auto original_output = snapshot.repr();
-        ASSERT_TRUE(original_output);
-        EXPECT_EQ(*original_output, original);
+        auto originalOutput = snapshot.repr();
+        ASSERT_TRUE(originalOutput);
+        EXPECT_EQ(*originalOutput, original);
     }
 }

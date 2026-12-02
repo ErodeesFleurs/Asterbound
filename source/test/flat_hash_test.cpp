@@ -20,7 +20,7 @@ import star.list;
 using namespace Star;
 
 namespace {
-constexpr unsigned RandomSampleCount = 4096;
+constexpr unsigned RANDOM_SAMPLE_COUNT = 4096;
 
 struct ParsedMapEntry {
     int key = 0;
@@ -43,8 +43,8 @@ struct CollisionHash {
     }
 };
 
-template <std::size_t Alignment>
-struct alignas(Alignment) FlatMoveOnly {
+template <std::size_t alignment>
+struct alignas(alignment) FlatMoveOnly {
     static int& live_count() {
         static int count = 0;
         return count;
@@ -255,12 +255,12 @@ TEST(FlatHashMap, NonassignableAlignedOwnershipSurvivesDisplacementRehashAndEras
         values.reserve(100);
         for (int key = 4; key < 40; ++key)
             ASSERT_TRUE(values.try_emplace(FlatMoveKey(key), key * 10).second);
-        FlatMoveKey duplicate_key(2);
-        FlatMoveValue duplicate_value(999);
-        auto duplicate = values.try_emplace(std::move(duplicate_key), std::move(duplicate_value));
+        FlatMoveKey duplicateKey(2);
+        FlatMoveValue duplicateValue(999);
+        auto duplicate = values.try_emplace(std::move(duplicateKey), std::move(duplicateValue));
         EXPECT_FALSE(duplicate.second);
-        EXPECT_TRUE(duplicate_key.ownership);
-        EXPECT_TRUE(duplicate_value.ownership);
+        EXPECT_TRUE(duplicateKey.ownership);
+        EXPECT_TRUE(duplicateValue.ownership);
         EXPECT_EQ(duplicate.first->second.id, 20);
         for (auto&& [key, value] : values) {
             EXPECT_EQ(reinterpret_cast<std::uintptr_t>(std::addressof(key)) % alignof(FlatMoveKey),
@@ -314,17 +314,17 @@ TEST(FlatHashSet, NonassignableAlignedKeysSurviveCollisionRelocation) {
 }
 
 TEST(FlatHashMap, ReboundAllocatorsAndFunctorStateSurviveCopiesAndMoves) {
-    FlatAllocatorState first_state;
-    FlatAllocatorState second_state;
+    FlatAllocatorState firstState;
+    FlatAllocatorState secondState;
     using Allocator = FlatTrackingAllocator<int>;
     using MapType = FlatHashMap<int, int, FlatStatefulHash, FlatStatefulEqual, Allocator>;
     {
-        MapType original(0, FlatStatefulHash(17), FlatStatefulEqual(1000), Allocator(first_state));
+        MapType original(0, FlatStatefulHash(17), FlatStatefulEqual(1000), Allocator(firstState));
         for (int key = 0; key < 40; ++key)
             original.try_emplace(key, key * 10);
         original.reserve(200);
-        MapType copy(original, Allocator(second_state));
-        EXPECT_EQ(copy.get_allocator().state, &second_state);
+        MapType copy(original, Allocator(secondState));
+        EXPECT_EQ(copy.get_allocator().state, &secondState);
         EXPECT_EQ(copy.hash_function().salt, 17);
         EXPECT_EQ(copy.key_eq().modulus, 1000);
         EXPECT_EQ(copy.find(1003)->second, 30);
@@ -332,25 +332,25 @@ TEST(FlatHashMap, ReboundAllocatorsAndFunctorStateSurviveCopiesAndMoves) {
         EXPECT_EQ(std::addressof(copy = self), std::addressof(copy));
         EXPECT_EQ(copy, original);
         EXPECT_EQ(copy.size(), 40u);
-        MapType moved(std::move(copy), Allocator(first_state));
-        EXPECT_EQ(moved.get_allocator().state, &first_state);
+        MapType moved(std::move(copy), Allocator(firstState));
+        EXPECT_EQ(moved.get_allocator().state, &firstState);
         EXPECT_TRUE(copy.empty());
         EXPECT_EQ(copy.begin(), copy.end());
         EXPECT_EQ(moved.find(1003)->second, 30);
-        MapType assigned(0, FlatStatefulHash(9), FlatStatefulEqual(1000), Allocator(second_state));
+        MapType assigned(0, FlatStatefulHash(9), FlatStatefulEqual(1000), Allocator(secondState));
         assigned = original;
-        EXPECT_EQ(assigned.get_allocator().state, &second_state);
+        EXPECT_EQ(assigned.get_allocator().state, &secondState);
         EXPECT_EQ(assigned.hash_function().salt, 17);
         EXPECT_EQ(assigned.find(1003)->second, 30);
         assigned = std::move(moved);
-        EXPECT_EQ(assigned.get_allocator().state, &first_state);
+        EXPECT_EQ(assigned.get_allocator().state, &firstState);
         EXPECT_TRUE(moved.empty());
         EXPECT_EQ(assigned.find(1003)->second, 30);
     }
-    EXPECT_EQ(first_state.outstanding, 0);
-    EXPECT_EQ(second_state.outstanding, 0);
-    EXPECT_FALSE(first_state.mismatched);
-    EXPECT_FALSE(second_state.mismatched);
+    EXPECT_EQ(firstState.outstanding, 0);
+    EXPECT_EQ(secondState.outstanding, 0);
+    EXPECT_FALSE(firstState.mismatched);
+    EXPECT_FALSE(secondState.mismatched);
 }
 
 TEST(FlatHashMap, HashesEachInsertionOnceAndReusesStoredHashesAcrossGrowth) {
@@ -370,9 +370,9 @@ TEST(FlatHashMap, HashesEachInsertionOnceAndReusesStoredHashesAcrossGrowth) {
             EXPECT_EQ(counts.calls[previous], 1);
     }
 
-    auto before_reserve = counts.calls;
+    auto beforeReserve = counts.calls;
     values.reserve(1000);
-    EXPECT_EQ(counts.calls, before_reserve);
+    EXPECT_EQ(counts.calls, beforeReserve);
     EXPECT_EQ(values.hash_function().salt, 0x1000u);
     EXPECT_EQ(values.size(), 120u);
 
@@ -421,36 +421,36 @@ TEST(FlatHashTable, InsertWithDoesNotConsumeFactoryOnDuplicate) {
                                 std::allocator<Value>>;
     FlatHashCounts counts;
     Table values(0, FlatPairKey{}, FlatCountingHash{&counts, 0x1000}, std::equal_to<int>{}, {});
-    int factory_calls = 0;
+    int factoryCalls = 0;
 
     for (int key = 0; key < 40; ++key) {
         auto inserted = values.insert_with(key, [&] {
-            ++factory_calls;
+            ++factoryCalls;
             return Value{key, key * 10};
         });
         ASSERT_TRUE(inserted.second);
         EXPECT_EQ(inserted.first->second, key * 10);
         EXPECT_EQ(counts.calls[key], 1);
     }
-    EXPECT_EQ(factory_calls, 40);
+    EXPECT_EQ(factoryCalls, 40);
 
-    auto candidate = [owner = std::make_unique<int>(999), &factory_calls]() mutable {
-        ++factory_calls;
+    auto candidate = [owner = std::make_unique<int>(999), &factoryCalls]() mutable {
+        ++factoryCalls;
         auto consumed = std::move(owner);
         return Value{2, *consumed};
     };
     auto duplicate = values.insert_with(2, std::move(candidate));
     EXPECT_FALSE(duplicate.second);
     EXPECT_EQ(duplicate.first->second, 20);
-    EXPECT_EQ(factory_calls, 40);
+    EXPECT_EQ(factoryCalls, 40);
     EXPECT_EQ(counts.calls[2], 2);
     auto unused = candidate();
     EXPECT_EQ(unused.second, 999);
-    EXPECT_EQ(factory_calls, 41);
+    EXPECT_EQ(factoryCalls, 41);
 
-    auto before_reserve = counts.calls;
+    auto beforeReserve = counts.calls;
     values.reserve(1000);
-    EXPECT_EQ(counts.calls, before_reserve);
+    EXPECT_EQ(counts.calls, beforeReserve);
     for (auto const& [key, value] : values)
         EXPECT_EQ(value, key * 10);
 }
@@ -501,9 +501,9 @@ TEST(FlatHashTable, LookupConstraintsMatchMutableCallsAndContextualEquality) {
     auto found = values.find(7);
     ASSERT_NE(found, values.end());
     EXPECT_EQ(found->second, 70);
-    auto const_found = std::as_const(values).find(7);
-    ASSERT_NE(const_found, std::as_const(values).end());
-    EXPECT_EQ(const_found->second, 70);
+    auto constFound = std::as_const(values).find(7);
+    ASSERT_NE(constFound, std::as_const(values).end());
+    EXPECT_EQ(constFound->second, 70);
     EXPECT_EQ(values.find(8), values.end());
 }
 
@@ -646,7 +646,7 @@ TEST(StringSet, BorrowedLookupPreservesFullByteExtent) {
     StringSet values{key};
     std::string padded = "!" + bytes + "?";
     std::string_view query(padded.data() + 1, bytes.size());
-    StringView star_query(query);
+    StringView starQuery(query);
 
     auto found = values.find(query);
     ASSERT_NE(found, values.end());
@@ -654,24 +654,24 @@ TEST(StringSet, BorrowedLookupPreservesFullByteExtent) {
     EXPECT_EQ(found->utf8(), bytes);
     EXPECT_TRUE(values.contains(query));
     EXPECT_EQ(values.count(query), 1u);
-    EXPECT_NE(values.find(star_query), values.end());
-    EXPECT_TRUE(values.contains(star_query));
-    EXPECT_EQ(values.count(star_query), 1u);
-    auto const& const_values = values;
-    EXPECT_NE(const_values.find(query), const_values.end());
-    EXPECT_NE(const_values.find(star_query), const_values.end());
-    EXPECT_TRUE(const_values.contains(query));
-    EXPECT_TRUE(const_values.contains(star_query));
-    EXPECT_EQ(const_values.count(query), 1u);
-    EXPECT_EQ(const_values.count(star_query), 1u);
+    EXPECT_NE(values.find(starQuery), values.end());
+    EXPECT_TRUE(values.contains(starQuery));
+    EXPECT_EQ(values.count(starQuery), 1u);
+    auto const& constValues = values;
+    EXPECT_NE(constValues.find(query), constValues.end());
+    EXPECT_NE(constValues.find(starQuery), constValues.end());
+    EXPECT_TRUE(constValues.contains(query));
+    EXPECT_TRUE(constValues.contains(starQuery));
+    EXPECT_EQ(constValues.count(query), 1u);
+    EXPECT_EQ(constValues.count(starQuery), 1u);
 
     // A C-string prefix is not the explicit-length key. Neither NUL nor high
     // bytes may terminate or normalize the hash/equality comparison.
     EXPECT_FALSE(values.contains(query.substr(0, 11)));
     padded[112] = static_cast<char>(0xfe);
     EXPECT_EQ(values.find(query), values.end());
-    EXPECT_FALSE(const_values.contains(star_query));
-    EXPECT_EQ(const_values.count(star_query), 0u);
+    EXPECT_FALSE(constValues.contains(starQuery));
+    EXPECT_EQ(constValues.count(starQuery), 0u);
     EXPECT_EQ(values.size(), 1u);
     EXPECT_EQ(values.begin()->utf8(), bytes);
 }
@@ -679,15 +679,15 @@ TEST(StringSet, BorrowedLookupPreservesFullByteExtent) {
 namespace {
 template <typename Container, typename MakeValue, typename Project>
 concept preset_container =
-    requires(Container& values, MakeValue make_value, Project project, int key) {
-        values.insert(make_value(key));
+    requires(Container& values, MakeValue makeValue, Project project, int key) {
+        values.insert(makeValue(key));
         values.erase(values.find(key));
         project(*values.find(key));
     };
 
 template <typename Container, typename MakeValue, typename Project>
 requires preset_container<Container, MakeValue, Project>
-void expect_preset_contract(Container values, MakeValue make_value, Project project) {
+void expect_preset_contract(Container values, MakeValue makeValue, Project project) {
     ASSERT_EQ(values.find(41), values.end());
     ASSERT_EQ(project(*values.find(42)), 42);
     ASSERT_EQ(project(*values.find(63)), 63);
@@ -701,16 +701,16 @@ void expect_preset_contract(Container values, MakeValue make_value, Project proj
     ASSERT_EQ(values.find(42), values.end());
     ASSERT_EQ(values.find(63), values.end());
     ASSERT_EQ(values.size(), 0u);
-    values.insert(make_value(12));
-    values.insert(make_value(24));
+    values.insert(makeValue(12));
+    values.insert(makeValue(24));
     ASSERT_EQ(project(*values.find(12)), 12);
     ASSERT_EQ(values.size(), 2u);
     values.clear();
     ASSERT_EQ(values.find(12), values.end());
     ASSERT_EQ(values.size(), 0u);
-    EXPECT_TRUE(values.insert(make_value(7)).second);
-    EXPECT_TRUE(values.insert(make_value(11)).second);
-    EXPECT_FALSE(values.insert(make_value(7)).second);
+    EXPECT_TRUE(values.insert(makeValue(7)).second);
+    EXPECT_TRUE(values.insert(makeValue(11)).second);
+    EXPECT_FALSE(values.insert(makeValue(7)).second);
     ASSERT_EQ(values.size(), 2u);
     Container copy(values.begin(), values.end());
     ASSERT_EQ(values, copy);
@@ -725,10 +725,10 @@ void expect_preset_contract(Container values, MakeValue make_value, Project proj
 
 template <typename MakeValue>
 requires std::invocable<MakeValue&, Vec2I, unsigned>
-auto random_values(MakeValue make_value) {
+auto random_values(MakeValue makeValue) {
     List<std::invoke_result_t<MakeValue&, Vec2I, unsigned>> values;
-    for (unsigned i = 0; i < RandomSampleCount; ++i)
-        values.push_back(make_value(Vec2I(i * 743202097, i * 205495087), i));
+    for (unsigned i = 0; i < RANDOM_SAMPLE_COUNT; ++i)
+        values.push_back(makeValue(Vec2I(i * 743202097, i * 205495087), i));
     return values;
 }
 
@@ -838,7 +838,7 @@ TEST(FlatHashMap, Random) {
 
 TEST(FlatHashMap, EraseWhileIterating) {
     List<std::pair<Vec2I, int>> values;
-    for (unsigned i = 0; i < RandomSampleCount; ++i)
+    for (unsigned i = 0; i < RANDOM_SAMPLE_COUNT; ++i)
         values.push_back({Vec2I(i * 743202097, i * 205495087), i});
 
     FlatHashMap<Vec2I, int> testMap;
@@ -955,7 +955,7 @@ static_assert(!std::derived_from<HashSet<int>, HashSet<int>::Storage>);
 static_assert(!std::derived_from<StableHashSet<int>, StableHashSet<int>::Storage>);
 
 template <template <typename...> class MapType>
-void expectMapOwnershipContract() {
+void expect_map_ownership_contract() {
     MapType<int, int> values{{1, 10}, {1, 99}, {2, 20}};
     EXPECT_EQ(values.size(), 2u);
     auto borrowed = values.get(1);
@@ -1035,9 +1035,9 @@ void expect_map_reference_slots() {
     using Slot = std::reference_wrapper<int>;
     MapType<int, Slot> values{{1, std::ref(first)}};
     auto slot = values.get(1);
-    auto optional_slot = values.find_ref(1);
+    auto optionalSlot = values.find_ref(1);
     ASSERT_TRUE(slot);
-    ASSERT_TRUE(optional_slot);
+    ASSERT_TRUE(optionalSlot);
     static_assert(
         std::same_as<decltype(slot), std::expected<std::reference_wrapper<Slot>, StarException>>);
     auto const& constant = values;
@@ -1045,9 +1045,9 @@ void expect_map_reference_slots() {
                                std::expected<std::reference_wrapper<Slot const>, StarException>>);
     static_assert(std::same_as<decltype(constant.find_ref(1)),
                                std::optional<std::reference_wrapper<Slot const>>>);
-    EXPECT_EQ(std::addressof(slot->get()), std::addressof(optional_slot->get()));
+    EXPECT_EQ(std::addressof(slot->get()), std::addressof(optionalSlot->get()));
     auto snapshot = values.values();
-    optional_slot->get() = std::ref(second);
+    optionalSlot->get() = std::ref(second);
     EXPECT_EQ(std::addressof(slot->get().get()), std::addressof(second));
     EXPECT_EQ(std::addressof(snapshot[0].get()), std::addressof(first));
     values.clear();
@@ -1129,7 +1129,7 @@ void expect_map_allocator_construction(Container const& original) {
 }
 
 template <typename Container>
-void expectSetAlgebraContract() {
+void expect_set_algebra_contract() {
     Container values{1, 2, 3, 4};
     static_assert(std::same_as<decltype(*values.begin()), typename Container::value_type const&>);
     static_assert(std::same_as<std::ranges::range_reference_t<decltype(values.value_view())>,
@@ -1183,7 +1183,7 @@ struct SetRecordEqual {
 };
 
 template <typename Container>
-void expectSetReplacementContract() {
+void expect_set_replacement_contract() {
     Container values;
     EXPECT_TRUE(values.add(SetRecord{1, 10}));
     EXPECT_FALSE(values.add(SetRecord{1, 20}));
@@ -1211,7 +1211,7 @@ struct OwnedIntEqual {
 };
 
 template <typename Container>
-void expectSetOwnershipTransfer() {
+void expect_set_ownership_transfer() {
     Container values;
     auto owner = std::make_unique<int>(7);
     auto identity = owner.get();
@@ -1247,9 +1247,9 @@ struct FallibleSetValue {
 }  // namespace
 
 TEST(MapComposition, OwnsStorageAndSeparatesBorrowedLookupFromSnapshots) {
-    expectMapOwnershipContract<Map>();
-    expectMapOwnershipContract<HashMap>();
-    expectMapOwnershipContract<StableHashMap>();
+    expect_map_ownership_contract<Map>();
+    expect_map_ownership_contract<HashMap>();
+    expect_map_ownership_contract<StableHashMap>();
 }
 
 TEST(MapComposition, BorrowingReferenceWrappersKeepsSlotIdentity) {
@@ -1284,9 +1284,9 @@ TEST(MapComposition, StableStorageKeepsBorrowedValuesAcrossRehash) {
 }
 
 TEST(SetComposition, OrderedAndHashAlgebraPreserveMembership) {
-    expectSetAlgebraContract<Set<int>>();
-    expectSetAlgebraContract<HashSet<int, CollisionHash>>();
-    expectSetAlgebraContract<StableHashSet<int, CollisionHash>>();
+    expect_set_algebra_contract<Set<int>>();
+    expect_set_algebra_contract<HashSet<int, CollisionHash>>();
+    expect_set_algebra_contract<StableHashSet<int, CollisionHash>>();
     Set<int, std::greater<int>> descending{1, 2, 3, 4};
     Set<int, std::greater<int>> other{2, 4, 5};
     EXPECT_EQ(descending.intersection(other), (Set<int, std::greater<int>>{4, 2}));
@@ -1297,15 +1297,16 @@ TEST(SetComposition, OrderedAndHashAlgebraPreserveMembership) {
 }
 
 TEST(SetComposition, ReplacementUsesEquivalenceRatherThanObjectEquality) {
-    expectSetReplacementContract<Set<SetRecord, SetRecordLess>>();
-    expectSetReplacementContract<HashSet<SetRecord, SetRecordHash, SetRecordEqual>>();
-    expectSetReplacementContract<StableHashSet<SetRecord, SetRecordHash, SetRecordEqual>>();
+    expect_set_replacement_contract<Set<SetRecord, SetRecordLess>>();
+    expect_set_replacement_contract<HashSet<SetRecord, SetRecordHash, SetRecordEqual>>();
+    expect_set_replacement_contract<StableHashSet<SetRecord, SetRecordHash, SetRecordEqual>>();
 }
 
 TEST(SetComposition, TakeTransfersMoveOnlyValues) {
-    expectSetOwnershipTransfer<Set<std::unique_ptr<int>, OwnedIntLess>>();
-    expectSetOwnershipTransfer<HashSet<std::unique_ptr<int>, OwnedIntHash, OwnedIntEqual>>();
-    expectSetOwnershipTransfer<StableHashSet<std::unique_ptr<int>, OwnedIntHash, OwnedIntEqual>>();
+    expect_set_ownership_transfer<Set<std::unique_ptr<int>, OwnedIntLess>>();
+    expect_set_ownership_transfer<HashSet<std::unique_ptr<int>, OwnedIntHash, OwnedIntEqual>>();
+    expect_set_ownership_transfer<
+        StableHashSet<std::unique_ptr<int>, OwnedIntHash, OwnedIntEqual>>();
 }
 
 TEST(MapComposition, CheckedDiagnosticStopsAtFirstValueError) {

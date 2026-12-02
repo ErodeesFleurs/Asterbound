@@ -39,7 +39,7 @@ struct LightingFixture {
     float underground = 42.0f;
 };
 
-std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(Root& root) {
+std::expected<std::shared_ptr<LightingFixture>, StarException> prepare_lighting(Root& root) {
     auto materials = root.material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -82,25 +82,25 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
             radiantSamples.push_back(sample);
     }
     std::vector<ModId> mods{NO_MOD_ID};
-    auto mod_names = fixture->materials->mod_names();
-    std::ranges::sort(mod_names);
-    for (auto const& name : mod_names) {
+    auto modNames = fixture->materials->mod_names();
+    std::ranges::sort(modNames);
+    for (auto const& name : modNames) {
         auto id = fixture->materials->mod_id(name);
         if (!id)
             return std::unexpected(std::move(id.error()));
         mods.push_back(*id);
     }
-    std::vector<LiquidId> liquid_ids;
-    auto liquid_names = fixture->liquids->liquid_names();
-    std::ranges::sort(liquid_names);
-    for (auto const& name : liquid_names) {
+    std::vector<LiquidId> liquidIds;
+    auto liquidNames = fixture->liquids->liquid_names();
+    std::ranges::sort(liquidNames);
+    for (auto const& name : liquidNames) {
         auto id = fixture->liquids->liquid_id(name);
         if (!id)
             return std::unexpected(std::move(id.error()));
         if (*id != EMPTY_LIQUID_ID)
-            liquid_ids.push_back(*id);
+            liquidIds.push_back(*id);
     }
-    if (samples.empty() || radiantSamples.empty() || liquid_ids.empty())
+    if (samples.empty() || radiantSamples.empty() || liquidIds.empty())
         return std::unexpected(StarException(
             "Lighting benchmarks need real materials, radiant materials and liquids"));
 
@@ -137,10 +137,10 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
                                tile.foregroundLightTransparent = false;
                            tile.foregroundHueShift = static_cast<MaterialHue>(key);
                            tile.backgroundHueShift = static_cast<MaterialHue>(key / 3);
-                           tile.liquid =
-                               key % 9 == 0 ? LiquidLevel(liquid_ids[(key / 9) % liquid_ids.size()],
-                                                          (key % 5) * 0.25f)
-                                            : LiquidLevel();
+                           tile.liquid = key % 9 == 0
+                                             ? LiquidLevel(liquidIds[(key / 9) % liquidIds.size()],
+                                                           (key % 5) * 0.25f)
+                                             : LiquidLevel();
                            return {};
                        });
     if (!filled)
@@ -150,8 +150,8 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
 
 // Independent, serial tile-level oracle. In particular unloaded and vertically
 // out-of-world cells retain begin()'s zero values rather than gathering defaults.
-std::expected<void, StarException> gatherReference(LightingFixture const& fixture,
-                                                   CellularLightingCalculator& calculator) {
+std::expected<void, StarException> gather_reference(LightingFixture const& fixture,
+                                                    CellularLightingCalculator& calculator) {
     auto region = calculator.calculation_region();
     for (int x = region.x_min(); x < region.x_max(); ++x) {
         for (int y = region.y_min(); y < region.y_max(); ++y) {
@@ -178,7 +178,8 @@ std::expected<void, StarException> gatherReference(LightingFixture const& fixtur
     return {};
 }
 
-void addFixtureLights(CellularLightingCalculator& calculator, RectI const& query, int sourceKind) {
+void add_fixture_lights(CellularLightingCalculator& calculator, RectI const& query,
+                        int sourceKind) {
     // Fractional positions, beams, hybrid lights and sources just outside the
     // query exercise the production border/obstacle paths as well as interiors.
     for (unsigned i = 0; i < 20; ++i) {
@@ -195,13 +196,14 @@ void addFixtureLights(CellularLightingCalculator& calculator, RectI const& query
     }
 }
 
-bool sameLightmap(Lightmap const& output, std::vector<float> const& reference, RectI const& query) {
+bool same_lightmap(Lightmap const& output, std::vector<float> const& reference,
+                   RectI const& query) {
     auto channels = output.span();
     return output.size() == Vec2U(query.size()) && channels.size() == reference.size() &&
            std::memcmp(channels.data(), reference.data(), channels.size_bytes()) == 0;
 }
 
-std::uint64_t lightDigest(std::span<float const> values) {
+std::uint64_t light_digest(std::span<float const> values) {
     std::uint64_t digest = 14695981039346656037ull;
     for (float value : values) {
         for (auto byte : std::bit_cast<std::array<unsigned char, sizeof(float)>>(value)) {
@@ -214,9 +216,9 @@ std::uint64_t lightDigest(std::span<float const> values) {
 
 enum class LightingWork { Gather, Propagate, GatherAndPropagate };
 
-void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& session,
-                       LightingFixture& fixture, bool monochrome, bool edge, int sourceKind,
-                       bool caller, LightingWork work) {
+void lighting_benchmark(benchmark::State& state, PerformanceBenchmarkSession& session,
+                        LightingFixture& fixture, bool monochrome, bool edge, int sourceKind,
+                        bool caller, LightingWork work) {
     auto rootWorkers = session.root.workers();
     if (!rootWorkers) {
         session.fail(state, rootWorkers.error());
@@ -236,12 +238,12 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
         session.fail(state, begun.error());
         return;
     }
-    auto referenceGathered = gatherReference(fixture, calculator);
+    auto referenceGathered = gather_reference(fixture, calculator);
     if (!referenceGathered) {
         session.fail(state, referenceGathered.error());
         return;
     }
-    addFixtureLights(calculator, query, sourceKind);
+    add_fixture_lights(calculator, query, sourceKind);
     Lightmap output;
     auto referenceCalculated = calculator.calculate(output);
     if (!referenceCalculated) {
@@ -249,7 +251,7 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
         return;
     }
     std::vector<float> reference(std::from_range, output.span());
-    state.SetLabel(std::format("snapshot={:016x}; loaded={}; workers={}", lightDigest(reference),
+    state.SetLabel(std::format("snapshot={:016x}; loaded={}; workers={}", light_digest(reference),
                                fixture.tiles.loaded_sector_count(), workers.worker_count()));
     auto gather = [&]() {
         return gather_client_lighting_tiles(calculator, fixture.tiles, workers, *fixture.materials,
@@ -271,7 +273,7 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
                 session.fail(state, gathered.error());
                 break;
             }
-            addFixtureLights(calculator, query, sourceKind);
+            add_fixture_lights(calculator, query, sourceKind);
         }
         state.ResumeTiming();
         if (work != LightingWork::Propagate) {
@@ -284,7 +286,7 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
         if (work == LightingWork::Gather)
             state.PauseTiming();
         if (work != LightingWork::Propagate)
-            addFixtureLights(calculator, query, sourceKind);
+            add_fixture_lights(calculator, query, sourceKind);
         auto calculated = calculator.calculate(output);
         if (!calculated) {
             session.fail(state, calculated.error());
@@ -292,7 +294,7 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
         }
         if (work != LightingWork::Gather)
             state.PauseTiming();
-        if (!sameLightmap(output, reference, query)) {
+        if (!same_lightmap(output, reference, query)) {
             session.fail(state, "Lighting output differs from the serial tile snapshot");
             break;
         }
@@ -344,20 +346,20 @@ void sector_projection(benchmark::State& state, PerformanceBenchmarkSession& ses
 }  // namespace
 
 std::expected<void, StarException>
-registerLightingPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
-    auto fixture = prepareLighting(session.root);
+register_lighting_performance_benchmarks(PerformanceBenchmarkSession& session) {
+    auto fixture = prepare_lighting(session.root);
     if (!fixture)
         return std::unexpected(std::move(fixture.error()));
-    auto root_workers = session.root.workers();
-    if (!root_workers)
-        return std::unexpected(std::move(root_workers.error()));
+    auto rootWorkers = session.root.workers();
+    if (!rootWorkers)
+        return std::unexpected(std::move(rootWorkers.error()));
     for (auto const& [name, query] :
          std::array{std::pair{"SingleSector", RectI(36, 4, 60, 28)},
                     std::pair{"CrossSector", RectI(52, 20, 76, 44)},
                     std::pair{"Sparse", RectI(0, 0, 48, 32)},  // Sector (0, 0) is unloaded.
                     std::pair{"LargeWrap", RectI(-24, -6, 296, 164)}}) {
         for (bool caller : {true, false}) {
-            auto& workers = caller ? (*fixture)->callerWorkers : root_workers->get();
+            auto& workers = caller ? (*fixture)->callerWorkers : rootWorkers->get();
             auto label = std::format("Sector/Project/{}/{}", name, caller ? "Caller" : "Workers");
             benchmark::RegisterBenchmark(label.c_str(), [&, fixture = *fixture,
                                                          query](benchmark::State& state) {
@@ -374,9 +376,9 @@ registerLightingPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
                 benchmark::RegisterBenchmark(name.c_str(),
                                              [&, fixture = *fixture, monochrome, edge,
                                               caller](benchmark::State& state) {
-                                                 lightingBenchmark(state, session, *fixture,
-                                                                   monochrome, edge, 2, caller,
-                                                                   LightingWork::Gather);
+                                                 lighting_benchmark(state, session, *fixture,
+                                                                    monochrome, edge, 2, caller,
+                                                                    LightingWork::Gather);
                                              })
                     ->Args({32, 24})
                     ->Args({160, 96})
@@ -396,9 +398,9 @@ registerLightingPerformanceBenchmarks(PerformanceBenchmarkSession& session) {
                     benchmark::RegisterBenchmark(name.c_str(),
                                                  [&, fixture = *fixture, monochrome, edge,
                                                   sourceKind, work](benchmark::State& state) {
-                                                     lightingBenchmark(state, session, *fixture,
-                                                                       monochrome, edge, sourceKind,
-                                                                       false, work);
+                                                     lighting_benchmark(state, session, *fixture,
+                                                                        monochrome, edge,
+                                                                        sourceKind, false, work);
                                                  })
                         ->Args({160, 96})
                         ->UseRealTime();

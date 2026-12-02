@@ -93,16 +93,16 @@ public:
     // extend RenderChunkSize + material_render_profile_max_neighbor_distance - 1
     // around the viewing area, then border chunks can continuously change hash,
     // and will be recomputed too often.
-    static unsigned const RenderChunkSize = 16;
-    static unsigned const BorderTileSize =
-        RenderChunkSize + MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE - 1;
+    static unsigned const RENDER_CHUNK_SIZE = 16;
+    static unsigned const BORDER_TILE_SIZE =
+        RENDER_CHUNK_SIZE + MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE - 1;
 
     [[nodiscard]] static std::expected<std::shared_ptr<TilePainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer);
 
     // Adjusts lighting levels for liquids.
     [[nodiscard]] std::expected<void, StarException>
-    adjustLighting(WorldRenderData& renderData) const;
+    adjust_lighting(WorldRenderData& renderData) const;
 
     // Sets up chunk data for every chunk that intersects the rendering region
     // and prepares it for rendering.  Do not call cleanup in between calling
@@ -110,10 +110,10 @@ public:
     [[nodiscard]] std::expected<void, StarException> setup(WorldCamera const& camera,
                                                            WorldRenderData& renderData);
 
-    [[nodiscard]] std::expected<void, StarException> renderBackground(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> renderMidground(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> renderLiquid(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> renderForeground(WorldCamera const& camera);
+    [[nodiscard]] std::expected<void, StarException> render_background(WorldCamera const& camera);
+    [[nodiscard]] std::expected<void, StarException> render_midground(WorldCamera const& camera);
+    [[nodiscard]] std::expected<void, StarException> render_liquid(WorldCamera const& camera);
+    [[nodiscard]] std::expected<void, StarException> render_foreground(WorldCamera const& camera);
 
     // Clears any render data, as well as cleaning up old cached textures and
     // chunks.
@@ -154,51 +154,50 @@ private:
     // the render chunk.
 
     [[nodiscard]] std::expected<std::pair<ChunkHash, ChunkHash>, StarException>
-    chunkHashes(WorldRenderData const& renderData, Vec2I chunkIndex);
+    chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex);
 
-    [[nodiscard]] std::expected<void, StarException> renderTerrainChunks(WorldCamera const& camera,
-                                                                         TerrainLayer terrainLayer);
+    [[nodiscard]] std::expected<void, StarException>
+    render_terrain_chunks_(WorldCamera const& camera, TerrainLayer terrainLayer);
 
     [[nodiscard]] std::expected<std::shared_ptr<TerrainChunk const>, StarException>
-    getTerrainChunk(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
+    get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
     [[nodiscard]] std::expected<std::shared_ptr<LiquidChunk const>, StarException>
-    getLiquidChunk(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
+    get_liquid_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
 
-    [[nodiscard]] std::expected<bool, StarException> produceTerrainPrimitives(
+    [[nodiscard]] std::expected<bool, StarException> produce_terrain_primitives_(
         HashMap<QuadZLevel, List<RenderPrimitive>>& primitives, MaterialPieceResultList& pieces,
-        TerrainLayer terrain_layer, Vec2I const& pos, WorldRenderData const& render_data,
-        std::shared_ptr<Assets const> const& assets, MaterialDatabase const& material_database);
+        TerrainLayer terrainLayer, Vec2I const& pos, WorldRenderData const& renderData,
+        std::shared_ptr<Assets const> const& assets, MaterialDatabase const& materialDatabase);
     [[nodiscard]] std::expected<void, StarException>
-    produceLiquidPrimitives(HashMap<LiquidId, List<RenderPrimitive>>& primitives, Vec2I const& pos,
-                            WorldRenderData const& renderData);
+    produce_liquid_primitives_(HashMap<LiquidId, List<RenderPrimitive>>& primitives,
+                               Vec2I const& pos, WorldRenderData const& renderData);
     [[nodiscard]] std::expected<TexturePtr, StarException>
-    setupTexture(std::shared_ptr<Image const> const& image);
+    setup_texture_(std::shared_ptr<Image const> const& image);
 
-    float liquidDrawLevel(float liquidLevel) const;
+    float liquid_draw_level_(float liquidLevel) const;
 
-    ByteArray m_terrainHashBuffer;
-    ByteArray m_liquidHashBuffer;
+    ByteArray terrainHashBuffer_;
+    ByteArray liquidHashBuffer_;
 
-    List<LiquidInfo> m_liquids;
+    List<LiquidInfo> liquids_;
 
-    std::shared_ptr<Renderer> m_renderer;
-    std::shared_ptr<TextureGroup> m_textureGroup;
+    std::shared_ptr<Renderer> renderer_;
+    std::shared_ptr<TextureGroup> textureGroup_;
 
-    HashTtlCache<TextureKey, TexturePtr, TextureKeyHash> m_textureCache;
+    HashTtlCache<TextureKey, TexturePtr, TextureKeyHash> textureCache_;
     HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<TerrainChunk const>>
-        m_terrainChunkCache;
-    HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<LiquidChunk const>>
-        m_liquidChunkCache;
+        terrainChunkCache_;
+    HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<LiquidChunk const>> liquidChunkCache_;
 
-    List<std::shared_ptr<TerrainChunk const>> m_pendingTerrainChunks;
-    List<std::shared_ptr<LiquidChunk const>> m_pendingLiquidChunks;
-    List<std::shared_ptr<TerrainChunk const>> m_setupTerrainChunks;
-    List<std::shared_ptr<LiquidChunk const>> m_setupLiquidChunks;
+    List<std::shared_ptr<TerrainChunk const>> pendingTerrainChunks_;
+    List<std::shared_ptr<LiquidChunk const>> pendingLiquidChunks_;
+    List<std::shared_ptr<TerrainChunk const>> setupTerrainChunks_;
+    List<std::shared_ptr<LiquidChunk const>> setupLiquidChunks_;
     // Only deduplicates uploads within setup; never retains an extra frame owner.
-    HashMap<std::shared_ptr<Image const>, TexturePtr> m_setupTextures;
+    HashMap<std::shared_ptr<Image const>, TexturePtr> setupTextures_;
 
-    std::optional<Vec2F> m_lastCameraCenter;
-    Vec2F m_cameraPan;
+    std::optional<Vec2F> lastCameraCenter_;
+    Vec2F cameraPan_;
 };
 
 }  // namespace Star

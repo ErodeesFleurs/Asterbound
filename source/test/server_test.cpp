@@ -12,9 +12,13 @@ import star.data_stream_devices;
 import star.data_stream_extra;
 
 import std;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef struct ZSTD_CCtx_s ZSTD_CCtx;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef ZSTD_DCtx ZSTD_DStream;
+// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef ZSTD_CCtx ZSTD_CStream;
 import star.zstd_compression;
 import star.net_compatibility;
@@ -185,7 +189,7 @@ struct WorldServerTestAccess {
         world.tileEntityBreakCheckTimer_ = GameTimer(0.125f);
     }
 
-    static void setConfiguration(WorldServer& world, Json settings) {
+    static void set_configuration(WorldServer& world, Json settings) {
         auto updated = world.serverConfig_.set("fidelitySettings", std::move(settings));
         ASSERT_TRUE(updated) << updated.error().what();
         world.serverConfig_ = std::move(*updated);
@@ -218,7 +222,7 @@ struct WorldServerTestAccess {
 }  // namespace Star
 
 namespace {
-std::expected<std::shared_ptr<WorldServer>, StarException> createSchedulingWorld(Root& root) {
+std::expected<std::shared_ptr<WorldServer>, StarException> create_scheduling_world(Root& root) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -247,16 +251,16 @@ public:
 };
 }  // namespace
 
-const GameTestRegistration first_replica_retry(
+const GameTestRegistration FIRST_REPLICA_RETRY(
     "WorldSnapshot", "FirstVisibilityRetriesUnpublishedPlayer", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto world = createSchedulingWorld(root);
+        auto world = create_scheduling_world(root);
         if (!fixture.check(world.has_value(), "open the server world"))
             return;
         auto close = make_scope_exit(
             [&] { fixture.check((*world)->close().has_value(), "close the server world"); });
-        constexpr ConnectionId owner = MIN_CLIENT_CONNECTION_ID, observer = owner + 1;
-        for (auto connection : {owner, observer}) {
+        constexpr ConnectionId OWNER = MIN_CLIENT_CONNECTION_ID, OBSERVER = OWNER + 1;
+        for (auto connection : {OWNER, OBSERVER}) {
             auto joined =
                 (*world)->add_client(connection, SpawnTargetPosition(Vec2F(1024, 1024)), true);
             if (!fixture.check(joined && *joined, "join the local world") ||
@@ -275,14 +279,14 @@ const GameTestRegistration first_replica_retry(
         if (!fixture.check(donor && (*donor)->finalize_creation(),
                            "create a player with a real identity"))
             return;
-        auto id_range = connection_entity_space(owner);
+        auto idRange = connection_entity_space(OWNER);
         auto store = (*donor)->net_store({});
         auto initial = (*donor)->write_net_state(0, {});
-        if (!fixture.check(id_range && store && initial, "encode the player's creation data"))
+        if (!fixture.check(idRange && store && initial, "encode the player's creation data"))
             return;
-        auto id = id_range->first;
+        auto id = idRange->first;
         if (!fixture.check((*world)
-                               ->handle_incoming_packets(owner,
+                               ->handle_incoming_packets(OWNER,
                                                          {std::make_shared<
                                                              EntityCreatePacket>(EntityType::Player,
                                                                                  *store,
@@ -296,11 +300,11 @@ const GameTestRegistration first_replica_retry(
             return;
         auto identity = replica->unique_id();
         auto send = [&] {
-            return WorldServerTestAccess::snapshot_region(**world, observer, replica->position());
+            return WorldServerTestAccess::snapshot_region(**world, OBSERVER, replica->position());
         };
         unsigned creates = 0;
         auto collect = [&] {
-            auto packets = (*world)->get_outgoing_packets(observer);
+            auto packets = (*world)->get_outgoing_packets(OBSERVER);
             if (!fixture.check(packets.has_value(), "collect visibility packets"))
                 return;
             for (auto const& packet : *packets) {
@@ -334,10 +338,10 @@ const GameTestRegistration first_replica_retry(
         fixture.check(creates == 1, "observer receives exactly one creation after repair");
     });
 
-const GameTestRegistration server_break_clock(
+const GameTestRegistration SERVER_BREAK_CLOCK(
     "GameTimers", "GlobalBreakRequestsFollowElapsedSteps", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto world = createSchedulingWorld(root).value();
+        auto world = create_scheduling_world(root).value();
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         Vec2I const pos(1024, 1024);
         world->generate_region(RectI::with_size(pos - Vec2I(40, 40), {80, 80})).value();
@@ -364,7 +368,7 @@ const GameTestRegistration server_break_clock(
         }
     });
 
-const GameTestRegistration plant_felling(
+const GameTestRegistration PLANT_FELLING(
     "PlantFelling", "WrappedTiesAndRetryAfterSecondPublicationFails", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -377,7 +381,7 @@ const GameTestRegistration plant_felling(
         ASSERT_TRUE(File::write_file(image.take_data(),
                                      File::relative_to(overlay, "plant-felling-tile.png")));
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -387,7 +391,7 @@ const GameTestRegistration plant_felling(
         settings.mixRandomEntropy = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto created = createSchedulingWorld(**root);
+        auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
@@ -396,7 +400,7 @@ const GameTestRegistration plant_felling(
         // Use native ID exhaustion, not a stubbed addEntity: the standing tree and
         // two blockers occupy three of four slots, so the second drop is rejected.
         auto capacity = WorldServerTestAccess::limit_entity_ids(world, 500, 503);
-        auto remove_probes = make_scope_exit([&] {
+        auto removeProbes = make_scope_exit([&] {
             for (auto id : world.entity_ids())
                 EXPECT_TRUE(world.remove_entity(id, false));
         });
@@ -410,7 +414,7 @@ const GameTestRegistration plant_felling(
                               {"kind", structural ? Plant::Stem : Plant::Foliage},
                               {"flip", false}};
         };
-        auto make_plant = [&](Vec2I const& origin, bool ceiling, JsonArray pieces) {
+        auto makePlant = [&](Vec2I const& origin, bool ceiling, JsonArray pieces) {
             return Plant::create(**root, JsonObject{{"tilePosition", json_from_vec2i(origin)},
                                                     {"ceiling", ceiling},
                                                     {"descriptions",
@@ -426,15 +430,15 @@ const GameTestRegistration plant_felling(
                                                     {"fallsWhenDead", true},
                                                     {"pieces", std::move(pieces)}});
         };
-        auto standing_offsets = [](Plant const& plant) {
+        auto standingOffsets = [](Plant const& plant) {
             List<Vec2F> offsets;
             for (auto const& piece : plant.pieces())
                 offsets.push_back(piece.offset);
             return offsets;
         };
-        auto expect_drop = [&](std::shared_ptr<PlantDrop> const& drop, Vec2F const& origin,
-                               bool first, List<Vec2F> const& offsets, RectF const& bounds,
-                               RectF const& stem_bounds) {
+        auto expectDrop = [&](std::shared_ptr<PlantDrop> const& drop, Vec2F const& origin,
+                              bool first, List<Vec2F> const& offsets, RectF const& bounds,
+                              RectF const& stemBounds) {
             ASSERT_TRUE(drop);
             EXPECT_EQ(world.geometry().diff(drop->position(), origin), Vec2F());
             auto wire = drop->net_store();
@@ -444,10 +448,10 @@ const GameTestRegistration plant_felling(
             EXPECT_EQ(stream.read<bool>(), first);
             ASSERT_TRUE(stream.read<String>());  // Description.
             EXPECT_EQ(stream.read<RectF>(), bounds);
-            EXPECT_EQ(stream.read<RectF>(), stem_bounds);
+            EXPECT_EQ(stream.read<RectF>(), stemBounds);
             ASSERT_TRUE(stream.read<float>());  // Rotation rate.
             List<Vec2F> actual;
-            auto read_offsets =
+            auto readOffsets =
                 stream.read_container(actual,
                                       [](DataStream& stream,
                                          Vec2F& offset) -> std::expected<void, StarException> {
@@ -464,20 +468,20 @@ const GameTestRegistration plant_felling(
                                               return std::unexpected(std::move(kind.error()));
                                           return {};
                                       });
-            ASSERT_TRUE(read_offsets) << read_offsets.error().what();
+            ASSERT_TRUE(readOffsets) << readOffsets.error().what();
             EXPECT_EQ(actual, offsets);
         };
 
         auto floor =
-            make_plant({0, 1024}, false,
-                       {piece({0, 0}, 0, true), piece({0, 2}, 8, true), piece({2, 3}, 6, true),
-                        piece({-1, 2}, 3, true), piece({1, 3}, 8, false), piece({1, 1}, 0, false),
-                        piece({-2, 3}, 3, false), piece({3, 4}, 6, false)});
-        auto blocker = make_plant({8, 1024}, false, {piece({0, 0}, 0, true)});
-        auto second_blocker = make_plant({9, 1024}, false, {piece({0, 0}, 0, true)});
+            makePlant({0, 1024}, false,
+                      {piece({0, 0}, 0, true), piece({0, 2}, 8, true), piece({2, 3}, 6, true),
+                       piece({-1, 2}, 3, true), piece({1, 3}, 8, false), piece({1, 1}, 0, false),
+                       piece({-2, 3}, 3, false), piece({3, 4}, 6, false)});
+        auto blocker = makePlant({8, 1024}, false, {piece({0, 0}, 0, true)});
+        auto secondBlocker = makePlant({9, 1024}, false, {piece({0, 0}, 0, true)});
         ASSERT_TRUE(floor) << floor.error().what();
         ASSERT_TRUE(blocker) << blocker.error().what();
-        ASSERT_TRUE(second_blocker) << second_blocker.error().what();
+        ASSERT_TRUE(secondBlocker) << secondBlocker.error().what();
         for (auto const& position :
              {Vec2I(0, 1023), Vec2I(8, 1023), Vec2I(9, 1023), Vec2I(0, 1041)}) {
             auto support = world.modify_server_tile(position);
@@ -486,11 +490,11 @@ const GameTestRegistration plant_felling(
         }
         ASSERT_TRUE(world.add_entity(*floor, 500));
         ASSERT_TRUE(world.add_entity(*blocker, 502));
-        ASSERT_TRUE(world.add_entity(*second_blocker, 503));
+        ASSERT_TRUE(world.add_entity(*secondBlocker, 503));
 
-        constexpr std::uint64_t seed = 271828;
-        (*root)->random().seed(seed);
-        RandomService oracle(seed);
+        constexpr std::uint64_t SEED = 271828;
+        (*root)->random().seed(SEED);
+        RandomService oracle(SEED);
         ASSERT_TRUE(oracle.uniform_float(-0.3f, 0.3f));
         TileDamage const lethal(TileDamageType::Plantish, 2.0f);
         // Different canonical X positions at the same height, with the seam target
@@ -501,9 +505,9 @@ const GameTestRegistration plant_felling(
         EXPECT_NE(std::string_view(failed.error().what()).find("No more entity id space"),
                   std::string_view::npos);
         auto first = as<PlantDrop>(world.entity(501));
-        expect_drop(first, {-0.5f, 1026.0f}, true, {{-0.5f, 0}, {-1.5f, 1}}, RectF({-1, 0}, {1, 2}),
-                    RectF({0, 0}, {1, 1}));
-        EXPECT_EQ(standing_offsets(**floor),
+        expectDrop(first, {-0.5f, 1026.0f}, true, {{-0.5f, 0}, {-1.5f, 1}}, RectF({-1, 0}, {1, 2}),
+                   RectF({0, 0}, {1, 1}));
+        EXPECT_EQ(standingOffsets(**floor),
                   (List<Vec2F>{{0, 0}, {0, 2}, {2, 3}, {1, 3}, {1, 1}, {3, 4}}));
         EXPECT_EQ((*floor)->spaces().contains({-1, 2}), false);
         EXPECT_EQ((*floor)->spaces().contains({0, 2}), true);
@@ -515,33 +519,33 @@ const GameTestRegistration plant_felling(
         ASSERT_TRUE(world.remove_entity(503, false));
         ASSERT_TRUE((*floor)->update(0.0f, 1));  // No new hit or break request.
         EXPECT_EQ(world.entity(501), first);
-        expect_drop(as<PlantDrop>(world.entity(502)), {-0.5f, 1026.0f}, false,
-                    {{2.5f, 1}, {3.5f, 2}}, RectF({3, 1}, {5, 3}), RectF({3, 1}, {4, 2}));
+        expectDrop(as<PlantDrop>(world.entity(502)), {-0.5f, 1026.0f}, false,
+                   {{2.5f, 1}, {3.5f, 2}}, RectF({3, 1}, {5, 3}), RectF({3, 1}, {4, 2}));
         // The last group is constructed only after retry, using remapped indices.
-        expect_drop(as<PlantDrop>(world.entity(503)), {-0.5f, 1026.0f}, false,
-                    {{0.5f, 0}, {1.5f, 1}}, RectF({1, 0}, {3, 2}), RectF({1, 0}, {2, 1}));
-        EXPECT_EQ(standing_offsets(**floor), (List<Vec2F>{{0, 0}, {1, 1}}));
+        expectDrop(as<PlantDrop>(world.entity(503)), {-0.5f, 1026.0f}, false,
+                   {{0.5f, 0}, {1.5f, 1}}, RectF({1, 0}, {3, 2}), RectF({1, 0}, {2, 1}));
+        EXPECT_EQ(standingOffsets(**floor), (List<Vec2F>{{0, 0}, {1, 1}}));
         EXPECT_EQ((*floor)->roots(), (List<Vec2I>{{0, -1}}));
         EXPECT_EQ((*floor)->check_broken(), false);
         EXPECT_EQ((*root)->random().next_u64(), oracle.next_u64());
 
         // Root loss falls from the bottom of the remaining ground piece.
         ASSERT_TRUE(world.remove_entity(501, false));
-        auto removed_support = world.modify_server_tile({0, 1023});
-        ASSERT_TRUE(removed_support && *removed_support);
-        (*removed_support)->get().foreground = EMPTY_MATERIAL_ID;
+        auto removedSupport = world.modify_server_tile({0, 1023});
+        ASSERT_TRUE(removedSupport && *removedSupport);
+        (*removedSupport)->get().foreground = EMPTY_MATERIAL_ID;
         EXPECT_EQ((*floor)->check_broken(), false);
         EXPECT_EQ((*floor)->should_destroy(), true);
-        expect_drop(as<PlantDrop>(world.entity(501)), {0.5f, 1024.0f}, true,
-                    {{-0.5f, 0}, {0.5f, 1}}, RectF({-1, 0}, {1, 2}), RectF({-1, 0}, {0, 1}));
+        expectDrop(as<PlantDrop>(world.entity(501)), {0.5f, 1024.0f}, true, {{-0.5f, 0}, {0.5f, 1}},
+                   RectF({-1, 0}, {1, 2}), RectF({-1, 0}, {0, 1}));
         ASSERT_TRUE(world.remove_entity(500, false));
         ASSERT_TRUE(world.remove_entity(501, false));
         ASSERT_TRUE(world.remove_entity(502, false));
         ASSERT_TRUE(world.remove_entity(503, false));
 
-        auto ceiling = make_plant({0, 1040}, true,
-                                  {piece({0, 0}, 0, true), piece({0, -2}, 8, true),
-                                   piece({-1, -2}, 3, true), piece({1, -3}, 8, false)});
+        auto ceiling = makePlant({0, 1040}, true,
+                                 {piece({0, 0}, 0, true), piece({0, -2}, 8, true),
+                                  piece({-1, -2}, 3, true), piece({1, -3}, 8, false)});
         ASSERT_TRUE(ceiling) << ceiling.error().what();
         ASSERT_TRUE(world.add_entity(*ceiling, 500));
         // The ceiling keeps the first piece-space at equal Y and breaks at its top;
@@ -549,15 +553,15 @@ const GameTestRegistration plant_felling(
         EXPECT_EQ((*ceiling)->damage_tiles({{17, 1034}, {2047, 1038}, {0, 1038}}, {2.0f, 1038.0f},
                                            lethal),
                   true);
-        List<std::shared_ptr<PlantDrop>> ceiling_drops;
+        List<std::shared_ptr<PlantDrop>> ceilingDrops;
         for (auto id : world.entity_ids()) {
             if (auto drop = as<PlantDrop>(world.entity(id)))
-                ceiling_drops.push_back(std::move(drop));
+                ceilingDrops.push_back(std::move(drop));
         }
-        ASSERT_EQ(ceiling_drops.size(), 1u);
-        expect_drop(ceiling_drops.front(), {0.5f, 1039.0f}, true, {{-0.5f, -1}, {0.5f, -2}},
-                    RectF({-1, -2}, {1, 0}), RectF({-1, -1}, {0, 0}));
-        EXPECT_EQ(standing_offsets(**ceiling), (List<Vec2F>{{0, 0}, {-1, -2}}));
+        ASSERT_EQ(ceilingDrops.size(), 1u);
+        expectDrop(ceilingDrops.front(), {0.5f, 1039.0f}, true, {{-0.5f, -1}, {0.5f, -2}},
+                   RectF({-1, -2}, {1, 0}), RectF({-1, -1}, {0, 0}));
+        EXPECT_EQ(standingOffsets(**ceiling), (List<Vec2F>{{0, 0}, {-1, -2}}));
         EXPECT_EQ((*ceiling)->roots(), (List<Vec2I>{{0, 1}}));
     });
 
@@ -568,22 +572,22 @@ public:
     std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
         if (level == LogLevel::Debug && message == "Flushing dungeon into the worldgen.") {
             ++draws;
-            if (draws == notify_draw)
-                return on_draw();
+            if (draws == notifyDraw)
+                return onDraw();
         }
         return {};
     }
 
     unsigned draws = 0;
-    unsigned notify_draw = 3;
-    std::function<std::expected<void, StarException>()> on_draw;
+    unsigned notifyDraw = 3;
+    std::function<std::expected<void, StarException>()> onDraw;
 };
 
 template <typename Result>
 concept placement_test_result =
     std::same_as<Result, std::expected<typename Result::value_type, StarException>>;
 
-const GameTestRegistration micro_dungeon_retry(
+const GameTestRegistration MICRO_DUNGEON_RETRY(
     "MicroDungeonPlacement", "DrawAndTileCursorsSurviveReentrantQueueGrowthAndCompaction",
     [](GameTest& fixture) {
         auto checked = [&](placement_test_result auto const& result, std::string_view label,
@@ -600,37 +604,37 @@ const GameTestRegistration micro_dungeon_retry(
         auto overlay = File::relative_to(*directory, "assets");
         if (!checked(File::create_directory(overlay), "create asset overlay"))
             return;
-        auto write_asset = [&](String const& name, String const& text) {
+        auto writeAsset = [&](String const& name, String const& text) {
             return File::write_file(text, File::relative_to(overlay, name));
         };
-        if (!checked(write_asset("micro-retry.dungeon", R"({
+        if (!checked(writeAsset("micro-retry.dungeon", R"({
       "metadata":{"name":"asterboundTestMicroRetry","species":"generic","anchor":["anchor"]},
       "parts":[{"name":"anchor","rules":[],"def":["tmx","micro-retry.json"]}]
     })"),
                      "write dungeon definition"))
             return;
-        if (!checked(write_asset("micro-retry.json", R"({
+        if (!checked(writeAsset("micro-retry.json", R"({
       "width":3,"height":1,"tilewidth":8,"tileheight":8,"tilesets":[{"source":"/micro-retry-tiles.json","firstgid":1}],
       "layers":[{"type":"tilelayer","name":"front","width":3,"height":1,"data":[1,1,1]}]
     })"),
                      "write dungeon map"))
             return;
-        if (!checked(write_asset("micro-retry-tiles.json",
-                                 R"({"tilecount":1,"tileproperties":{"0":{"surface":"0"}}})"),
+        if (!checked(writeAsset("micro-retry-tiles.json",
+                                R"({"tilecount":1,"tileproperties":{"0":{"surface":"0"}}})"),
                      "write surface tile"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        auto root_result = Root::create(std::move(settings));
-        if (!checked(root_result, "create fixture root"))
+        auto rootResult = Root::create(std::move(settings));
+        if (!checked(rootResult, "create fixture root"))
             return;
-        auto& root = **root_result;
+        auto& root = **rootResult;
         auto assets = root.assets();
         auto materials = root.material_database();
         if (!checked(assets, "load assets") || !checked(materials, "load materials"))
@@ -659,40 +663,40 @@ const GameTestRegistration micro_dungeon_retry(
                     return BiomeItemDistribution::create(**assets, stored);
                 });
         };
-        auto natural_first = distribution(40, -20);
-        auto queued_first = distribution(48, -10);
-        auto queued_retry = distribution(56, 0);
-        auto queued_alternate = distribution(78, 0);
-        auto natural_last = distribution(61, 10);
-        auto queued_reentrant = distribution(85, 5);
-        if (!checked(natural_first, "configure first natural trial") ||
-            !checked(queued_first, "configure first queue trial") ||
-            !checked(queued_retry, "configure failing queue trial") ||
-            !checked(queued_alternate, "configure alternate queue trial") ||
-            !checked(natural_last, "configure last natural trial") ||
-            !checked(queued_reentrant, "configure reentrant queue trial"))
+        auto naturalFirst = distribution(40, -20);
+        auto queuedFirst = distribution(48, -10);
+        auto queuedRetry = distribution(56, 0);
+        auto queuedAlternate = distribution(78, 0);
+        auto naturalLast = distribution(61, 10);
+        auto queuedReentrant = distribution(85, 5);
+        if (!checked(naturalFirst, "configure first natural trial") ||
+            !checked(queuedFirst, "configure first queue trial") ||
+            !checked(queuedRetry, "configure failing queue trial") ||
+            !checked(queuedAlternate, "configure alternate queue trial") ||
+            !checked(naturalLast, "configure last natural trial") ||
+            !checked(queuedReentrant, "configure reentrant queue trial"))
             return;
 
         auto file = File::ephemeral_file(root.random());
         if (!checked(file, "create sector storage"))
             return;
-        auto world_result = WorldServer::create(root, Vec2U{128, 128}, *file);
-        if (!checked(world_result, "create blank world"))
+        auto worldResult = WorldServer::create(root, Vec2U{128, 128}, *file);
+        if (!checked(worldResult, "create blank world"))
             return;
-        auto& world = **world_result;
+        auto& world = **worldResult;
         auto close = make_scope_exit([&] { checked(world.close(), "close world"); });
         auto& storage = WorldServerTestAccess::world_storage(world);
         WorldGenerator generator(world);
-        auto world_template = world.world_template();
+        auto worldTemplate = world.world_template();
         WorldRegion region;
         region.terrainSelectorIndex = 1;
         region.blockBiomeIndex = region.environmentBiomeIndex = 1;
         region.regionLiquids = {};
-        auto layout = [&root, &region](Biome const& biome, bool with_terrain)
+        auto layout = [&root, &region](Biome const& biome, bool withTerrain)
             -> std::expected<std::shared_ptr<WorldLayout>, StarException> {
-            auto biome_json = biome.to_json();
-            if (!biome_json)
-                return std::unexpected(std::move(biome_json.error()));
+            auto biomeJson = biome.to_json();
+            if (!biomeJson)
+                return std::unexpected(std::move(biomeJson.error()));
             JsonObject terrain{{"type", "flatSurface"},
                                {"config", JsonObject{}},
                                {"parameters", JsonObject{{"worldWidth", 128},
@@ -704,11 +708,11 @@ const GameTestRegistration micro_dungeon_retry(
                              {"cells", JsonArray{region.to_json()}}};
             return WorldLayout::create(root,
                                        JsonObject{{"worldSize", JsonArray{128, 128}},
-                                                  {"biomes", JsonArray{std::move(*biome_json)}},
+                                                  {"biomes", JsonArray{std::move(*biomeJson)}},
                                                   {"terrainSelectors",
-                                                   with_terrain ? JsonArray{std::move(terrain)}
-                                                                : JsonArray{}},
-                                                  {"layers", with_terrain
+                                                   withTerrain ? JsonArray{std::move(terrain)}
+                                                               : JsonArray{}},
+                                                  {"layers", withTerrain
                                                                  ? JsonArray{std::move(layer)}
                                                                  : JsonArray{}},
                                                   {"regionBlending", 1},
@@ -717,12 +721,12 @@ const GameTestRegistration micro_dungeon_retry(
         Biome biome;
         biome.mainBlock = *dirt;
         biome.materialHueShift = 37;
-        biome.surfacePlaceables.itemDistributions = {std::move(*natural_first),
-                                                     std::move(*natural_last)};
-        auto starting_layout = layout(biome, true);
-        if (!checked(starting_layout, "create flat terrain"))
+        biome.surfacePlaceables.itemDistributions = {std::move(*naturalFirst),
+                                                     std::move(*naturalLast)};
+        auto startingLayout = layout(biome, true);
+        if (!checked(startingLayout, "create flat terrain"))
             return;
-        world_template->set_world_layout(std::move(*starting_layout));
+        worldTemplate->set_world_layout(std::move(*startingLayout));
         biome.surfacePlaceables.itemDistributions.clear();
 
         // Call the real generation stage directly. Storage-wide invalidation on its
@@ -739,15 +743,15 @@ const GameTestRegistration micro_dungeon_retry(
             return generator.generate_sector_level(storage, sector,
                                                    SectorGenerationLevel::MicroDungeons);
         };
-        auto tile_at = [&](Vec2I const& position) -> ServerTile& {
+        auto tileAt = [&](Vec2I const& position) -> ServerTile& {
             return storage.tile_array()->modify_tile(position).value().get();
         };
         auto painted = [&](Vec2I const& position, DungeonId id) {
-            auto const& tile = tile_at(position);
+            auto const& tile = tileAt(position);
             return tile.foreground == *dirt && tile.background == *dirt &&
                    tile.foregroundHueShift == 37 && tile.dungeonId == id;
         };
-        auto non_dungeon =
+        auto nonDungeon =
             BiomeItemDistribution::create(root,
                                           JsonObject{{"type", "treasureBox"},
                                                      {"treasureBoxSets", JsonArray{"unused"}},
@@ -755,14 +759,14 @@ const GameTestRegistration micro_dungeon_retry(
                                                       JsonObject{{"type", "random"},
                                                                  {"blockProbability", 1}}}},
                                           42);
-        if (!checked(non_dungeon, "configure ordinary biome distribution"))
+        if (!checked(nonDungeon, "configure ordinary biome distribution"))
             return;
         fixture.check(!generator.enqueue_placement({}, 99), "reject an empty queue request");
-        fixture.check(!generator.enqueue_placement({std::move(*non_dungeon)}, 99),
+        fixture.check(!generator.enqueue_placement({std::move(*nonDungeon)}, 99),
                       "reject an ordinary-only queue request");
-        auto first = generator.enqueue_placement({std::move(*queued_first)}, 101);
+        auto first = generator.enqueue_placement({std::move(*queuedFirst)}, 101);
         auto retry =
-            generator.enqueue_placement({std::move(*queued_retry), std::move(*queued_alternate)},
+            generator.enqueue_placement({std::move(*queuedRetry), std::move(*queuedAlternate)},
                                         102);
         if (!checked(first, "enqueue first placement") ||
             !checked(retry, "enqueue retrying placement"))
@@ -770,21 +774,21 @@ const GameTestRegistration micro_dungeon_retry(
 
         // Find the same progress boundary as the dungeon's modified-tile traversal:
         // one tile has been resolved, then the invalid biome index fails replacement.
-        constexpr int painted_y =
+        constexpr int PAINTED_Y =
             47;  // This one-row TMX anchor draws one tile below its selected position.
         Set<Vec2I> footprint;
         for (int x = 55; x <= 57; ++x)
-            footprint.insert(Vec2I{x, painted_y});
+            footprint.insert(Vec2I{x, PAINTED_Y});
         auto order = footprint.values();
         auto done = order[0], fail = order[1], remaining = order[2];
-        tile_at(fail).blockBiomeIndex = 250;
+        tileAt(fail).blockBiomeIndex = 250;
         std::optional<RpcPromise<Vec2I>> appended;
         auto observer = std::make_shared<MicroDungeonFlushObserver>();
         observer->set_level(LogLevel::Debug);
-        observer->on_draw = [&]() -> std::expected<void, StarException> {
+        observer->onDraw = [&]() -> std::expected<void, StarException> {
             if (generate(original))
                 return std::unexpected(StarException("same-sector reentry returned success"));
-            auto added = generator.enqueue_placement({std::move(*queued_reentrant)}, 103);
+            auto added = generator.enqueue_placement({std::move(*queuedReentrant)}, 103);
             if (!added)
                 return std::unexpected(std::move(added.error()));
             appended = std::move(*added);
@@ -792,13 +796,13 @@ const GameTestRegistration micro_dungeon_retry(
                 empty);  // Compacts the earlier fulfilled queue entry while the draw is active.
         };
         root.logger().add_sink(observer);
-        auto remove_observer = make_scope_exit([&] { root.logger().remove_sink(observer); });
+        auto removeObserver = make_scope_exit([&] { root.logger().remove_sink(observer); });
 
         auto failed = generate(original);
         if (!fixture.check(!failed && observer->draws == 3 && appended.has_value(),
                            "fail postprocessing after three native draws") ||
-            !fixture.check(painted(done, 102) && tile_at(fail).foreground == BIOME_MATERIAL_ID &&
-                               tile_at(remaining).foreground == BIOME_MATERIAL_ID,
+            !fixture.check(painted(done, 102) && tileAt(fail).foreground == BIOME_MATERIAL_ID &&
+                               tileAt(remaining).foreground == BIOME_MATERIAL_ID,
                            "stop on the failing tile after completing its predecessor"))
             return;
         fixture.check(first->result().value_or(std::nullopt) == Vec2I{48, 48},
@@ -811,20 +815,20 @@ const GameTestRegistration micro_dungeon_retry(
                           appended->result().value_or(std::nullopt) == Vec2I{85, 48},
                       "fulfill only the reentrant append in the other sector");
         fixture.check(retry->status() == RpcPromiseStatus::Pending &&
-                          tile_at({78, painted_y}).dungeonId == NO_DUNGEON_ID,
+                          tileAt({78, PAINTED_Y}).dungeonId == NO_DUNGEON_ID,
                       "do not draw the suspended request at an alternate anchor");
 
-        tile_at(fail).blockBiomeIndex = 1;
-        tile_at(done).blockBiomeIndex =
+        tileAt(fail).blockBiomeIndex = 1;
+        tileAt(done).blockBiomeIndex =
             250;  // Reprocessing an already committed tile would now fail.
-        auto no_candidates = layout(biome, false);
-        if (!checked(no_candidates, "remove all eligible terrain before retry"))
+        auto noCandidates = layout(biome, false);
+        if (!checked(noCandidates, "remove all eligible terrain before retry"))
             return;
-        world_template->set_world_layout(*no_candidates);
+        worldTemplate->set_world_layout(*noCandidates);
         if (!checked(generate(original), "resume original stage without re-sampling"))
             return;
-        fixture.check(observer->draws == 5 && painted({40, painted_y}, BIOME_MICRO_DUNGEON_ID) &&
-                          painted({61, painted_y}, BIOME_MICRO_DUNGEON_ID),
+        fixture.check(observer->draws == 5 && painted({40, PAINTED_Y}, BIOME_MICRO_DUNGEON_ID) &&
+                          painted({61, PAINTED_Y}, BIOME_MICRO_DUNGEON_ID),
                       "do not redraw the earlier natural trial; draw the retained later trial");
         fixture.check(painted(fail, 102) && painted(remaining, 102) &&
                           retry->result().value_or(std::nullopt) == Vec2I{56, 48},
@@ -834,61 +838,61 @@ const GameTestRegistration micro_dungeon_retry(
             return;
         fixture.check(observer->draws == 5, "no painting or second fulfillment after completion");
 
-        auto natural_retry = distribution(106, 0);
-        if (!checked(natural_retry, "configure suspended natural trial"))
+        auto naturalRetry = distribution(106, 0);
+        if (!checked(naturalRetry, "configure suspended natural trial"))
             return;
-        biome.surfacePlaceables.itemDistributions.push_back(std::move(*natural_retry));
-        auto natural_layout = layout(biome, true);
-        if (!checked(natural_layout, "restore terrain for natural trial"))
+        biome.surfacePlaceables.itemDistributions.push_back(std::move(*naturalRetry));
+        auto naturalLayout = layout(biome, true);
+        if (!checked(naturalLayout, "restore terrain for natural trial"))
             return;
-        world_template->set_world_layout(std::move(*natural_layout));
-        Vec2I const natural_failure{106, painted_y};
-        tile_at(natural_failure).blockBiomeIndex = 250;
-        auto natural_failed = generate(empty);
-        if (!fixture.check(!natural_failed && observer->draws == 6 &&
-                               tile_at(natural_failure).foreground == BIOME_MATERIAL_ID,
+        worldTemplate->set_world_layout(std::move(*naturalLayout));
+        Vec2I const naturalFailure{106, PAINTED_Y};
+        tileAt(naturalFailure).blockBiomeIndex = 250;
+        auto naturalFailed = generate(empty);
+        if (!fixture.check(!naturalFailed && observer->draws == 6 &&
+                               tileAt(naturalFailure).foreground == BIOME_MATERIAL_ID,
                            "suspend a natural draw on the real biome replacement error"))
             return;
-        tile_at(natural_failure).blockBiomeIndex = 1;
-        world_template->set_world_layout(std::move(*no_candidates));
+        tileAt(naturalFailure).blockBiomeIndex = 1;
+        worldTemplate->set_world_layout(std::move(*noCandidates));
         if (!checked(generate(empty), "resume suspended natural draw"))
             return;
         for (int x = 105; x <= 107; ++x)
-            fixture.check(observer->draws == 6 && painted({x, painted_y}, BIOME_MICRO_DUNGEON_ID),
+            fixture.check(observer->draws == 6 && painted({x, PAINTED_Y}, BIOME_MICRO_DUNGEON_ID),
                           "resolve natural tiles exactly once with native dungeon IDs");
 
-        Vec2I const protected_position{40, painted_y};
+        Vec2I const protectedPosition{40, PAINTED_Y};
         // The small world's startup region can already include every sector.
         if (!checked(storage.unload_all(true),
                      "retire loaded sectors before the activation probe") ||
             !checked(storage.load_sector(original), "reload the protected tile's sector") ||
             !checked(world.set_tile_protection(77, true), "protect the probe tile"))
             return;
-        tile_at(protected_position).dungeonId = 77;
-        Vec2I const probe_position{0, 127};
-        auto const probe_sector = storage.tile_array()->sector_for(probe_position);
-        if (!fixture.check(!storage.tile_array()->is_sector_loaded(probe_sector),
+        tileAt(protectedPosition).dungeonId = 77;
+        Vec2I const probePosition{0, 127};
+        auto const probeSector = storage.tile_array()->sector_for(probePosition);
+        if (!fixture.check(!storage.tile_array()->is_sector_loaded(probeSector),
                            "reserve an unloaded sector for nested activation"))
             return;
-        observer->notify_draw = observer->draws + 1;
-        observer->on_draw = [&]() -> std::expected<void, StarException> {
+        observer->notifyDraw = observer->draws + 1;
+        observer->onDraw = [&]() -> std::expected<void, StarException> {
             if (world.place_dungeon("asterboundAbsentDungeon", {110, 48}) ||
-                world.is_tile_protected(protected_position))
+                world.is_tile_protected(protectedPosition))
                 return std::unexpected(
                     StarException("Nested placement did not preserve the outer generation scope"));
-            auto signalled = world.signal_region(RectI::with_size(probe_position, {1, 1}));
+            auto signalled = world.signal_region(RectI::with_size(probePosition, {1, 1}));
             if (!signalled)
                 return std::unexpected(std::move(signalled.error()));
             return {};
         };
-        for (bool protection_enabled : {false, true}) {
-            world.set_tile_protection_enabled(protection_enabled);
-            if (!fixture.check(world.is_tile_protected(protected_position) == protection_enabled,
+        for (bool protectionEnabled : {false, true}) {
+            world.set_tile_protection_enabled(protectionEnabled);
+            if (!fixture.check(world.is_tile_protected(protectedPosition) == protectionEnabled,
                                "establish incoming tile protection"))
                 return;
             auto missing = world.place_dungeon("asterboundAbsentDungeon", {110, 48});
-            if (!fixture.check(!missing && world.is_tile_protected(protected_position) ==
-                                               protection_enabled,
+            if (!fixture.check(!missing &&
+                                   world.is_tile_protected(protectedPosition) == protectionEnabled,
                                "a failed definition lookup must restore the caller's protection "
                                "setting"))
                 return;
@@ -896,26 +900,26 @@ const GameTestRegistration micro_dungeon_retry(
             if (!checked(placed, "place a real dungeon through the server"))
                 return;
             fixture.check(*placed &&
-                              world.is_tile_protected(protected_position) == protection_enabled,
+                              world.is_tile_protected(protectedPosition) == protectionEnabled,
                           "successful placement must restore the caller's protection setting");
         }
-        fixture.check(storage.tile_array()->is_sector_loaded(probe_sector),
+        fixture.check(storage.tile_array()->is_sector_loaded(probeSector),
                       "after a nested failure the outer placement should still load signalled "
                       "sectors synchronously");
     });
 
 }  // namespace
 
-const GameTestRegistration falling_block_world_edges(
+const GameTestRegistration FALLING_BLOCK_WORLD_EDGES(
     "FallingBlocksWorld", "UnloadedSectorEdgesAndWrappedMoves", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         auto facade = FallingBlocksWorld::create(world);
         ASSERT_TRUE(facade) << facade.error().what();
         auto& blocks = **facade;
-        Vec2I source_pos(0, 1024), target_pos(-1, 1023);
+        Vec2I sourcePos(0, 1024), targetPos(-1, 1023);
         auto cell = [](Vec2I const& pos) { return RectI::with_size(pos, {1, 1}); };
         // The player's initial generation radius can include this seam. Start
         // with an empty activation queue and explicitly unload the startup sectors.
@@ -923,19 +927,19 @@ const GameTestRegistration falling_block_world_edges(
         ASSERT_TRUE(WorldServerTestAccess::unload_sectors(world));
         // No synchronous generation: the unloaded source is stationary, yet both
         // it and the distinct sector below it must become active on queue drain.
-        ASSERT_EQ(world.region_active(cell(source_pos)), false);
+        ASSERT_EQ(world.region_active(cell(sourcePos)), false);
         ASSERT_EQ(world.region_active(cell({0, 1023})), false);
-        ASSERT_EQ(blocks.source_behavior(source_pos), FallingBehavior::Stationary);
+        ASSERT_EQ(blocks.source_behavior(sourcePos), FallingBehavior::Stationary);
         ASSERT_TRUE(WorldServerTestAccess::generate_queued_sectors(world));
-        EXPECT_EQ(world.region_active(cell(source_pos)), true);
+        EXPECT_EQ(world.region_active(cell(sourcePos)), true);
         EXPECT_EQ(world.region_active(cell({0, 1023})), true);
 
-        ASSERT_TRUE(world.generate_region(cell(target_pos)));
-        auto source_tile = world.modify_server_tile(source_pos);
-        auto target_tile = world.modify_server_tile({2047, 1023});
-        ASSERT_TRUE(source_tile && *source_tile && target_tile && *target_tile);
-        auto& source = (*source_tile)->get();
-        auto& target = (*target_tile)->get();
+        ASSERT_TRUE(world.generate_region(cell(targetPos)));
+        auto sourceTile = world.modify_server_tile(sourcePos);
+        auto targetTile = world.modify_server_tile({2047, 1023});
+        ASSERT_TRUE(sourceTile && *sourceTile && targetTile && *targetTile);
+        auto& source = (*sourceTile)->get();
+        auto& target = (*targetTile)->get();
         auto materials = fixture.root().material_database();
         ASSERT_TRUE(materials);
         auto sand = (*materials)->material_id("sand");
@@ -946,20 +950,20 @@ const GameTestRegistration falling_block_world_edges(
         source.update_collision(CollisionKind::Block);
         target.foreground = EMPTY_MATERIAL_ID;
         target.update_collision(CollisionKind::None);
-        source.rootSource = source_pos;
-        EXPECT_EQ(blocks.source_behavior(source_pos), FallingBehavior::Stationary);
+        source.rootSource = sourcePos;
+        EXPECT_EQ(blocks.source_behavior(sourcePos), FallingBehavior::Stationary);
         source.rootSource.reset();
-        EXPECT_EQ(blocks.source_behavior(source_pos), FallingBehavior::Cascading);
-        target.rootSource = source_pos;
-        EXPECT_EQ(blocks.target_open(target_pos), false);
+        EXPECT_EQ(blocks.source_behavior(sourcePos), FallingBehavior::Cascading);
+        target.rootSource = sourcePos;
+        EXPECT_EQ(blocks.target_open(targetPos), false);
         target.rootSource.reset();
-        EXPECT_EQ(blocks.target_open(target_pos), true);
+        EXPECT_EQ(blocks.target_open(targetPos), true);
         EXPECT_EQ(blocks.target_open({std::numeric_limits<int>::max(), 1023}), true);
         EXPECT_EQ(blocks.target_open({0, std::numeric_limits<int>::max()}), false);
 
         // An unavailable endpoint must not change the other end. A failed
         // collision lookup must not install the source material or its appearance.
-        auto unavailable = blocks.move_block(source_pos, {0, -1});
+        auto unavailable = blocks.move_block(sourcePos, {0, -1});
         ASSERT_TRUE(unavailable);
         EXPECT_EQ(*unavailable, BlockMoveResult::Unchanged);
         EXPECT_EQ(source.foreground, *sand);
@@ -970,7 +974,7 @@ const GameTestRegistration falling_block_world_edges(
         source.foreground = missing;
         target.foregroundHueShift = 18;
         target.foregroundColorVariant = 1;
-        auto failed = blocks.move_block(source_pos, target_pos);
+        auto failed = blocks.move_block(sourcePos, targetPos);
         ASSERT_FALSE(failed);
         EXPECT_EQ(failed.error().result, BlockMoveResult::Unchanged);
         EXPECT_EQ(source.foreground, missing);
@@ -980,7 +984,7 @@ const GameTestRegistration falling_block_world_edges(
         EXPECT_EQ(target.get_collision(), CollisionKind::None);
 
         source.foreground = *sand;
-        auto moved = blocks.move_block(source_pos, target_pos);
+        auto moved = blocks.move_block(sourcePos, targetPos);
         ASSERT_TRUE(moved) << moved.error().cause.what();
         EXPECT_EQ(*moved, BlockMoveResult::Changed);
         EXPECT_EQ(source.foreground, EMPTY_MATERIAL_ID);
@@ -989,25 +993,25 @@ const GameTestRegistration falling_block_world_edges(
         EXPECT_EQ(target.foregroundHueShift, 29);
         EXPECT_EQ(target.foregroundColorVariant, 3);
         EXPECT_EQ(target.get_collision(), CollisionKind::Block);
-        EXPECT_EQ(blocks.target_open(target_pos), false);
+        EXPECT_EQ(blocks.target_open(targetPos), false);
     });
 
-const GameTestRegistration falling_block_protection(
+const GameTestRegistration FALLING_BLOCK_PROTECTION(
     "FallingBlocksWorld", "ProtectedModOnlyAndMaterialDrops", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         auto facade = FallingBlocksWorld::create(world);
         ASSERT_TRUE(facade);
         auto& blocks = **facade;
-        Vec2I source_pos(1024, 1025), target_pos(1024, 1024);
-        ASSERT_TRUE(world.generate_region(RectI::with_size(target_pos, {1, 2})));
-        auto source_tile = world.modify_server_tile(source_pos);
-        auto target_tile = world.modify_server_tile(target_pos);
-        ASSERT_TRUE(source_tile && *source_tile && target_tile && *target_tile);
-        auto& source = (*source_tile)->get();
-        auto& target = (*target_tile)->get();
+        Vec2I sourcePos(1024, 1025), targetPos(1024, 1024);
+        ASSERT_TRUE(world.generate_region(RectI::with_size(targetPos, {1, 2})));
+        auto sourceTile = world.modify_server_tile(sourcePos);
+        auto targetTile = world.modify_server_tile(targetPos);
+        ASSERT_TRUE(sourceTile && *sourceTile && targetTile && *targetTile);
+        auto& source = (*sourceTile)->get();
+        auto& target = (*targetTile)->get();
         target.dungeonId = 17;
         target.foreground = EMPTY_MATERIAL_ID;
         world.set_tile_protection_enabled(true);
@@ -1030,7 +1034,7 @@ const GameTestRegistration falling_block_protection(
         source.foreground = *sand;
         source.update_collision(CollisionKind::Block);
         source.foregroundMod = *grass;
-        auto stripped = blocks.move_block(source_pos, target_pos);
+        auto stripped = blocks.move_block(sourcePos, targetPos);
         ASSERT_TRUE(stripped) << stripped.error().cause.what();
         EXPECT_EQ(*stripped, BlockMoveResult::Changed);
         EXPECT_EQ(source.foreground, *sand);
@@ -1041,7 +1045,7 @@ const GameTestRegistration falling_block_protection(
 
         // A co-breaking mod and its material emit two distinct item entities.
         source.foregroundMod = *copper;
-        auto broken = blocks.move_block(source_pos, target_pos);
+        auto broken = blocks.move_block(sourcePos, targetPos);
         ASSERT_TRUE(broken) << broken.error().cause.what();
         EXPECT_EQ(*broken, BlockMoveResult::Changed);
         EXPECT_EQ(source.foreground, EMPTY_MATERIAL_ID);
@@ -1052,17 +1056,17 @@ const GameTestRegistration falling_block_protection(
         initial.insert("sand");
         initial.insert("copperore");
         EXPECT_EQ(drops(), initial);
-        auto again = blocks.move_block(source_pos, target_pos);
+        auto again = blocks.move_block(sourcePos, targetPos);
         ASSERT_TRUE(again);
         EXPECT_EQ(*again, BlockMoveResult::Unchanged);
         EXPECT_EQ(drops(), initial);
 
         // A chair occupies empty foreground spaces, independently of rooted
         // material. Probe one of its actual footprint cells, not its bounding box.
-        Vec2I chair_pos(1032, 1024);
-        ASSERT_TRUE(world.generate_region(RectI::with_size(chair_pos - Vec2I(3, 1), {7, 6})));
+        Vec2I chairPos(1032, 1024);
+        ASSERT_TRUE(world.generate_region(RectI::with_size(chairPos - Vec2I(3, 1), {7, 6})));
         for (int x = -3; x <= 3; ++x) {
-            auto floor = world.modify_server_tile(chair_pos + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(chairPos + Vec2I(x, -1));
             ASSERT_TRUE(floor && *floor);
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
@@ -1070,21 +1074,21 @@ const GameTestRegistration falling_block_protection(
         auto objects = fixture.root().object_database();
         ASSERT_TRUE(objects);
         auto chair =
-            (*objects)->create_for_placement(world, "woodenchair", chair_pos, Direction::Left);
+            (*objects)->create_for_placement(world, "woodenchair", chairPos, Direction::Left);
         ASSERT_TRUE(chair && *chair);
         ASSERT_TRUE(world.add_entity(*chair));
         auto spaces = (*chair)->spaces();
         ASSERT_FALSE(spaces.empty());
-        auto occupied_pos = chair_pos + spaces.front();
-        auto occupied = world.get_server_tile(occupied_pos);
+        auto occupiedPos = chairPos + spaces.front();
+        auto occupied = world.get_server_tile(occupiedPos);
         ASSERT_TRUE(occupied);
         ASSERT_EQ(occupied->get().foreground, EMPTY_MATERIAL_ID);
         ASSERT_FALSE(occupied->get().rootSource);
-        EXPECT_EQ(blocks.target_open(occupied_pos), false);
-        EXPECT_EQ(blocks.source_behavior(occupied_pos), FallingBehavior::Stationary);
+        EXPECT_EQ(blocks.target_open(occupiedPos), false);
+        EXPECT_EQ(blocks.source_behavior(occupiedPos), FallingBehavior::Stationary);
     });
 
-const GameTestRegistration falling_block_partial_drop(
+const GameTestRegistration FALLING_BLOCK_PARTIAL_DROP(
     "FallingBlocksWorld", "RetryAfterSecondProtectedDropFails", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1099,7 +1103,7 @@ const GameTestRegistration falling_block_partial_drop(
                 write_file(String(
                                R"([{"op":"add","path":"/itemDrop","value":{"scripts":[false]}}])"),
                            File::relative_to(items, "copperore.item.patch")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -1108,7 +1112,7 @@ const GameTestRegistration falling_block_partial_drop(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto created = createSchedulingWorld(**root);
+        auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
@@ -1116,13 +1120,13 @@ const GameTestRegistration falling_block_partial_drop(
         ASSERT_TRUE(facade);
         auto agent = FallingBlocksAgent::create(*facade, 471, 1);
         ASSERT_TRUE(agent);
-        Vec2I source_pos(1024, 1025), target_pos(1024, 1024);
-        ASSERT_TRUE(world.generate_region(RectI::with_size(target_pos, {1, 2})));
-        auto source_tile = world.modify_server_tile(source_pos);
-        auto target_tile = world.modify_server_tile(target_pos);
-        ASSERT_TRUE(source_tile && *source_tile && target_tile && *target_tile);
-        auto& source = (*source_tile)->get();
-        auto& target = (*target_tile)->get();
+        Vec2I sourcePos(1024, 1025), targetPos(1024, 1024);
+        ASSERT_TRUE(world.generate_region(RectI::with_size(targetPos, {1, 2})));
+        auto sourceTile = world.modify_server_tile(sourcePos);
+        auto targetTile = world.modify_server_tile(targetPos);
+        ASSERT_TRUE(sourceTile && *sourceTile && targetTile && *targetTile);
+        auto& source = (*sourceTile)->get();
+        auto& target = (*targetTile)->get();
         target.dungeonId = 17;
         target.foreground = EMPTY_MATERIAL_ID;
         world.set_tile_protection_enabled(true);
@@ -1136,25 +1140,25 @@ const GameTestRegistration falling_block_partial_drop(
         source.foregroundMod = *copper;
         source.update_collision(CollisionKind::Block);
         auto initial = world.entity_ids().size();
-        (*agent)->visit_location(source_pos);
+        (*agent)->visit_location(sourcePos);
         auto failed = (*agent)->update();
         ASSERT_FALSE(failed);
         EXPECT_EQ(source.foreground, EMPTY_MATERIAL_ID);
         EXPECT_EQ(source.foregroundMod, NO_MOD_ID);
         EXPECT_EQ(target.foreground, EMPTY_MATERIAL_ID);
         ASSERT_EQ(world.entity_ids().size(), initial + 1);
-        unsigned sand_drops = 0;
+        unsigned sandDrops = 0;
         for (auto id : world.entity_ids()) {
             if (auto drop = as<ItemDrop>(world.entity(id)); drop && drop->item()->name() == "sand")
-                ++sand_drops;
+                ++sandDrops;
         }
-        EXPECT_EQ(sand_drops, 1u);
+        EXPECT_EQ(sandDrops, 1u);
         ASSERT_TRUE((*agent)->update());
         ASSERT_TRUE((*agent)->update());
         EXPECT_EQ(world.entity_ids().size(), initial + 1);
     });
 
-const GameTestRegistration serverRun("ServerTest", "Run", [](GameTest& fixture) {
+const GameTestRegistration SERVER_RUN("ServerTest", "Run", [](GameTest& fixture) {
     auto server =
         UniverseServer::create(fixture.root(), fixture.root().to_storage_path("universe"));
     ASSERT_TRUE(server) << server.error().what();
@@ -1167,7 +1171,7 @@ const GameTestRegistration serverRun("ServerTest", "Run", [](GameTest& fixture) 
 });
 
 const GameTestRegistration
-    command_dispatch("ServerTest", "CommandDispatchAndPatchedHelp", [](GameTest& fixture) {
+    COMMAND_DISPATCH("ServerTest", "CommandDispatchAndPatchedHelp", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -1192,7 +1196,7 @@ const GameTestRegistration
     end
   )"),
                                      File::relative_to(overlay, "command_probe.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -1209,8 +1213,8 @@ const GameTestRegistration
         auto processor = CommandProcessor::create(**root, **server);
         ASSERT_TRUE(processor) << processor.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*processor)->close()); });
-        auto expect_reply = [](std::expected<ServerCommandResult, StarException> result,
-                               std::string_view expected) {
+        auto expectReply = [](std::expected<ServerCommandResult, StarException> result,
+                              std::string_view expected) {
             ASSERT_TRUE(result) << result.error().what();
             ASSERT_TRUE(std::holds_alternative<String>(*result));
             EXPECT_EQ(std::get<String>(*result).utf8(), expected);
@@ -1224,46 +1228,46 @@ const GameTestRegistration
 
         // Point queries consult even the admin categories, but stop on the first match.
         // The absent final category is not needed for a non-admin's summary either.
-        expect_reply(user("HeLp", "topic"), "first");
-        expect_reply(user("help", "mod"), "patched command");
-        expect_reply(user("help", "secret"), "admin topic");
-        expect_reply(user("help", ""), "Basic: /help, /topic, /z\nMod: /mod, /topic\nfooter");
+        expectReply(user("HeLp", "topic"), "first");
+        expectReply(user("help", "mod"), "patched command");
+        expectReply(user("help", "secret"), "admin topic");
+        expectReply(user("help", ""), "Basic: /help, /topic, /z\nMod: /mod, /topic\nfooter");
         EXPECT_FALSE(admin("help", ""));
-        expect_reply(user("SpAwNiTeM", ""), "Admin commands disabled on this server.");
-        expect_reply(user("eval", ""),
-                     "The execute server script command can only be used locally.");
-        expect_reply(user("entityeval", ""),
-                     "The execute server entity script command can only be used locally.");
+        expectReply(user("SpAwNiTeM", ""), "Admin commands disabled on this server.");
+        expectReply(user("eval", ""),
+                    "The execute server script command can only be used locally.");
+        expectReply(user("entityeval", ""),
+                    "The execute server entity script command can only be used locally.");
         ASSERT_TRUE((*config)->set("allowAdminCommands", true));
         ASSERT_TRUE((*config)->set("allowAdminCommandsFromAnyone", false));
-        expect_reply(user("spawnitem", ""), "Insufficient privileges to spawn items.");
-        expect_reply(user("disablespawning", ""),
-                     "Insufficient privileges to disable world spawning.");
-        expect_reply(user("whereami", ""), "Your current location is Nowhere");
-        expect_reply(user("whereis", "@nobody"), "Your current location is Nowhere");
-        expect_reply(admin("WHEREAMI", "@nobody"), "No user with specifier @nobody found.");
-        expect_reply(admin("WhereIs", "@nobody"), "No user with specifier @nobody found.");
-        expect_reply(admin("LuaProbe", R"('first two' '' three)"), "LuaProbe:first two||three");
+        expectReply(user("spawnitem", ""), "Insufficient privileges to spawn items.");
+        expectReply(user("disablespawning", ""),
+                    "Insufficient privileges to disable world spawning.");
+        expectReply(user("whereami", ""), "Your current location is Nowhere");
+        expectReply(user("whereis", "@nobody"), "Your current location is Nowhere");
+        expectReply(admin("WHEREAMI", "@nobody"), "No user with specifier @nobody found.");
+        expectReply(admin("WhereIs", "@nobody"), "No user with specifier @nobody found.");
+        expectReply(admin("LuaProbe", R"('first two' '' three)"), "LuaProbe:first two||three");
 
-        expect_reply(admin("TiMeWaRp", ""), "Not enough arguments to /timewarp");
-        expect_reply(admin("timewarp", "later"),
-                     "Could not parse the argument later as a time adjustment");
-        expect_reply(admin("timewarp", "-0"), "You suck at time travel.");
-        expect_reply(admin("timewarp", "-1"), "Great Scott! We can't go back in time!");
-        expect_reply(admin("timewarp", "-1 please"), "And then a step to the right...");
-        expect_reply(admin("timewarp", "1"), "It's just a jump to the left...");
-        expect_reply(admin("enablespawning", ""), "enabling monster spawning failed");
-        expect_reply(admin("disablespawning", ""), "disabling monster spawning failed");
-        expect_reply(admin("spawnitem", "probe 1 ["), "Could not parse item parameters");
-        expect_reply(admin("spawnitem", "probe invalid"), "Could not load item 'probe'");
-        expect_reply(admin("spawntreasure", "probe invalid"), "Could not load item 'probe'");
-        expect_reply(admin("spawnvehicle", "probe []"), "Could not spawn vehicle");
-        expect_reply(admin("spawnstagehand", "probe []"),
-                     "Could not spawn Stagehand of type 'probe []'");
+        expectReply(admin("TiMeWaRp", ""), "Not enough arguments to /timewarp");
+        expectReply(admin("timewarp", "later"),
+                    "Could not parse the argument later as a time adjustment");
+        expectReply(admin("timewarp", "-0"), "You suck at time travel.");
+        expectReply(admin("timewarp", "-1"), "Great Scott! We can't go back in time!");
+        expectReply(admin("timewarp", "-1 please"), "And then a step to the right...");
+        expectReply(admin("timewarp", "1"), "It's just a jump to the left...");
+        expectReply(admin("enablespawning", ""), "enabling monster spawning failed");
+        expectReply(admin("disablespawning", ""), "disabling monster spawning failed");
+        expectReply(admin("spawnitem", "probe 1 ["), "Could not parse item parameters");
+        expectReply(admin("spawnitem", "probe invalid"), "Could not load item 'probe'");
+        expectReply(admin("spawntreasure", "probe invalid"), "Could not load item 'probe'");
+        expectReply(admin("spawnvehicle", "probe []"), "Could not spawn vehicle");
+        expectReply(admin("spawnstagehand", "probe []"),
+                    "Could not spawn Stagehand of type 'probe []'");
     });
 
 const GameTestRegistration
-    universe_directory_lock("ServerTest", "DirectoryLockPrecedesLuaInit", [](GameTest& fixture) {
+    UNIVERSE_DIRECTORY_LOCK("ServerTest", "DirectoryLockPrecedesLuaInit", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -1279,7 +1283,7 @@ const GameTestRegistration
     end
   )"),
                                      File::relative_to(overlay, "lock_probe.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -1316,14 +1320,14 @@ const GameTestRegistration
         EXPECT_EQ((*config)->get("lockProbeCount"), Json(3));
     });
 
-const GameTestRegistration fidelityScheduleIntervalsAndOffsets(
+const GameTestRegistration FIDELITY_SCHEDULE_INTERVALS_AND_OFFSETS(
     "ServerTest", "FidelityScheduleIntervalsAndOffsets", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         using Timing = WorldServerTestAccess::Timing;
-        constexpr std::array<std::string_view, 7> names{"wiringUpdate",
+        constexpr std::array<std::string_view, 7> NAMES{"wiringUpdate",
                                                         "liquidUpdate",
                                                         "fallingBlocksUpdate",
                                                         "blockDamageUpdate",
@@ -1331,22 +1335,22 @@ const GameTestRegistration fidelityScheduleIntervalsAndOffsets(
                                                         "worldStorageGenerate",
                                                         "environmentUpdate"};
         JsonObject medium;
-        for (std::size_t i = 0; i < names.size(); ++i)
-            medium[names[i]] = JsonArray{Json(i + 2), Json(i + 1)};
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", std::move(medium)}});
+        for (std::size_t i = 0; i < NAMES.size(); ++i)
+            medium[NAMES[i]] = JsonArray{Json(i + 2), Json(i + 1)};
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", std::move(medium)}});
 
         // The production thread selects fidelity each tick, even while paused.
         // Each configured interval is returned unchanged for elapsed-time consumers.
         for (std::uint64_t step = 0; step < 32; ++step) {
             ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
-            for (std::size_t i = 0; i < names.size(); ++i) {
+            for (std::size_t i = 0; i < NAMES.size(); ++i) {
                 auto scheduled =
                     WorldServerTestAccess::schedule(*world, static_cast<Timing>(i), step);
                 ASSERT_TRUE(scheduled) << scheduled.error().what();
                 std::optional<unsigned> expected;
                 if ((step + i + 1) % (i + 2) == 0)
                     expected = static_cast<unsigned>(i + 2);
-                EXPECT_EQ(*scheduled, expected) << names[i] << " step " << step;
+                EXPECT_EQ(*scheduled, expected) << NAMES[i] << " step " << step;
             }
         }
 
@@ -1357,9 +1361,9 @@ const GameTestRegistration fidelityScheduleIntervalsAndOffsets(
         EXPECT_EQ(*scheduled, std::optional<unsigned>(2));
     });
 
-const GameTestRegistration fidelityScheduleConfigurationChanges(
+const GameTestRegistration FIDELITY_SCHEDULE_CONFIGURATION_CHANGES(
     "ServerTest", "FidelityScheduleConfigurationChanges", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -1372,7 +1376,7 @@ const GameTestRegistration fidelityScheduleConfigurationChanges(
       "liquidEngineBackgroundProcessingLimit":11, "worldStorageGenerationLevelLimit":13}
   })");
         ASSERT_TRUE(settings) << settings.error().what();
-        WorldServerTestAccess::setConfiguration(*world, *settings);
+        WorldServerTestAccess::set_configuration(*world, *settings);
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto damage = WorldServerTestAccess::schedule(*world, Timing::BlockDamage, 2);
         auto storageTick = WorldServerTestAccess::schedule(*world, Timing::StorageTick, 3);
@@ -1403,15 +1407,12 @@ const GameTestRegistration fidelityScheduleConfigurationChanges(
 
         // Replacing configuration without changing fidelity must invalidate both
         // schedule and optional-limit values, including cached absence.
-        WorldServerTestAccess::setConfiguration(*world,
-                                                JsonObject{
-                                                    {"high",
-                                                     JsonObject{{"blockDamageUpdate",
-                                                                 JsonArray{5, 1}},
-                                                                {"worldStorageTick",
-                                                                 JsonArray{3, 0}},
-                                                                {"worldStorageGenerationLevelLimit",
-                                                                 17}}}});
+        WorldServerTestAccess::
+            set_configuration(*world,
+                              JsonObject{
+                                  {"high", JsonObject{{"blockDamageUpdate", JsonArray{5, 1}},
+                                                      {"worldStorageTick", JsonArray{3, 0}},
+                                                      {"worldStorageGenerationLevelLimit", 17}}}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::High));
         damage = WorldServerTestAccess::schedule(*world, Timing::BlockDamage, 4);
         storageTick = WorldServerTestAccess::schedule(*world, Timing::StorageTick, 3);
@@ -1427,9 +1428,9 @@ const GameTestRegistration fidelityScheduleConfigurationChanges(
         EXPECT_EQ(*generation, std::optional<std::uint64_t>(17));
     });
 
-const GameTestRegistration
-    fidelityScheduleLazyErrors("ServerTest", "FidelityScheduleLazyErrors", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+const GameTestRegistration FIDELITY_SCHEDULE_LAZY_ERRORS(
+    "ServerTest", "FidelityScheduleLazyErrors", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -1441,7 +1442,7 @@ const GameTestRegistration
       "worldStorageGenerationLevelLimit":"bad limit"}
   })");
         ASSERT_TRUE(settings) << settings.error().what();
-        WorldServerTestAccess::setConfiguration(*world, *settings);
+        WorldServerTestAccess::set_configuration(*world, *settings);
         for (unsigned tick = 0; tick < 3; ++tick)
             ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto wiring = WorldServerTestAccess::schedule(*world, Timing::Wiring, 2);
@@ -1468,19 +1469,19 @@ const GameTestRegistration
 
         // A malformed selected configuration retains the old setter error timing:
         // selecting it succeeds; accessing its first field fails.
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", false}});
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", false}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto firstUse = WorldServerTestAccess::schedule(*world, Timing::Wiring, 0);
         ASSERT_FALSE(firstUse);
         EXPECT_TRUE(firstUse.error().is<JsonException>());
 
         WorldServerTestAccess::
-            setConfiguration(*world,
-                             JsonObject{
-                                 {"medium",
-                                  JsonObject{{"environmentUpdate", JsonArray{4, 1}},
-                                             {"liquidEngineBackgroundProcessingLimit", 19},
-                                             {"worldStorageGenerationLevelLimit", Json()}}}});
+            set_configuration(*world,
+                              JsonObject{
+                                  {"medium",
+                                   JsonObject{{"environmentUpdate", JsonArray{4, 1}},
+                                              {"liquidEngineBackgroundProcessingLimit", 19},
+                                              {"worldStorageGenerationLevelLimit", Json()}}}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto repaired = WorldServerTestAccess::schedule(*world, Timing::Environment, 3);
         auto repairedLiquid = WorldServerTestAccess::limit(*world, Limit::Liquid);
@@ -1493,9 +1494,9 @@ const GameTestRegistration
         EXPECT_FALSE(*repairedGeneration);
     });
 
-const GameTestRegistration fidelityScheduleFirstErrorOrder(
+const GameTestRegistration FIDELITY_SCHEDULE_FIRST_ERROR_ORDER(
     "ServerTest", "FidelityScheduleFirstErrorOrder", [](GameTest& fixture) {
-        auto created = createSchedulingWorld(fixture.root());
+        auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -1508,7 +1509,7 @@ const GameTestRegistration fidelityScheduleFirstErrorOrder(
 
         JsonObject medium{{"liquidUpdate", "bad timing"},
                           {"liquidEngineBackgroundProcessingLimit", false}};
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", medium}});
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto missingWiring = world->update(0.025f);
         auto expectedWiring = Json(medium).get("wiringUpdate");
@@ -1519,7 +1520,7 @@ const GameTestRegistration fidelityScheduleFirstErrorOrder(
         EXPECT_EQ(triggered, 1u);  // Earlier timer effects survive the scheduling failure.
 
         medium["wiringUpdate"] = JsonArray{1, 0};
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", medium}});
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto malformedLiquid = world->update(0.025f);
         auto expectedLiquid = json_to_vec2u(Json("bad timing"));
@@ -1530,7 +1531,7 @@ const GameTestRegistration fidelityScheduleFirstErrorOrder(
         EXPECT_EQ(triggered, 1u);
 
         medium["liquidUpdate"] = JsonArray{1, 0};
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", medium}});
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto malformedLimit = world->update(0.025f);
         auto expectedLimit = Json(false).opt_uint();
@@ -1542,7 +1543,7 @@ const GameTestRegistration fidelityScheduleFirstErrorOrder(
         // On step 4 this liquid interval does not run: its invalid limit must not
         // mask the missing falling-block timing that is actually used next.
         medium["liquidUpdate"] = JsonArray{3, 0};
-        WorldServerTestAccess::setConfiguration(*world, JsonObject{{"medium", medium}});
+        WorldServerTestAccess::set_configuration(*world, JsonObject{{"medium", medium}});
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::Medium));
         auto missingFalling = world->update(0.025f);
         auto expectedFalling = Json(medium).get("fallingBlocksUpdate");
@@ -1557,9 +1558,9 @@ namespace {
 
 struct PlantEffectSink : NullRenderCallback {
     std::expected<void, StarException> add_particle(Particle&& particle) override {
-        if (reject_at == accepted.size()) {
-            reject_at.reset();
-            rejected_particle = particle.position;
+        if (rejectAt == accepted.size()) {
+            rejectAt.reset();
+            rejectedParticle = particle.position;
             return std::unexpected(StarException("Reject plant particle"));
         }
         accepted += 'p';
@@ -1568,9 +1569,9 @@ struct PlantEffectSink : NullRenderCallback {
     }
 
     std::expected<void, StarException> add_audio(std::shared_ptr<AudioInstance> audio) override {
-        if (reject_at == accepted.size()) {
-            reject_at.reset();
-            rejected_audio = std::move(audio);
+        if (rejectAt == accepted.size()) {
+            rejectAt.reset();
+            rejectedAudio = std::move(audio);
             return std::unexpected(StarException("Reject plant sound"));
         }
         accepted += 'a';
@@ -1578,9 +1579,9 @@ struct PlantEffectSink : NullRenderCallback {
         return {};
     }
 
-    std::optional<std::size_t> reject_at;
-    std::optional<Vec2F> rejected_particle;
-    std::shared_ptr<AudioInstance> rejected_audio;
+    std::optional<std::size_t> rejectAt;
+    std::optional<Vec2F> rejectedParticle;
+    std::shared_ptr<AudioInstance> rejectedAudio;
     std::string accepted;
     List<Vec2F> particles;
     List<std::shared_ptr<AudioInstance>> sounds;
@@ -1588,7 +1589,7 @@ struct PlantEffectSink : NullRenderCallback {
 
 std::expected<std::unique_ptr<Root>, StarException>
 plant_test_root(GameTest& fixture, String const& directory, String const& overlay = {}) {
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     if (!overlay.empty())
         settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
@@ -1617,7 +1618,7 @@ Json plant_test_particles(float density) {
     return JsonObject{{"density", density}, {"options", JsonArray{JsonObject{{"type", "ember"}}}}};
 }
 
-const GameTestRegistration plant_item_delivery(
+const GameTestRegistration PLANT_ITEM_DELIVERY(
     "PlantDrop", "RetriesSecondNativeItemPublicationAndPreservesSaplingAndRng",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1627,7 +1628,7 @@ const GameTestRegistration plant_item_delivery(
         ASSERT_TRUE(root) << root.error().what();
         ASSERT_TRUE((*root)->item_database());
         ASSERT_TRUE((*root)->image_metadata_database());
-        auto created = createSchedulingWorld(**root);
+        auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
@@ -1640,19 +1641,19 @@ const GameTestRegistration plant_item_delivery(
                                              {"hitGround", plant_test_sounds()}}}};
         // Vanilla's builder treats the empty string as a named foliage in Lua.
         // Use its stock stem/foliage pair, but distinguish both authored hue shifts.
-        Json sapling_config = JsonObject{{"stemName", "pineytree"},
-                                         {"stemHueShift", 12},
-                                         {"foliageName", "pinefoliage"},
-                                         {"foliageHueShift", 31}};
-        std::array<Vec2F, 2> baseline_positions;
-        std::uint64_t baseline_rng = 0;
-        for (bool reject_second : {false, true}) {
+        Json saplingConfig = JsonObject{{"stemName", "pineytree"},
+                                        {"stemHueShift", 12},
+                                        {"foliageName", "pinefoliage"},
+                                        {"foliageHueShift", 31}};
+        std::array<Vec2F, 2> baselinePositions;
+        std::uint64_t baselineRng = 0;
+        for (bool rejectSecond : {false, true}) {
             auto ids = WorldServerTestAccess::limit_entity_ids(world, 500, 502);
             auto drop = PlantDrop::create(**root, {plant_drop_piece()}, origin, {}, "plant test",
-                                          true, config, {}, sapling_config, true, 0);
+                                          true, config, {}, saplingConfig, true, 0);
             ASSERT_TRUE(drop) << drop.error().what();
             ASSERT_TRUE(world.add_entity(*drop, 500));
-            if (reject_second) {
+            if (rejectSecond) {
                 auto filler = PlantDrop::create(**root, {plant_drop_piece()}, origin, {}, "filler",
                                                 true, {}, {}, {}, false, 0);
                 ASSERT_TRUE(filler);
@@ -1660,15 +1661,15 @@ const GameTestRegistration plant_item_delivery(
             }
             (*root)->random().seed(0x5a5011);
             auto landed = (*drop)->update(5001.0f, 1);
-            if (reject_second) {
+            if (rejectSecond) {
                 ASSERT_FALSE(landed);
                 EXPECT_EQ((*drop)->should_destroy(), false);
-                auto rejected_store = (*drop)->net_store();
-                auto rejected_state = (*drop)->snapshot_net_state();
-                ASSERT_TRUE(rejected_store && rejected_state);
-                auto observed = PlantDrop::create(**root, *rejected_store);
+                auto rejectedStore = (*drop)->net_store();
+                auto rejectedState = (*drop)->snapshot_net_state();
+                ASSERT_TRUE(rejectedStore && rejectedState);
+                auto observed = PlantDrop::create(**root, *rejectedStore);
                 ASSERT_TRUE(observed);
-                ASSERT_TRUE((*observed)->read_net_state(rejected_state->first));
+                ASSERT_TRUE((*observed)->read_net_state(rejectedState->first));
                 EXPECT_EQ((*observed)->should_destroy(), false);
                 // The first drop is present while the second still owns its retry slot.
                 ASSERT_TRUE(as<ItemDrop>(world.entity(501)));
@@ -1683,24 +1684,24 @@ const GameTestRegistration plant_item_delivery(
             auto dirt = as<ItemDrop>(world.entity(501));
             auto sapling = as<ItemDrop>(world.entity(502));
             ASSERT_TRUE(dirt && dirt->item() && sapling && sapling->item());
-            auto dirt_item = dirt->item()->descriptor();
-            auto sapling_item = sapling->item()->descriptor();
-            EXPECT_EQ(dirt_item.name(), String("dirtmaterial"));
-            EXPECT_EQ(dirt_item.count(), 7u);
-            EXPECT_EQ(sapling_item.name(), String("sapling"));
-            EXPECT_EQ(sapling_item.count(), 2u);
-            EXPECT_EQ(sapling_item.parameters().get_string("stemName"), String("pineytree"));
-            EXPECT_EQ(sapling_item.parameters().get_string("foliageName"), String("pinefoliage"));
-            EXPECT_EQ(sapling_item.parameters().get_int("stemHueShift"), 12);
-            EXPECT_EQ(sapling_item.parameters().get_int("foliageHueShift"), 31);
+            auto dirtItem = dirt->item()->descriptor();
+            auto saplingItem = sapling->item()->descriptor();
+            EXPECT_EQ(dirtItem.name(), String("dirtmaterial"));
+            EXPECT_EQ(dirtItem.count(), 7u);
+            EXPECT_EQ(saplingItem.name(), String("sapling"));
+            EXPECT_EQ(saplingItem.count(), 2u);
+            EXPECT_EQ(saplingItem.parameters().get_string("stemName"), String("pineytree"));
+            EXPECT_EQ(saplingItem.parameters().get_string("foliageName"), String("pinefoliage"));
+            EXPECT_EQ(saplingItem.parameters().get_int("stemHueShift"), 12);
+            EXPECT_EQ(saplingItem.parameters().get_int("foliageHueShift"), 31);
             std::array positions{dirt->position(), sapling->position()};
-            auto next_rng = (*root)->random().next_u64();
-            if (reject_second) {
-                EXPECT_EQ(positions, baseline_positions);
-                EXPECT_EQ(next_rng, baseline_rng);
+            auto nextRng = (*root)->random().next_u64();
+            if (rejectSecond) {
+                EXPECT_EQ(positions, baselinePositions);
+                EXPECT_EQ(nextRng, baselineRng);
             } else {
-                baseline_positions = positions;
-                baseline_rng = next_rng;
+                baselinePositions = positions;
+                baselineRng = nextRng;
             }
 
             auto store = (*drop)->net_store();
@@ -1728,7 +1729,7 @@ const GameTestRegistration plant_item_delivery(
         EXPECT_EQ(world.entity_ids().size(), 1u);
     });
 
-const GameTestRegistration plant_effect_delivery(
+const GameTestRegistration PLANT_EFFECT_DELIVERY(
     "PlantDrop", "FallingAndStandingEffectsRetryOnlyRejectedOutput", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1737,7 +1738,7 @@ const GameTestRegistration plant_effect_delivery(
         ASSERT_TRUE(root) << root.error().what();
         ASSERT_TRUE((*root)->particle_database());
         ASSERT_TRUE((*root)->image_metadata_database());
-        auto created = createSchedulingWorld(**root);
+        auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
@@ -1749,7 +1750,7 @@ const GameTestRegistration plant_effect_delivery(
                                                 {"damageTree", plant_test_particles(2.0f)}}},
                        {"sounds", JsonObject{{"breakTree", plant_test_sounds()},
                                              {"damageTree", plant_test_sounds()}}}};
-        Json standing_store =
+        Json standingStore =
             JsonObject{{"tilePosition", json_from_vec2i(tile)},
                        {"ceiling", false},
                        {"ephemeral", false},
@@ -1770,15 +1771,15 @@ const GameTestRegistration plant_effect_delivery(
                                                        {"flip", false}}}}};
 
         for (bool standing : {false, true}) {
-            std::string baseline_trace;
-            List<Vec2F> baseline_particles;
-            std::uint64_t baseline_rng = 0;
-            for (auto reject_at :
+            std::string baselineTrace;
+            List<Vec2F> baselineParticles;
+            std::uint64_t baselineRng = 0;
+            for (auto rejectAt :
                  std::array<std::optional<std::size_t>, 3>{std::nullopt, standing ? 1u : 2u,
                                                            standing ? 2u : 1u}) {
                 std::shared_ptr<Entity> entity;
                 if (standing) {
-                    auto plant = Plant::create(**root, standing_store);
+                    auto plant = Plant::create(**root, standingStore);
                     ASSERT_TRUE(plant) << plant.error().what();
                     ASSERT_TRUE((*plant)->init(world, 500, EntityMode::Master));
                     ASSERT_TRUE(
@@ -1794,45 +1795,45 @@ const GameTestRegistration plant_effect_delivery(
                 }
                 (*root)->random().seed(0x115011);
                 PlantEffectSink sink;
-                sink.reject_at = reject_at;
+                sink.rejectAt = rejectAt;
                 auto collected = entity->collect_render_events(sink);
-                if (reject_at) {
+                if (rejectAt) {
                     ASSERT_FALSE(collected);
-                    ASSERT_EQ(sink.accepted.size(), *reject_at);
-                    auto particle_index = sink.particles.size();
-                    auto audio_index = sink.sounds.size();
+                    ASSERT_EQ(sink.accepted.size(), *rejectAt);
+                    auto particleIndex = sink.particles.size();
+                    auto audioIndex = sink.sounds.size();
                     ASSERT_TRUE(entity->collect_render_events(sink));
-                    if (sink.rejected_particle) {
-                        ASSERT_LT(particle_index, sink.particles.size());
-                        EXPECT_EQ(sink.particles[particle_index], *sink.rejected_particle);
+                    if (sink.rejectedParticle) {
+                        ASSERT_LT(particleIndex, sink.particles.size());
+                        EXPECT_EQ(sink.particles[particleIndex], *sink.rejectedParticle);
                     } else {
-                        ASSERT_TRUE(sink.rejected_audio);
-                        ASSERT_LT(audio_index, sink.sounds.size());
-                        EXPECT_EQ(sink.sounds[audio_index], sink.rejected_audio);
+                        ASSERT_TRUE(sink.rejectedAudio);
+                        ASSERT_LT(audioIndex, sink.sounds.size());
+                        EXPECT_EQ(sink.sounds[audioIndex], sink.rejectedAudio);
                     }
                 } else {
                     ASSERT_TRUE(collected) << collected.error().what();
                 }
-                auto next_rng = (*root)->random().next_u64();
-                if (reject_at) {
-                    EXPECT_EQ(sink.accepted, baseline_trace);
-                    EXPECT_EQ(sink.particles, baseline_particles);
-                    EXPECT_EQ(next_rng, baseline_rng);
+                auto nextRng = (*root)->random().next_u64();
+                if (rejectAt) {
+                    EXPECT_EQ(sink.accepted, baselineTrace);
+                    EXPECT_EQ(sink.particles, baselineParticles);
+                    EXPECT_EQ(nextRng, baselineRng);
                 } else {
                     ASSERT_TRUE(sink.accepted.starts_with(standing ? "ppa" : "aapp"));
-                    baseline_trace = sink.accepted;
-                    baseline_particles = sink.particles;
-                    baseline_rng = next_rng;
+                    baselineTrace = sink.accepted;
+                    baselineParticles = sink.particles;
+                    baselineRng = nextRng;
                 }
                 ASSERT_TRUE(entity->collect_render_events(sink));
-                EXPECT_EQ(sink.accepted, baseline_trace);
+                EXPECT_EQ(sink.accepted, baselineTrace);
                 if (standing)
                     ASSERT_TRUE(entity->uninit());
             }
         }
     });
 
-const GameTestRegistration plant_particle_budget(
+const GameTestRegistration PLANT_PARTICLE_BUDGET(
     "PlantDrop", "SparseSamplesResumeAndTransparentOrInvalidInputsTerminate",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1840,17 +1841,17 @@ const GameTestRegistration plant_particle_budget(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        constexpr unsigned width_in_tiles = 16;
-        for (bool opaque_edge : {false, true}) {
-            Image image(width_in_tiles * TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
+        constexpr unsigned WIDTH_IN_TILES = 16;
+        for (bool opaqueEdge : {false, true}) {
+            Image image(WIDTH_IN_TILES * TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
             for (unsigned y = 0; y < TILE_PIXELS; ++y)
-                for (unsigned x = 0; x < width_in_tiles * TILE_PIXELS; ++x)
+                for (unsigned x = 0; x < WIDTH_IN_TILES * TILE_PIXELS; ++x)
                     ASSERT_TRUE(
                         image.set(x, y,
-                                  Vec4B(255, 255, 255, opaque_edge && x < TILE_PIXELS ? 255 : 0)));
+                                  Vec4B(255, 255, 255, opaqueEdge && x < TILE_PIXELS ? 255 : 0)));
             Buffer png;
             ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
-            auto name = opaque_edge ? String("plant-sparse.png") : String("plant-transparent.png");
+            auto name = opaqueEdge ? String("plant-sparse.png") : String("plant-transparent.png");
             ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, name)));
         }
         auto root = plant_test_root(fixture, *directory, overlay);
@@ -1858,46 +1859,46 @@ const GameTestRegistration plant_particle_budget(
         ASSERT_TRUE((*root)->particle_database());
         ASSERT_TRUE((*root)->image_metadata_database());
 
-        auto create_drop = [&](String image, float density) {
+        auto createDrop = [&](String image, float density) {
             Json config =
                 JsonObject{{"particles", JsonObject{{"breakTree", plant_test_particles(density)}}}};
             return PlantDrop::create(**root, {plant_drop_piece(std::move(image))}, {}, {}, "sparse",
                                      true, config, {}, {}, false, 0);
         };
         // Select a deterministic stream whose first hit cannot fit the initial tick.
-        std::optional<std::uint64_t> sparse_seed;
-        for (std::uint64_t seed = 0; seed < 64 && !sparse_seed; ++seed) {
+        std::optional<std::uint64_t> sparseSeed;
+        for (std::uint64_t seed = 0; seed < 64 && !sparseSeed; ++seed) {
             RandomSource sample(seed);
             for (std::size_t attempt = 1; attempt <= 1024; ++attempt) {
-                auto x = sample.normal_float(width_in_tiles / 8.0f, 0);
+                auto x = sample.normal_float(WIDTH_IN_TILES / 8.0f, 0);
                 auto y = sample.normal_float(1.0f / 8.0f, 0);
                 ASSERT_TRUE(x && y);
-                float tile_x = width_in_tiles / 2.0f + *x;
-                float tile_y = 0.5f + *y;
-                if (tile_x >= 0 && tile_x < 1 && tile_y >= 0 && tile_y < 1) {
+                float tileX = WIDTH_IN_TILES / 2.0f + *x;
+                float tileY = 0.5f + *y;
+                if (tileX >= 0 && tileX < 1 && tileY >= 0 && tileY < 1) {
                     if (attempt > 256)
-                        sparse_seed = seed;
+                        sparseSeed = seed;
                     break;
                 }
             }
         }
-        ASSERT_TRUE(sparse_seed);
+        ASSERT_TRUE(sparseSeed);
         PlantEffectSink sink;
-        auto sparse = create_drop("/plant-sparse.png", width_in_tiles);
+        auto sparse = createDrop("/plant-sparse.png", WIDTH_IN_TILES);
         ASSERT_TRUE(sparse);
-        (*root)->random().seed(*sparse_seed);
+        (*root)->random().seed(*sparseSeed);
         ASSERT_TRUE((*sparse)->collect_render_events(sink));
         EXPECT_TRUE(sink.accepted.empty());
         for (auto tick = 0; tick != 4; ++tick)
             ASSERT_TRUE((*sparse)->collect_render_events(sink));
         EXPECT_EQ(sink.accepted, "p");
-        auto transparent = create_drop("/plant-transparent.png", width_in_tiles);
+        auto transparent = createDrop("/plant-transparent.png", WIDTH_IN_TILES);
         ASSERT_TRUE(transparent);
         ASSERT_TRUE((*transparent)->collect_render_events(sink));
         EXPECT_EQ(sink.accepted, "p");
 
         for (float divisor : {0.0f, -1.0f, 1.0e-20f}) {
-            auto invalid = create_drop("/plant-sparse.png", divisor);
+            auto invalid = createDrop("/plant-sparse.png", divisor);
             ASSERT_TRUE(invalid);
             EXPECT_FALSE((*invalid)->collect_render_events(sink));
         }

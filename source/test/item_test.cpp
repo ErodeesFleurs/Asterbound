@@ -111,7 +111,7 @@ using namespace Star;
 
 namespace {
 
-const GameTestRegistration armor_effect_arrays(
+const GameTestRegistration ARMOR_EFFECT_ARRAYS(
     "ArmorEffects", "PreservesOverridesAugmentOrderAndCosmeticIsolation", [](GameTest& fixture) {
         String const icon = "/interface/inventory/portrait.png";
         Json const config = JsonObject{{"itemName", "fixture-armor-effects"},
@@ -190,29 +190,29 @@ TEST(GameTimerTest, SignedCountdownAndSingleExpiration) {
 }
 
 TEST(GameTimerTest, LegacyFloatsAndTruncatedRead) {
-    constexpr std::array<char, 8> wire{0x40, 0, 0, 0, 0x3f, 0, 0, 0};  // duration 2, remaining 0.5
+    constexpr std::array<char, 8> WIRE{0x40, 0, 0, 0, 0x3f, 0, 0, 0};  // duration 2, remaining 0.5
     GameTimer timer(-8.0f);
     timer.tick(1.0f);
-    for (std::size_t n = 0; n < wire.size(); ++n) {
+    for (std::size_t n = 0; n < WIRE.size(); ++n) {
         SCOPED_TRACE(n);
-        auto read = DataStreamBuffer::deserialize(timer, std::span(wire).first(n));
+        auto read = DataStreamBuffer::deserialize(timer, std::span(WIRE).first(n));
         ASSERT_FALSE(read);
         EXPECT_TRUE(read.error().is<EofException>());
         EXPECT_EQ(timer.duration, -8.0f);
         EXPECT_EQ(timer.remaining, -7.0f);
     }
-    ASSERT_TRUE(DataStreamBuffer::deserialize(timer, wire));
+    ASSERT_TRUE(DataStreamBuffer::deserialize(timer, WIRE));
     EXPECT_EQ(timer.duration, 2.0f);
     EXPECT_EQ(timer.remaining, 0.5f);
     DataStreamBuffer encoded;
     ASSERT_TRUE(encoded.write(timer));
-    EXPECT_TRUE(std::ranges::equal(encoded.span(), wire));
+    EXPECT_TRUE(std::ranges::equal(encoded.span(), WIRE));
 }
 
 TEST(EpochTimerTest, LegacySaveAndBackwardClockRebase) {
-    Json cold_save = JsonObject{{"lastEpochTime", Json()}, {"elapsedTime", 0.0}};
-    EXPECT_EQ(EpochTimer{}.to_json(), cold_save);
-    auto timer = EpochTimer::from_json(cold_save);
+    Json coldSave = JsonObject{{"lastEpochTime", Json()}, {"elapsedTime", 0.0}};
+    EXPECT_EQ(EpochTimer{}.to_json(), coldSave);
+    auto timer = EpochTimer::from_json(coldSave);
     ASSERT_TRUE(timer);
     timer->update(100);
     timer->update(90);
@@ -221,9 +221,9 @@ TEST(EpochTimerTest, LegacySaveAndBackwardClockRebase) {
     EXPECT_EQ(timer->elapsed_time(), 5);
     timer->set_elapsed_time(-2);
     timer->update(96);
-    Json warm_save = JsonObject{{"lastEpochTime", 96.0}, {"elapsedTime", -1.0}};
-    EXPECT_EQ(timer->to_json(), warm_save);
-    auto resumed = EpochTimer::from_json(warm_save);
+    Json warmSave = JsonObject{{"lastEpochTime", 96.0}, {"elapsedTime", -1.0}};
+    EXPECT_EQ(timer->to_json(), warmSave);
+    auto resumed = EpochTimer::from_json(warmSave);
     ASSERT_TRUE(resumed);
     resumed->update(100);
     EXPECT_EQ(resumed->elapsed_time(), 3);
@@ -234,10 +234,10 @@ TEST(EpochTimerTest, LegacySaveAndBackwardClockRebase) {
 
 TEST(EpochTimerTest, LegacyOptionalAndTruncatedRead) {
     // An optional epoch (absent or 2.0) followed by 3.0 elapsed, in network order.
-    constexpr std::array<char, 9> absent{0, 0x40, 8, 0, 0, 0, 0, 0, 0};
-    constexpr std::array<char, 17> present{1, 0x40, 0, 0, 0, 0, 0, 0, 0, 0x40, 8, 0, 0, 0, 0, 0, 0};
+    constexpr std::array<char, 9> ABSENT{0, 0x40, 8, 0, 0, 0, 0, 0, 0};
+    constexpr std::array<char, 17> PRESENT{1, 0x40, 0, 0, 0, 0, 0, 0, 0, 0x40, 8, 0, 0, 0, 0, 0, 0};
     for (std::span<char const> bytes :
-         {std::span<char const>(absent), std::span<char const>(present)}) {
+         {std::span<char const>(ABSENT), std::span<char const>(PRESENT)}) {
         EpochTimer timer;
         timer.update(90);
         timer.set_elapsed_time(-2);
@@ -285,7 +285,7 @@ public:
 }  // namespace
 
 const GameTestRegistration
-    ranked_recipes("ItemTest", "SparseContainerChoosesHighestScoringRecipe", [](GameTest& fixture) {
+    RANKED_RECIPES("ItemTest", "SparseContainerChoosesHighestScoringRecipe", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private recipe directory"))
             return;
@@ -303,8 +303,8 @@ const GameTestRegistration
                     R"({"itemName":"invalidrecipecurrency","rarity":"common","currency":"money","value":"invalid"})")),
                 "write currency fixture"))
             return;
-        auto recipe_file = [&](String const& path, String const& group, int count,
-                               String const& output) {
+        auto recipeFile = [&](String const& path, String const& group, int count,
+                              String const& output) {
             Json recipe =
                 JsonObject{{"input", JsonArray{JsonArray{"perfectlygenericitem", count}}},
                            {"groups", JsonArray{group}},
@@ -312,16 +312,16 @@ const GameTestRegistration
             return recipe.repr().and_then(
                 [&](String const& contents) { return put(path, contents); });
         };
-        if (!fixture.check(recipe_file("a.recipe", "forwardprobe", 2, "dirtmaterial") &&
-                               recipe_file("b.recipe", "forwardprobe", 5, "perfectlygenericitem") &&
-                               recipe_file("c.recipe", "reverseprobe", 5, "perfectlygenericitem") &&
-                               recipe_file("d.recipe", "reverseprobe", 2, "dirtmaterial") &&
-                               recipe_file("e.recipe", "tieprobe", 5, "dirtmaterial") &&
-                               recipe_file("f.recipe", "tieprobe", 5, "perfectlygenericitem") &&
+        if (!fixture.check(recipeFile("a.recipe", "forwardprobe", 2, "dirtmaterial") &&
+                               recipeFile("b.recipe", "forwardprobe", 5, "perfectlygenericitem") &&
+                               recipeFile("c.recipe", "reverseprobe", 5, "perfectlygenericitem") &&
+                               recipeFile("d.recipe", "reverseprobe", 2, "dirtmaterial") &&
+                               recipeFile("e.recipe", "tieprobe", 5, "dirtmaterial") &&
+                               recipeFile("f.recipe", "tieprobe", 5, "perfectlygenericitem") &&
                                put("null.recipe", R"({"input":[],"output":null})"),
                            "write ranking fixtures"))
             return;
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile.reset();
@@ -365,7 +365,7 @@ const GameTestRegistration
                       "fallback is not a currency");
     });
 
-const GameTestRegistration recipe_currency_hash(
+const GameTestRegistration RECIPE_CURRENCY_HASH(
     "ItemTest", "RecipeCurrencyHashIgnoresBucketLayout", [](GameTest& fixture) {
         auto output = ItemDescriptor::create("dirtmaterial");
         if (!fixture.check(bool(output), "construct recipe output"))
@@ -404,7 +404,7 @@ const GameTestRegistration recipe_currency_hash(
                       "keep the currency map's JSON key and value");
     });
 
-const GameTestRegistration scripted_container_recipes(
+const GameTestRegistration SCRIPTED_CONTAINER_RECIPES(
     "ItemTest", "ScriptedContainerRecipesAreAtomicAndMatchExactInputs", [](GameTest& fixture) {
         auto succeeded = [&]<typename Result>(Result const& result, std::string_view operation)
         requires requires {
@@ -468,14 +468,14 @@ const GameTestRegistration scripted_container_recipes(
         auto snapshot = [&] {
             return container->item_bag()->items().transformed(item_safe_descriptor);
         };
-        auto const original_slots = container->item_bag()->items();
+        auto const originalSlots = container->item_bag()->items();
         auto const original = snapshot();
         auto unchanged = [&](std::string_view message) {
-            return fixture.check(container->item_bag()->items() == original_slots &&
+            return fixture.check(container->item_bag()->items() == originalSlots &&
                                      snapshot() == original,
                                  message);
         };
-        auto set_script = [&](String const& code) {
+        auto setScript = [&](String const& code) {
             return succeeded(container->eval_script(code), "define Lua craftingRecipe");
         };
         std::uint64_t step = 0;
@@ -483,14 +483,14 @@ const GameTestRegistration scripted_container_recipes(
             return succeeded(container->update(dt, ++step), "update native container");
         };
         auto reject = [&](String const& code, std::string_view message) {
-            if (!set_script(code) || !succeeded(container->start_crafting(), "start recipe") ||
+            if (!setScript(code) || !succeeded(container->start_crafting(), "start recipe") ||
                 !tick(0.0f))
                 return false;
             return fixture.check(!container->is_crafting(), message) &&
                    unchanged("rejected recipe preserves all slot identities and counts");
         };
-        auto reject_parse_error = [&](String const& code, std::string_view message) {
-            if (!set_script(code))
+        auto rejectParseError = [&](String const& code, std::string_view message) {
+            if (!setScript(code))
                 return false;
             auto started = container->start_crafting();
             return fixture.check(!started && started.error().is<RecipeException>(), message) &&
@@ -514,26 +514,26 @@ const GameTestRegistration scripted_container_recipes(
         end
       )",
                     "a container cannot pay a currency requirement") ||
-            !reject_parse_error(R"(
+            !rejectParseError(R"(
         function craftingRecipe()
           return {input = {{"perfectlygenericitem", 1}}, output = {"dirtmaterial", 0}, duration = 0}
         end
       )",
-                                "a script recipe with zero-count output is rejected") ||
-            !reject_parse_error(R"(
+                              "a script recipe with zero-count output is rejected") ||
+            !rejectParseError(R"(
         function craftingRecipe()
           return {input = {{"perfectlygenericitem", 1}}, output = {"dirtmaterial", 1},
             duration = 0, currencyInputs = {money = "invalid"}}
         end
       )",
-                                "a script recipe with malformed currency is rejected"))
+                              "a script recipe with malformed currency is rejected"))
             return;
 
         auto duration = (*assets)
                             ->json("/items/defaultParameters.config:defaultCraftDuration")
                             .and_then([](Json const& value) { return value.to_float(); });
         if (!succeeded(duration, "read default recipe duration") ||
-            !fixture.check(*duration > 0, "default duration is positive") || !set_script(R"(
+            !fixture.check(*duration > 0, "default duration is positive") || !setScript(R"(
         function craftingRecipe(materials)
           if #materials ~= 4 then return nil end
           return {input = {{"plantfibre", 2, {grade = "right"}}, {"plantfibre", 1, {grade = "right"}},
@@ -555,7 +555,7 @@ const GameTestRegistration scripted_container_recipes(
                            "variant and add output only to its slot"))
             return;
 
-        if (!succeeded(container->stop_crafting(), "stop repeated crafting") || !set_script(R"(
+        if (!succeeded(container->stop_crafting(), "stop repeated crafting") || !setScript(R"(
         function craftingRecipe()
           return {input = {{"dirtmaterial", 1, {grade = "soil"}}},
             output = {"dirtmaterial", 1, {grade = "soil"}}, duration = 0, matchInputParameters = true}
@@ -568,7 +568,7 @@ const GameTestRegistration scripted_container_recipes(
                       "an explicit zero duration completes without elapsed time");
     });
 
-const GameTestRegistration item_disk_load(
+const GameTestRegistration ITEM_DISK_LOAD(
     "ItemTest", "TypedDiskLoadDistinguishesFailureUnchangedAndClear", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         if (!fixture.check(bool(database), "load catalog"))
@@ -594,7 +594,7 @@ const GameTestRegistration item_disk_load(
     });
 
 const GameTestRegistration
-    itemDescriptorConstruction("ItemTest", "ItemDescriptorConstruction", [](GameTest&) {
+    ITEM_DESCRIPTOR_CONSTRUCTION("ItemTest", "ItemDescriptorConstruction", [](GameTest&) {
         struct ConstructionCase {
             char const* label;
             std::expected<ItemDescriptor, StarException> descriptor;
@@ -659,7 +659,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration itemFallbackDiagnostics(
+const GameTestRegistration ITEM_FALLBACK_DIAGNOSTICS(
     "ItemTest", "FallbackKeepsDescriptorWhileLogsSeparateSummaryAndSavedState",
     [](GameTest& fixture) {
         class DiagnosticSink final : public LogSink {
@@ -673,7 +673,7 @@ const GameTestRegistration itemFallbackDiagnostics(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
@@ -726,7 +726,7 @@ const GameTestRegistration itemFallbackDiagnostics(
         }
     });
 
-const GameTestRegistration itemComparison("ItemTest", "ItemComparison", [](GameTest& fixture) {
+const GameTestRegistration ITEM_COMPARISON("ItemTest", "ItemComparison", [](GameTest& fixture) {
     auto database = fixture.root().item_database();
     ASSERT_TRUE(database);
     auto& itemDatabase = **database;
@@ -811,7 +811,7 @@ const GameTestRegistration itemComparison("ItemTest", "ItemComparison", [](GameT
     }
 });
 
-const GameTestRegistration itemStackingPreservesCountsAndNullSemantics(
+const GameTestRegistration ITEM_STACKING_PRESERVES_COUNTS_AND_NULL_SEMANTICS(
     "ItemTest", "ItemStackingPreservesCountsAndNullSemantics", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         ASSERT_TRUE(database);
@@ -871,7 +871,7 @@ const GameTestRegistration itemStackingPreservesCountsAndNullSemantics(
     });
 
 const GameTestRegistration
-    item_take_overfill("ItemTest", "TakingOverfilledItemConservesCount", [](GameTest& fixture) {
+    ITEM_TAKE_OVERFILL("ItemTest", "TakingOverfilledItemConservesCount", [](GameTest& fixture) {
         auto source = GenericItem::create(fixture.root(),
                                           JsonObject{{"itemName", "takeprobe"},
                                                      {"rarity", "common"},
@@ -908,9 +908,9 @@ const GameTestRegistration
         EXPECT_EQ((*first)->count() + (*second)->count() + (*last)->count(), original.count());
     });
 
-const GameTestRegistration item_drop_take_overfill(
+const GameTestRegistration ITEM_DROP_TAKE_OVERFILL(
     "ItemTest", "OverfilledDropStaysTakeableUntilDrained", [](GameTest& fixture) {
-        for (bool take_by : {false, true}) {
+        for (bool takeBy : {false, true}) {
             auto item = GenericItem::create(fixture.root(),
                                             JsonObject{{"itemName", "dropprobe"},
                                                        {"rarity", "common"},
@@ -925,18 +925,18 @@ const GameTestRegistration item_drop_take_overfill(
             if (!fixture.check(source->set_count(12, true) == 0, "seed overfilled drop"))
                 return;
 
-            auto take = [&] { return take_by ? (*drop)->take_by(101) : (*drop)->take(); };
+            auto take = [&] { return takeBy ? (*drop)->take_by(101) : (*drop)->take(); };
             std::uint64_t remaining = source->count();
             for (std::uint64_t expected : {5u, 5u, 2u}) {
                 fixture.check((*drop)->can_take() == true,
                               "partially drained drop remains available");
-                auto picked_up = take();
-                if (!fixture.check(picked_up && *picked_up && (*picked_up)->count() == expected,
+                auto pickedUp = take();
+                if (!fixture.check(pickedUp && *pickedUp && (*pickedUp)->count() == expected,
                                    "take one legal stack"))
                     return;
                 remaining -= expected;
                 fixture.check(source->count() == remaining, "pickup conserves remaining count");
-                fixture.check((*drop)->persistent() == (!take_by || remaining != 0),
+                fixture.check((*drop)->persistent() == (!takeBy || remaining != 0),
                               "only an animated final pickup clears persistence");
             }
             fixture.check((*drop)->can_take() == false, "drained drop is unavailable");
@@ -945,7 +945,7 @@ const GameTestRegistration item_drop_take_overfill(
         }
     });
 
-const GameTestRegistration item_drop_merge(
+const GameTestRegistration ITEM_DROP_MERGE(
     "ItemTest", "MergeTransfersOneWholeStackAcrossSeamAndReplicatesCount", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private drop root directory"))
@@ -984,7 +984,7 @@ const GameTestRegistration item_drop_merge(
                            "write stateful pickup permission script"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile.reset();
@@ -1009,7 +1009,7 @@ const GameTestRegistration item_drop_merge(
                            "generate open seam region"))
             return;
 
-        auto make_drop = [&](Vec2F position, std::uint64_t count) -> std::shared_ptr<ItemDrop> {
+        auto makeDrop = [&](Vec2F position, std::uint64_t count) -> std::shared_ptr<ItemDrop> {
             auto item =
                 inventory_test_item(**database, "perfectlygenericitem", count,
                                     JsonObject{{"maxStack", 5},
@@ -1034,18 +1034,18 @@ const GameTestRegistration item_drop_merge(
                                      std::get<bool>(**result),
                                  result ? std::string_view(code.utf8()) : result.error().what());
         };
-        float constexpr dt = 1.0f / 60.0f;
+        float constexpr DT = 1.0f / 60.0f;
 
-        auto receiver = make_drop(Vec2F(2044, 1000), 2);
-        auto near = make_drop(Vec2F(5, 1000), 1);
-        auto farther = make_drop(Vec2F(7, 1000), 2);
+        auto receiver = makeDrop(Vec2F(2044, 1000), 2);
+        auto near = makeDrop(Vec2F(5, 1000), 1);
+        auto farther = makeDrop(Vec2F(7, 1000), 2);
         if (!receiver || !near || !farther)
             return;
         if (!script(*near, "once = true; reenter = true; return true") ||
             !script(*farther, "once = true; reenter = true; return true"))
             return;
-        auto const merge_bounds = RectF::with_center(receiver->position(), Vec2F::filled(24));
-        auto first = world->find_entity(merge_bounds, [&](std::shared_ptr<Entity> const& entity) {
+        auto const mergeBounds = RectF::with_center(receiver->position(), Vec2F::filled(24));
+        auto first = world->find_entity(mergeBounds, [&](std::shared_ptr<Entity> const& entity) {
             return entity == near || entity == farther;
         });
         if (!fixture.check(first && *first, "observe first candidate in wrapped spatial query"))
@@ -1053,7 +1053,7 @@ const GameTestRegistration item_drop_merge(
         auto& source = *first == near ? *near : *farther;
         auto& other = *first == near ? *farther : *near;
         auto const total = receiver->item()->count() + source.item()->count();
-        float const center_x = *first == near ? 0.5f : 1.5f;
+        float const centerX = *first == near ? 0.5f : 1.5f;
 
         auto store = receiver->net_store();
         auto baseline = receiver->write_net_state();
@@ -1066,60 +1066,60 @@ const GameTestRegistration item_drop_merge(
         auto uninit = make_scope_exit(
             [&] { fixture.check(bool((*replica)->uninit()), "uninitialize receiver replica"); });
         if (!fixture.check((*replica)->read_net_state(baseline->first) &&
-                               (*replica)->update(dt, 0) && (*replica)->item()->count() == 2,
+                               (*replica)->update(DT, 0) && (*replica)->item()->count() == 2,
                            "read original replica count"))
             return;
-        if (!fixture.check(bool(receiver->update(dt, 0)), "run one deterministic merge tick"))
+        if (!fixture.check(bool(receiver->update(DT, 0)), "run one deterministic merge tick"))
             return;
         fixture.check(receiver->item()->count() == total && source.item()->empty() &&
                           !other.item()->empty(),
                       "first accepted candidate transfers completely; next candidate is untouched");
         fixture.check(source.should_destroy() == true, "drained source is ready for removal");
-        fixture.check(std::abs(receiver->position()[0] - center_x) < 0.01f,
+        fixture.check(std::abs(receiver->position()[0] - centerX) < 0.01f,
                       "receiver moves to wrapped midpoint");
         script(source, "return calls == 1");
         script(other, "return calls == nil");
         auto delta = receiver->write_net_state(baseline->second);
         fixture.check(delta && (*replica)->read_net_state(delta->first) &&
-                          (*replica)->update(dt, 1) && (*replica)->item()->count() == total,
+                          (*replica)->update(DT, 1) && (*replica)->item()->count() == total,
                       "receiver count replicates in the incremental state");
 
-        auto full = make_drop(Vec2F(2, 1040), 3);
-        auto overfilled = make_drop(Vec2F(8, 1040), 4);
-        auto empty = make_drop(Vec2F(4, 1040), 1);
+        auto full = makeDrop(Vec2F(2, 1040), 3);
+        auto overfilled = makeDrop(Vec2F(8, 1040), 4);
+        auto empty = makeDrop(Vec2F(4, 1040), 1);
         if (!full || !overfilled || !empty)
             return;
-        auto const full_position = full->position();
+        auto const fullPosition = full->position();
         if (!fixture.check(overfilled->item()->set_count(12, true) == 0 &&
                                empty->item()->consume(1),
                            "seed overfilled and empty sources"))
             return;
-        fixture.check(full->update(dt, 0) && full->item()->count() == 3 &&
+        fixture.check(full->update(DT, 0) && full->item()->count() == 3 &&
                           overfilled->item()->count() == 12 && empty->item()->empty() &&
-                          full->position() == full_position,
+                          full->position() == fullPosition,
                       "zero or nonfitting transfer leaves counts and receiver position unchanged");
 
-        auto frozen = make_drop(Vec2F(2, 1080), 1);
-        auto changing_source = make_drop(Vec2F(8, 1080), 1);
-        if (!frozen || !changing_source ||
-            !script(*changing_source,
+        auto frozen = makeDrop(Vec2F(2, 1080), 1);
+        auto changingSource = makeDrop(Vec2F(8, 1080), 1);
+        if (!frozen || !changingSource ||
+            !script(*changingSource,
                     Star::format("freezeTarget = {}; return true", frozen->entity_id())))
             return;
-        fixture.check(frozen->update(dt, 0) && !frozen->pickup_available() &&
-                          frozen->item()->count() == 1 && changing_source->item()->count() == 1,
+        fixture.check(frozen->update(DT, 0) && !frozen->pickup_available() &&
+                          frozen->item()->count() == 1 && changingSource->item()->count() == 1,
                       "source permission can revoke receiver eligibility before transfer");
 
-        auto pickup = make_drop(Vec2F(8, 1000), 1);
-        auto blocked = make_drop(Vec2F(8, 1003), 1);
+        auto pickup = makeDrop(Vec2F(8, 1000), 1);
+        auto blocked = makeDrop(Vec2F(8, 1003), 1);
         if (!pickup || !blocked || !script(*pickup, "once = true; reenter = true; return true") ||
             !script(*blocked, "freezeSelf = true; return true"))
             return;
-        auto const client_id = MIN_CLIENT_CONNECTION_ID;
-        auto added = world->add_client(client_id, SpawnTargetPosition(Vec2F(8, 1000)), true);
+        auto const clientId = MIN_CLIENT_CONNECTION_ID;
+        auto added = world->add_client(clientId, SpawnTargetPosition(Vec2F(8, 1000)), true);
         if (!fixture.check(added && *added, "attach pickup requester"))
             return;
         auto handled =
-            world->handle_incoming_packets(client_id,
+            world->handle_incoming_packets(clientId,
                                            {std::make_shared<WorldStartAcknowledgePacket>(),
                                             std::make_shared<RequestDropPacket>(
                                                 pickup->entity_id()),
@@ -1127,7 +1127,7 @@ const GameTestRegistration item_drop_merge(
                                                 blocked->entity_id())});
         if (!fixture.check(bool(handled), "process both pickup requests"))
             return;
-        auto packets = world->get_outgoing_packets(client_id);
+        auto packets = world->get_outgoing_packets(clientId);
         fixture
             .check(packets &&
                        std::ranges::count_if(*packets,
@@ -1142,13 +1142,13 @@ const GameTestRegistration item_drop_merge(
         script(*blocked, "return calls == 1");
     });
 
-const GameTestRegistration item_base_tags(
+const GameTestRegistration ITEM_BASE_TAGS(
     "ItemTest", "TagsReadBaseConfigAndValidateTheEntireArray", [](GameTest& fixture) {
         Json const config = JsonObject{{"itemName", "tagprobe"}, {"rarity", "common"}};
         Json const parameters = JsonObject{{"itemTags", JsonArray{"instance"}}};
-        auto valid_config = config.set("itemTags", JsonArray{"base", "base", "other"});
-        ASSERT_TRUE(valid_config) << valid_config.error().what();
-        auto valid = GenericItem::create(fixture.root(), *valid_config, "/", parameters);
+        auto validConfig = config.set("itemTags", JsonArray{"base", "base", "other"});
+        ASSERT_TRUE(validConfig) << validConfig.error().what();
+        auto valid = GenericItem::create(fixture.root(), *validConfig, "/", parameters);
         ASSERT_TRUE(valid) << valid.error().what();
         EXPECT_EQ((*valid)->has_item_tag("base"), true);
         EXPECT_EQ((*valid)->has_item_tag("other"), true);
@@ -1163,19 +1163,19 @@ const GameTestRegistration item_base_tags(
         ASSERT_TRUE(absent) << absent.error().what();
         EXPECT_EQ((*absent)->has_item_tag("instance"), false);
 
-        auto malformed_config = config.set("itemTags", JsonArray{"base", Json(17)});
-        ASSERT_TRUE(malformed_config) << malformed_config.error().what();
-        auto malformed = GenericItem::create(fixture.root(), *malformed_config, "/", parameters);
+        auto malformedConfig = config.set("itemTags", JsonArray{"base", Json(17)});
+        ASSERT_TRUE(malformedConfig) << malformedConfig.error().what();
+        auto malformed = GenericItem::create(fixture.root(), *malformedConfig, "/", parameters);
         ASSERT_TRUE(malformed) << malformed.error().what();
-        auto has_tag = (*malformed)->has_item_tag("base");
-        auto malformed_tags = (*malformed)->item_tags();
-        ASSERT_FALSE(has_tag);
-        ASSERT_FALSE(malformed_tags);
-        EXPECT_TRUE(has_tag.error().is<JsonException>());
-        EXPECT_TRUE(malformed_tags.error().is<JsonException>());
+        auto hasTag = (*malformed)->has_item_tag("base");
+        auto malformedTags = (*malformed)->item_tags();
+        ASSERT_FALSE(hasTag);
+        ASSERT_FALSE(malformedTags);
+        EXPECT_TRUE(hasTag.error().is<JsonException>());
+        EXPECT_TRUE(malformedTags.error().is<JsonException>());
     });
 
-const GameTestRegistration item_parameter_updates(
+const GameTestRegistration ITEM_PARAMETER_UPDATES(
     "ItemTest", "InstanceValueUpdatesPreserveMissingNullAndObjectMerge", [](GameTest& fixture) {
         MutableItem item(fixture.root());
         Json const base = JsonObject{{"baseOnly", 1}, {"shared", 2}};
@@ -1185,10 +1185,10 @@ const GameTestRegistration item_parameter_updates(
             JsonObject{{"itemName", "parameterprobe"}, {"rarity", "common"}, {"probe", base}};
         ASSERT_TRUE(item.initialize(config, "/"));
 
-        auto const initial_storage = item.parameters().object_ptr();
-        ASSERT_TRUE(initial_storage);
+        auto const initialStorage = item.parameters().object_ptr();
+        ASSERT_TRUE(initialStorage);
         ASSERT_TRUE(item.set_instance_value("probe", Json()));
-        EXPECT_EQ(item.parameters().object_ptr(), *initial_storage);
+        EXPECT_EQ(item.parameters().object_ptr(), *initialStorage);
         EXPECT_EQ(item.parameters().contains("probe"), false);
         EXPECT_EQ(item.instance_value("probe"), base);
 
@@ -1196,10 +1196,10 @@ const GameTestRegistration item_parameter_updates(
         auto const saved = item.descriptor();
         EXPECT_EQ(saved.parameters().get("probe"), instance);
         EXPECT_EQ(item.instance_value("probe"), merged);
-        auto const saved_storage = saved.parameters().object_ptr();
-        ASSERT_TRUE(saved_storage);
+        auto const savedStorage = saved.parameters().object_ptr();
+        ASSERT_TRUE(savedStorage);
         ASSERT_TRUE(item.set_instance_value("probe", instance));
-        EXPECT_EQ(item.parameters().object_ptr(), *saved_storage);
+        EXPECT_EQ(item.parameters().object_ptr(), *savedStorage);
         EXPECT_EQ(item.descriptor(), saved);
 
         ASSERT_TRUE(item.set_instance_value("probe", Json()));
@@ -1209,7 +1209,7 @@ const GameTestRegistration item_parameter_updates(
         EXPECT_EQ(item.config(), config);
     });
 
-const GameTestRegistration item_icon_normalization(
+const GameTestRegistration ITEM_ICON_NORMALIZATION(
     "ItemTest", "AuthoredAndUpdatedIconsShareNormalization", [](GameTest& fixture) {
         auto metadata = fixture.root().image_metadata_database();
         ASSERT_TRUE(metadata) << metadata.error().what();
@@ -1240,10 +1240,10 @@ const GameTestRegistration item_icon_normalization(
         ASSERT_TRUE(item.set_icon_drawables({*raw}));
         EXPECT_EQ(item.icon_drawables(), *authored);
         ASSERT_TRUE(item.set_secondary_icon_drawables(List<Drawable>{*raw}));
-        auto updated_secondary = item.secondary_drawables();
-        ASSERT_TRUE(updated_secondary);
-        ASSERT_TRUE(*updated_secondary);
-        EXPECT_EQ(**updated_secondary, *authored);
+        auto updatedSecondary = item.secondary_drawables();
+        ASSERT_TRUE(updatedSecondary);
+        ASSERT_TRUE(*updatedSecondary);
+        EXPECT_EQ(**updatedSecondary, *authored);
         ASSERT_TRUE(item.set_secondary_icon_drawables(List<Drawable>{}));
         EXPECT_TRUE(item.has_secondary_drawables());
         secondary = item.secondary_drawables();
@@ -1254,7 +1254,7 @@ const GameTestRegistration item_icon_normalization(
         EXPECT_FALSE(item.has_secondary_drawables());
     });
 
-const GameTestRegistration bagStackQueriesAndTransfersPreserveBehavior(
+const GameTestRegistration BAG_STACK_QUERIES_AND_TRANSFERS_PRESERVE_BEHAVIOR(
     "ItemTest", "BagStackQueriesAndTransfersPreserveBehavior", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         ASSERT_TRUE(database);
@@ -1350,7 +1350,7 @@ const GameTestRegistration bagStackQueriesAndTransfersPreserveBehavior(
         EXPECT_TRUE(emptyFit.slots.empty());
     });
 
-const GameTestRegistration constructItems("ItemTest", "ConstructItems", [](GameTest& fixture) {
+const GameTestRegistration CONSTRUCT_ITEMS("ItemTest", "ConstructItems", [](GameTest& fixture) {
     auto itemDatabase = fixture.root().item_database();
     ASSERT_TRUE(itemDatabase);
     for (auto const& itemName : (*itemDatabase)->all_items()) {
@@ -1360,7 +1360,7 @@ const GameTestRegistration constructItems("ItemTest", "ConstructItems", [](GameT
 });
 
 const GameTestRegistration
-    bag_wire_snapshot("ItemTest", "BagWireSnapshotCommitsOnlyCompletePrefix",
+    BAG_WIRE_SNAPSHOT("ItemTest", "BagWireSnapshotCommitsOnlyCompletePrefix",
                       [](GameTest& fixture) {
                           auto database = fixture.root().item_database();
                           ASSERT_TRUE(database);
@@ -1392,7 +1392,7 @@ const GameTestRegistration
                           EXPECT_EQ(destination.to_json(), *original);
                       });
 
-const GameTestRegistration constBagObservesEmptyStacksWithoutReleasingThem(
+const GameTestRegistration CONST_BAG_OBSERVES_EMPTY_STACKS_WITHOUT_RELEASING_THEM(
     "ItemTest", "ConstBagObservesEmptyStacksWithoutReleasingThem", [](GameTest& fixture) {
         auto itemDatabase = fixture.root().item_database();
         ASSERT_TRUE(itemDatabase);
@@ -1452,30 +1452,30 @@ const GameTestRegistration constBagObservesEmptyStacksWithoutReleasingThem(
         EXPECT_FALSE(listedBag.cleanup());
     });
 
-const GameTestRegistration bag_placement_skips_overfilled_targets(
+const GameTestRegistration BAG_PLACEMENT_SKIPS_OVERFILLED_TARGETS(
     "ItemTest", "BagPlacementSkipsOverfilledTargets", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         ASSERT_TRUE(database);
-        auto make_stack = [&](std::uint64_t count) {
+        auto makeStack = [&](std::uint64_t count) {
             return inventory_test_item(**database, "perfectlygenericitem", count,
                                        JsonObject{{"maxStack", 5}});
         };
-        auto overfilled = make_stack(1);
-        auto first_target = make_stack(3);
-        auto second_target = make_stack(3);
-        auto source = make_stack(3);
-        auto remainder = make_stack(1);
+        auto overfilled = makeStack(1);
+        auto firstTarget = makeStack(3);
+        auto secondTarget = makeStack(3);
+        auto source = makeStack(3);
+        auto remainder = makeStack(1);
         ASSERT_TRUE(overfilled && *overfilled);
-        ASSERT_TRUE(first_target && *first_target);
-        ASSERT_TRUE(second_target && *second_target);
+        ASSERT_TRUE(firstTarget && *firstTarget);
+        ASSERT_TRUE(secondTarget && *secondTarget);
         ASSERT_TRUE(source && *source);
         ASSERT_TRUE(remainder && *remainder);
         ASSERT_EQ((*overfilled)->set_count(12, true), 0u);
 
         ItemBag bag(fixture.root(), 5);
         ASSERT_TRUE(bag.set_item(0, *overfilled));
-        ASSERT_TRUE(bag.set_item(2, *first_target));
-        ASSERT_TRUE(bag.set_item(4, *second_target));
+        ASSERT_TRUE(bag.set_item(2, *firstTarget));
+        ASSERT_TRUE(bag.set_item(4, *secondTarget));
         auto fit = bag.items_fit_where(std::cref(**source));
         EXPECT_EQ(fit.leftover, 0u);
         EXPECT_EQ(fit.slots, List<std::size_t>({2, 4}));
@@ -1487,11 +1487,11 @@ const GameTestRegistration bag_placement_skips_overfilled_targets(
                   3u);  // room is 2 + 2, but only 3 can transfer
         ASSERT_EQ(bag.stack_items(*source), nullptr);
         EXPECT_TRUE((*source)->empty());
-        EXPECT_EQ((*first_target)->count(), 5u);
-        EXPECT_EQ((*second_target)->count(), 4u);
+        EXPECT_EQ((*firstTarget)->count(), 5u);
+        EXPECT_EQ((*secondTarget)->count(), 4u);
         EXPECT_EQ(std::as_const(bag).at(1), nullptr);
 
-        ASSERT_EQ((*second_target)->set_count(5), 0u);
+        ASSERT_EQ((*secondTarget)->set_count(5), 0u);
         fit = bag.items_fit_where(std::cref(**remainder));
         EXPECT_EQ(fit.leftover, 0u);
         EXPECT_EQ(fit.slots, List<std::size_t>({1}));
@@ -1501,7 +1501,7 @@ const GameTestRegistration bag_placement_skips_overfilled_targets(
         EXPECT_EQ((*overfilled)->count(), 12u);
     });
 
-const GameTestRegistration bag_placement_distinguishes_retained_zero(
+const GameTestRegistration BAG_PLACEMENT_DISTINGUISHES_RETAINED_ZERO(
     "ItemTest", "BagPlacementDistinguishesRetainedZero", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         ASSERT_TRUE(database);
@@ -1540,19 +1540,19 @@ const GameTestRegistration bag_placement_distinguishes_retained_zero(
         EXPECT_EQ((*target)->count(), 5u);
     });
 
-const GameTestRegistration bag_condense_prefers_high_targets_and_low_donors(
+const GameTestRegistration BAG_CONDENSE_PREFERS_HIGH_TARGETS_AND_LOW_DONORS(
     "ItemTest", "BagCondensePrefersHighTargetsAndLowDonors", [](GameTest& fixture) {
         auto database = fixture.root().item_database();
         ASSERT_TRUE(database);
         ItemBag bag(fixture.root(), 8);
         std::array<std::shared_ptr<Item>, 8> slots;
-        constexpr std::array counts{1u, 2u, 4u, 0u, 4u, 4u, 1u, 1u};
-        for (std::size_t i = 0; i < counts.size(); ++i) {
-            if (counts[i] == 0)
+        constexpr std::array COUNTS{1u, 2u, 4u, 0u, 4u, 4u, 1u, 1u};
+        for (std::size_t i = 0; i < COUNTS.size(); ++i) {
+            if (COUNTS[i] == 0)
                 continue;
             auto parameters = i == 1 ? JsonObject{{"maxStack", 5}, {"testParameter", "different"}}
                                      : JsonObject{{"maxStack", 5}};
-            auto item = inventory_test_item(**database, "perfectlygenericitem", counts[i],
+            auto item = inventory_test_item(**database, "perfectlygenericitem", COUNTS[i],
                                             std::move(parameters));
             ASSERT_TRUE(item && *item);
             slots[i] = std::move(*item);
@@ -1564,19 +1564,19 @@ const GameTestRegistration bag_condense_prefers_high_targets_and_low_donors(
         ASSERT_TRUE(bag.condense_stacks());
         EXPECT_FALSE(
             bag.cleanup());  // both previously empty and newly depleted stacks were released
-        constexpr std::array condensed{0u, 2u, 3u, 0u, 5u, 5u, 0u, 12u};
-        for (std::size_t i = 0; i < condensed.size(); ++i) {
+        constexpr std::array CONDENSED{0u, 2u, 3u, 0u, 5u, 5u, 0u, 12u};
+        for (std::size_t i = 0; i < CONDENSED.size(); ++i) {
             SCOPED_TRACE(i);
-            EXPECT_EQ(std::as_const(bag).at(i), condensed[i] ? slots[i] : nullptr);
+            EXPECT_EQ(std::as_const(bag).at(i), CONDENSED[i] ? slots[i] : nullptr);
             if (slots[i])
-                EXPECT_EQ(slots[i]->count(), condensed[i]);
+                EXPECT_EQ(slots[i]->count(), CONDENSED[i]);
         }
     });
 
 namespace {
 
 [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
-inventoryTestHeadArmor(Root& root) {
+inventory_test_head_armor(Root& root) {
     auto itemDatabase = root.item_database();
     if (!itemDatabase)
         return std::unexpected(std::move(itemDatabase.error()));
@@ -1591,8 +1591,8 @@ inventoryTestHeadArmor(Root& root) {
 }
 
 [[nodiscard]] std::expected<BagSlot, StarException>
-inventoryTestBagSlot(Root& root, PlayerInventory const& inventory,
-                     std::shared_ptr<Item> const& item) {
+inventory_test_bag_slot(Root& root, PlayerInventory const& inventory,
+                        std::shared_ptr<Item> const& item) {
     // The perfectly generic item is an ObjectItem, not a main-bag generic item.
     // Use the real configured filters rather than forcing it into a fixed bag.
     auto assets = root.assets();
@@ -1621,18 +1621,18 @@ inventoryTestBagSlot(Root& root, PlayerInventory const& inventory,
         ItemException("Inventory tests require a bag accepting the fixture item"));
 }
 
-auto pickup_inventory(Root& root, std::size_t a_size, std::size_t b_size) {
+auto pickup_inventory(Root& root, std::size_t aSize, std::size_t bSize) {
     Json config =
         JsonObject{{"customBarGroups", 1},
                    {"customBarIndexes", 2},
-                   {"itemBags", JsonObject{{"a", JsonObject{{"size", a_size}, {"priority", 1}}},
-                                           {"b", JsonObject{{"size", b_size}, {"priority", 0}}}}}};
+                   {"itemBags", JsonObject{{"a", JsonObject{{"size", aSize}, {"priority", 1}}},
+                                           {"b", JsonObject{{"size", bSize}, {"priority", 0}}}}}};
     return NetElementTop<PlayerInventory>::create(root, std::move(config), Json(JsonObject{}));
 }
 
 }  // namespace
 
-const GameTestRegistration inventory_full_bags_accept_swap_material(
+const GameTestRegistration INVENTORY_FULL_BAGS_ACCEPT_SWAP_MATERIAL(
     "ItemTest", "PickupAcceptsHeldSwapMaterialWithFullBags", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto factory = root.player_factory();
@@ -1691,7 +1691,7 @@ const GameTestRegistration inventory_full_bags_accept_swap_material(
                       "real pickup adds exactly the forecast amount to the held stack");
     });
 
-const GameTestRegistration inventory_pickup_aliased_bag_material(
+const GameTestRegistration INVENTORY_PICKUP_ALIASED_BAG_MATERIAL(
     "ItemTest", "InventoryPickupCountsAliasedMaterialStacksOnce", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 2, 2);
@@ -1746,7 +1746,7 @@ const GameTestRegistration inventory_pickup_aliased_bag_material(
                       "a retained vacancy filled through its held alias is no longer vacant");
     });
 
-const GameTestRegistration inventory_bag_insertion_links_only_vacancies(
+const GameTestRegistration INVENTORY_BAG_INSERTION_LINKS_ONLY_VACANCIES(
     "ItemTest", "InventoryPickupLinksOnlyNewlyOccupiedSlot", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 2, 1);
@@ -1781,22 +1781,22 @@ const GameTestRegistration inventory_bag_insertion_links_only_vacancies(
         if (!fixture.check(view.set_item(occupied, *target) == true,
                            "place stack after the first vacancy"))
             return;
-        auto linked_to = [&](std::optional<InventorySlot> const& slot) {
+        auto linkedTo = [&](std::optional<InventorySlot> const& slot) {
             auto link = view.custom_bar_primary_slot(0);
             return link && *link == slot;
         };
         fixture.check(view.items_can_fit(*first) == 1u && view.add_to_bags(*first) == nullptr &&
-                          (*target)->count() == 4 && linked_to({}),
+                          (*target)->count() == 4 && linkedTo({}),
                       "stack-only insertion does not auto-link or evaluate a later bag");
         fixture.check(view.items_can_fit(*next) == 3u && view.add_to_bags(*next) == nullptr &&
                           (*target)->count() == 5 && (*next)->count() == 2 &&
-                          view.items_at(vacant) == *next && linked_to(vacant),
+                          view.items_at(vacant) == *next && linkedTo(vacant),
                       "stack first, then occupy and auto-link the first vacancy");
         fixture.check(view.items_at(BagSlot{"b", 0}) == nullptr,
                       "placement follows bag map order, not priority");
     });
 
-const GameTestRegistration inventory_filter_live_overrides(
+const GameTestRegistration INVENTORY_FILTER_LIVE_OVERRIDES(
     "ItemTest", "InventoryFiltersUseLiveOverridesAndOrderedValidation", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 1, 1);
@@ -1811,7 +1811,7 @@ const GameTestRegistration inventory_filter_live_overrides(
                            "create a live filter fixture"))
             return;
         auto& view = **inventory;
-        auto change_filter = [&](Json filter) {
+        auto changeFilter = [&](Json filter) {
             return fixture.check(bool(item->set_instance_value("inventoryFilters",
                                                                JsonObject{
                                                                    {"a", std::move(filter)}})),
@@ -1819,32 +1819,32 @@ const GameTestRegistration inventory_filter_live_overrides(
         };
         fixture.check(view.item_allowed_in_bag(item, "a") == false,
                       "fall back to the item's configured default filter");
-        if (!change_filter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory"}}}))
+        if (!changeFilter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory"}}}))
             return;
         fixture.check(view.item_allowed_in_bag(item, "a") == true &&
                           view.item_allowed_in_bag(item, "b") == false,
                       "the live named filter overrides the default only for its bag");
-        if (!change_filter(
+        if (!changeFilter(
                 JsonObject{{"typeWhitelist", JsonArray{}}, {"tagWhitelist", "malformed"}}))
             return;
         fixture.check(view.item_allowed_in_bag(item, "a") == false,
                       "earlier denial short-circuits a malformed later rule");
-        if (!change_filter(JsonObject{{"tagWhitelist", JsonArray{"unknown", 5}},
-                                      {"categoryWhitelist", JsonArray{}}}))
+        if (!changeFilter(JsonObject{{"tagWhitelist", JsonArray{"unknown", 5}},
+                                     {"categoryWhitelist", JsonArray{}}}))
             return;
         fixture.check(!view.item_allowed_in_bag(item, "a"),
                       "validate tag entries before later categories");
-        if (!change_filter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory", 5}}}))
+        if (!changeFilter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory", 5}}}))
             return;
         fixture.check(!view.item_allowed_in_bag(item, "a"),
                       "validate category entries after an earlier match within the list");
-        if (!change_filter(JsonObject{{"categoryWhitelist", Json()}}))
+        if (!changeFilter(JsonObject{{"categoryWhitelist", Json()}}))
             return;
         fixture.check(view.item_allowed_in_bag(item, "a") == true,
                       "a null category rule is absent");
     });
 
-const GameTestRegistration inventory_clear_swap_validates_return_filter(
+const GameTestRegistration INVENTORY_CLEAR_SWAP_VALIDATES_RETURN_FILTER(
     "ItemTest", "InventoryClearSwapHonorsRememberedBagFilter", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 1, 1);
@@ -1887,7 +1887,7 @@ const GameTestRegistration inventory_clear_swap_validates_return_filter(
                       "rejected slot stays empty and the action-bar link follows the moved stack");
     });
 
-const GameTestRegistration filtered_lua_consumption(
+const GameTestRegistration FILTERED_LUA_CONSUMPTION(
     "ItemTest", "FilteredLuaConsumptionTargetsLiveStacks", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto factory = root.player_factory();
@@ -1944,17 +1944,16 @@ const GameTestRegistration filtered_lua_consumption(
             if (!fixture.check(unmatched && first && tail,
                                "create same-name stacks with distinct parameters"))
                 return;
-            auto unmatched_slot = inventoryTestBagSlot(root, *inventory, *unmatched);
-            if (!fixture.check(bool(unmatched_slot), unmatched_slot
-                                                         ? "find a material bag"
-                                                         : unmatched_slot.error().what()))
+            auto unmatchedSlot = inventory_test_bag_slot(root, *inventory, *unmatched);
+            if (!fixture.check(bool(unmatchedSlot), unmatchedSlot ? "find a material bag"
+                                                                  : unmatchedSlot.error().what()))
                 return;
-            auto first_slot = *unmatched_slot;
-            ++first_slot.index;
-            if (!fixture.check(inventory->slot_valid(first_slot), "bag has a second slot"))
+            auto firstSlot = *unmatchedSlot;
+            ++firstSlot.index;
+            if (!fixture.check(inventory->slot_valid(firstSlot), "bag has a second slot"))
                 return;
-            if (!fixture.check(inventory->set_item(*unmatched_slot, *unmatched) == true &&
-                                   inventory->set_item(first_slot, *first) == true &&
+            if (!fixture.check(inventory->set_item(*unmatchedSlot, *unmatched) == true &&
+                                   inventory->set_item(firstSlot, *first) == true &&
                                    inventory->set_item(SwapSlot(), *first) == true &&
                                    inventory->set_item(TrashSlot(), *tail) == true,
                                "install real stacks and a shared swap alias"))
@@ -1970,14 +1969,14 @@ const GameTestRegistration filtered_lua_consumption(
                           "matched stack was consumed exactly once across both aliases");
             fixture.check((*tail)->count() == 2,
                           "only the two remaining items were taken from the last matching stack");
-            auto bag_alias = inventory->items_at(first_slot);
-            auto swap_alias = inventory->items_at(SwapSlot());
-            fixture.check(bag_alias && !*bag_alias && swap_alias && !*swap_alias,
+            auto bagAlias = inventory->items_at(firstSlot);
+            auto swapAlias = inventory->items_at(SwapSlot());
+            fixture.check(bagAlias && !*bagAlias && swapAlias && !*swapAlias,
                           "both exhausted aliases are empty");
         }
     });
 
-const GameTestRegistration universe_map_lua_bindings(
+const GameTestRegistration UNIVERSE_MAP_LUA_BINDINGS(
     "PlayerUniverseMapTest", "LuaBindingsPreserveShapeOrderAndTargetIdentity",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -2014,74 +2013,74 @@ const GameTestRegistration universe_map_lua_bindings(
         Json const system = JsonObject{{"location", location}};
         Json const planet = JsonObject{{"location", location}, {"planet", 1}, {"satellite", 0}};
         Json const sibling = JsonObject{{"location", location}, {"planet", 2}, {"satellite", 0}};
-        String const object_hex = "00112233445566778899aabbccddeeff";
+        String const objectHex = "00112233445566778899aabbccddeeff";
         auto bookmark = [](Json target, String name) -> Json {
             return JsonObject{{"target", std::move(target)},
                               {"targetName", "Destination"},
                               {"bookmarkName", std::move(name)},
                               {"icon", "default"}};
         };
-        Json const world_bookmark = bookmark(planet, "Shared name");
-        Json const object_bookmark = bookmark(object_hex, "Shared name");
-        Json const renamed_world = bookmark(planet, "Different name");
+        Json const worldBookmark = bookmark(planet, "Shared name");
+        Json const objectBookmark = bookmark(objectHex, "Shared name");
+        Json const renamedWorld = bookmark(planet, "Different name");
         if (!fixture.check(context->invoke_path<bool>("player.addOrbitBookmark", system,
-                                                      object_bookmark) == true &&
+                                                      objectBookmark) == true &&
                                context->invoke_path<bool>("player.addOrbitBookmark", system,
-                                                          world_bookmark) == true,
+                                                          worldBookmark) == true,
                            "add both target variants even when their names match"))
             return;
-        fixture.check(context->invoke_path<bool>("player.addOrbitBookmark", system,
-                                                 renamed_world) == false,
+        fixture.check(context->invoke_path<bool>("player.addOrbitBookmark", system, renamedWorld) ==
+                          false,
                       "a different name does not create another entry for the same orbit target");
         fixture.check(context->invoke_path<bool>("player.worldHasOrbitBookmark", planet) == true &&
                           context->invoke_path<bool>("player.worldHasOrbitBookmark", sibling) ==
                               false,
                       "world bookmark membership is exact");
-        auto system_bookmarks = context->invoke_path<Json>("player.systemBookmarks", system);
-        fixture.check(system_bookmarks == Json(JsonArray{world_bookmark, object_bookmark}),
-                      system_bookmarks ? "system bookmarks preserve canonical JSON and target order"
-                                       : system_bookmarks.error().what());
-        auto orbit_bookmarks = context->invoke_path<Json>("player.orbitBookmarks");
-        fixture.check(orbit_bookmarks == Json(JsonArray{JsonArray{location, world_bookmark},
-                                                        JsonArray{location, object_bookmark}}),
-                      orbit_bookmarks
+        auto systemBookmarks = context->invoke_path<Json>("player.systemBookmarks", system);
+        fixture.check(systemBookmarks == Json(JsonArray{worldBookmark, objectBookmark}),
+                      systemBookmarks ? "system bookmarks preserve canonical JSON and target order"
+                                      : systemBookmarks.error().what());
+        auto orbitBookmarks = context->invoke_path<Json>("player.orbitBookmarks");
+        fixture.check(orbitBookmarks == Json(JsonArray{JsonArray{location, worldBookmark},
+                                                       JsonArray{location, objectBookmark}}),
+                      orbitBookmarks
                           ? "global orbit bookmarks preserve the [location, bookmark] pairs"
-                          : orbit_bookmarks.error().what());
+                          : orbitBookmarks.error().what());
         fixture.check(context->invoke_path<bool>("player.removeOrbitBookmark", system,
-                                                 renamed_world) == true &&
+                                                 renamedWorld) == true &&
                           context->invoke_path<bool>("player.worldHasOrbitBookmark", planet) ==
                               false,
                       "orbit removal uses target identity rather than the supplied name");
 
-        Json const first_target = JsonArray{"InstanceWorld:bookmarktest:-:-", "first"};
-        Json const last_target = JsonArray{"InstanceWorld:bookmarktest:-:-", "last"};
-        Json const first = bookmark(first_target, "Shared name");
-        Json const last = bookmark(last_target, "Shared name");
-        Json const renamed_first = bookmark(first_target, "Different name");
+        Json const firstTarget = JsonArray{"InstanceWorld:bookmarktest:-:-", "first"};
+        Json const lastTarget = JsonArray{"InstanceWorld:bookmarktest:-:-", "last"};
+        Json const first = bookmark(firstTarget, "Shared name");
+        Json const last = bookmark(lastTarget, "Shared name");
+        Json const renamedFirst = bookmark(firstTarget, "Different name");
         if (!fixture.check(context->invoke_path<bool>("player.addTeleportBookmark", last) == true &&
                                context->invoke_path<bool>("player.addTeleportBookmark", first) ==
                                    true,
                            "add teleport bookmarks with distinct targets in the same world"))
             return;
-        fixture.check(context->invoke_path<bool>("player.addTeleportBookmark", renamed_first) ==
+        fixture.check(context->invoke_path<bool>("player.addTeleportBookmark", renamedFirst) ==
                           false,
                       "a different name does not overwrite a teleport bookmark");
-        auto teleport_bookmarks = context->invoke_path<Json>("player.teleportBookmarks");
-        fixture.check(teleport_bookmarks == Json(JsonArray{first, last}),
-                      teleport_bookmarks
+        auto teleportBookmarks = context->invoke_path<Json>("player.teleportBookmarks");
+        fixture.check(teleportBookmarks == Json(JsonArray{first, last}),
+                      teleportBookmarks
                           ? "teleport bookmarks preserve canonical JSON and target order"
-                          : teleport_bookmarks.error().what());
-        fixture.check(context->invoke_path<bool>("player.removeTeleportBookmark", renamed_first) ==
+                          : teleportBookmarks.error().what());
+        fixture.check(context->invoke_path<bool>("player.removeTeleportBookmark", renamedFirst) ==
                               true &&
                           context->invoke_path<Json>("player.teleportBookmarks") ==
                               Json(JsonArray{last}),
                       "teleport removal leaves the other target in the same world untouched");
 
         auto coordinate = CelestialCoordinate::create(planet);
-        auto uuid = Uuid::from_hex(object_hex.utf8());
-        String const stationary_hex = "00112233445566778899aabbccddeeee";
-        auto stationary_uuid = Uuid::from_hex(stationary_hex.utf8());
-        if (!fixture.check(coordinate && uuid && stationary_uuid,
+        auto uuid = Uuid::from_hex(objectHex.utf8());
+        String const stationaryHex = "00112233445566778899aabbccddeeee";
+        auto stationaryUuid = Uuid::from_hex(stationaryHex.utf8());
+        if (!fixture.check(coordinate && uuid && stationaryUuid,
                            "decode mapped-object fixture keys"))
             return;
         if (!fixture.check(map->add_mapped_coordinate(*coordinate) &&
@@ -2092,31 +2091,30 @@ const GameTestRegistration universe_map_lua_bindings(
                                                                      {2.5f, 3.5f}},
                                                       std::make_shared<JsonObject const>(
                                                           JsonObject{{"icon", "custom"}})) &&
-                               map->add_mapped_object(*coordinate, *stationary_uuid, "gate"),
+                               map->add_mapped_object(*coordinate, *stationaryUuid, "gate"),
                            "record a planet and two mapped objects"))
             return;
         fixture.check(context->invoke_path<bool>("player.isMapped", planet) == true &&
                           context->invoke_path<bool>("player.isMapped", sibling) == false,
                       "Lua exposes the mapped planet without marking its sibling");
         auto objects = context->invoke_path<Json>("player.mappedObjects", system);
-        Json const expected_objects =
-            JsonObject{{object_hex,
+        Json const expectedObjects =
+            JsonObject{{objectHex,
                         JsonObject{{"typeName", "station"},
                                    {"orbit", JsonObject{{"target", planet},
                                                         {"direction", -1},
                                                         {"enterTime", 1.25},
                                                         {"enterPosition", JsonArray{2.5, 3.5}}}},
                                    {"parameters", JsonObject{{"icon", "custom"}}}}},
-                       {stationary_hex, JsonObject{{"typeName", "gate"},
-                                                   {"orbit", Json{}},
-                                                   {"parameters", JsonObject{}}}}};
-        fixture.check(objects == expected_objects, objects
-                                                       ? "mapped objects preserve UUID keys and "
-                                                         "the legacy orbit and parameter fields"
-                                                       : objects.error().what());
+                       {stationaryHex, JsonObject{{"typeName", "gate"},
+                                                  {"orbit", Json{}},
+                                                  {"parameters", JsonObject{}}}}};
+        fixture.check(objects == expectedObjects, objects ? "mapped objects preserve UUID keys and "
+                                                            "the legacy orbit and parameter fields"
+                                                          : objects.error().what());
     });
 
-const GameTestRegistration object_placement_transaction(
+const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
     "ItemTest", "ObjectPlacementCommitsOnceOrRestoresStackAndTiles", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
@@ -2143,7 +2141,7 @@ const GameTestRegistration object_placement_transaction(
     end
   )"),
                                      File::relative_to(overlay, "placementtransactionprobe.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -2173,7 +2171,7 @@ const GameTestRegistration object_placement_transaction(
         (*player)->set_client_context(*context);
         Entity& owner = **player;
         ASSERT_TRUE(owner.init(**world, 100, EntityMode::Master));
-        auto uninit_owner = make_scope_exit([&] { EXPECT_TRUE(owner.uninit()); });
+        auto uninitOwner = make_scope_exit([&] { EXPECT_TRUE(owner.uninit()); });
         ASSERT_TRUE((*player)->move_to(Vec2F(1024, 1024)));
 
         auto materials = (*root)->material_database();
@@ -2182,7 +2180,7 @@ const GameTestRegistration object_placement_transaction(
         ASSERT_TRUE(materials && objects && configuration);
         ASSERT_TRUE((*configuration)->set("placementAttempts", 0));
         ASSERT_TRUE((*configuration)->set("placementTriggers", 0));
-        auto fire_count = [&](String const& key) {
+        auto fireCount = [&](String const& key) {
             return (*configuration)->get(key).and_then([](Json const& value) {
                 return value.to_int();
             });
@@ -2195,30 +2193,30 @@ const GameTestRegistration object_placement_transaction(
             ++missing;
         ASSERT_TRUE(is_real_material(missing));
 
-        Vec2I const target(1025, 1024), upper(1025, 1025), neighbor_pos(1026, 1024),
+        Vec2I const target(1025, 1024), upper(1025, 1025), neighborPos(1026, 1024),
             support(1026, 1023);
-        auto target_tile = (*world)->modify_server_tile(target);
-        auto upper_tile = (*world)->modify_server_tile(upper);
-        auto support_tile = (*world)->modify_server_tile(support);
-        ASSERT_TRUE(target_tile && *target_tile && upper_tile && *upper_tile && support_tile &&
-                    *support_tile);
-        auto& target_before = (**target_tile).get();
-        auto& upper_before = (**upper_tile).get();
-        auto& support_before = (**support_tile).get();
-        Vec2I const previous_root = target + Vec2I(-1, 0);
-        target_before.foreground = *dirt;
-        target_before.rootSource = previous_root;
-        target_before.update_object_collision(CollisionKind::None);
-        target_before.update_collision(CollisionKind::None);
-        upper_before.foreground = EMPTY_MATERIAL_ID;
-        upper_before.rootSource.reset();
-        upper_before.update_object_collision(CollisionKind::None);
-        upper_before.update_collision(CollisionKind::None);
-        support_before.foreground = *dirt;
+        auto targetTile = (*world)->modify_server_tile(target);
+        auto upperTile = (*world)->modify_server_tile(upper);
+        auto supportTile = (*world)->modify_server_tile(support);
+        ASSERT_TRUE(targetTile && *targetTile && upperTile && *upperTile && supportTile &&
+                    *supportTile);
+        auto& targetBefore = (**targetTile).get();
+        auto& upperBefore = (**upperTile).get();
+        auto& supportBefore = (**supportTile).get();
+        Vec2I const previousRoot = target + Vec2I(-1, 0);
+        targetBefore.foreground = *dirt;
+        targetBefore.rootSource = previousRoot;
+        targetBefore.update_object_collision(CollisionKind::None);
+        targetBefore.update_collision(CollisionKind::None);
+        upperBefore.foreground = EMPTY_MATERIAL_ID;
+        upperBefore.rootSource.reset();
+        upperBefore.update_object_collision(CollisionKind::None);
+        upperBefore.update_collision(CollisionKind::None);
+        supportBefore.foreground = *dirt;
 
-        String const object_name = "placementtransactionprobe";
+        String const objectName = "placementtransactionprobe";
         auto neighbor =
-            (*objects)->create_for_placement(**world, object_name, neighbor_pos, Direction::Right,
+            (*objects)->create_for_placement(**world, objectName, neighborPos, Direction::Right,
                                              JsonObject{
                                                  {"customOrientations",
                                                   JsonArray{
@@ -2229,16 +2227,16 @@ const GameTestRegistration object_placement_transaction(
                                                                  {"requireSoilAnchors", true}}}}});
         ASSERT_TRUE(neighbor && *neighbor);
         ASSERT_TRUE((*world)->add_entity(*neighbor));
-        auto const initial_ids = (*world)->entity_ids();
+        auto const initialIds = (*world)->entity_ids();
         // The candidate has no anchors. This unknown material only fails when
         // addEntity checks the neighbor, after indexing the candidate and its tiles.
-        support_before.foreground = missing;
-        auto restore_support = make_scope_exit([&] { support_before.foreground = *dirt; });
+        supportBefore.foreground = missing;
+        auto restoreSupport = make_scope_exit([&] { supportBefore.foreground = *dirt; });
 
         auto item =
             ObjectItem::create(**root,
-                               JsonObject{{"itemName", object_name},
-                                          {"objectName", object_name},
+                               JsonObject{{"itemName", objectName},
+                                          {"objectName", objectName},
                                           {"rarity", "common"},
                                           {"scripts", JsonArray{"/placementtransactionprobe.lua"}}},
                                "/",
@@ -2255,37 +2253,37 @@ const GameTestRegistration object_placement_transaction(
         ASSERT_TRUE(item) << item.error().what();
         ASSERT_EQ((*item)->set_count(2), 0u);
         ASSERT_TRUE((*item)->init(**player, ToolHand::Primary));
-        auto uninit_item = make_scope_exit([&] { EXPECT_TRUE((*item)->uninit()); });
+        auto uninitItem = make_scope_exit([&] { EXPECT_TRUE((*item)->uninit()); });
         (*player)->aim(Vec2F(target) + Vec2F(0.5f, 0.5f));
         // Only the item's custom orientation includes the upper tile.
-        upper_before.update_collision(CollisionKind::Block);
+        upperBefore.update_collision(CollisionKind::Block);
         ASSERT_EQ((*item)->can_place(false), false);
-        upper_before.update_collision(CollisionKind::None);
+        upperBefore.update_collision(CollisionKind::None);
         ASSERT_EQ((*item)->can_place(false), true);
         ASSERT_EQ((*item)->place_in_world(FireMode::Primary, false), false);
         ASSERT_TRUE((*item)->fire(FireMode::Primary, false, true));
         ASSERT_TRUE((*item)->FireableItem::update(1.0f / 60.0f, FireMode::Primary, false, {}));
-        EXPECT_TRUE(std::ranges::is_permutation((*world)->entity_ids(), initial_ids));
-        EXPECT_EQ(target_before.foreground, *dirt);
-        EXPECT_EQ(target_before.rootSource, previous_root);
-        EXPECT_EQ(target_before.get_collision(), CollisionKind::None);
-        EXPECT_EQ(upper_before.foreground, EMPTY_MATERIAL_ID);
-        EXPECT_FALSE(upper_before.rootSource);
-        EXPECT_EQ(upper_before.get_collision(), CollisionKind::None);
+        EXPECT_TRUE(std::ranges::is_permutation((*world)->entity_ids(), initialIds));
+        EXPECT_EQ(targetBefore.foreground, *dirt);
+        EXPECT_EQ(targetBefore.rootSource, previousRoot);
+        EXPECT_EQ(targetBefore.get_collision(), CollisionKind::None);
+        EXPECT_EQ(upperBefore.foreground, EMPTY_MATERIAL_ID);
+        EXPECT_FALSE(upperBefore.rootSource);
+        EXPECT_EQ(upperBefore.get_collision(), CollisionKind::None);
         EXPECT_EQ((*item)->count(), 2u);
         EXPECT_TRUE((*item)->ready());
-        EXPECT_EQ(fire_count("placementAttempts"), 0);
-        EXPECT_EQ(fire_count("placementTriggers"), 0);
+        EXPECT_EQ(fireCount("placementAttempts"), 0);
+        EXPECT_EQ(fireCount("placementTriggers"), 0);
 
-        support_before.foreground = *dirt;
+        supportBefore.foreground = *dirt;
         ASSERT_TRUE((*item)->fire(FireMode::Primary, false, true));
         ASSERT_TRUE((*item)->fire(FireMode::Primary, false, true));
         EXPECT_EQ((*item)->count(), 1u);
         EXPECT_FALSE((*item)->ready());
-        EXPECT_EQ(fire_count("placementAttempts"), 1);
+        EXPECT_EQ(fireCount("placementAttempts"), 1);
         ASSERT_TRUE((*item)->FireableItem::update(1.0f / 60.0f, FireMode::Primary, false, {}));
-        EXPECT_EQ(fire_count("placementTriggers"), 1);
-        ASSERT_EQ((*world)->entity_ids().size(), initial_ids.size() + 1);
+        EXPECT_EQ(fireCount("placementTriggers"), 1);
+        ASSERT_EQ((*world)->entity_ids().size(), initialIds.size() + 1);
         auto placed = (*world)->find_entity_at_tile(target,
                                                     [](std::shared_ptr<TileEntity> const&)
                                                         -> std::expected<bool, StarException> {
@@ -2293,13 +2291,13 @@ const GameTestRegistration object_placement_transaction(
                                                     });
         ASSERT_TRUE(placed && *placed);
         EXPECT_EQ((*placed)->unique_id(), String("placement-commit-id"));
-        EXPECT_EQ(target_before.rootSource, target);
-        EXPECT_EQ(target_before.get_collision(), CollisionKind::Block);
-        EXPECT_EQ(upper_before.foreground, *dirt);
-        EXPECT_EQ(upper_before.rootSource, target);
+        EXPECT_EQ(targetBefore.rootSource, target);
+        EXPECT_EQ(targetBefore.get_collision(), CollisionKind::Block);
+        EXPECT_EQ(upperBefore.foreground, *dirt);
+        EXPECT_EQ(upperBefore.rootSource, target);
     });
 
-const GameTestRegistration liquid_collection_overflow(
+const GameTestRegistration LIQUID_COLLECTION_OVERFLOW(
     "ItemTest", "LiquidCollectionPreflightsOverflowWithoutUpdatingTiles", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private root directory"))
@@ -2337,7 +2335,7 @@ const GameTestRegistration liquid_collection_overflow(
                            "isolate collection from the liquid tick"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -2350,8 +2348,8 @@ const GameTestRegistration liquid_collection_overflow(
         auto storage = File::ephemeral_file((*root)->random());
         if (!fixture.check(bool(storage), "create ephemeral world storage"))
             return;
-        constexpr Vec2U world_size(2048, 2048);
-        auto created = WorldServer::create(**root, world_size, *storage);
+        constexpr Vec2U WORLD_SIZE(2048, 2048);
+        auto created = WorldServer::create(**root, WORLD_SIZE, *storage);
         if (!fixture.check(bool(created), created ? "create world" : created.error().what()))
             return;
         auto world = *created;
@@ -2363,16 +2361,16 @@ const GameTestRegistration liquid_collection_overflow(
                            "load test region"))
             return;
 
-        constexpr LiquidId liquid_id = 247;
+        constexpr LiquidId LIQUID_ID = 247;
         std::array const positions{Vec2I(1024, 1024), Vec2I(1025, 1024), Vec2I(1026, 1024),
                                    Vec2I(1027, 1024)};
         std::array const levels{0.375f, 0.75f, 0.75f, 0.25f};
         for (std::size_t i = 0; i < levels.size(); ++i)
-            if (!fixture.check(bool(world->set_liquid(positions[i], liquid_id, levels[i], 0.875f)),
+            if (!fixture.check(bool(world->set_liquid(positions[i], LIQUID_ID, levels[i], 0.875f)),
                                "seed liquid and pressure"))
                 return;
 
-        constexpr auto client_id = MIN_CLIENT_CONNECTION_ID;
+        constexpr auto CLIENT_ID = MIN_CLIENT_CONNECTION_ID;
         NetCompatibilityRules const rules(OPEN_PROTOCOL_VERSION);
         auto state = WorldClientState::create(**root);
         if (!fixture.check(bool(state), "create fixture client state"))
@@ -2382,11 +2380,11 @@ const GameTestRegistration liquid_collection_overflow(
         auto delta = (*state)->write_delta();
         if (!fixture.check(bool(delta), "create client visibility delta"))
             return;
-        auto added = world->add_client(client_id, SpawnTargetPosition(Vec2F(1024, 1024)), true,
+        auto added = world->add_client(CLIENT_ID, SpawnTargetPosition(Vec2F(1024, 1024)), true,
                                        false, rules);
         if (!fixture.check(added && *added, "attach fixture client"))
             return;
-        if (!fixture.check(bool(world->handle_incoming_packets(client_id,
+        if (!fixture.check(bool(world->handle_incoming_packets(CLIENT_ID,
                                                                {std::make_shared<
                                                                     WorldStartAcknowledgePacket>(),
                                                                 std::make_shared<
@@ -2395,28 +2393,28 @@ const GameTestRegistration liquid_collection_overflow(
                            "acknowledge world and monitor the test region"))
             return;
         if (!fixture.check(bool(world->update(1.0f / 60.0f)), "publish initial world snapshot") ||
-            !fixture.check(bool(world->get_outgoing_packets(client_id)), "flush initial packets"))
+            !fixture.check(bool(world->get_outgoing_packets(CLIENT_ID)), "flush initial packets"))
             return;
 
         auto overflow =
-            world->handle_incoming_packets(client_id,
+            world->handle_incoming_packets(CLIENT_ID,
                                            {std::make_shared<
                                                CollectLiquidPacket>(List<Vec2I>(positions.begin(),
                                                                                 positions.end()),
-                                                                    liquid_id)});
+                                                                    LIQUID_ID)});
         if (!fixture.check(!overflow && overflow.error().is<WorldServerException>(),
                            "two accumulated buckets overflow the payout"))
             return;
         for (std::size_t i = 0; i < levels.size(); ++i) {
             auto tile = world->get_server_tile(positions[i]);
-            fixture.check(tile && tile->get().liquid.liquid == liquid_id &&
+            fixture.check(tile && tile->get().liquid.liquid == LIQUID_ID &&
                               tile->get().liquid.level == levels[i] &&
                               tile->get().liquid.pressure == 0.875f,
                           "overflow leaves each tile and its pressure untouched");
         }
         if (!fixture.check(bool(world->update(1.0f / 60.0f)), "flush possible collection updates"))
             return;
-        auto packets = world->get_outgoing_packets(client_id);
+        auto packets = world->get_outgoing_packets(CLIENT_ID);
         if (!fixture.check(bool(packets), "read outgoing packets after rejected collection"))
             return;
         fixture.check(std::ranges::none_of(*packets,
@@ -2426,12 +2424,12 @@ const GameTestRegistration liquid_collection_overflow(
                                            }),
                       "overflow emits neither a liquid update nor a payout");
 
-        auto const wrapped_first = positions[0] + Vec2I(static_cast<int>(world_size[0]), 0);
+        auto const wrappedFirst = positions[0] + Vec2I(static_cast<int>(WORLD_SIZE[0]), 0);
         // Count the repeated pending tile, then observe it empty through a wrapped
         // spelling. Treating that spelling as a fresh tile would add a second bucket.
         auto collected = world->collect_liquid({positions[0], positions[0], positions[1],
-                                                wrapped_first, positions[3]},
-                                               liquid_id);
+                                                wrappedFirst, positions[3]},
+                                               LIQUID_ID);
         if (!fixture.check(collected &&
                                collected->count() == std::numeric_limits<std::uint64_t>::max() &&
                                collected->name() == "perfectlygenericitem" &&
@@ -2444,7 +2442,7 @@ const GameTestRegistration liquid_collection_overflow(
                       "pending drains and remainder follow the supplied input order");
         if (!fixture.check(bool(world->update(1.0f / 60.0f)), "flush successful liquid updates"))
             return;
-        packets = world->get_outgoing_packets(client_id);
+        packets = world->get_outgoing_packets(CLIENT_ID);
         fixture.check(packets &&
                           std::ranges::any_of(*packets,
                                               [&](std::shared_ptr<Packet> const& packet) {
@@ -2455,7 +2453,7 @@ const GameTestRegistration liquid_collection_overflow(
     });
 
 const GameTestRegistration
-    crafting_batch_accounting("ItemTest", "CraftingBatchAccounting", [](GameTest& fixture) {
+    CRAFTING_BATCH_ACCOUNTING("ItemTest", "CraftingBatchAccounting", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto directory = File::temporary_directory(root.random());
         ASSERT_TRUE(directory);
@@ -2494,24 +2492,24 @@ const GameTestRegistration
         ASSERT_TRUE(plain && marked && result);
         auto product = (*db)->item(result->singular());
         ASSERT_TRUE(product && *product);
-        auto product_id = (*product)->descriptor();
-        auto slot = inventoryTestBagSlot(root, inventory, *marked);
+        auto productId = (*product)->descriptor();
+        auto slot = inventory_test_bag_slot(root, inventory, *marked);
         ASSERT_TRUE(slot);
         ASSERT_EQ(inventory.set_item(*slot, *marked), true);
         ASSERT_EQ(inventory.set_item(SwapSlot{}, *plain), true);
-        auto plain_id = (*plain)->descriptor().singular();
-        auto marked_id = (*marked)->descriptor().singular();
-        auto zero = inventory.take_items(marked_id.with_count(0), false, true);
+        auto plainId = (*plain)->descriptor().singular();
+        auto markedId = (*marked)->descriptor().singular();
+        auto zero = inventory.take_items(markedId.with_count(0), false, true);
         ASSERT_TRUE(zero);
         EXPECT_EQ(zero->count(), 0u);
-        EXPECT_EQ(inventory.has_count_of_item(marked_id.with_count(3), true), 7u);
+        EXPECT_EQ(inventory.has_count_of_item(markedId.with_count(3), true), 7u);
         ItemRecipe recipe{};
         recipe.output = *result;
-        recipe.inputs = {plain_id, plain_id};
+        recipe.inputs = {plainId, plainId};
         recipe.matchInputParameters = true;
         recipe.currencyInputs["money"] = 2;
-        auto starting_money = inventory.currency("money");
-        ASSERT_TRUE(inventory.consume_currency("money", starting_money));
+        auto startingMoney = inventory.currency("money");
+        ASSERT_TRUE(inventory.consume_currency("money", startingMoney));
         ASSERT_TRUE(inventory.add_currency("money", 6));
         auto stock = inventory.available_items();
         ASSERT_TRUE(stock);
@@ -2519,63 +2517,63 @@ const GameTestRegistration
             return ItemDatabase::max_craftable_in_bag(*stock, inventory.available_currencies(),
                                                       recipe);
         };
-        auto empty_parameters = ItemDescriptor::create(plain_id.name());
-        ASSERT_TRUE(empty_parameters);
-        EXPECT_EQ(ItemDatabase::get_count_of_item(*stock, *empty_parameters, true), 0u);
-        EXPECT_EQ(ItemDatabase::get_count_of_item(*stock, *empty_parameters, false), 11u);
+        auto emptyParameters = ItemDescriptor::create(plainId.name());
+        ASSERT_TRUE(emptyParameters);
+        EXPECT_EQ(ItemDatabase::get_count_of_item(*stock, *emptyParameters, true), 0u);
+        EXPECT_EQ(ItemDatabase::get_count_of_item(*stock, *emptyParameters, false), 11u);
         EXPECT_EQ(limit(), 2u);
-        auto exact_recipe = recipe;
+        auto exactRecipe = recipe;
         recipe.matchInputParameters = false;
-        EXPECT_NE(exact_recipe, recipe);
-        recipe.inputs[1] = marked_id;
+        EXPECT_NE(exactRecipe, recipe);
+        recipe.inputs[1] = markedId;
         EXPECT_EQ(limit(), 3u);
         recipe.matchInputParameters = true;
-        recipe.inputs[1] = plain_id;
-        auto invalid_output = recipe;
-        invalid_output.output = recipe.output.with_count(0);
-        fixture.check((*db)->craft_recipe(player, invalid_output, 1) == false,
+        recipe.inputs[1] = plainId;
+        auto invalidOutput = recipe;
+        invalidOutput.output = recipe.output.with_count(0);
+        fixture.check((*db)->craft_recipe(player, invalidOutput, 1) == false,
                       "zero output rejected");
         fixture.check(inventory.currency("money") == 6 &&
-                          inventory.has_count_of_item(plain_id, true) == 4,
+                          inventory.has_count_of_item(plainId, true) == 4,
                       "zero output leaves money and ingredients untouched");
         EXPECT_EQ((*db)->craft_recipe(player, recipe, 3), false);
         EXPECT_EQ(inventory.currency("money"), 6u);
-        EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 4u);
-        EXPECT_EQ(inventory.has_count_of_item(product_id, true), 0u);
+        EXPECT_EQ(inventory.has_count_of_item(plainId, true), 4u);
+        EXPECT_EQ(inventory.has_count_of_item(productId, true), 0u);
         recipe.currencyInputs["money"] = 4;
         EXPECT_EQ((*db)->craft_recipe(player, recipe, 2), false);
-        EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 4u);
+        EXPECT_EQ(inventory.has_count_of_item(plainId, true), 4u);
         recipe.currencyInputs["money"] = 2;
         auto crafted = (*db)->craft_recipe(player, recipe, 2);
         ASSERT_TRUE(crafted) << crafted.error().what();
         ASSERT_TRUE(*crafted);
-        EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 0u);
-        EXPECT_EQ(inventory.has_count_of_item(marked_id, true), 7u);
+        EXPECT_EQ(inventory.has_count_of_item(plainId, true), 0u);
+        EXPECT_EQ(inventory.has_count_of_item(markedId, true), 7u);
         EXPECT_EQ(inventory.currency("money"), 2u);
-        EXPECT_EQ(inventory.has_count_of_item(product_id, true), 6u);
+        EXPECT_EQ(inventory.has_count_of_item(productId, true), 6u);
 
         recipe.matchInputParameters = false;
-        recipe.inputs = {plain_id, marked_id};
+        recipe.inputs = {plainId, markedId};
         ASSERT_EQ((*db)->craft_recipe(player, recipe, 1), true);
-        EXPECT_EQ(inventory.has_count_of_item(marked_id, true), 5u);
+        EXPECT_EQ(inventory.has_count_of_item(markedId, true), 5u);
         EXPECT_EQ(inventory.currency("money"), 0u);
-        EXPECT_EQ(inventory.has_count_of_item(product_id, true), 9u);
+        EXPECT_EQ(inventory.has_count_of_item(productId, true), 9u);
 
-        constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+        constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
         recipe.matchInputParameters = true;
         recipe.currencyInputs.clear();
-        stock->byParameters[plain_id] = maximum;
-        recipe.inputs = {plain_id.with_count(maximum), plain_id};
+        stock->byParameters[plainId] = MAXIMUM;
+        recipe.inputs = {plainId.with_count(MAXIMUM), plainId};
         EXPECT_EQ(limit(), 0u);
         EXPECT_FALSE(
             ItemDatabase::can_make_recipe(recipe, *stock, inventory.available_currencies()));
         recipe.inputs.clear();
         recipe.currencyInputs.clear();
-        EXPECT_EQ(limit(), maximum / 3);
-        EXPECT_EQ((*db)->craft_recipe(player, recipe, maximum), false);
+        EXPECT_EQ(limit(), MAXIMUM / 3);
+        EXPECT_EQ((*db)->craft_recipe(player, recipe, MAXIMUM), false);
     });
 
-const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutMutation(
+const GameTestRegistration CONST_INVENTORY_OBSERVES_EXTERNALLY_CONSUMED_ITEMS_WITHOUT_MUTATION(
     "ItemTest", "ConstInventoryObservesExternallyConsumedItemsWithoutMutation",
     [](GameTest& fixture) {
         auto itemDatabase = fixture.root().item_database();
@@ -2587,10 +2585,10 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
         auto bagItemResult = inventory_test_item(**itemDatabase, "perfectlygenericitem");
         ASSERT_TRUE(bagItemResult);
         auto bagItem = std::move(*bagItemResult);
-        auto slotResult = inventoryTestBagSlot(fixture.root(), view, bagItem);
+        auto slotResult = inventory_test_bag_slot(fixture.root(), view, bagItem);
         ASSERT_TRUE(slotResult);
         auto bagSlot = *slotResult;
-        auto head = inventoryTestHeadArmor(fixture.root());
+        auto head = inventory_test_head_armor(fixture.root());
         ASSERT_TRUE(head);
         auto swap = inventory_test_item(**itemDatabase, "perfectlygenericitem");
         ASSERT_TRUE(swap);
@@ -2607,16 +2605,16 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
         ASSERT_TRUE(inventory.set_custom_bar_primary_slot(0, InventorySlot(bagSlot)));
         ASSERT_TRUE(inventory.select_action_bar_location(CustomBarIndex(0)));
 
-        std::vector<InventorySlot> visited_slots;
+        std::vector<InventorySlot> visitedSlots;
         ASSERT_TRUE(view.for_each_item(
             [&](InventorySlot const& position,
                 std::shared_ptr<Item> const&) -> std::expected<void, StarException> {
-                visited_slots.push_back(position);
+                visitedSlots.push_back(position);
                 return {};
             }));
-        ASSERT_EQ(visited_slots.size(), items.size());
+        ASSERT_EQ(visitedSlots.size(), items.size());
         for (std::size_t i = 0; i < items.size(); ++i)
-            EXPECT_EQ(visited_slots[i], items[i].first);
+            EXPECT_EQ(visitedSlots[i], items[i].first);
         EXPECT_EQ(view.primary_held_item(), items[2].second);
         EXPECT_EQ(view.secondary_held_item(), nullptr);
 
@@ -2635,9 +2633,9 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
         EXPECT_FALSE(view.swap_slot_item());
         EXPECT_EQ(view.primary_held_item(), nullptr);
         EXPECT_EQ(view.secondary_held_item(), nullptr);
-        auto primary_held_slot = view.primary_held_slot();
-        ASSERT_TRUE(primary_held_slot);
-        EXPECT_EQ(*primary_held_slot, std::optional<InventorySlot>(InventorySlot(bagSlot)));
+        auto primaryHeldSlot = view.primary_held_slot();
+        ASSERT_TRUE(primaryHeldSlot);
+        EXPECT_EQ(*primaryHeldSlot, std::optional<InventorySlot>(InventorySlot(bagSlot)));
         auto all = view.all_items();
         ASSERT_TRUE(all);
         EXPECT_TRUE(all->empty());
@@ -2675,12 +2673,12 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
         ASSERT_TRUE(inventory.cleanup());
         for (std::size_t i = 0; i < items.size(); ++i)
             EXPECT_EQ(items[i].second.use_count(), owners[i] - 1);
-        auto custom_bar_primary_slot = view.custom_bar_primary_slot(0);
-        ASSERT_TRUE(custom_bar_primary_slot);
-        EXPECT_FALSE(*custom_bar_primary_slot);
+        auto customBarPrimarySlot = view.custom_bar_primary_slot(0);
+        ASSERT_TRUE(customBarPrimarySlot);
+        EXPECT_FALSE(*customBarPrimarySlot);
     });
 
-const GameTestRegistration inventoryMutationNormalizesEmptySlots(
+const GameTestRegistration INVENTORY_MUTATION_NORMALIZES_EMPTY_SLOTS(
     "ItemTest", "InventoryMutationNormalizesEmptySlots", [](GameTest& fixture) {
         auto itemDatabase = fixture.root().item_database();
         ASSERT_TRUE(itemDatabase);
@@ -2694,7 +2692,7 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots(
         auto itemResult = makeItems(2);
         ASSERT_TRUE(itemResult);
         auto items = std::move(*itemResult);
-        auto slotResult = inventoryTestBagSlot(fixture.root(), inventory, items);
+        auto slotResult = inventory_test_bag_slot(fixture.root(), inventory, items);
         ASSERT_TRUE(slotResult);
         auto bagSlot = *slotResult;
         ASSERT_EQ(inventory.set_item(bagSlot, items), true);
@@ -2733,7 +2731,7 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots(
         EXPECT_TRUE(inventory.consume_items(*fiveItems));
         EXPECT_EQ(inventory.items_at(bagSlot), nullptr);
 
-        auto armorResult = inventoryTestHeadArmor(fixture.root());
+        auto armorResult = inventory_test_head_armor(fixture.root());
         ASSERT_TRUE(armorResult);
         auto armor = std::move(*armorResult);
         ASSERT_TRUE(armor);
@@ -2801,9 +2799,9 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots(
         EXPECT_TRUE(all->empty());
         EXPECT_EQ(inventory.exchange_items(EquipmentSlot::Head, TrashSlot()), true);
 
-        auto fail_item = makeItems(1);
-        ASSERT_TRUE(fail_item);
-        ASSERT_EQ(inventory.set_item(bagSlot, *fail_item), true);
+        auto failItem = makeItems(1);
+        ASSERT_TRUE(failItem);
+        ASSERT_EQ(inventory.set_item(bagSlot, *failItem), true);
         auto failed = inventory.for_each_item(
             [&](InventorySlot const& position,
                 std::shared_ptr<Item>& current) -> std::expected<void, StarException> {
@@ -2812,8 +2810,8 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots(
                 return std::unexpected(ItemException("stop traversal"));
             });
         EXPECT_FALSE(failed);
-        EXPECT_EQ(fail_item->use_count(), 1);
-        (*fail_item)->set_count(1);
+        EXPECT_EQ(failItem->use_count(), 1);
+        (*failItem)->set_count(1);
         EXPECT_EQ(inventory.items_at(bagSlot), nullptr);
 
         auto missingRead = std::as_const(inventory).items_at(BagSlot("missingInventoryTestBag", 0));
@@ -2837,18 +2835,18 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots(
 
 namespace {
 
-auto layout_inventory(Root& root, Json groups, Json indexes, String bag_name, Json bag_size) {
+auto layout_inventory(Root& root, Json groups, Json indexes, String bagName, Json bagSize) {
     Json config =
         JsonObject{{"customBarGroups", std::move(groups)},
                    {"customBarIndexes", std::move(indexes)},
                    {"itemBags",
-                    JsonObject{{std::move(bag_name), JsonObject{{"size", std::move(bag_size)}}}}}};
+                    JsonObject{{std::move(bagName), JsonObject{{"size", std::move(bagSize)}}}}}};
     return NetElementTop<PlayerInventory>::create(root, std::move(config), Json(JsonObject{}));
 }
 
 }  // namespace
 
-const GameTestRegistration inventory_currency_limits(
+const GameTestRegistration INVENTORY_CURRENCY_LIMITS(
     "ItemTest", "InventoryCurrencyEntryPointsRespectLimits", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto made = layout_inventory(root, 1, 1, "bag", 1);
@@ -2858,8 +2856,8 @@ const GameTestRegistration inventory_currency_limits(
         auto config = (*assets)->json("/currencies.config:money");
         if (!fixture.check(bool(config), "read configured currency limit"))
             return;
-        constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-        auto limit = config->get_uint("playerMax", maximum);
+        constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
+        auto limit = config->get_uint("playerMax", MAXIMUM);
         auto coin = CurrencyItem::create(root,
                                          JsonObject{{"itemName", "walletprobe"},
                                                     {"rarity", "common"},
@@ -2868,7 +2866,7 @@ const GameTestRegistration inventory_currency_limits(
                                          "/");
         if (!fixture.check(limit && *limit > 0 && coin, "create real currency stack"))
             return;
-        (*coin)->set_count(maximum / 2 + 1, true);  // An unchecked product is exactly zero.
+        (*coin)->set_count(MAXIMUM / 2 + 1, true);  // An unchecked product is exactly zero.
         auto& inventory = **made;
         auto set = inventory.set_item(BagSlot{"bag", 0}, *coin);
         if (!fixture.check(set && *set && inventory.currency("money") == *limit,
@@ -2892,7 +2890,7 @@ const GameTestRegistration inventory_currency_limits(
                       "unknown wallet was not published");
     });
 
-const GameTestRegistration inventory_sort_links(
+const GameTestRegistration INVENTORY_SORT_LINKS(
     "ItemTest", "InventorySortKeepsLiveLinksAndClearsVacancies", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto made = layout_inventory(root, 1, 2, "bag", 3);
@@ -2923,7 +2921,7 @@ const GameTestRegistration inventory_sort_links(
     });
 
 const GameTestRegistration
-    inventory_layout("ItemTest", "InventoryLayoutCountsAndLostSaveLinks", [](GameTest& fixture) {
+    INVENTORY_LAYOUT("ItemTest", "InventoryLayoutCountsAndLostSaveLinks", [](GameTest& fixture) {
         auto& root = fixture.root();
         for (std::string_view name : {"equipment", "swap", "trash"})
             EXPECT_FALSE(layout_inventory(root, 1, 1, String(name), 1));
@@ -2934,12 +2932,12 @@ const GameTestRegistration
         }
         EXPECT_FALSE(layout_inventory(root, 0, 1, "bag", 1));
         EXPECT_FALSE(layout_inventory(root, 1, 0, "bag", 1));
-        auto many_groups = layout_inventory(root, 256, 1, "bag", 0);
-        ASSERT_TRUE(many_groups);
-        EXPECT_EQ((*many_groups)->custom_bar_groups(), 256u);
-        EXPECT_TRUE((*many_groups)->set_custom_bar_group(255));
-        EXPECT_FALSE((*many_groups)->set_custom_bar_group(256));
-        EXPECT_EQ((*many_groups)->custom_bar_group(), 255u);
+        auto manyGroups = layout_inventory(root, 256, 1, "bag", 0);
+        ASSERT_TRUE(manyGroups);
+        EXPECT_EQ((*manyGroups)->custom_bar_groups(), 256u);
+        EXPECT_TRUE((*manyGroups)->set_custom_bar_group(255));
+        EXPECT_FALSE((*manyGroups)->set_custom_bar_group(256));
+        EXPECT_EQ((*manyGroups)->custom_bar_group(), 255u);
 
         auto original = layout_inventory(root, 2, 256, "bag", 256);
         ASSERT_TRUE(original);
@@ -3012,7 +3010,7 @@ const GameTestRegistration
         }
     });
 
-const GameTestRegistration inventory_net_layout(
+const GameTestRegistration INVENTORY_NET_LAYOUT(
     "ItemTest", "InventoryNetworkLayoutAndLegacyOrdinals", [](GameTest& fixture) {
         // No bag elements, one custom link. Version 9 inserts twelve equipment elements
         // ahead of swap/trash/currencies/group. Field numbers in deltas are one-based.
@@ -3023,7 +3021,7 @@ const GameTestRegistration inventory_net_layout(
             auto& inventory = **created;
             auto baseline = inventory.write_net_state(0, rules);
             ASSERT_TRUE(baseline);
-            auto head = inventoryTestHeadArmor(fixture.root());
+            auto head = inventory_test_head_armor(fixture.root());
             ASSERT_TRUE(head);
             ASSERT_EQ(inventory.set_item(EquipmentSlot::HeadCosmetic, *head), true);
             ASSERT_EQ(inventory.set_item(EquipmentSlot::Cosmetic12, *head), true);
@@ -3040,20 +3038,20 @@ const GameTestRegistration inventory_net_layout(
             }
             EXPECT_EQ(wire.read_vlq_u(), 0u);
 
-            std::uint64_t group_field = version >= 9 ? 24 : 12;
+            std::uint64_t groupField = version >= 9 ? 24 : 12;
             // Each invalid packet is followed by a valid full snapshot to restore the
             // wire fields. Rejected values must never be published or alias index 0.
             for (unsigned invalid = 0; invalid < 5; ++invalid) {
                 DataStreamBuffer packet;
                 ASSERT_TRUE(packet.write(false));
                 if (invalid < 2) {
-                    ASSERT_TRUE(packet.write_vlq_u(group_field));
+                    ASSERT_TRUE(packet.write_vlq_u(groupField));
                     ASSERT_TRUE(packet.write_vlq_u(invalid == 0 ? 1 : 256));
                 } else if (invalid == 2) {
-                    ASSERT_TRUE(packet.write_vlq_u(group_field + 1));
+                    ASSERT_TRUE(packet.write_vlq_u(groupField + 1));
                     ASSERT_TRUE(packet.write(CustomBarLink{BagSlot{"bag", 0}, {}}));
                 } else {
-                    ASSERT_TRUE(packet.write_vlq_u(group_field + 2));
+                    ASSERT_TRUE(packet.write_vlq_u(groupField + 2));
                     auto selected =
                         invalid == 3 ? SelectedActionBarLocation(CustomBarIndex{1})
                                      : SelectedActionBarLocation(static_cast<EssentialItem>(255));
@@ -3072,7 +3070,7 @@ const GameTestRegistration inventory_net_layout(
         }
     });
 
-const GameTestRegistration inventory_delta_visibility(
+const GameTestRegistration INVENTORY_DELTA_VISIBILITY(
     "ItemTest", "CachedReplicaInventoryDeltaRespectsRecipient", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -3091,7 +3089,7 @@ const GameTestRegistration inventory_delta_visibility(
         auto database = root.item_database();
         ASSERT_TRUE(database);
 
-        for (bool admin_first : {false, true}) {
+        for (bool adminFirst : {false, true}) {
             auto source = NetElementTop<PlayerInventory>::create(root);
             ASSERT_TRUE(source);
             (*source)->set_player(std::ref(**player));
@@ -3104,7 +3102,7 @@ const GameTestRegistration inventory_delta_visibility(
 
             // One entity and one starting cursor: only recipient policy may differ.
             HashMap<NetCompatibilityRules, ByteArray> deltas;
-            for (bool admin : {admin_first, !admin_first}) {
+            for (bool admin : {adminFirst, !adminFirst}) {
                 NetCompatibilityRules rules(OPEN_PROTOCOL_VERSION, admin);
                 if (!deltas.contains(rules)) {
                     auto delta = (*source)->write_net_state(initial->second, rules);
@@ -3121,7 +3119,7 @@ const GameTestRegistration inventory_delta_visibility(
         }
     });
 
-const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumption(
+const GameTestRegistration INVENTORY_MUTABLE_TRAVERSAL_AND_NETWORK_NORMALIZE_CONSUMPTION(
     "ItemTest", "InventoryMutableTraversalAndNetworkNormalizeConsumption", [](GameTest& fixture) {
         auto itemDatabase = fixture.root().item_database();
         ASSERT_TRUE(itemDatabase);
@@ -3134,7 +3132,7 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
         auto itemResult = inventory_test_item(**itemDatabase, "perfectlygenericitem", 2);
         ASSERT_TRUE(itemResult);
         auto item = std::move(*itemResult);
-        auto slotResult = inventoryTestBagSlot(fixture.root(), master, item);
+        auto slotResult = inventory_test_bag_slot(fixture.root(), master, item);
         ASSERT_TRUE(slotResult);
         auto bagSlot = *slotResult;
         ASSERT_EQ(master.set_item(bagSlot, item), true);
@@ -3225,7 +3223,7 @@ public:
 
 }  // namespace
 
-const GameTestRegistration nestedReadyCatalog(
+const GameTestRegistration NESTED_READY_CATALOG(
     "ItemTest", "BuildersAndRebuildersKeepReadyCatalogAcrossNestedServices", [](GameTest& fixture) {
         auto temporaryDirectory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(temporaryDirectory);
@@ -3434,7 +3432,7 @@ end
     "groups":[],"collectables":{}
   })"));
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(directory, "storage");
         settings.runtimeConfigFile = {};
@@ -3484,12 +3482,12 @@ end
         EXPECT_EQ(marker->to_string(), "LeafOwner");
     });
 
-const GameTestRegistration beamPresentationBoundary(
+const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
     "ItemTest", "BeamTransitionsBelongToTicksNotDisplaySampling", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
@@ -3545,7 +3543,7 @@ const GameTestRegistration beamPresentationBoundary(
         auto item = PaintingBeamTool::create(root, *config, paint->directory, paint->parameters);
         ASSERT_TRUE(item);
         BeamItem& beam = **item;
-        auto point_at = [](Vec2F const& start, Vec2F const& end, float t) {
+        auto pointAt = [](Vec2F const& start, Vec2F const& end, float t) {
             float u = 1 - t;
             // Independent Bernstein form for controls {start, 3*(end-start), end, end}.
             return start * (u * u * u) + (end - start) * (9 * u * u * t) +
@@ -3563,19 +3561,19 @@ const GameTestRegistration beamPresentationBoundary(
         NullRenderCallback discard;
         std::vector<std::tuple<Vec2F, Vec2F, Color>> baseline;
         std::uint64_t baselineRandom = 0;
-        constexpr float dt = 1.f / 60;
+        constexpr float DT = 1.f / 60;
         for (unsigned displayCalls : {0u, 1u, 7u}) {
             SCOPED_TRACE(displayCalls);
             ASSERT_TRUE((*tools)->set_items({}, {}));
             ASSERT_TRUE((*tools)->set_items(*item, {}));
-            constexpr float range = 25;
-            beam.set_range(range);
+            constexpr float RANGE = 25;
+            beam.set_range(RANGE);
             player.aim(origin + Vec2F(5, 0));
             // Equipping deliberately triggers the real item's cooldown. Advance
             // fixed ticks through it before requiring a visible painting beam.
-            unsigned equipTicks = (unsigned)std::ceil((*item)->cooldown_time() / dt) + 1;
+            unsigned equipTicks = (unsigned)std::ceil((*item)->cooldown_time() / DT) + 1;
             for (unsigned i = 0; i != equipTicks; ++i)
-                ASSERT_TRUE((*tools)->tick(dt, false, {}));
+                ASSERT_TRUE((*tools)->tick(DT, false, {}));
             auto warm = beam.non_rotated_drawables();
             ASSERT_TRUE(warm);
             ASSERT_FALSE(warm->empty());
@@ -3587,26 +3585,26 @@ const GameTestRegistration beamPresentationBoundary(
             float length = 0;
             Vec2F previous = start;
             for (int i = 1; i <= 512; ++i) {
-                auto point = point_at(start, end, static_cast<float>(i) / 512);
+                auto point = pointAt(start, end, static_cast<float>(i) / 512);
                 length += (point - previous).magnitude();
                 previous = point;
             }
             auto opacity = beam.get_appropriate_opacity();
             ASSERT_TRUE(opacity);
-            EXPECT_NEAR(*opacity, 1 - length / range, .002f);
+            EXPECT_NEAR(*opacity, 1 - length / RANGE, .002f);
             // Three stripes per segment, no jitter. The first display vertex is
             // uniformly spaced in parameter even though the cubic doubles back.
             auto const stripes = std::distance(first, warm->end());
             ASSERT_EQ(stripes % 3, 0);
             ASSERT_GT(stripes, 3);
-            auto const vertex = point_at(start, end, 1.f / static_cast<float>(stripes / 3 + 1));
+            auto const vertex = pointAt(start, end, 1.f / static_cast<float>(stripes / 3 + 1));
             EXPECT_LT((first->line_part().line.max() - vertex).magnitude(), .001f);
             ASSERT_TRUE(player.collect_render_events(discard));
 
             // This private Root has no UniverseServer/background simulation threads.
-            constexpr std::uint64_t seed = 0x4245414d5449434b;
-            root.random().seed(seed);
-            RandomSource untouched(seed);
+            constexpr std::uint64_t SEED = 0x4245414d5449434b;
+            root.random().seed(SEED);
+            RandomSource untouched(SEED);
             for (unsigned i = 0; i != displayCalls; ++i) {
                 auto sampled = beam.non_rotated_drawables();
                 ASSERT_TRUE(sampled);
@@ -3617,13 +3615,13 @@ const GameTestRegistration beamPresentationBoundary(
             // Changing input is not itself a beam tick. Display sampling must neither
             // observe the future transition nor enqueue its leftovers.
             player.aim(origin + Vec2F(20, 0));
-            auto const far_end = center_of_tile(origin + Vec2F(20, 0)) - player.position();
-            ASSERT_LT(far_end.magnitude(), range);
+            auto const farEnd = center_of_tile(origin + Vec2F(20, 0)) - player.position();
+            ASSERT_LT(farEnd.magnitude(), RANGE);
             auto hand =
                 player.hand_position(ToolHand::Primary,
                                      (beam.fire_position() - beam.hand_position()) / TILE_PIXELS);
             ASSERT_TRUE(hand);
-            ASSERT_LT((far_end - *hand).magnitude(), range);  // the chord alone would stay in range
+            ASSERT_LT((farEnd - *hand).magnitude(), RANGE);  // the chord alone would stay in range
             for (unsigned i = 0; i != displayCalls; ++i) {
                 auto sampled = beam.non_rotated_drawables();
                 ASSERT_TRUE(sampled);
@@ -3634,7 +3632,7 @@ const GameTestRegistration beamPresentationBoundary(
             EXPECT_TRUE(events.particles.empty());
             EXPECT_EQ(root.random().next_u64(), untouched.next_u64());
 
-            ASSERT_TRUE((*tools)->tick(dt, false, {}));
+            ASSERT_TRUE((*tools)->tick(DT, false, {}));
             for (unsigned i = 0; i != displayCalls; ++i) {
                 auto sampled = beam.non_rotated_drawables();
                 ASSERT_TRUE(sampled);
@@ -3644,23 +3642,23 @@ const GameTestRegistration beamPresentationBoundary(
             ASSERT_GT(events.particles.size(), 4u);
             // At targetSegmentRun=1 the broken beam deposits approximately two
             // particles per tile of arc. Chords may shorten across the turnaround.
-            auto previous_particle = player.position() + *hand;
-            float furthest_x = previous_particle[0];
+            auto previousParticle = player.position() + *hand;
+            float furthestX = previousParticle[0];
             for (auto const& particle : events.particles) {
                 auto const& point = std::get<0>(particle);
-                EXPECT_LE((point - previous_particle).magnitude(), .53f);
-                furthest_x = std::max(furthest_x, point[0]);
-                previous_particle = point;
+                EXPECT_LE((point - previousParticle).magnitude(), .53f);
+                furthestX = std::max(furthestX, point[0]);
+                previousParticle = point;
             }
             EXPECT_NEAR((std::get<0>(events.particles.front()) - (player.position() + *hand))
                             .magnitude(),
                         .5f, .03f);
-            EXPECT_GT(furthest_x, player.position()[0] + far_end[0] + 4);
-            EXPECT_NEAR((previous_particle - (player.position() + far_end)).magnitude(), 1.f, .05f);
+            EXPECT_GT(furthestX, player.position()[0] + farEnd[0] + 4);
+            EXPECT_NEAR((previousParticle - (player.position() + farEnd)).magnitude(), 1.f, .05f);
             auto count = events.particles.size();
             ASSERT_TRUE(player.collect_render_events(events));
             EXPECT_EQ(events.particles.size(), count);
-            ASSERT_TRUE((*tools)->tick(dt, false, {}));
+            ASSERT_TRUE((*tools)->tick(DT, false, {}));
             ASSERT_TRUE(player.collect_render_events(events));
             EXPECT_EQ(events.particles.size(), count);
             auto nextRandom = root.random().next_u64();
@@ -3675,12 +3673,12 @@ const GameTestRegistration beamPresentationBoundary(
             // A hidden tick clears the prior visible range state, not a deferred
             // transition waiting for a later display/reveal.
             player.aim(origin + Vec2F(2, 0));
-            ASSERT_TRUE((*tools)->tick(dt, false, {}));
+            ASSERT_TRUE((*tools)->tick(DT, false, {}));
             (*tools)->suppress_items(true);
             player.aim(origin + Vec2F(20, 0));
-            ASSERT_TRUE((*tools)->tick(dt, false, {}));
+            ASSERT_TRUE((*tools)->tick(DT, false, {}));
             (*tools)->suppress_items(false);
-            ASSERT_TRUE((*tools)->tick(dt, false, {}));
+            ASSERT_TRUE((*tools)->tick(DT, false, {}));
             Events revealed;
             ASSERT_TRUE(player.collect_render_events(revealed));
             EXPECT_TRUE(revealed.particles.empty());
@@ -3696,7 +3694,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directories(overlay));
     ASSERT_TRUE(File::write_file(script, File::relative_to(overlay, "active-item-test.lua")));
-    auto settings = fixture.rootSettings();
+    auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(*directory, "storage");
     settings.runtimeConfigFile = {};
@@ -3704,9 +3702,9 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
     settings.logFile = {};
     settings.logLevel = LogLevel::Error;
     settings.includeUGC = false;
-    auto created_root = Root::create(std::move(settings));
-    ASSERT_TRUE(created_root);
-    auto& root = **created_root;
+    auto createdRoot = Root::create(std::move(settings));
+    ASSERT_TRUE(createdRoot);
+    auto& root = **createdRoot;
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage);
     auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
@@ -3726,7 +3724,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
     player.set_client_context(*context);
     Entity& entity = player;
     ASSERT_TRUE(entity.init(**world, 100, EntityMode::Master));
-    auto uninit_player = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
+    auto uninitPlayer = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
     ASSERT_TRUE(player.refresh_humanoid());
     ASSERT_TRUE(player.move_to(Vec2F(1024, 1024)));
     test(root, player);
@@ -3734,7 +3732,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
 }  // namespace
 
 const GameTestRegistration
-    item_force_geometry("ItemTest", "ActiveItemForceRegions", [](GameTest& fixture) {
+    ITEM_FORCE_GEOMETRY("ItemTest", "ActiveItemForceRegions", [](GameTest& fixture) {
         with_scripted_item_owner(fixture, R"(
 function init()
   local radial = {type="RadialForceRegion", center={2,3}, innerRadius=1, outerRadius=4,
@@ -3785,17 +3783,17 @@ end
                                                                         0.7f, *offset);
                                          ASSERT_TRUE(arm);
                                          Vec2F origin = player.position() + *arm;
-                                         auto expected_point = [&](Vec2F point) {
+                                         auto expectedPoint = [&](Vec2F point) {
                                              point = point.rotate(0.7f);
                                              if (facing == Direction::Left)
                                                  point[0] = -point[0];
                                              return origin + point;
                                          };
-                                         auto expected_area = PolyF{{1, 2}, {5, 2}, {1, 6}};
-                                         expected_area.rotate(0.7f);
+                                         auto expectedArea = PolyF{{1, 2}, {5, 2}, {1, 6}};
+                                         expectedArea.rotate(0.7f);
                                          if (facing == Direction::Left)
-                                             expected_area.flip_horizontal();
-                                         expected_area.translate(origin);
+                                             expectedArea.flip_horizontal();
+                                         expectedArea.translate(origin);
                                          auto regions = (*item)->force_regions();
                                          ASSERT_TRUE(regions) << regions.error().what();
                                          ASSERT_EQ(regions->size(), 4u);
@@ -3808,20 +3806,20 @@ end
                                              (*regions)[1]));
                                          auto const& directional =
                                              std::get<DirectionalForceRegion>((*regions)[1]);
-                                         EXPECT_EQ(directional.region, expected_area);
+                                         EXPECT_EQ(directional.region, expectedArea);
                                          EXPECT_EQ(directional.xTargetVelocity, 7.f);
                                          ASSERT_TRUE(std::holds_alternative<RadialForceRegion>(
                                              (*regions)[2]));
                                          EXPECT_EQ(std::get<RadialForceRegion>((*regions)[2])
                                                        .center,
-                                                   expected_point({2, 3}));
+                                                   expectedPoint({2, 3}));
                                          ASSERT_TRUE(std::holds_alternative<GradientForceRegion>(
                                              (*regions)[3]));
                                          auto const& gradient =
                                              std::get<GradientForceRegion>((*regions)[3]);
-                                         EXPECT_EQ(gradient.region, expected_area);
-                                         EXPECT_EQ(gradient.gradient.min(), expected_point({2, 3}));
-                                         EXPECT_EQ(gradient.gradient.max(), expected_point({4, 5}));
+                                         EXPECT_EQ(gradient.region, expectedArea);
+                                         EXPECT_EQ(gradient.gradient.min(), expectedPoint({2, 3}));
+                                         EXPECT_EQ(gradient.gradient.max(), expectedPoint({4, 5}));
                                      }
                                      auto cleared =
                                          (*item)->receive_message("clearLocal", true, {});
@@ -3838,7 +3836,7 @@ end
                                  });
     });
 
-const GameTestRegistration activeItemScriptRecovery(
+const GameTestRegistration ACTIVE_ITEM_SCRIPT_RECOVERY(
     "ItemTest", "ActiveItemScriptErrorsStayLocalAndAllowCleanReequip", [](GameTest& fixture) {
         with_scripted_item_owner(fixture, R"(
 local function visit(hook)
@@ -3878,7 +3876,7 @@ function uninit() visit("uninit") end
                                                     {"animation", JsonObject{}},
                                                     {"scripts", JsonArray{"/active-item-test.lua"}},
                                                     {"retainScriptStorageInItem", true}};
-                                     constexpr float dt = 1.f / 60;
+                                     constexpr float DT = 1.f / 60;
                                      for (String failure :
                                           {String("init"), String("activate"), String("update"),
                                            String("message"), String("uninit")}) {
@@ -3903,9 +3901,9 @@ function uninit() visit("uninit") end
                                              EXPECT_FALSE(*response);
                                          }
                                          ASSERT_TRUE(
-                                             (*item)->update(dt, FireMode::Primary, false, {}));
+                                             (*item)->update(DT, FireMode::Primary, false, {}));
                                          ASSERT_TRUE(
-                                             (*item)->update(dt, FireMode::Primary, false, {}));
+                                             (*item)->update(DT, FireMode::Primary, false, {}));
                                          String expectedHook =
                                              failure == "uninit" ? "update" : failure;
                                          EXPECT_EQ((*item)
@@ -3944,7 +3942,7 @@ function uninit() visit("uninit") end
                                              (*configuration)->set("recoveryItemFailure", "none"));
                                          ASSERT_TRUE((*item)->init(player, ToolHand::Primary));
                                          ASSERT_TRUE(
-                                             (*item)->update(dt, FireMode::Primary, false, {}));
+                                             (*item)->update(DT, FireMode::Primary, false, {}));
                                          auto response =
                                              (*item)->receive_message("recoveryProbe", true, {});
                                          ASSERT_TRUE(response);
@@ -3963,7 +3961,7 @@ function uninit() visit("uninit") end
                                  });
     });
 
-const GameTestRegistration collection_resolution(
+const GameTestRegistration COLLECTION_RESOLUTION(
     "CollectionTest", "UnlockRetryLazySourceAndBuilderDirectory", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -3976,9 +3974,9 @@ const GameTestRegistration collection_resolution(
         ASSERT_TRUE(put("probes/entries.collection",
                         R"({"name":"probeitems","type":"item","title":"Items","collectables":{
     "tool":{"item":"collectabletesttool"},"blank":{"item":"collectabletesttool","icon":""},"layers":{"item":"collectabletestlayers"},"broken":{"item":123}}})"));
-        auto base_assets = fixture.root().assets();
-        ASSERT_TRUE(base_assets);
-        auto png = (*base_assets)->bytes("/assetmissing.png");
+        auto baseAssets = fixture.root().assets();
+        ASSERT_TRUE(baseAssets);
+        auto png = (*baseAssets)->bytes("/assetmissing.png");
         ASSERT_TRUE(png);
         ASSERT_TRUE(File::write_file(**png, File::relative_to(overlay, "probes/picture.png")));
         ASSERT_TRUE(put(
@@ -3996,7 +3994,7 @@ const GameTestRegistration collection_resolution(
     return c,p end)"));
         ASSERT_TRUE(put("player.config.patch",
                         R"([{"op":"replace","path":"/collectableUnlock","value":false}])"));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -4025,12 +4023,12 @@ const GameTestRegistration collection_resolution(
         auto layers = (*db)->collectable("probeitems", "layers");
         ASSERT_TRUE(layers) << layers.error().what();
         EXPECT_TRUE(layers->icon.empty());
-        auto duplicate_group = (*db)->collection("duplicateprobe");
-        ASSERT_TRUE(duplicate_group);
+        auto duplicateGroup = (*db)->collection("duplicateprobe");
+        ASSERT_TRUE(duplicateGroup);
         auto surviving = (*db)->collectables("duplicateprobe");
         ASSERT_TRUE(surviving);
         ASSERT_EQ(surviving->size(), 1u);
-        EXPECT_EQ((*surviving)[0].name, duplicate_group->title == "A" ? String("a") : String("b"));
+        EXPECT_EQ((*surviving)[0].name, duplicateGroup->title == "A" ? String("a") : String("b"));
         ASSERT_TRUE((*db)->contains("probeitems", "broken"));
         for (unsigned i = 0; i != 2; ++i) {
             auto bad = (*db)->collectable("probeitems", "broken");
@@ -4058,7 +4056,7 @@ const GameTestRegistration collection_resolution(
         EXPECT_EQ((*player)->pull_queued_messages(), List<String>({"Tool in Items"}));
     });
 
-const GameTestRegistration codex_item_messages(
+const GameTestRegistration CODEX_ITEM_MESSAGES(
     "ItemTest", "CodexItemPreservesLearningStateOnHintFailure", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -4069,22 +4067,22 @@ const GameTestRegistration codex_item_messages(
       "id":"codexhintfixture","title":"Codex hint fixture","icon":"/assetmissing.png","contentPages":[]
     })"),
                                      File::relative_to(overlay, "hint.codex")));
-        auto patch_path = File::relative_to(overlay, "codex.config.patch");
+        auto patchPath = File::relative_to(overlay, "codex.config.patch");
         ASSERT_TRUE(File::write_file(String(R"([
       {"op":"replace","path":"/messages/learned","value":false},
       {"op":"replace","path":"/messages/alreadyKnown","value":false}
     ])"),
-                                     patch_path));
-        auto settings = fixture.rootSettings();
+                                     patchPath));
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        auto created_root = Root::create(std::move(settings));
-        ASSERT_TRUE(created_root);
-        auto& root = **created_root;
+        auto createdRoot = Root::create(std::move(settings));
+        ASSERT_TRUE(createdRoot);
+        auto& root = **createdRoot;
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage);
         auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
@@ -4092,9 +4090,9 @@ const GameTestRegistration codex_item_messages(
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         auto factory = root.player_factory();
         ASSERT_TRUE(factory);
-        auto created_player = (*factory)->create();
-        ASSERT_TRUE(created_player);
-        auto& player = **created_player;
+        auto createdPlayer = (*factory)->create();
+        ASSERT_TRUE(createdPlayer);
+        auto& player = **createdPlayer;
         ASSERT_TRUE(player.finalize_creation());
         auto uuid = player.uuid();
         ASSERT_TRUE(uuid);
@@ -4103,7 +4101,7 @@ const GameTestRegistration codex_item_messages(
         player.set_client_context(*context);
         Entity& entity = player;
         ASSERT_TRUE(entity.init(**world, 100, EntityMode::Master));
-        auto uninit_player = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
+        auto uninitPlayer = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
         auto database = root.item_database();
         ASSERT_TRUE(database);
         auto item = inventory_test_item(**database, "codexhintfixture-codex");
@@ -4111,7 +4109,7 @@ const GameTestRegistration codex_item_messages(
         auto book = as_ref<CodexItem>(**item);
         ASSERT_TRUE(book);
         ASSERT_TRUE(book->get().init(player, ToolHand::Primary));
-        auto uninit_item = make_scope_exit([&] { EXPECT_TRUE(book->get().uninit()); });
+        auto uninitItem = make_scope_exit([&] { EXPECT_TRUE(book->get().uninit()); });
         auto books = player.codexes();
         String const id = "codexhintfixture";
         ASSERT_FALSE(books->contains(id));
@@ -4128,44 +4126,44 @@ const GameTestRegistration codex_item_messages(
       {"op":"replace","path":"/messages/learned","value":"Learned fixture"},
       {"op":"replace","path":"/messages/alreadyKnown","value":false}
     ])"),
-                                     patch_path));
+                                     patchPath));
         (*assets)->hot_reload();
         ASSERT_TRUE(book->get().fire_triggered());
         EXPECT_TRUE(books->contains(id));
         EXPECT_FALSE(books->is_read(id));
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learned fixture"}));
         ASSERT_TRUE(books->set_read(id, true));
-        auto read_revision = books->revision();
+        auto readRevision = books->revision();
         EXPECT_FALSE(book->get().fire_triggered());
         EXPECT_TRUE(books->is_read(id));
-        EXPECT_EQ(books->revision(), read_revision);
+        EXPECT_EQ(books->revision(), readRevision);
         EXPECT_TRUE(player.pull_queued_messages().empty());
 
         ASSERT_TRUE(File::write_file(String(R"([
       {"op":"replace","path":"/messages/learned","value":"Learned fixture"},
       {"op":"replace","path":"/messages/alreadyKnown","value":"Known fixture"}
     ])"),
-                                     patch_path));
+                                     patchPath));
         (*assets)->hot_reload();
         ASSERT_TRUE(book->get().fire_triggered());
         EXPECT_FALSE(books->is_read(id));
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known fixture"}));
-        auto missing_item =
+        auto missingItem =
             inventory_test_item(**database, "codexhintfixture-codex", 1,
                                 JsonObject{{"codexId", "missing-codex-hint-fixture"}});
-        ASSERT_TRUE(missing_item && *missing_item);
-        auto missing = as_ref<CodexItem>(**missing_item);
+        ASSERT_TRUE(missingItem && *missingItem);
+        auto missing = as_ref<CodexItem>(**missingItem);
         ASSERT_TRUE(missing);
         ASSERT_TRUE(missing->get().init(player, ToolHand::Alt));
-        auto uninit_missing = make_scope_exit([&] { EXPECT_TRUE(missing->get().uninit()); });
-        auto before_missing = books->revision();
+        auto uninitMissing = make_scope_exit([&] { EXPECT_TRUE(missing->get().uninit()); });
+        auto beforeMissing = books->revision();
         ASSERT_TRUE(missing->get().fire_triggered());
         EXPECT_FALSE(books->contains("missing-codex-hint-fixture"));
-        EXPECT_EQ(books->revision(), before_missing);
+        EXPECT_EQ(books->revision(), beforeMissing);
         EXPECT_TRUE(player.pull_queued_messages().empty());
     });
 
-const GameTestRegistration blueprint_learning(
+const GameTestRegistration BLUEPRINT_LEARNING(
     "ItemTest", "BlueprintLearningConstructsOnlyWhenNeededAndPreservesFailureState",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -4173,17 +4171,17 @@ const GameTestRegistration blueprint_learning(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
-        auto patch_path = File::relative_to(overlay, "player.config.patch");
-        String const valid_messages = R"([
+        auto patchPath = File::relative_to(overlay, "player.config.patch");
+        String const validMessages = R"([
       {"op":"replace","path":"/blueprintUnlock","value":"Learned: <ItemName>"},
       {"op":"replace","path":"/blueprintAlreadyKnown","value":"Known: <ItemName>"}
     ])";
-        ASSERT_TRUE(File::write_file(valid_messages, patch_path));
+        ASSERT_TRUE(File::write_file(validMessages, patchPath));
         ASSERT_TRUE(File::write_file(String(R"({
       "itemName":"blueprintlearningfixture","rarity":"common","maxStack":2
     })"),
                                      File::relative_to(overlay, "learning.blueprint")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -4208,10 +4206,10 @@ const GameTestRegistration blueprint_learning(
         ASSERT_TRUE(storage);
         auto world = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
         ASSERT_TRUE(world);
-        auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         Entity& entity = player;
         ASSERT_TRUE(entity.init(**world, 100, EntityMode::Master));
-        auto uninit_player = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
+        auto uninitPlayer = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
         auto blueprints = player.blueprints();
         EXPECT_TRUE(player.pull_queued_messages().empty());
         auto descriptor =
@@ -4228,17 +4226,17 @@ const GameTestRegistration blueprint_learning(
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learned: Blueprint Fixture"}));
 
         blueprints->mark_as_read(*descriptor);
-        auto known_state = blueprints->to_json();
+        auto knownState = blueprints->to_json();
         auto repeated = player.add_blueprint(*descriptor);
         ASSERT_TRUE(repeated) << repeated.error().what();
         EXPECT_FALSE(*repeated);
         EXPECT_TRUE(player.pull_queued_messages().empty());
-        EXPECT_EQ(blueprints->to_json(), known_state);
+        EXPECT_EQ(blueprints->to_json(), knownState);
         auto shown = player.add_blueprint(*descriptor, true);
         ASSERT_TRUE(shown) << shown.error().what();
         EXPECT_FALSE(*shown);
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known: Blueprint Fixture"}));
-        EXPECT_EQ(blueprints->to_json(), known_state);
+        EXPECT_EQ(blueprints->to_json(), knownState);
 
         // A registered item with invalid instance parameters cannot be constructed,
         // including its perfectlygenericitem fallback. Failed new unlocks must not
@@ -4250,10 +4248,10 @@ const GameTestRegistration blueprint_learning(
                                              JsonObject{{"maxStack", "not an integer"},
                                                         {"blueprintFixture", "broken"}});
         ASSERT_TRUE(broken);
-        for (bool show_failure : {false, true}) {
+        for (bool showFailure : {false, true}) {
             auto before = blueprints->to_json();
             ASSERT_FALSE(player.blueprint_known(*broken));
-            auto failed = player.add_blueprint(*broken, show_failure);
+            auto failed = player.add_blueprint(*broken, showFailure);
             ASSERT_FALSE(failed);
             EXPECT_EQ(blueprints->to_json(), before);
             EXPECT_TRUE(player.pull_queued_messages().empty());
@@ -4264,15 +4262,15 @@ const GameTestRegistration blueprint_learning(
         // with false rather than surfacing an irrelevant item-factory error.
         blueprints->add(*broken);
         blueprints->mark_as_read(*broken);
-        auto broken_known_state = blueprints->to_json();
-        auto silent_broken = player.add_blueprint(*broken);
-        ASSERT_TRUE(silent_broken) << silent_broken.error().what();
-        EXPECT_FALSE(*silent_broken);
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
+        auto brokenKnownState = blueprints->to_json();
+        auto silentBroken = player.add_blueprint(*broken);
+        ASSERT_TRUE(silentBroken) << silentBroken.error().what();
+        EXPECT_FALSE(*silentBroken);
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
         EXPECT_TRUE(player.pull_queued_messages().empty());
-        auto shown_broken = player.add_blueprint(*broken, true);
-        EXPECT_FALSE(shown_broken);
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
+        auto shownBroken = player.add_blueprint(*broken, true);
+        EXPECT_FALSE(shownBroken);
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
         EXPECT_TRUE(player.pull_queued_messages().empty());
 
         // Invalid notification values are real asset errors, not a counter around
@@ -4281,7 +4279,7 @@ const GameTestRegistration blueprint_learning(
       {"op":"replace","path":"/blueprintUnlock","value":false},
       {"op":"replace","path":"/blueprintAlreadyKnown","value":false}
     ])"),
-                                     patch_path));
+                                     patchPath));
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets);
         (*assets)->hot_reload();
@@ -4289,65 +4287,65 @@ const GameTestRegistration blueprint_learning(
         ASSERT_TRUE(silent) << silent.error().what();
         EXPECT_FALSE(*silent);
         EXPECT_TRUE(player.pull_queued_messages().empty());
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
         EXPECT_FALSE(player.add_blueprint(*descriptor, true));
         EXPECT_TRUE(player.pull_queued_messages().empty());
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
-        auto null_blueprint = player.add_blueprint(ItemDescriptor(), true);
-        ASSERT_TRUE(null_blueprint);
-        EXPECT_FALSE(*null_blueprint);
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
+        auto nullBlueprint = player.add_blueprint(ItemDescriptor(), true);
+        ASSERT_TRUE(nullBlueprint);
+        EXPECT_FALSE(*nullBlueprint);
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
         EXPECT_TRUE(player.pull_queued_messages().empty());
 
         // A working item reaches notification formatting; only a successful
         // unlock may consume a blueprint from the real stack.
-        auto retry_descriptor =
+        auto retryDescriptor =
             ItemDescriptor::create("perfectlygenericitem", 1,
                                    JsonObject{{"shortdescription", "Retry Fixture"},
                                               {"blueprintFixture", "retry"}});
-        ASSERT_TRUE(retry_descriptor);
-        auto recipe_item = (*database)->item(*retry_descriptor);
-        ASSERT_TRUE(recipe_item && *recipe_item);
-        EXPECT_EQ((*recipe_item)->friendly_name(), "Retry Fixture");
-        auto blueprint_item =
+        ASSERT_TRUE(retryDescriptor);
+        auto recipeItem = (*database)->item(*retryDescriptor);
+        ASSERT_TRUE(recipeItem && *recipeItem);
+        EXPECT_EQ((*recipeItem)->friendly_name(), "Retry Fixture");
+        auto blueprintItem =
             inventory_test_item(**database, "blueprintlearningfixture", 2,
-                                JsonObject{{"recipe", retry_descriptor->to_json()}});
-        ASSERT_TRUE(blueprint_item && *blueprint_item);
-        auto blueprint = as_ref<BlueprintItem>(**blueprint_item);
+                                JsonObject{{"recipe", retryDescriptor->to_json()}});
+        ASSERT_TRUE(blueprintItem && *blueprintItem);
+        auto blueprint = as_ref<BlueprintItem>(**blueprintItem);
         ASSERT_TRUE(blueprint);
         auto& stack = blueprint->get();
         ASSERT_TRUE(stack.init(player, ToolHand::Primary));
-        auto uninit_item = make_scope_exit([&] { EXPECT_TRUE(stack.uninit()); });
+        auto uninitItem = make_scope_exit([&] { EXPECT_TRUE(stack.uninit()); });
         ASSERT_EQ(stack.count(), 2u);
-        ASSERT_FALSE(player.blueprint_known(*retry_descriptor));
-        ASSERT_FALSE(blueprints->is_new(*retry_descriptor));
-        auto failed_fire = stack.fire_triggered();
-        ASSERT_FALSE(failed_fire);
-        EXPECT_TRUE(failed_fire.error().is<JsonException>());
+        ASSERT_FALSE(player.blueprint_known(*retryDescriptor));
+        ASSERT_FALSE(blueprints->is_new(*retryDescriptor));
+        auto failedFire = stack.fire_triggered();
+        ASSERT_FALSE(failedFire);
+        EXPECT_TRUE(failedFire.error().is<JsonException>());
         EXPECT_EQ(stack.count(), 2u);
-        EXPECT_FALSE(player.blueprint_known(*retry_descriptor));
-        EXPECT_FALSE(blueprints->is_new(*retry_descriptor));
-        EXPECT_EQ(blueprints->to_json(), broken_known_state);
+        EXPECT_FALSE(player.blueprint_known(*retryDescriptor));
+        EXPECT_FALSE(blueprints->is_new(*retryDescriptor));
+        EXPECT_EQ(blueprints->to_json(), brokenKnownState);
         EXPECT_TRUE(player.pull_queued_messages().empty());
 
-        ASSERT_TRUE(File::write_file(valid_messages, patch_path));
+        ASSERT_TRUE(File::write_file(validMessages, patchPath));
         (*assets)->hot_reload();
         auto retried = stack.fire_triggered();
         ASSERT_TRUE(retried) << retried.error().what();
         EXPECT_EQ(stack.count(), 1u);
-        EXPECT_TRUE(player.blueprint_known(*retry_descriptor));
-        EXPECT_TRUE(blueprints->is_new(*retry_descriptor));
+        EXPECT_TRUE(player.blueprint_known(*retryDescriptor));
+        EXPECT_TRUE(blueprints->is_new(*retryDescriptor));
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learned: Retry Fixture"}));
 
-        auto retried_state = blueprints->to_json();
-        auto duplicate_fire = stack.fire_triggered();
-        ASSERT_TRUE(duplicate_fire) << duplicate_fire.error().what();
+        auto retriedState = blueprints->to_json();
+        auto duplicateFire = stack.fire_triggered();
+        ASSERT_TRUE(duplicateFire) << duplicateFire.error().what();
         EXPECT_EQ(stack.count(), 1u);
-        EXPECT_EQ(blueprints->to_json(), retried_state);
+        EXPECT_EQ(blueprints->to_json(), retriedState);
         EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known: Retry Fixture"}));
     });
 
-const GameTestRegistration itemScriptLifecycle(
+const GameTestRegistration ITEM_SCRIPT_LIFECYCLE(
     "ItemTest", "AugmentAndAgingSettleScriptLifecycleBeforeCommittingItems", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -4397,7 +4395,7 @@ function uninit()
 end
     )"),
                                      File::relative_to(overlay, "lifecycle.lua")));
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -4502,7 +4500,7 @@ end
         }
     });
 
-const GameTestRegistration objectConfigDomains(
+const GameTestRegistration OBJECT_CONFIG_DOMAINS(
     "ItemTest", "ObjectConfigPreservesDamageLightingPresenceAndErrorOrder", [](GameTest& fixture) {
         auto originalDatabase = fixture.root().object_database();
         ASSERT_TRUE(originalDatabase);
@@ -4593,7 +4591,7 @@ const GameTestRegistration objectConfigDomains(
                 File::write_file(*contents, File::relative_to(objectDirectory,
                                                               String(test.name) + ".object")));
         }
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
@@ -4654,12 +4652,12 @@ const GameTestRegistration objectConfigDomains(
     });
 
 const GameTestRegistration
-    parameterized_recipe_stock("ItemTest", "ParameterizedRecipeStock", [](GameTest& fixture) {
-        constexpr unsigned variants = 1024;
+    PARAMETERIZED_RECIPE_STOCK("ItemTest", "ParameterizedRecipeStock", [](GameTest& fixture) {
+        constexpr unsigned VARIANTS = 1024;
         RecipeStock stock;
         std::vector<ItemDescriptor> inputs;
-        inputs.reserve(variants);
-        for (unsigned grade = 1; grade <= variants; ++grade) {
+        inputs.reserve(VARIANTS);
+        for (unsigned grade = 1; grade <= VARIANTS; ++grade) {
             auto input = ItemDescriptor::create("gradedore", grade, JsonObject{{"grade", grade}});
             if (!fixture.check(input.has_value(), "create graded ingredient"))
                 return;
@@ -4674,11 +4672,11 @@ const GameTestRegistration
                 return;
         }
         fixture.check(ItemDatabase::get_count_of_item(stock, inputs.front(), false) ==
-                          variants * (variants + 1),
+                          VARIANTS * (VARIANTS + 1),
                       "name-only ingredient stock sums all grades");
     });
 
-const GameTestRegistration item_descriptor_truncated_wire(
+const GameTestRegistration ITEM_DESCRIPTOR_TRUNCATED_WIRE(
     "ItemTest", "ItemDescriptorTruncatedWirePreservesDestination", [](GameTest& fixture) {
         auto original = ItemDescriptor::create("old-item", 7, JsonObject{{"old", true}});
         auto incoming =
@@ -4692,13 +4690,13 @@ const GameTestRegistration item_descriptor_truncated_wire(
             return;
 
         auto destination = *original;
-        auto original_hash = ValueHash<ItemDescriptor>{}(*original);
+        auto originalHash = ValueHash<ItemDescriptor>{}(*original);
         for (std::size_t size = 0; size < encoded.span().size(); ++size) {
             auto read = DataStreamBuffer::deserialize(destination, encoded.span().first(size));
             if (!fixture.check(!read && read.error().is<EofException>(),
                                "each strict prefix reports EOF") ||
                 !fixture.check(destination == *original &&
-                                   ValueHash<ItemDescriptor>{}(destination) == original_hash,
+                                   ValueHash<ItemDescriptor>{}(destination) == originalHash,
                                "truncation preserves the occupied destination and hash"))
                 return;
         }
@@ -4707,10 +4705,10 @@ const GameTestRegistration item_descriptor_truncated_wire(
                       "complete wire value replaces the destination");
     });
 
-const GameTestRegistration item_descriptor_legacy_wire(
+const GameTestRegistration ITEM_DESCRIPTOR_LEGACY_WIRE(
     "ItemTest", "ItemDescriptorLegacyWireAcceptsNonObjectParameters", [](GameTest& fixture) {
         String const name = "legacy-item";
-        constexpr std::uint64_t count = 19;
+        constexpr std::uint64_t COUNT = 19;
         auto original = ItemDescriptor::create("occupied", 4, JsonObject{{"discard", true}});
         if (!fixture.check(bool(original), "create occupied destination"))
             return;
@@ -4718,13 +4716,13 @@ const GameTestRegistration item_descriptor_legacy_wire(
                                        Json(JsonArray{7, "stored"})}) {
             // Construct the wire layout directly: the public constructor requires an object.
             DataStreamBuffer legacy;
-            if (!fixture.check(legacy.write(name) && legacy.write_vlq_u(count) &&
+            if (!fixture.check(legacy.write(name) && legacy.write_vlq_u(COUNT) &&
                                    legacy.write(parameters),
                                "write legacy descriptor fields directly"))
                 return;
             auto destination = *original;
             if (!fixture.check(DataStreamBuffer::deserialize(destination, legacy.span()) &&
-                                   destination.name() == name && destination.count() == count,
+                                   destination.name() == name && destination.count() == COUNT,
                                "decode legacy non-object parameters into occupied destination"))
                 return;
             if (parameters.is_null()) {
@@ -4741,7 +4739,7 @@ const GameTestRegistration item_descriptor_legacy_wire(
         }
     });
 
-const GameTestRegistration item_descriptor_value_hash(
+const GameTestRegistration ITEM_DESCRIPTOR_VALUE_HASH(
     "ItemTest", "ItemDescriptorValueHashUsesParameterValues", [](GameTest& fixture) {
         auto left =
             ItemDescriptor::create("item", 3,
@@ -4788,7 +4786,7 @@ const GameTestRegistration item_descriptor_value_hash(
                       "fields and the original descriptor");
     });
 
-const GameTestRegistration item_descriptor_legacy_json(
+const GameTestRegistration ITEM_DESCRIPTOR_LEGACY_JSON(
     "ItemTest", "ItemDescriptorLegacyJsonFallbacksAndValidation", [](GameTest& fixture) {
         Json const data = JsonObject{{"legacy", true}};
         Json const parameters = JsonObject{{"modern", true}};
@@ -4808,15 +4806,15 @@ const GameTestRegistration item_descriptor_legacy_json(
                           fallback->parameters() == data,
                       "named null count and parameters use the defaults");
 
-        auto extra_array_entry =
+        auto extraArrayEntry =
             ItemDescriptor::create(JsonArray{"array-item", 3.75, parameters, "ignored"});
-        fixture.check(extra_array_entry && extra_array_entry->count() == 3 &&
-                          extra_array_entry->parameters() == parameters,
+        fixture.check(extraArrayEntry && extraArrayEntry->count() == 3 &&
+                          extraArrayEntry->parameters() == parameters,
                       "the array form truncates fractional counts and ignores extra entries");
-        auto negative_float = ItemDescriptor::create(JsonArray{"array-item", -2.75});
+        auto negativeFloat = ItemDescriptor::create(JsonArray{"array-item", -2.75});
         fixture
-            .check(negative_float &&
-                       negative_float->count() == std::numeric_limits<std::uint64_t>::max() - 1,
+            .check(negativeFloat &&
+                       negativeFloat->count() == std::numeric_limits<std::uint64_t>::max() - 1,
                    "a negative fractional count truncates as signed before conversion to unsigned");
 
         struct InvalidSpec {
@@ -4841,14 +4839,14 @@ const GameTestRegistration item_descriptor_legacy_json(
             auto result = ItemDescriptor::create(spec);
             fixture.check(!result && result.error().is<JsonException>(), reason);
         }
-        auto malformed_both = ItemDescriptor::create(
+        auto malformedBoth = ItemDescriptor::create(
             JsonObject{{"name", "item"}, {"data", JsonArray{}}, {"parameters", true}});
-        fixture.check(!malformed_both &&
-                          std::string_view(malformed_both.error().what()).contains("from array"),
+        fixture.check(!malformedBoth &&
+                          std::string_view(malformedBoth.error().what()).contains("from array"),
                       "invalid legacy data is reported before invalid modern parameters");
     });
 
-const GameTestRegistration item_descriptor_large_count(
+const GameTestRegistration ITEM_DESCRIPTOR_LARGE_COUNT(
     "ItemTest", "ItemDescriptorLargeCountRoundTripsThroughJsonDiskAndWire", [](GameTest& fixture) {
         auto versions = fixture.root().versioning_database();
         if (!fixture.check(bool(versions), "load item versioning database"))
@@ -4863,18 +4861,16 @@ const GameTestRegistration item_descriptor_large_count(
             // JSON uses a signed integer carrying the count bits, not a rounded double.
             fixture.check(json.get_int("count") == std::bit_cast<std::int64_t>(count),
                           "JSON retains the signed count bits");
-            auto json_round_trip =
-                json.repr().and_then(Json::parse).and_then([](Json const& parsed) {
-                    return ItemDescriptor::create(parsed);
-                });
-            fixture.check(json_round_trip && *json_round_trip == *original,
+            auto jsonRoundTrip = json.repr().and_then(Json::parse).and_then([](Json const& parsed) {
+                return ItemDescriptor::create(parsed);
+            });
+            fixture.check(jsonRoundTrip && *jsonRoundTrip == *original,
                           "large count survives JSON text round trip");
 
-            auto disk_round_trip =
-                original->disk_store(**versions).and_then([&](Json const& stored) {
-                    return ItemDescriptor::load_store(**versions, stored);
-                });
-            fixture.check(disk_round_trip && *disk_round_trip == *original,
+            auto diskRoundTrip = original->disk_store(**versions).and_then([&](Json const& stored) {
+                return ItemDescriptor::load_store(**versions, stored);
+            });
+            fixture.check(diskRoundTrip && *diskRoundTrip == *original,
                           "large count survives disk round trip");
 
             DataStreamBuffer legacy;
@@ -4885,46 +4881,45 @@ const GameTestRegistration item_descriptor_large_count(
                 return;
             fixture.check(std::ranges::equal(encoded.span(), legacy.span()),
                           "wire retains the unsigned VLQ count layout");
-            ItemDescriptor wire_round_trip;
-            fixture.check(DataStreamBuffer::deserialize(wire_round_trip, legacy.span()) &&
-                              wire_round_trip == *original,
+            ItemDescriptor wireRoundTrip;
+            fixture.check(DataStreamBuffer::deserialize(wireRoundTrip, legacy.span()) &&
+                              wireRoundTrip == *original,
                           "large count survives wire round trip");
         }
     });
 
-const GameTestRegistration item_descriptor_disk_envelope(
+const GameTestRegistration ITEM_DESCRIPTOR_DISK_ENVELOPE(
     "ItemTest", "ItemDescriptorDiskEnvelopePreservesEmptyStates", [](GameTest& fixture) {
         auto versions = fixture.root().versioning_database();
         if (!fixture.check(bool(versions), "load item versioning database"))
             return;
         Json const parameters = JsonObject{{"keep", 17}};
-        auto named_zero = ItemDescriptor::create("named-zero", 0, parameters);
+        auto namedZero = ItemDescriptor::create("named-zero", 0, parameters);
         auto nameless = ItemDescriptor::create("", 5, parameters);
-        if (!fixture.check(named_zero && nameless,
+        if (!fixture.check(namedZero && nameless,
                            "create named zero-count and nameless nonzero-count descriptors"))
             return;
         ItemDescriptor null;
         fixture.check(null.is_null() && !null && null.to_json().is_null(),
                       "default descriptor is null");
-        fixture.check(!named_zero->is_null() && bool(*named_zero) &&
-                          !named_zero->to_json().is_null(),
+        fixture.check(!namedZero->is_null() && bool(*namedZero) && !namedZero->to_json().is_null(),
                       "named descriptor with zero count is not null");
         fixture.check(nameless->is_null() && !*nameless && nameless->to_json().is_null(),
                       "nameless descriptor is null even with a nonzero count");
         fixture.check(!ItemDescriptor::load_store(**versions, Json()),
                       "raw JSON null is not a descriptor disk envelope");
 
-        for (auto const& descriptor : {null, *named_zero, *nameless}) {
+        for (auto const& descriptor : {null, *namedZero, *nameless}) {
             fixture.check(descriptor.is_empty(), "all three descriptor states are empty");
             auto stored = descriptor.disk_store(**versions);
             if (!fixture.check(bool(stored), "store an empty descriptor in an Item envelope"))
                 return;
             auto version = stored->get("version");
-            auto sub_versions = stored->get("subVersions");
+            auto subVersions = stored->get("subVersions");
             auto content = stored->get("content");
             if (!fixture.check(stored->get_string("id") == "Item" && version &&
-                                   version->is_type(Json::Type::Int) && sub_versions &&
-                                   sub_versions->is_type(Json::Type::Object) && content,
+                                   version->is_type(Json::Type::Int) && subVersions &&
+                                   subVersions->is_type(Json::Type::Object) && content,
                                "disk envelope retains Item metadata and content"))
                 return;
             Json expected = JsonObject{{"name", descriptor.name()},
@@ -4940,12 +4935,12 @@ const GameTestRegistration item_descriptor_disk_envelope(
             Json legacy = JsonObject{{"__id", "Item"},
                                      {"__version", *version},
                                      {"__content", *content},
-                                     {"subVersions", *sub_versions}};
-            auto legacy_loaded = ItemDescriptor::load_store(**versions, legacy);
-            fixture.check(legacy_loaded && *legacy_loaded == descriptor,
+                                     {"subVersions", *subVersions}};
+            auto legacyLoaded = ItemDescriptor::load_store(**versions, legacy);
+            fixture.check(legacyLoaded && *legacyLoaded == descriptor,
                           "legacy disk envelope restores the exact empty state");
-            auto wrong_id = stored->set("id", "Player");
-            fixture.check(wrong_id && !ItemDescriptor::load_store(**versions, *wrong_id),
+            auto wrongId = stored->set("id", "Player");
+            fixture.check(wrongId && !ItemDescriptor::load_store(**versions, *wrongId),
                           "reject another disk envelope type");
         }
     });
@@ -4963,7 +4958,7 @@ struct DropImages : NullRenderCallback {
     }
 };
 
-const GameTestRegistration item_drop_aging_replacement(
+const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
     "ItemTest", "DropAgingKeepsStateUntilReplacementCommits", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create isolated asset directory"))
@@ -4973,24 +4968,24 @@ const GameTestRegistration item_drop_aging_replacement(
         auto overlay = File::relative_to(*directory, "assets");
         if (!fixture.check(bool(File::create_directory(overlay)), "create asset overlay"))
             return;
-        auto write_asset = [&](String const& path, String const& content) {
+        auto writeAsset = [&](String const& path, String const& content) {
             return File::write_file(content, File::relative_to(overlay, path)).has_value();
         };
-        if (!fixture.check(write_asset("dropagingprobe.item", R"JSON({
+        if (!fixture.check(writeAsset("dropagingprobe.item", R"JSON({
     "itemName":"dropagingprobe", "inventoryIcon":"/assetmissing.png",
     "shortdescription":"Aging probe", "description":"Aging probe",
     "rarity":"common", "itemAgingScripts":["dropagingprobe_age.lua"],
     "itemDrop":{"scripts":["/dropagingprobe_live.lua"]}
   })JSON"),
                            "write the aging item asset") ||
-            !fixture.check(write_asset("dropagingprobe_live.lua", R"LUA(
+            !fixture.check(writeAsset("dropagingprobe_live.lua", R"LUA(
     local readName
     function init() readName = item.name end
     function seesOld() return readName() == "dropagingprobe" and item.count() == 4 end
     function seesNew() return readName() == "dirtmaterial" and item.count() == 4 end
   )LUA"),
                            "write the live drop script") ||
-            !fixture.check(write_asset("dropagingprobe_age.lua", R"LUA(
+            !fixture.check(writeAsset("dropagingprobe_age.lua", R"LUA(
     function ageItem(descriptor, aging)
       assert(aging == 1000)
       local stage = root.getConfiguration("itemDropAgingProbe")
@@ -5002,17 +4997,17 @@ const GameTestRegistration item_drop_aging_replacement(
                            "write the aging script"))
             return;
 
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        auto created_root = Root::create(std::move(settings));
-        if (!fixture.check(bool(created_root), "load the isolated item assets"))
+        auto createdRoot = Root::create(std::move(settings));
+        if (!fixture.check(bool(createdRoot), "load the isolated item assets"))
             return;
-        auto& root = **created_root;
+        auto& root = **createdRoot;
         auto database = root.item_database();
         auto config = root.configuration();
         auto storage = File::ephemeral_file(root.random());
@@ -5028,12 +5023,12 @@ const GameTestRegistration item_drop_aging_replacement(
         auto original = inventory_test_item(**database, "dropagingprobe", 4);
         if (!fixture.check(original && *original, "construct the scripted aging item"))
             return;
-        auto stored_item = (*database)->disk_store(*original);
-        if (!fixture.check(bool(stored_item), "serialize the scripted item"))
+        auto storedItem = (*database)->disk_store(*original);
+        if (!fixture.check(bool(storedItem), "serialize the scripted item"))
             return;
         EpochTimer aging;
         aging.set_elapsed_time(1000);
-        auto drop = ItemDrop::create(root, Json(JsonObject{{"item", std::move(*stored_item)},
+        auto drop = ItemDrop::create(root, Json(JsonObject{{"item", std::move(*storedItem)},
                                                            {"position", JsonArray{1024, 1024}},
                                                            {"mode", "Available"},
                                                            {"eternal", true},
@@ -5044,20 +5039,20 @@ const GameTestRegistration item_drop_aging_replacement(
             return;
         auto uninit = make_scope_exit(
             [&] { fixture.check(bool((*drop)->uninit()), "uninitialize the scripted drop"); });
-        std::weak_ptr<Item> old_item = (*drop)->item();
-        auto lua_check = [&](String const& code) {
+        std::weak_ptr<Item> oldItem = (*drop)->item();
+        auto luaCheck = [&](String const& code) {
             auto result = (*drop)->eval_script(code);
             return result && *result && std::holds_alternative<bool>(**result) &&
                    std::get<bool>(**result);
         };
-        DropImages old_frame;
+        DropImages oldFrame;
         if (!fixture
-                 .check((*drop)->render(old_frame) && !old_frame.images.empty() &&
-                            old_frame.images.front().second == RENDER_LAYER_ITEM_DROP &&
-                            lua_check("return seesOld()"),
+                 .check((*drop)->render(oldFrame) && !oldFrame.images.empty() &&
+                            oldFrame.images.front().second == RENDER_LAYER_ITEM_DROP &&
+                            luaCheck("return seesOld()"),
                         "prime the ordinary drawable cache and read the original item through Lua"))
             return;
-        constexpr float dt = 1.0f / 60;
+        constexpr float DT = 1.0f / 60;
         using AgingFailure = std::pair<String, std::string_view>;
         for (auto const& [stage, error] :
              {AgingFailure{"error", "drop aging failed"},
@@ -5065,37 +5060,37 @@ const GameTestRegistration item_drop_aging_replacement(
             if (!fixture.check(bool((*config)->set("itemDropAgingProbe", stage)),
                                "select the failing aging operation"))
                 return;
-            auto update = (*drop)->update(dt, 0);
+            auto update = (*drop)->update(DT, 0);
             fixture.check(!update && std::string_view(update.error().what()).contains(error),
                           "report the real aging failure");
             DropImages retained;
-            fixture.check((*drop)->item() == old_item.lock() && (*drop)->render(retained) &&
-                              retained.images == old_frame.images && lua_check("return seesOld()"),
+            fixture.check((*drop)->item() == oldItem.lock() && (*drop)->render(retained) &&
+                              retained.images == oldFrame.images && luaCheck("return seesOld()"),
                           "retain the original item, cached drawables and Lua identity after aging "
                           "failure");
         }
         if (!fixture.check((*config)->set("itemDropAgingProbe", "replace") &&
-                               (*drop)->update(dt, 0),
+                               (*drop)->update(DT, 0),
                            "retry the still-due aging operation and commit the valid replacement"))
             return;
-        DropImages new_frame;
-        fixture.check(old_item.expired() && lua_check("return seesNew()"),
+        DropImages newFrame;
+        fixture.check(oldItem.expired() && luaCheck("return seesNew()"),
                       "saved Lua callbacks resolve the current item");
-        fixture.check((*drop)->render(new_frame) && !new_frame.images.empty() &&
-                          new_frame.images.front().first != old_frame.images.front().first &&
-                          new_frame.images.front().second == RENDER_LAYER_FOREGROUND_TILE,
+        fixture.check((*drop)->render(newFrame) && !newFrame.images.empty() &&
+                          newFrame.images.front().first != oldFrame.images.front().first &&
+                          newFrame.images.front().second == RENDER_LAYER_FOREGROUND_TILE,
                       "draw the aged material on the foreground layer instead of replaying the old "
                       "drawable");
     });
 
-const GameTestRegistration item_drop_replica_replacement(
+const GameTestRegistration ITEM_DROP_REPLICA_REPLACEMENT(
     "ItemTest", "DropReplicaRetriesReplacementsAndKeepsOverflow", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         if (!fixture.check(bool(directory), "create private replica storage"))
             return;
         auto cleanup = make_scope_exit(
             [&] { fixture.check(bool(File::remove_all(*directory)), "clean replica storage"); });
-        auto settings = fixture.rootSettings();
+        auto settings = fixture.root_settings();
         settings.storageDirectory = *directory;
         settings.runtimeConfigFile.reset();
         settings.logDirectory.reset();
@@ -5118,37 +5113,37 @@ const GameTestRegistration item_drop_replica_replacement(
         auto material = inventory_test_item(**database, "dirtmaterial", 4);
         if (!fixture.check(material && *material, "construct the real material item"))
             return;
-        auto material_master = ItemDrop::create(root, *material);
-        if (!fixture.check(bool(material_master), "create the first source drop"))
+        auto materialMaster = ItemDrop::create(root, *material);
+        if (!fixture.check(bool(materialMaster), "create the first source drop"))
             return;
-        auto material_spawn = (*material_master)->net_store();
-        auto material_state = (*material_master)->write_net_state();
-        if (!fixture.check(material_spawn && material_state, "write drop spawn and full state"))
+        auto materialSpawn = (*materialMaster)->net_store();
+        auto materialState = (*materialMaster)->write_net_state();
+        if (!fixture.check(materialSpawn && materialState, "write drop spawn and full state"))
             return;
-        auto replica = ItemDrop::create(root, std::move(*material_spawn));
+        auto replica = ItemDrop::create(root, std::move(*materialSpawn));
         if (!fixture.check(replica && (*replica)->init(**world, 102, EntityMode::Slave),
                            "initialize the replica drop"))
             return;
-        auto uninit_replica = make_scope_exit(
+        auto uninitReplica = make_scope_exit(
             [&] { fixture.check(bool((*replica)->uninit()), "uninitialize the replica drop"); });
-        if (!fixture.check((*replica)->read_net_state(std::move(material_state->first)) &&
+        if (!fixture.check((*replica)->read_net_state(std::move(materialState->first)) &&
                                (*replica)->update(0, 0) && (*replica)->enable_interpolation(),
                            "synchronize material replica and enable interpolation"))
             return;
 
         // The legacy incremental record uses the fourth group field for the
         // descriptor. Use that wire shape for deliberately invalid states.
-        auto send_descriptor = [&](ItemDescriptor const& descriptor, float delay = 0) {
+        auto sendDescriptor = [&](ItemDescriptor const& descriptor, float delay = 0) {
             DataStreamBuffer packet;
             return packet.write(false) && packet.write_vlq_u(4) && packet.write(descriptor) &&
                    packet.write_vlq_u(0) && (*replica)->read_net_state(packet.take_data(), delay);
         };
-        DropImages material_frame;
-        if (!fixture.check((*replica)->render(material_frame) && !material_frame.images.empty() &&
-                               material_frame.images.front().second == RENDER_LAYER_FOREGROUND_TILE,
+        DropImages materialFrame;
+        if (!fixture.check((*replica)->render(materialFrame) && !materialFrame.images.empty() &&
+                               materialFrame.images.front().second == RENDER_LAYER_FOREGROUND_TILE,
                            "prime the material drawable cache on the foreground layer"))
             return;
-        auto old_item = (*replica)->item();
+        auto oldItem = (*replica)->item();
         // Both the original decode and the normal generic fallback have to fail.
         auto broken = ItemDescriptor::create("perfectlygenericitem", 1,
                                              JsonObject{{"genericItemStorage", false},
@@ -5156,14 +5151,14 @@ const GameTestRegistration item_drop_replica_replacement(
         if (!fixture.check(bool(broken), "construct a descriptor that fails item decoding"))
             return;
         for (ItemDescriptor const& descriptor : {ItemDescriptor(), *broken}) {
-            if (!fixture.check(send_descriptor(descriptor),
+            if (!fixture.check(sendDescriptor(descriptor),
                                "receive an invalid replacement descriptor"))
                 return;
             for (int attempt = 0; attempt != 2; ++attempt) {
                 DropImages unchanged;
-                fixture.check(!(*replica)->update(0, 0) && (*replica)->item() == old_item &&
+                fixture.check(!(*replica)->update(0, 0) && (*replica)->item() == oldItem &&
                                   (*replica)->render(unchanged) &&
-                                  unchanged.images == material_frame.images,
+                                  unchanged.images == materialFrame.images,
                               "reject and retry the same invalid descriptor while keeping the old "
                               "material drawable");
             }
@@ -5178,7 +5173,7 @@ const GameTestRegistration item_drop_replica_replacement(
         if (!fixture.check(master && (*master)->init(**world, 103, EntityMode::Master),
                            "initialize the overfilled authority"))
             return;
-        auto uninit_master = make_scope_exit(
+        auto uninitMaster = make_scope_exit(
             [&] { fixture.check(bool((*master)->uninit()), "uninitialize the authority"); });
         auto full = (*master)->write_net_state();
         auto spawn = (*master)->net_store();
@@ -5187,47 +5182,47 @@ const GameTestRegistration item_drop_replica_replacement(
         auto spawned = ItemDrop::create(root, std::move(*spawn));
         fixture.check(spawned && (*spawned)->item()->count() == 12,
                       "spawn construction preserves the authoritative count");
-        if (!fixture.check(send_descriptor((*master)->item()->descriptor(), 0.25f) &&
-                               !(*replica)->update(0.125f, 0) && (*replica)->item() == old_item &&
+        if (!fixture.check(sendDescriptor((*master)->item()->descriptor(), 0.25f) &&
+                               !(*replica)->update(0.125f, 0) && (*replica)->item() == oldItem &&
                                (*replica)->update(0.125f, 0),
                            "a delayed valid delta supersedes the failing descriptor"))
             return;
         auto replaced = (*replica)->item();
-        DropImages ordinary_frame;
-        fixture.check(replaced != old_item && replaced->name() == "perfectlygenericitem" &&
-                          replaced->count() == 12 && (*replica)->render(ordinary_frame) &&
-                          !ordinary_frame.images.empty() &&
-                          ordinary_frame.images.front().first !=
-                              material_frame.images.front().first &&
-                          ordinary_frame.images.front().second == RENDER_LAYER_ITEM_DROP,
+        DropImages ordinaryFrame;
+        fixture.check(replaced != oldItem && replaced->name() == "perfectlygenericitem" &&
+                          replaced->count() == 12 && (*replica)->render(ordinaryFrame) &&
+                          !ordinaryFrame.images.empty() &&
+                          ordinaryFrame.images.front().first !=
+                              materialFrame.images.front().first &&
+                          ordinaryFrame.images.front().second == RENDER_LAYER_ITEM_DROP,
                       "valid replacement preserves overflow and drops the stale foreground image "
                       "and layer");
 
-        auto picked_up = (*master)->take();
-        if (!fixture.check(picked_up && *picked_up && (*picked_up)->count() == 5 &&
+        auto pickedUp = (*master)->take();
+        if (!fixture.check(pickedUp && *pickedUp && (*pickedUp)->count() == 5 &&
                                (*master)->item()->count() == 7,
                            "partially pick up the genuinely overfilled master stack"))
             return;
         auto partial = (*master)->write_net_state(full->second);
-        DropImages remainder_frame;
+        DropImages remainderFrame;
         fixture.check(partial && (*replica)->read_net_state(std::move(partial->first)) &&
                           (*replica)->update(0, 0) && (*replica)->item() == replaced &&
-                          replaced->count() == 7 && (*replica)->render(remainder_frame) &&
-                          remainder_frame.images == ordinary_frame.images,
+                          replaced->count() == 7 && (*replica)->render(remainderFrame) &&
+                          remainderFrame.images == ordinaryFrame.images,
                       "count-only delta keeps the live object and presentation while preserving "
                       "the overfilled remainder");
     });
 
-const GameTestRegistration item_drop_reentrant_callbacks(
+const GameTestRegistration ITEM_DROP_REENTRANT_CALLBACKS(
     "ItemTest", "LiveItemCallbackPinsInstanceAcrossReentry", [](GameTest& fixture) {
         class ReentrantItem final : public Item {
         public:
             ReentrantItem(Root& root, LuaContext& lua, std::shared_ptr<Item>& slot,
                           std::shared_ptr<Item> replacement)
                 : Item(root),
-                  m_lua(lua),
-                  m_slot(slot),
-                  m_replacement(std::move(replacement)) {}
+                  lua_(lua),
+                  slot_(slot),
+                  replacement_(std::move(replacement)) {}
             using Item::initialize;
 
             std::expected<std::shared_ptr<Item>, StarException> clone() const override {
@@ -5235,22 +5230,22 @@ const GameTestRegistration item_drop_reentrant_callbacks(
             }
 
             std::expected<String, StarException> pickup_sound() const override {
-                auto& lua = m_lua.get();
-                auto& slot = m_slot.get();
+                auto& lua = lua_.get();
+                auto& slot = slot_.get();
                 std::weak_ptr<Item> active = slot;
-                slot = m_replacement;
+                slot = replacement_;
                 if (active.expired())
                     return std::unexpected(
                         ItemException("Item callback did not retain its active instance"));
-                auto nested_name = lua.invoke_path<String>("item.name");
-                if (!nested_name)
-                    return std::unexpected(std::move(nested_name.error()));
-                return name() + ":" + *nested_name;
+                auto nestedName = lua.invoke_path<String>("item.name");
+                if (!nestedName)
+                    return std::unexpected(std::move(nestedName.error()));
+                return name() + ":" + *nestedName;
             }
         private:
-            std::reference_wrapper<LuaContext> m_lua;
-            std::reference_wrapper<std::shared_ptr<Item>> m_slot;
-            std::shared_ptr<Item> m_replacement;
+            std::reference_wrapper<LuaContext> lua_;
+            std::reference_wrapper<std::shared_ptr<Item>> slot_;
+            std::shared_ptr<Item> replacement_;
         };
 
         auto& root = fixture.root();

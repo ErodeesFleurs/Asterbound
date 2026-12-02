@@ -47,7 +47,7 @@ void with_platform_world(GameTest& fixture, Callback callback) {
     auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
-    auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+    auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
     world->set_spawning_enabled(false);
     world->set_tile_protection_enabled(false);
     Vec2I origin(1024, 1024);
@@ -101,11 +101,11 @@ void with_platform_world(GameTest& fixture, Callback callback) {
 
 std::expected<platformer_a_star::Path, StarException>
 search_path(WorldServer& world, Vec2F start, Vec2F target, ActorMovementParameters parameters,
-            platformer_a_star::Parameters search_parameters, std::optional<unsigned> budget,
+            platformer_a_star::Parameters searchParameters, std::optional<unsigned> budget,
             std::optional<std::reference_wrapper<unsigned>> pending = {}) {
     auto created =
         platformer_a_star::PathFinder::create(world, start, target, std::move(parameters),
-                                              std::move(search_parameters));
+                                              std::move(searchParameters));
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto finder = std::move(*created);
@@ -216,29 +216,29 @@ platformer_a_star::Parameters explicit_bounds() {
 }
 
 void expect_simulated_landing(WorldServer& world, platformer_a_star::Path const& path, Vec2F start,
-                              Vec2F target, RectF const& full_bounds) {
+                              Vec2F target, RectF const& fullBounds) {
     ASSERT_FALSE(path.empty());
     EXPECT_EQ(path[0].source.position, start);
     EXPECT_EQ(path.back().target.position, target);
     EXPECT_FALSE(path.back().target.velocity);
-    bool has_arc = false;
-    bool has_land = false;
+    bool hasArc = false;
+    bool hasLand = false;
     for (std::size_t i = 0; i < path.size(); ++i) {
         auto const& edge = path[i];
         if (i > 0)
             EXPECT_EQ(edge.source, path[i - 1].target);
-        auto collided = world.poly_collision(PolyF(full_bounds.translated(edge.target.position)));
+        auto collided = world.poly_collision(PolyF(fullBounds.translated(edge.target.position)));
         ASSERT_TRUE(collided) << collided.error().what();
         EXPECT_FALSE(*collided);
         if (edge.action == platformer_a_star::Action::Arc) {
-            has_arc = true;
+            hasArc = true;
             ASSERT_TRUE(edge.target.velocity);
             EXPECT_LT((*edge.target.velocity)[1], 0.0f);
             EXPECT_GT(edge.cost, 0.0f);
             EXPECT_NEAR(edge.cost, (edge.target.position - edge.source.position).magnitude(),
                         0.0001f);
         } else if (edge.action == platformer_a_star::Action::Land) {
-            has_land = true;
+            hasLand = true;
             EXPECT_FLOAT_EQ(edge.cost, 0.0f);
             EXPECT_EQ(edge.source.position, edge.target.position);
             ASSERT_TRUE(edge.source.velocity);
@@ -249,11 +249,11 @@ void expect_simulated_landing(WorldServer& world, platformer_a_star::Path const&
                         edge.action == platformer_a_star::Action::Drop);
         }
     }
-    EXPECT_TRUE(has_arc);
-    EXPECT_TRUE(has_land);
+    EXPECT_TRUE(hasArc);
+    EXPECT_TRUE(hasLand);
 }
 
-const GameTestRegistration platform_simulated_landings(
+const GameTestRegistration PLATFORM_SIMULATED_LANDINGS(
     "PlatformerAStar", "FallingAndPlatformDropProduceArcLandTransitions", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -263,17 +263,17 @@ const GameTestRegistration platform_simulated_landings(
             parameters.airJumpProfile.jumpSpeed.reset();
             parameters.walkSpeed.reset();
             parameters.runSpeed.reset();
-            auto search_parameters = explicit_bounds();
-            search_parameters.dropCost = 0.25f;
+            auto searchParameters = explicit_bounds();
+            searchParameters.dropCost = 0.25f;
             // Free fall and platform drop enter arc simulation differently; both
             // must eventually preserve the zero-cost Land transition.
             for (bool drop : {false, true}) {
                 SCOPED_TRACE(drop ? "platform drop" : "free fall");
                 Vec2F start = origin + (drop ? Vec2F(-7, 6.25f) : Vec2F(-3, 8.25f));
                 Vec2F target = origin + (drop ? Vec2F(-7, 1.25f) : Vec2F(-3, 1.25f));
-                auto path = search_path(world, start, target, parameters, search_parameters, {});
+                auto path = search_path(world, start, target, parameters, searchParameters, {});
                 ASSERT_TRUE(path) << path.error().what();
-                expect_simulated_landing(world, *path, start, target, *search_parameters.boundBox);
+                expect_simulated_landing(world, *path, start, target, *searchParameters.boundBox);
                 ASSERT_FALSE(path->empty());
                 EXPECT_EQ(path->back().action, platformer_a_star::Action::Land);
                 EXPECT_EQ((*path)[0].action,
@@ -289,7 +289,7 @@ const GameTestRegistration platform_simulated_landings(
                     EXPECT_LE(edge.target.position[1], edge.source.position[1]);
                 }
                 unsigned pending = 0;
-                auto budgeted = search_path(world, start, target, parameters, search_parameters, 2,
+                auto budgeted = search_path(world, start, target, parameters, searchParameters, 2,
                                             std::ref(pending));
                 ASSERT_TRUE(budgeted) << budgeted.error().what();
                 expect_same_path(*budgeted, *path);
@@ -298,18 +298,17 @@ const GameTestRegistration platform_simulated_landings(
                 // The final Arc can cross the radius, but the simultaneous Land starts
                 // at its out-of-radius contact, not at the expanded Arc source.
                 ASSERT_GE(path->size(), 2u);
-                auto const& last_arc = (*path)[path->size() - 2];
-                ASSERT_EQ(last_arc.action, platformer_a_star::Action::Arc);
-                float arc_source_distance =
-                    world.geometry().diff(start, last_arc.source.position).magnitude();
-                float contact_distance =
-                    world.geometry().diff(start, last_arc.target.position).magnitude();
-                ASSERT_LT(arc_source_distance, contact_distance);
-                search_parameters.maxDistance =
-                    std::midpoint(arc_source_distance, contact_distance);
+                auto const& lastArc = (*path)[path->size() - 2];
+                ASSERT_EQ(lastArc.action, platformer_a_star::Action::Arc);
+                float arcSourceDistance =
+                    world.geometry().diff(start, lastArc.source.position).magnitude();
+                float contactDistance =
+                    world.geometry().diff(start, lastArc.target.position).magnitude();
+                ASSERT_LT(arcSourceDistance, contactDistance);
+                searchParameters.maxDistance = std::midpoint(arcSourceDistance, contactDistance);
                 auto restricted =
                     platformer_a_star::PathFinder::create(world, start, target, parameters,
-                                                          search_parameters);
+                                                          searchParameters);
                 ASSERT_TRUE(restricted) << restricted.error().what();
                 auto done = (*restricted)->explore({});
                 ASSERT_TRUE(done) << done.error().what();
@@ -322,7 +321,7 @@ const GameTestRegistration platform_simulated_landings(
         });
     });
 
-const GameTestRegistration platform_slow_arcs(
+const GameTestRegistration PLATFORM_SLOW_ARCS(
     "PlatformerAStar", "SlowArcsCanProgressStallOrExhaustSimulationWork", [](GameTest& fixture) {
         with_platform_world(fixture, [](WorldServer& world, Vec2F origin,
                                         ActorMovementParameters parameters) {
@@ -330,8 +329,8 @@ const GameTestRegistration platform_slow_arcs(
             parameters.airJumpProfile.jumpSpeed.reset();
             parameters.walkSpeed.reset();
             parameters.runSpeed.reset();
-            auto search_parameters = explicit_bounds();
-            search_parameters.mustEndOnGround = false;
+            auto searchParameters = explicit_bounds();
+            searchParameters.mustEndOnGround = false;
 
             {
                 SCOPED_TRACE(
@@ -339,7 +338,7 @@ const GameTestRegistration platform_slow_arcs(
                 parameters.gravityMultiplier = 2.0e-6f;
                 Vec2F start = origin + Vec2F(-3, 8.25f);
                 Vec2F target = start - Vec2F(0, 1);
-                auto path = search_path(world, start, target, parameters, search_parameters, 1);
+                auto path = search_path(world, start, target, parameters, searchParameters, 1);
                 ASSERT_TRUE(path) << path.error().what();
                 ASSERT_EQ(path->size(), 1u);
                 auto const& edge = path->front();
@@ -359,12 +358,12 @@ const GameTestRegistration platform_slow_arcs(
                 parameters.gravityMultiplier = 1.0e-15f;
                 parameters.airJumpProfile.jumpSpeed = 1.0e-4f;
                 Vec2F start = origin + Vec2F(-3, 1.25f);
-                auto local_search = search_parameters;
-                local_search.jumpCost = 0.5f;
-                local_search.maxFScore = 5.0;
+                auto localSearch = searchParameters;
+                localSearch.jumpCost = 0.5f;
+                localSearch.maxFScore = 5.0;
                 auto finder =
                     platformer_a_star::PathFinder::create(world, start, start + Vec2F(0, 2),
-                                                          parameters, local_search);
+                                                          parameters, localSearch);
                 ASSERT_TRUE(finder) << finder.error().what();
                 // This score window keeps the vertical Jump nodes, but prunes Walks.
                 auto started = (*finder)->explore(1);
@@ -383,7 +382,7 @@ const GameTestRegistration platform_slow_arcs(
                 Vec2F start = origin + Vec2F(-3, 8.25f);
                 auto finder =
                     platformer_a_star::PathFinder::create(world, start, start - Vec2F(0, 1),
-                                                          parameters, search_parameters);
+                                                          parameters, searchParameters);
                 ASSERT_TRUE(finder) << finder.error().what();
                 auto exhausted = (*finder)->explore(1);
                 ASSERT_FALSE(exhausted);
@@ -399,7 +398,7 @@ const GameTestRegistration platform_slow_arcs(
         });
     });
 
-const GameTestRegistration platform_standing_bounds(
+const GameTestRegistration PLATFORM_STANDING_BOUNDS(
     "PlatformerAStar", "WalkOffLedgeUsesStandingPolyWithBoundsOverrides", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -408,31 +407,31 @@ const GameTestRegistration platform_standing_bounds(
             parameters.airJumpProfile.jumpSpeed.reset();
             parameters.walkSpeed = 4.0f;
             parameters.runSpeed.reset();
-            auto search_parameters = explicit_bounds();
+            auto searchParameters = explicit_bounds();
             Vec2F start = origin + Vec2F(-6, 6.25f);
             Vec2F target = origin + Vec2F(-2, 1.25f);
-            auto path = search_path(world, start, target, parameters, search_parameters, {});
+            auto path = search_path(world, start, target, parameters, searchParameters, {});
             ASSERT_TRUE(path) << path.error().what();
-            expect_simulated_landing(world, *path, start, target, *search_parameters.boundBox);
-            bool walked_off = false;
+            expect_simulated_landing(world, *path, start, target, *searchParameters.boundBox);
+            bool walkedOff = false;
             for (auto const& edge : *path) {
                 if (edge.action != platformer_a_star::Action::Walk || !edge.target.velocity)
                     continue;
-                walked_off = true;
+                walkedOff = true;
                 EXPECT_EQ(edge.source.position, origin + Vec2F(-5, 6.25f));
                 // This quarter-tile offset comes from standingPoly, not any of the
                 // three deliberately distinct overridden query-box widths.
                 EXPECT_EQ(edge.target.position, edge.source.position + Vec2F(0.25f, 0));
                 EXPECT_EQ(*edge.target.velocity, Vec2F(4, 0));
             }
-            EXPECT_TRUE(walked_off);
-            auto budgeted = search_path(world, start, target, parameters, search_parameters, 1);
+            EXPECT_TRUE(walkedOff);
+            auto budgeted = search_path(world, start, target, parameters, searchParameters, 1);
             ASSERT_TRUE(budgeted) << budgeted.error().what();
             expect_same_path(*budgeted, *path);
         });
     });
 
-const GameTestRegistration platform_missing_standing_poly(
+const GameTestRegistration PLATFORM_MISSING_STANDING_POLY(
     "PlatformerAStar", "BoundsOverridesPreserveMissingStandingPolyErrorTiming",
     [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
@@ -441,44 +440,44 @@ const GameTestRegistration platform_missing_standing_poly(
             parameters.gravityEnabled = true;
             parameters.airJumpProfile.jumpSpeed.reset();
             parameters.standingPoly.reset();
-            auto search_parameters = explicit_bounds();
+            auto searchParameters = explicit_bounds();
             // Stand/Drop overrides alone cannot supply the Full box used to round
             // the endpoints: this error must occur during construction.
-            search_parameters.boundBox.reset();
-            auto missing_full =
+            searchParameters.boundBox.reset();
+            auto missingFull =
                 platformer_a_star::PathFinder::create(world, origin + Vec2F(-10, 1.25f),
                                                       origin + Vec2F(-8, 1.25f), parameters,
-                                                      search_parameters);
-            ASSERT_FALSE(missing_full);
-            EXPECT_NE(std::string_view(missing_full.error().what())
+                                                      searchParameters);
+            ASSERT_FALSE(missingFull);
+            EXPECT_NE(std::string_view(missingFull.error().what())
                           .find("requires standingPoly or boundBox"),
                       std::string_view::npos);
-            search_parameters = explicit_bounds();
+            searchParameters = explicit_bounds();
             // A Full override is sufficient on continuous ground, without eagerly
             // requiring the standing polygon needed only by walking off a ledge.
-            auto flat_path =
+            auto flatPath =
                 search_path(world, origin + Vec2F(-10, 1.25f), origin + Vec2F(-8, 1.25f),
-                            parameters, search_parameters, {});
-            ASSERT_TRUE(flat_path) << flat_path.error().what();
-            ASSERT_EQ(flat_path->size(), 2u);
-            for (auto const& edge : *flat_path)
+                            parameters, searchParameters, {});
+            ASSERT_TRUE(flatPath) << flatPath.error().what();
+            ASSERT_EQ(flatPath->size(), 2u);
+            for (auto const& edge : *flatPath)
                 EXPECT_EQ(edge.action, platformer_a_star::Action::Walk);
             auto finder = platformer_a_star::PathFinder::create(world, origin + Vec2F(-5, 6.25f),
                                                                 origin + Vec2F(-2, 1.25f),
-                                                                parameters, search_parameters);
+                                                                parameters, searchParameters);
             ASSERT_TRUE(finder) << finder.error().what();
             auto untouched = (*finder)->explore(0);
             ASSERT_TRUE(untouched) << untouched.error().what();
             EXPECT_FALSE(untouched->has_value());
-            auto walked_off = (*finder)->explore(1);
-            ASSERT_FALSE(walked_off);
-            EXPECT_NE(std::string_view(walked_off.error().what())
+            auto walkedOff = (*finder)->explore(1);
+            ASSERT_FALSE(walkedOff);
+            EXPECT_NE(std::string_view(walkedOff.error().what())
                           .find("requires standingPoly for walking"),
                       std::string_view::npos);
         });
     });
 
-const GameTestRegistration platform_search_budgets(
+const GameTestRegistration PLATFORM_SEARCH_BUDGETS(
     "PlatformerAStar", "BudgetsPreserveTerrainAndFlightPaths", [](GameTest& fixture) {
         with_platform_world(fixture, [](WorldServer& world, Vec2F origin,
                                         ActorMovementParameters parameters) {
@@ -487,11 +486,11 @@ const GameTestRegistration platform_search_budgets(
                 parameters.gravityEnabled = !flying;
                 Vec2F start = origin + (flying ? Vec2F(-6, 4.25f) : Vec2F(-8, 1.25f));
                 Vec2F target = origin + (flying ? Vec2F(6, 4.25f) : Vec2F(-3, 1.25f));
-                platformer_a_star::Parameters search_parameters;
-                search_parameters.mustEndOnGround = !flying;
-                search_parameters.maxDistance = 20.0f;
-                search_parameters.maxNodesToSearch = 2000;
-                auto oracle = search_path(world, start, target, parameters, search_parameters, {});
+                platformer_a_star::Parameters searchParameters;
+                searchParameters.mustEndOnGround = !flying;
+                searchParameters.maxDistance = 20.0f;
+                searchParameters.maxNodesToSearch = 2000;
+                auto oracle = search_path(world, start, target, parameters, searchParameters, {});
                 ASSERT_TRUE(oracle) << oracle.error().what();
                 ASSERT_FALSE(oracle->empty());
                 EXPECT_EQ((*oracle)[0].source.position, start);
@@ -501,9 +500,9 @@ const GameTestRegistration platform_search_budgets(
                     EXPECT_EQ(edge.action, flying ? platformer_a_star::Action::Fly
                                                   : platformer_a_star::Action::Walk);
                     detoured |= edge.target.position[1] >= origin[1] + 6.25f;
-                    auto collision_poly = *parameters.standingPoly;
-                    collision_poly.translate(edge.target.position);
-                    auto collided = world.poly_collision(collision_poly);
+                    auto collisionPoly = *parameters.standingPoly;
+                    collisionPoly.translate(edge.target.position);
+                    auto collided = world.poly_collision(collisionPoly);
                     ASSERT_TRUE(collided) << collided.error().what();
                     EXPECT_FALSE(*collided);
                 }
@@ -512,7 +511,7 @@ const GameTestRegistration platform_search_budgets(
                 for (unsigned budget : {1u, 2u, 7u}) {
                     SCOPED_TRACE(budget);
                     auto actual =
-                        search_path(world, start, target, parameters, search_parameters, budget);
+                        search_path(world, start, target, parameters, searchParameters, budget);
                     ASSERT_TRUE(actual) << actual.error().what();
                     expect_same_path(*actual, *oracle);
                 }
@@ -520,7 +519,7 @@ const GameTestRegistration platform_search_budgets(
         });
     });
 
-const GameTestRegistration platform_replan_target(
+const GameTestRegistration PLATFORM_REPLAN_TARGET(
     "PathController", "OppositeTargetReplanDoesNotReuseEdgeTimer", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -569,7 +568,7 @@ const GameTestRegistration platform_replan_target(
         });
     });
 
-const GameTestRegistration actor_path_budget(
+const GameTestRegistration ACTOR_PATH_BUDGET(
     "PathController", "ActorCollectsOneStepAndInvalidatesChangedSearch", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -583,55 +582,54 @@ const GameTestRegistration actor_path_budget(
             Vec2F start = origin + Vec2F(0, 8.25f);
             Vec2F blocked = origin + Vec2F(2, 3.25f);  // Inside the fixture's wall.
             actor.set_position(start);
-            auto expect_step = [](auto result, std::optional<bool> expected) {
+            auto expectStep = [](auto result, std::optional<bool> expected) {
                 ASSERT_TRUE(result) << result.error().what();
                 EXPECT_EQ(*result, expected);
             };
             platformer_a_star::Parameters limit;
             limit.maxNodesToSearch = 2;
-            expect_step(actor.path_move(blocked, limit), {});
-            expect_step(actor.path_move(blocked, limit), {});
-            expect_step(actor.path_move(blocked, limit), false);
-            expect_step(actor.path_move(blocked, limit), {});
+            expectStep(actor.path_move(blocked, limit), {});
+            expectStep(actor.path_move(blocked, limit), {});
+            expectStep(actor.path_move(blocked, limit), false);
+            expectStep(actor.path_move(blocked, limit), {});
             limit.maxNodesToSearch = 0;
-            expect_step(actor.path_move(blocked, limit),
-                        false);  // Same target, different in-flight policy.
+            expectStep(actor.path_move(blocked, limit),
+                       false);  // Same target, different in-flight policy.
 
             limit.maxNodesToSearch = 1;
-            expect_step(actor.control_path_move(blocked, false, limit), {});
+            expectStep(actor.control_path_move(blocked, false, limit), {});
             ASSERT_TRUE(actor.tick_master(1.0f / 60.0f));
-            expect_step(actor.path_move(blocked),
-                        false);  // Tick exhausted the search; don't restart it to poll.
-            expect_step(actor.control_path_move(blocked, false, limit), {});
+            expectStep(actor.path_move(blocked),
+                       false);  // Tick exhausted the search; don't restart it to poll.
+            expectStep(actor.control_path_move(blocked, false, limit), {});
             ASSERT_TRUE(actor.tick_master(1.0f / 60.0f));
             limit.maxNodesToSearch = 2;
-            expect_step(actor.path_move(blocked, limit),
-                        {});  // Old tick result does not match the new policy.
+            expectStep(actor.path_move(blocked, limit),
+                       {});  // Old tick result does not match the new policy.
 
             // Finish a short flight search, then change the policy before taking its first edge.
             Vec2F nearby = start + Vec2F(1, 0);
-            expect_step(actor.path_move(nearby), {});
-            expect_step(actor.path_move(nearby), {});
+            expectStep(actor.path_move(nearby), {});
+            expectStep(actor.path_move(nearby), {});
             ASSERT_FALSE(actor.pathfinding());
             limit.maxNodesToSearch = 0;
-            expect_step(actor.path_move(nearby, limit), false);
+            expectStep(actor.path_move(nearby, limit), false);
 
             // A background replan can also terminate inside move(), while an old edge is still active.
             PathController controller(world);
             limit.maxNodesToSearch = 2;
             controller.set_parameters(limit);
-            expect_step(controller.find_path(actor, nearby), {});
-            expect_step(controller.find_path(actor, nearby), {});
+            expectStep(controller.find_path(actor, nearby), {});
+            expectStep(controller.find_path(actor, nearby), {});
             ASSERT_TRUE(controller.current_action());
-            expect_step(controller.find_path(actor, blocked), {});
-            expect_step(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f),
-                        {});
-            expect_step(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f),
-                        false);
+            expectStep(controller.find_path(actor, blocked), {});
+            expectStep(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f), {});
+            expectStep(controller.move(actor, parameters, actor.base_modifiers(), false, 0.0f),
+                       false);
         });
     });
 
-const GameTestRegistration lua_path_timing(
+const GameTestRegistration LUA_PATH_TIMING(
     "PathController", "LuaObservesImmediateBufferedAndTickResults", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -675,13 +673,13 @@ const GameTestRegistration lua_path_timing(
     });
 
 const GameTestRegistration
-    platform_lua_contract("PlatformerAStar", "LuaNamesAndRepeatableResults", [](GameTest& fixture) {
+    PLATFORM_LUA_CONTRACT("PlatformerAStar", "LuaNamesAndRepeatableResults", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
             parameters.gravityEnabled = false;
-            auto lua_root = LuaRoot::create(fixture.root());
-            ASSERT_TRUE(lua_root) << lua_root.error().what();
-            auto context = (*lua_root)->lua_engine().create_context();
+            auto luaRoot = LuaRoot::create(fixture.root());
+            ASSERT_TRUE(luaRoot) << luaRoot.error().what();
+            auto context = (*luaRoot)->lua_engine().create_context();
             ASSERT_TRUE(context) << context.error().what();
             auto callbacks = lua_bindings::make_world_callbacks(fixture.root(), world);
             ASSERT_TRUE(callbacks) << callbacks.error().what();
@@ -720,24 +718,24 @@ const GameTestRegistration
             ASSERT_TRUE(defaults) << defaults.error().what();
             EXPECT_EQ(*defaults, platformer_a_star::Parameters());
             using platformer_a_star::Action;
-            std::array const action_values{Action::Walk, Action::Jump, Action::Arc, Action::Drop,
-                                           Action::Swim, Action::Fly,  Action::Land};
+            std::array const actionValues{Action::Walk, Action::Jump, Action::Arc, Action::Drop,
+                                          Action::Swim, Action::Fly,  Action::Land};
             platformer_a_star::Path actions;
-            for (auto action : action_values)
+            for (auto action : actionValues)
                 actions.push_back(
                     {2.5f, action, Vec2F(3, 7), {Vec2F(1, 2), {}}, {Vec2F(1, 2), Vec2F(0, 0)}});
             ASSERT_TRUE(context->set("actions", actions));
-            auto invalid_actions = actions;
-            invalid_actions.back().action = static_cast<Action>(-1);
-            auto invalid_name = platformer_a_star::action_name(invalid_actions.back().action);
-            auto invalid_export = context->set("actions", invalid_actions);
-            ASSERT_FALSE(invalid_name);
-            ASSERT_FALSE(invalid_export);
-            auto const& diagnostic = invalid_name.error().diagnostic_summary();
+            auto invalidActions = actions;
+            invalidActions.back().action = static_cast<Action>(-1);
+            auto invalidName = platformer_a_star::action_name(invalidActions.back().action);
+            auto invalidExport = context->set("actions", invalidActions);
+            ASSERT_FALSE(invalidName);
+            ASSERT_FALSE(invalidExport);
+            auto const& diagnostic = invalidName.error().diagnostic_summary();
             ASSERT_TRUE(diagnostic);
             EXPECT_EQ(diagnostic->category, "MapException");
             EXPECT_EQ(diagnostic->reason, "Key '-1' not found in Map::get()");
-            EXPECT_EQ(invalid_export.error().what(), invalid_name.error().what());
+            EXPECT_EQ(invalidExport.error().what(), invalidName.error().what());
             auto checked = context->eval<bool>(R"LUA(
         local names = {"Walk", "Jump", "Arc", "Drop", "Swim", "Fly", "Land"}
         assert(#actions == #names)
@@ -799,7 +797,7 @@ const GameTestRegistration
         });
     });
 
-const GameTestRegistration platform_semi_submerged_jump(
+const GameTestRegistration PLATFORM_SEMI_SUBMERGED_JUMP(
     "PlatformerAStar", "SemiSubmergedJumpKeepsLiquidAndSwimCost", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -841,7 +839,7 @@ const GameTestRegistration platform_semi_submerged_jump(
         });
     });
 
-const GameTestRegistration platform_compound_slopes(
+const GameTestRegistration PLATFORM_COMPOUND_SLOPES(
     "PlatformerAStar", "CompoundPlatformSlopesPreserveWalkingTransitions", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
@@ -878,17 +876,17 @@ const GameTestRegistration platform_compound_slopes(
             Vec2F target = origin + Vec2F(-6, 6.25f);
             auto path = search_path(world, start, target, parameters, options, {});
             ASSERT_TRUE(path) << path.error().what();
-            std::array const ordered_steps{Vec2F(1, 1), Vec2F(1, 1), Vec2F(1, -1)};
-            ASSERT_EQ(path->size(), ordered_steps.size());
+            std::array const orderedSteps{Vec2F(1, 1), Vec2F(1, 1), Vec2F(1, -1)};
+            ASSERT_EQ(path->size(), orderedSteps.size());
             platformer_a_star::Node previous{start, {}};
-            for (std::size_t i = 0; i < ordered_steps.size(); ++i) {
+            for (std::size_t i = 0; i < orderedSteps.size(); ++i) {
                 auto const& edge = (*path)[i];
                 EXPECT_EQ(edge.action, platformer_a_star::Action::Walk);
                 EXPECT_EQ(edge.source, previous);
                 EXPECT_FALSE(edge.target.velocity);
                 EXPECT_EQ(world.geometry().diff(edge.target.position, edge.source.position),
-                          ordered_steps[i]);
-                EXPECT_FLOAT_EQ(edge.cost, ordered_steps[i].magnitude());
+                          orderedSteps[i]);
+                EXPECT_FLOAT_EQ(edge.cost, orderedSteps[i].magnitude());
                 previous = edge.target;
             }
             EXPECT_EQ(previous.position, target);

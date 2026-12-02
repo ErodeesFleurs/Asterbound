@@ -16,7 +16,7 @@ namespace {
 
 using namespace Star;
 
-enum class storage_operation { metadata, order };
+enum class StorageOperation { metadata, order };
 
 std::expected<std::shared_ptr<Player>, StarException> create_benchmark_player(Root& root,
                                                                               String const& name) {
@@ -33,7 +33,7 @@ std::expected<std::shared_ptr<Player>, StarException> create_benchmark_player(Ro
     return std::move(*player);
 }
 
-void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_operation operation,
+void storage_updates(benchmark::State& state, Root& root, bool& failed, StorageOperation operation,
                      bool changed) {
     auto fail = [&](StarException const& error) {
         failed = true;
@@ -88,7 +88,7 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
         fail(seeded.error());
         return;
     }
-    auto verify_bytes = [&]() -> std::expected<void, StarException> {
+    auto verifyBytes = [&]() -> std::expected<void, StarException> {
         auto contents = File::read_file_string(File::relative_to(directory, "metadata"));
         if (!contents)
             return std::unexpected(std::move(contents.error()));
@@ -101,15 +101,15 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
         auto order = json->get("order");
         if (!order)
             return std::unexpected(std::move(order.error()));
-        auto value_index = operation == storage_operation::metadata ? selected : 0;
-        auto front_index = operation == storage_operation::order ? selected : 0;
-        if (*value != values[value_index] ||
-            *order != Json(JsonArray{uuids[front_index].hex(), uuids[1 - front_index].hex()}))
+        auto valueIndex = operation == StorageOperation::metadata ? selected : 0;
+        auto frontIndex = operation == StorageOperation::order ? selected : 0;
+        if (*value != values[valueIndex] ||
+            *order != Json(JsonArray{uuids[frontIndex].hex(), uuids[1 - frontIndex].hex()}))
             return std::unexpected(
                 StarException("Storage benchmark durable metadata readback mismatch"));
         return {};
     };
-    if (auto verified = verify_bytes(); !verified) {
+    if (auto verified = verifyBytes(); !verified) {
         fail(verified.error());
         return;
     }
@@ -121,7 +121,7 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
         (void)_;
         if (changed)
             selected = 1 - selected;
-        auto updated = operation == storage_operation::metadata
+        auto updated = operation == StorageOperation::metadata
                            ? (*storage)->set_metadata(key, values[selected])
                            : (*storage)->move_to_front(uuids[selected]);
         benchmark::DoNotOptimize(updated.has_value());
@@ -130,7 +130,7 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
             break;
         }
         state.PauseTiming();
-        auto verified = verify_bytes();
+        auto verified = verifyBytes();
         state.ResumeTiming();
         if (!verified) {
             fail(verified.error());
@@ -147,10 +147,10 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
         return;
     }
     auto value = (*reloaded)->get_metadata(key);
-    auto value_index = operation == storage_operation::metadata ? selected : 0;
-    auto front_index = operation == storage_operation::order ? selected : 0;
-    if ((*reloaded)->player_count() != uuids.size() || value != values[value_index] ||
-        (*reloaded)->player_uuid_at(0) != uuids[front_index])
+    auto valueIndex = operation == StorageOperation::metadata ? selected : 0;
+    auto frontIndex = operation == StorageOperation::order ? selected : 0;
+    if ((*reloaded)->player_count() != uuids.size() || value != values[valueIndex] ||
+        (*reloaded)->player_uuid_at(0) != uuids[frontIndex])
         fail(StarException("Storage benchmark new-owner reload mismatch"));
 }
 
@@ -183,7 +183,7 @@ void register_player_storage_benchmarks(Star::Root& root, bool& failed) {
     benchmark::RegisterBenchmark("PlayerStorage/MetadataUnchanged",
                                  [&root, &failed](benchmark::State& state) {
                                      storage_updates(state, root, failed,
-                                                     storage_operation::metadata, false);
+                                                     StorageOperation::metadata, false);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()
@@ -191,14 +191,14 @@ void register_player_storage_benchmarks(Star::Root& root, bool& failed) {
     benchmark::RegisterBenchmark("PlayerStorage/MetadataChangedDurable",
                                  [&root, &failed](benchmark::State& state) {
                                      storage_updates(state, root, failed,
-                                                     storage_operation::metadata, true);
+                                                     StorageOperation::metadata, true);
                                  })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("PlayerStorage/OrderUnchanged",
                                  [&root, &failed](benchmark::State& state) {
-                                     storage_updates(state, root, failed, storage_operation::order,
+                                     storage_updates(state, root, failed, StorageOperation::order,
                                                      false);
                                  })
         ->MinTime(0.1)
@@ -206,7 +206,7 @@ void register_player_storage_benchmarks(Star::Root& root, bool& failed) {
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("PlayerStorage/OrderChangedDurable",
                                  [&root, &failed](benchmark::State& state) {
-                                     storage_updates(state, root, failed, storage_operation::order,
+                                     storage_updates(state, root, failed, StorageOperation::order,
                                                      true);
                                  })
         ->MinTime(0.1)

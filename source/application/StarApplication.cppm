@@ -50,28 +50,28 @@ public:
     // Called on application initialization, before rendering initialization.  If
     // overriden, must call base class instance.
     [[nodiscard]] virtual std::expected<void, StarException>
-    applicationInit(std::shared_ptr<ApplicationController> appController);
+    application_init(std::shared_ptr<ApplicationController> appController);
 
     // Called immediately after application initialization on startup, and then
     // also whenever the renderer invalidated and recreated.  If overridden, must
     // call base class instance.
     [[nodiscard]] virtual std::expected<void, StarException>
-    renderInit(std::shared_ptr<Renderer> renderer);
+    render_init(std::shared_ptr<Renderer> renderer);
 
     // Called when the window mode or size is changed.
-    [[nodiscard]] virtual std::expected<void, StarException> windowChanged(WindowMode windowMode,
-                                                                           Vec2U screenSize);
+    [[nodiscard]] virtual std::expected<void, StarException> window_changed(WindowMode windowMode,
+                                                                            Vec2U screenSize);
     virtual void window_focus_lost() {}
 
     // Called before update, once for every pending event.
-    [[nodiscard]] virtual std::expected<void, StarException> processInput(InputEvent const& event);
+    [[nodiscard]] virtual std::expected<void, StarException> process_input(InputEvent const& event);
 
     // Fixed simulation updates, zero or more times between renders. No ImGui
     // frame is active here; immediate-mode UI submission belongs in render().
     [[nodiscard]] virtual std::expected<void, StarException> update();
 
     // Returns how many frames have been skipped.
-    virtual unsigned framesSkipped() const;
+    virtual unsigned frames_skipped() const;
 
     // Independently paced by the render cap and VSync, with one active ImGui
     // frame per call. May run without a simulation update, or after several.
@@ -79,41 +79,41 @@ public:
 
     // A prepared frame has actually been presented. Runs on the application
     // owner before preparing another frame, never on the graphics consumer.
-    [[nodiscard]] virtual std::expected<void, StarException> framePresented();
+    [[nodiscard]] virtual std::expected<void, StarException> frame_presented();
 
     // Will be called *from a different thread* to retrieve audio data (if audio
     // is playing). Default implementation simply fills the buffer with silence.
     [[nodiscard]] virtual std::expected<void, StarException>
-    getAudioData(std::span<std::int16_t> sampleData, std::size_t frameCount);
+    get_audio_data(std::span<std::int16_t> sampleData, std::size_t frameCount);
 
     // Called once after audio callbacks stop, including on failure. Release all
     // retained platform services and sockets here: main joins SDK callbacks and
     // releases graphics resources before Application destruction and logger death.
     [[nodiscard]] virtual std::expected<void, StarException> shutdown();
 
-    std::shared_ptr<ApplicationController> const& appController() const;
+    std::shared_ptr<ApplicationController> const& app_controller() const;
     std::shared_ptr<Renderer> const& renderer() const;
     // Previous completed pipeline iteration, in wall-clock microseconds.
     // Accessed on the application owner only. CPU preparation, backend submission
     // and waiting may overlap; these are not GPU execution timers.
-    FrameTimings const& frameTimings() const {
-        return m_frameTimings;
+    FrameTimings const& frame_timings() const {
+        return frameTimings_;
     }
-    void recordFrameTimings(FrameTimings timings) {
-        m_frameTimings = timings;
+    void record_frame_timings(FrameTimings timings) {
+        frameTimings_ = timings;
     }
 private:
-    std::shared_ptr<ApplicationController> m_appController;
-    std::shared_ptr<Renderer> m_renderer;
-    FrameTimings m_frameTimings;
+    std::shared_ptr<ApplicationController> appController_;
+    std::shared_ptr<Renderer> renderer_;
+    FrameTimings frameTimings_;
 };
 
-inline std::shared_ptr<ApplicationController> const& Application::appController() const {
-    return m_appController;
+inline std::shared_ptr<ApplicationController> const& Application::app_controller() const {
+    return appController_;
 }
 
 inline std::shared_ptr<Renderer> const& Application::renderer() const {
-    return m_renderer;
+    return renderer_;
 }
 
 }  // namespace Star

@@ -36,21 +36,21 @@ protected:
         ASSERT_TRUE(random);
         auto directory = File::temporary_directory(**random);
         ASSERT_TRUE(directory);
-        directory_path = std::move(*directory);
+        directoryPath = std::move(*directory);
     }
 
     void TearDown() override {
-        if (directory_path.empty())
+        if (directoryPath.empty())
             return;
         std::error_code ignored;
-        std::filesystem::remove_all(native_test_path(directory_path), ignored);
+        std::filesystem::remove_all(native_test_path(directoryPath), ignored);
     }
 
     String child(String const& name) const {
-        return File::relative_to(directory_path, name);
+        return File::relative_to(directoryPath, name);
     }
 
-    String directory_path;
+    String directoryPath;
 };
 }  // namespace
 
@@ -67,10 +67,10 @@ TEST_F(FileNativeTest, StatusDistinguishesMissingWrongTypeAndMetadata) {
     EXPECT_EQ(File::exists(regular), true);
     EXPECT_EQ(File::is_regular_file(regular), true);
     EXPECT_EQ(File::is_directory(regular), false);
-    EXPECT_EQ(File::is_regular_file(directory_path), false);
-    EXPECT_EQ(File::is_directory(directory_path), true);
+    EXPECT_EQ(File::is_regular_file(directoryPath), false);
+    EXPECT_EQ(File::is_directory(directoryPath), true);
     EXPECT_EQ(File::file_size(regular), 7);
-    EXPECT_FALSE(File::file_size(directory_path));
+    EXPECT_FALSE(File::file_size(directoryPath));
 }
 
 TEST_F(FileNativeTest, NamedTemporaryAcquisitionRetriesOnlyCollisions) {
@@ -79,15 +79,15 @@ TEST_F(FileNativeTest, NamedTemporaryAcquisitionRetriesOnlyCollisions) {
     auto seed = (*entropy)->next_u64();
     RandomService first(seed);
     RandomService repeated(seed);
-    auto candidate_file = File::temporary_file(first);
-    ASSERT_TRUE(candidate_file);
-    auto candidate = (*candidate_file)->file_name();
-    NativePathCleanup candidate_cleanup{candidate};
-    ASSERT_TRUE((*candidate_file)->write_full(String("do not truncate").utf8()));
-    ASSERT_TRUE((*candidate_file)->close());
+    auto candidateFile = File::temporary_file(first);
+    ASSERT_TRUE(candidateFile);
+    auto candidate = (*candidateFile)->file_name();
+    NativePathCleanup candidateCleanup{candidate};
+    ASSERT_TRUE((*candidateFile)->write_full(String("do not truncate").utf8()));
+    ASSERT_TRUE((*candidateFile)->close());
     auto temporary = File::temporary_file(repeated);
     ASSERT_TRUE(temporary);
-    NativePathCleanup temporary_cleanup{(*temporary)->file_name()};
+    NativePathCleanup temporaryCleanup{(*temporary)->file_name()};
     EXPECT_NE((*temporary)->file_name(), candidate);
     EXPECT_EQ(File::read_file_string(candidate), String("do not truncate"));
     EXPECT_EQ((*temporary)->size(), 0);
@@ -102,12 +102,12 @@ TEST_F(FileNativeTest, TemporaryDirectoriesDoNotAdoptExistingDirectory) {
     RandomService repeated(seed);
     auto original = File::temporary_directory(first);
     ASSERT_TRUE(original);
-    NativePathCleanup original_cleanup{*original};
+    NativePathCleanup originalCleanup{*original};
     auto marker = File::relative_to(*original, "marker");
     ASSERT_TRUE(File::write_file(String("retained"), marker));
     auto next = File::temporary_directory(repeated);
     ASSERT_TRUE(next);
-    NativePathCleanup next_cleanup{*next};
+    NativePathCleanup nextCleanup{*next};
     EXPECT_NE(*original, *next);
     EXPECT_EQ(File::read_file_string(marker), String("retained"));
 }
@@ -133,8 +133,8 @@ TEST_F(FileNativeTest, ReplacementCompletesAndFailedRenamePreservesTarget) {
     EXPECT_EQ(File::read_file_string(target), bytes);
     // A same-path request may succeed or be rejected by the native API, but must
     // never move the only copy away or delete its contents.
-    auto same_path = File::rename(target, target);
-    (void)same_path;
+    auto samePath = File::rename(target, target);
+    (void)samePath;
     EXPECT_EQ(File::read_file_string(target), bytes);
 }
 
@@ -174,8 +174,8 @@ TEST_F(FileNativeTest, ExclusiveStagingNeverFollowsSymlinks) {
     auto unrelated = child("unrelated");
     ASSERT_TRUE(File::write_file(String("original"), target));
     ASSERT_TRUE(File::write_file(String("untouched"), unrelated));
-    auto staging_path = target + ".new";
-    ASSERT_EQ(::symlink(unrelated.utf8().c_str(), staging_path.utf8().c_str()), 0);
+    auto stagingPath = target + ".new";
+    ASSERT_EQ(::symlink(unrelated.utf8().c_str(), stagingPath.utf8().c_str()), 0);
     EXPECT_FALSE(File::overwrite_file_with_rename(String("replacement"), target));
     EXPECT_EQ(File::read_file_string(target), String("original"));
     EXPECT_EQ(File::read_file_string(unrelated), String("untouched"));

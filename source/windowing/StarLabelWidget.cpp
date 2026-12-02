@@ -107,7 +107,7 @@ std::expected<void, StarException> LabelWidget::set_font_size(int fontSize) {
 }
 
 void LabelWidget::set_font_mode(FontMode fontMode) {
-    style_.shadow = fontModeToColor(fontMode).to_rgba();
+    style_.shadow = font_mode_to_color(fontMode).to_rgba();
 }
 
 void LabelWidget::set_color(Color newColor) {

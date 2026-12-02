@@ -13,9 +13,9 @@ TEST(ClockTest, StopIncludesUnreadInterval) {
     clock.start();
     auto before = std::chrono::steady_clock::now();
     Thread::sleep_precise(2);
-    auto lower_bound = std::chrono::steady_clock::now() - before;
+    auto lowerBound = std::chrono::steady_clock::now() - before;
     clock.stop();
-    EXPECT_GE(clock.time(), std::chrono::duration<double>(lower_bound).count());
+    EXPECT_GE(clock.time(), std::chrono::duration<double>(lowerBound).count());
     auto frozen = clock.time();
     clock.stop();
     EXPECT_EQ(clock.time(), frozen);
@@ -26,7 +26,7 @@ TEST(ClockTest, CrossAssignmentAndRunningReset) {
     left.set_milliseconds(75);
     right = left;
     {
-        std::jthread assign_left([&] {
+        std::jthread assignLeft([&] {
             for (int i = 0; i < 2000; ++i)
                 left = right;
         });
@@ -39,8 +39,8 @@ TEST(ClockTest, CrossAssignmentAndRunningReset) {
     left = right;
     right.reset();
     EXPECT_TRUE(right.running());
-    auto reset_time = right.time();
-    EXPECT_GE(left.time() - reset_time, 0.075);
+    auto resetTime = right.time();
+    EXPECT_GE(left.time() - resetTime, 0.075);
 }
 
 TEST(ClockTest, FormatCarriesAcrossUnits) {
@@ -50,8 +50,8 @@ TEST(ClockTest, FormatCarriesAcrossUnits) {
     EXPECT_EQ(time::print_duration(-0.0001), String("0 milliseconds"));
     EXPECT_EQ(time::print_duration(86400),
               String("24 hours, 0 minutes, 0 seconds, 0 milliseconds"));
-    volatile std::uint64_t nan_bits = 0x7ff8000000000001ULL;
-    EXPECT_EQ(time::print_duration(std::bit_cast<double>(std::uint64_t(nan_bits))),
+    volatile std::uint64_t nanBits = 0x7ff8000000000001ULL;
+    EXPECT_EQ(time::print_duration(std::bit_cast<double>(std::uint64_t(nanBits))),
               String("duration out of range"));
 }
 

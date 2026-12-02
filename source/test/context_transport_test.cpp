@@ -63,22 +63,22 @@ invoke_ship_upgrade(ServerClientContext& server, ClientContext& client, Json con
 // No value means no packet; false means a packet with no net-field data.
 std::expected<std::optional<bool>, StarException>
 deliver_v14_context_update(ServerClientContext& server, ClientContext& client) {
-    std::optional<bool> has_net_fields;
+    std::optional<bool> hasNetFields;
     auto sent = server.send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet)
                                        -> std::expected<void, StarException> {
         DataStreamReader frame(packet->updateData.span());
         ByteArray rpc, ship, net;
         if (auto fields = frame >> rpc >> ship >> net; !fields)
             return std::unexpected(std::move(fields.error()));
-        has_net_fields = !net.empty();
+        hasNetFields = !net.empty();
         return client.read_update(packet->updateData.span());
     });
     if (!sent)
         return std::unexpected(std::move(sent.error()));
-    return has_net_fields;
+    return hasNetFields;
 }
 
-const GameTestRegistration ship_upgrade_publication(
+const GameTestRegistration SHIP_UPGRADE_PUBLICATION(
     "ContextTransport", "ShipUpgradeRpcPublishesOnlyCommittedChanges", [](GameTest& fixture) {
         NetCompatibilityRules rules(14u);
         auto server = make_session(fixture.root(), 3, rules);
@@ -100,28 +100,28 @@ const GameTestRegistration ship_upgrade_publication(
                            "deliver the initial upgrades"))
             return;
 
-        auto check_patch = [&](Json const& patch, Json const& expected_reply, bool expect_delta) {
+        auto checkPatch = [&](Json const& patch, Json const& expectedReply, bool expectDelta) {
             auto call = invoke_ship_upgrade(**server, **client, patch);
             if (!fixture.check(bool(call), call ? "dispatch the RPC" : call.error().what()))
                 return false;
             auto update = deliver_v14_context_update(**server, **client);
-            if (!fixture.check(update && *update == expect_delta,
+            if (!fixture.check(update && *update == expectDelta,
                                "the RPC reply includes a net delta only for a committed change"))
                 return false;
             auto reply = call->result();
-            return fixture.check(reply && *reply && **reply == expected_reply,
+            return fixture.check(reply && *reply && **reply == expectedReply,
                                  "preserve the RPC reply") &&
                    fixture.check((*client)->ship_upgrades() == expected,
                                  "replicate only the committed upgrade values");
         };
 
-        if (!check_patch(JsonObject{{"shipLevel", 2},
-                                    {"crewSize", 1},
-                                    {"maxFuel", 200},
-                                    {"shipSpeed", 0.5},
-                                    {"capabilities", JsonArray{"upgrade-rpc-capability-17",
-                                                               "upgrade-rpc-capability-17"}}},
-                         Json(true), false))
+        if (!checkPatch(JsonObject{{"shipLevel", 2},
+                                   {"crewSize", 1},
+                                   {"maxFuel", 200},
+                                   {"shipSpeed", 0.5},
+                                   {"capabilities", JsonArray{"upgrade-rpc-capability-17",
+                                                              "upgrade-rpc-capability-17"}}},
+                        Json(true), false))
             return;
         // The game fixture reports each error log as a gtest failure. Capture only
         // this thread's expected RPC diagnostic; keep all reply/delta assertions.
@@ -131,11 +131,11 @@ const GameTestRegistration ship_upgrade_publication(
             testing::ScopedFakeTestPartResultReporter
                 reporter(testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD,
                          &diagnostics);
-            rejected = check_patch(JsonObject{{"shipLevel", 9},
-                                              {"maxFuel", 999},
-                                              {"shipSpeed", 6.5},
-                                              {"capabilities", JsonArray{"must-not-publish", 1}}},
-                                   Json(), false);
+            rejected = checkPatch(JsonObject{{"shipLevel", 9},
+                                             {"maxFuel", 999},
+                                             {"shipSpeed", 6.5},
+                                             {"capabilities", JsonArray{"must-not-publish", 1}}},
+                                  Json(), false);
         }
         if (!fixture.check(rejected && diagnostics.size() == 1 &&
                                std::string_view(diagnostics.GetTestPartResult(0).message())
@@ -146,15 +146,15 @@ const GameTestRegistration ship_upgrade_publication(
 
         expected.shipSpeed = 1.5f;
         expected.capabilities.add("committed-capability");
-        if (!check_patch(JsonObject{{"shipSpeed", 1.5},
-                                    {"capabilities", JsonArray{"committed-capability"}}},
-                         Json(true), true))
+        if (!checkPatch(JsonObject{{"shipSpeed", 1.5},
+                                   {"capabilities", JsonArray{"committed-capability"}}},
+                        Json(true), true))
             return;
         auto idle = deliver_v14_context_update(**server, **client);
         fixture.check(idle && !*idle, "do not publish an already delivered upgrade again");
     });
 
-const GameTestRegistration ship_structure_merge(
+const GameTestRegistration SHIP_STRUCTURE_MERGE(
     "ContextTransport", "ShipStructureUpgradeMergesConcurrentRpc", [](GameTest& fixture) {
         NetCompatibilityRules rules(14u);
         auto server = make_session(fixture.root(), 3, rules);
@@ -200,18 +200,18 @@ const GameTestRegistration ship_structure_merge(
                                                                               "rpc-capability"}}});
         if (!fixture.check(bool(call), call ? "dispatch the intervening RPC" : call.error().what()))
             return;
-        auto rpc_update = deliver_v14_context_update(**server, **client);
+        auto rpcUpdate = deliver_v14_context_update(**server, **client);
         auto reply = call->result();
-        if (!fixture.check(rpc_update && *rpc_update == true && reply && *reply &&
+        if (!fixture.check(rpcUpdate && *rpcUpdate == true && reply && *reply &&
                                **reply == Json(true),
                            "publish the RPC first"))
             return;
         (*server)->commit_ship_structure_upgrades(seed, staged);
-        auto structure_update = deliver_v14_context_update(**server, **client);
+        auto structureUpdate = deliver_v14_context_update(**server, **client);
         auto const& merged = (*client)->ship_upgrades();
         auto capabilities = StringSet{"initial-capability", "rpc-capability", "shared-capability",
                                       "structure-capability"};
-        if (!fixture.check(structure_update && *structure_update == true && merged.shipLevel == 9 &&
+        if (!fixture.check(structureUpdate && *structureUpdate == true && merged.shipLevel == 9 &&
                                merged.crewSize == 7 && merged.maxFuel == 888 &&
                                merged.shipSpeed == 1.5f && merged.fuelEfficiency == 1.5f &&
                                merged.capabilities == capabilities,
@@ -224,7 +224,7 @@ const GameTestRegistration ship_structure_merge(
         fixture.check(idle && !*idle, "a repeated merge with no net change emits no packet");
     });
 
-const GameTestRegistration stable_ship_period(
+const GameTestRegistration STABLE_SHIP_PERIOD(
     "ContextTransport", "PeriodicShipUpdateRetainsLargeCapabilitySet", [](GameTest& fixture) {
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
         if (!fixture.check(bool(universe),
@@ -233,36 +233,36 @@ const GameTestRegistration stable_ship_period(
         auto context = (*universe)->client()->client_context();
         if (!fixture.check(bool(context), "find the connected client context"))
             return;
-        auto ship_world = ClientShipWorldId(context->player_uuid());
-        auto warped = (*universe)->warpPlayer(ship_world);
-        if (!fixture.check(warped && (*universe)->currentPlayerWorld() == WorldId(ship_world),
+        auto shipWorld = ClientShipWorldId(context->player_uuid());
+        auto warped = (*universe)->warp_player(shipWorld);
+        if (!fixture.check(warped && (*universe)->current_player_world() == WorldId(shipWorld),
                            warped ? "enter the player's ship" : warped.error().what()))
             return;
 
-        JsonArray new_capabilities;
+        JsonArray newCapabilities;
         auto capabilities = context->ship_upgrades().capabilities;
-        constexpr unsigned capability_count = 1024;
-        constexpr unsigned max_fuel = 65432;
-        new_capabilities.reserve(capability_count);
-        for (unsigned i = 0; i < capability_count; ++i) {
+        constexpr unsigned CAPABILITY_COUNT = 1024;
+        constexpr unsigned MAX_FUEL = 65432;
+        newCapabilities.reserve(CAPABILITY_COUNT);
+        for (unsigned i = 0; i < CAPABILITY_COUNT; ++i) {
             auto capability = Star::format("periodic-ship-capability-{}", i);
             capabilities.add(capability);
-            new_capabilities.emplace_back(std::move(capability));
+            newCapabilities.emplace_back(std::move(capability));
         }
         auto call =
             context->rpc_interface()->invoke_remote("ship.applyShipUpgrades",
-                                                    JsonObject{{"maxFuel", max_fuel},
+                                                    JsonObject{{"maxFuel", MAX_FUEL},
                                                                {"capabilities",
-                                                                std::move(new_capabilities)}});
+                                                                std::move(newCapabilities)}});
         if (!fixture.check(bool(call), call ? "queue the ship RPC" : call.error().what()))
             return;
-        auto tick_client = [&] {
+        auto tickClient = [&] {
             auto updated = (*universe)->update();
             return fixture.check(bool(updated),
                                  updated ? "update the connected client" : updated.error().what());
         };
         for (unsigned i = 0; i < 120 && call->status() == RpcPromiseStatus::Pending; ++i) {
-            if (!tick_client())
+            if (!tickClient())
                 return;
         }
         auto reply = call->result();
@@ -270,7 +270,7 @@ const GameTestRegistration stable_ship_period(
                                context->ship_upgrades().capabilities == capabilities,
                            "the peer receives all initialized capabilities"))
             return;
-        auto ship_level = context->ship_level();
+        auto shipLevel = context->ship_level();
 
         auto& server = *(*universe)->server();
         auto marked =
@@ -283,7 +283,7 @@ const GameTestRegistration stable_ship_period(
             return;
         bool restored = false;
         for (unsigned i = 0; i < 120 && !restored; ++i) {
-            if (!tick_client())
+            if (!tickClient())
                 return;
             auto checked =
                 server.execute_for_client(context->connection_id(),
@@ -295,14 +295,14 @@ const GameTestRegistration stable_ship_period(
                                               auto level = world.get_property("ship.level");
                                               if (!level)
                                                   return std::unexpected(std::move(level.error()));
-                                              restored = *fuel == Json(max_fuel) &&
-                                                         *level == Json(ship_level);
+                                              restored = *fuel == Json(MAX_FUEL) &&
+                                                         *level == Json(shipLevel);
                                               return {};
                                           });
             if (!fixture.check(checked && *checked, "read the live ship after its update"))
                 return;
         }
-        fixture.check(restored && context->ship_level() == ship_level &&
+        fixture.check(restored && context->ship_level() == shipLevel &&
                           context->ship_upgrades().capabilities == capabilities,
                       "a real no-level-up period restores scalar properties without losing "
                       "capabilities");
@@ -310,7 +310,7 @@ const GameTestRegistration stable_ship_period(
         fixture.check(bool(closed), closed ? "close the universe" : closed.error().what());
     });
 
-const GameTestRegistration retry_enqueued_packets(
+const GameTestRegistration RETRY_ENQUEUED_PACKETS(
     "ContextTransport", "FailedSessionRetriesOldFrameBeforeFreshChanges", [](GameTest& fixture) {
         auto& root = fixture.root();
         NetCompatibilityRules rules(15u);
@@ -328,7 +328,7 @@ const GameTestRegistration retry_enqueued_packets(
         ASSERT_TRUE(server);
         auto pair = LocalPacketSocket::open_pair();
         ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(pair.first))));
-        UniverseConnection first_wire(std::move(pair.second));
+        UniverseConnection firstWire(std::move(pair.second));
         auto send = [&](ServerClientContext& session) {
             return session.send_update(
                 [&](std::shared_ptr<ClientContextUpdatePacket> const& packet) {
@@ -349,44 +349,44 @@ const GameTestRegistration retry_enqueued_packets(
         ASSERT_TRUE(request);
         ASSERT_TRUE((*second)->read_update(*request));
         auto key = ByteArray::from_string("chunk");
-        WorldChunks old_chunks{{key, ByteArray::from_string("before")}};
-        (*second)->update_ship_chunks(old_chunks);
-        (*second)->update_custom_world_chunks("garden", old_chunks);
+        WorldChunks oldChunks{{key, ByteArray::from_string("before")}};
+        (*second)->update_ship_chunks(oldChunks);
+        (*second)->update_custom_world_chunks("garden", oldChunks);
         (*second)->set_admin(true);
 
         ASSERT_TRUE(send(**first));
         ASSERT_FALSE(send(**second));  // No registered local queue for this session yet.
-        ASSERT_EQ(first_wire.receive_any(2000), true);
-        auto accepted = first_wire.pull_single();
+        ASSERT_EQ(firstWire.receive_any(2000), true);
+        auto accepted = firstWire.pull_single();
         ASSERT_TRUE(accepted && as<ClientContextUpdatePacket>(*accepted));
         ASSERT_TRUE(send(**first));
-        EXPECT_EQ(first_wire.receive_any(0), false);
+        EXPECT_EQ(firstWire.receive_any(0), false);
 
-        WorldChunks new_chunks{{key, ByteArray{}}};  // Present, zero-length chunk, not a deletion.
-        (*second)->update_ship_chunks(new_chunks);
+        WorldChunks newChunks{{key, ByteArray{}}};  // Present, zero-length chunk, not a deletion.
+        (*second)->update_ship_chunks(newChunks);
         (*second)->update_custom_world_chunks("garden", {});
         (*second)->set_admin(false);
-        auto other_pair = LocalPacketSocket::open_pair();
-        ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(other_pair.first))));
-        UniverseConnection second_wire(std::move(other_pair.second));
+        auto otherPair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(otherPair.first))));
+        UniverseConnection secondWire(std::move(otherPair.second));
         ASSERT_TRUE(send(**second));
-        for (bool old_frame : {true, false}) {
-            ASSERT_EQ(second_wire.receive_any(2000), true);
-            auto received = second_wire.pull_single();
+        for (bool oldFrame : {true, false}) {
+            ASSERT_EQ(secondWire.receive_any(2000), true);
+            auto received = secondWire.pull_single();
             ASSERT_TRUE(received);
             auto packet = as<ClientContextUpdatePacket>(*received);
             ASSERT_TRUE(packet);
             DataStreamReader stream(packet->updateData.span());
             auto rpc = stream.read<ByteArray>();
             ASSERT_TRUE(rpc);
-            EXPECT_EQ(!rpc->empty(), old_frame);
+            EXPECT_EQ(!rpc->empty(), oldFrame);
             ASSERT_TRUE((*receiver)->read_update(packet->updateData.span()));
-            EXPECT_EQ((*receiver)->is_admin(), old_frame);
-            EXPECT_EQ((*receiver)->pending_ship_updates(), old_frame ? old_chunks : new_chunks);
+            EXPECT_EQ((*receiver)->is_admin(), oldFrame);
+            EXPECT_EQ((*receiver)->pending_ship_updates(), oldFrame ? oldChunks : newChunks);
             auto world = (*receiver)->pending_custom_world_updates().find_ref("garden");
             ASSERT_TRUE(world);
             WorldChunks deletion{{key, std::nullopt}};
-            EXPECT_EQ(world->get(), old_frame ? old_chunks : deletion);
+            EXPECT_EQ(world->get(), oldFrame ? oldChunks : deletion);
             (*receiver)->acknowledge_ship_updates();
             (*receiver)->acknowledge_custom_world_updates("garden");
         }
@@ -398,10 +398,10 @@ const GameTestRegistration retry_enqueued_packets(
                                         {"count", 1},
                                         {"parameters", JsonObject{}}}}));
         ASSERT_TRUE(send(**second));
-        EXPECT_EQ(second_wire.receive_any(0), false);
+        EXPECT_EQ(secondWire.receive_any(0), false);
     });
 
-const GameTestRegistration legacy_custom_chunks(
+const GameTestRegistration LEGACY_CUSTOM_CHUNKS(
     "ContextTransport", "CustomOnlyDeltasStayOffLegacyWire", [](GameTest& fixture) {
         NetCompatibilityRules rules(14u);
         auto server = make_session(fixture.root(), 3, rules);
@@ -429,7 +429,7 @@ const GameTestRegistration legacy_custom_chunks(
         EXPECT_FALSE((*server)->custom_world_chunks("legacy"));
     });
 
-const GameTestRegistration custom_world_request_ownership(
+const GameTestRegistration CUSTOM_WORLD_REQUEST_OWNERSHIP(
     "ContextTransport", "CustomWorldRollbackOwnsOnlyItsRequest", [](GameTest& fixture) {
         using Request = ServerClientContext::CustomWorldRequest;
         using Snapshot = ServerClientContext::WorldChunksSnapshot;
@@ -451,16 +451,16 @@ const GameTestRegistration custom_world_request_ownership(
         if (!fixture.check(first && std::holds_alternative<Request>(*first),
                            "register the first world request"))
             return;
-        auto const& failed_ticket = std::get<Request>(*first);
+        auto const& failedTicket = std::get<Request>(*first);
         fixture.check(!session.custom_world_requested(name), "reject a duplicate pending request");
         auto enqueued = (*transport)
                             ->enqueue_packet(session.client_id(),
                                              std::make_shared<ClientCustomWorldRequest>(name));
         if (!fixture.check(!enqueued, "local queue rejects a missing connection") ||
-            !fixture.check(bool(session.fail_world_request(name, failed_ticket.id, "Not enqueued")),
+            !fixture.check(bool(session.fail_world_request(name, failedTicket.id, "Not enqueued")),
                            "roll back the failed request"))
             return;
-        auto failed = failed_ticket.promise.poll_result();
+        auto failed = failedTicket.promise.poll_result();
         fixture.check(failed && *failed && !**failed &&
                           (**failed).error() == String("Not enqueued"),
                       "settle the failed request");
@@ -470,8 +470,8 @@ const GameTestRegistration custom_world_request_ownership(
                            "register a retry after rollback"))
             return;
         auto const& retry = std::get<Request>(*second);
-        fixture.check(failed_ticket.id != retry.id, "the retry has its own ticket");
-        fixture.check(bool(session.fail_world_request(name, failed_ticket.id, "Stale rollback")),
+        fixture.check(failedTicket.id != retry.id, "the retry has its own ticket");
+        fixture.check(bool(session.fail_world_request(name, failedTicket.id, "Stale rollback")),
                       "ignore stale rollback");
         auto pending = retry.promise.poll_result();
         fixture.check(pending && !*pending, "stale rollback leaves the retry pending");
@@ -502,18 +502,18 @@ const GameTestRegistration custom_world_request_ownership(
                            "register a request before the local update"))
             return;
         session.update_custom_world_chunks("local", chunks);
-        auto local_snapshot = session.custom_world_chunks("local");
+        auto localSnapshot = session.custom_world_chunks("local");
         auto duplicate = session.custom_world_received("local", {});
         if (!fixture.check(!duplicate, "reject the response that lost the race to the cache"))
             return;
-        auto local_reply = std::get<Request>(*local).promise.poll_result();
-        fixture.check(local_reply && *local_reply && !**local_reply &&
-                          (**local_reply).error() ==
+        auto localReply = std::get<Request>(*local).promise.poll_result();
+        fixture.check(localReply && *localReply && !**localReply &&
+                          (**localReply).error() ==
                               String(std::string_view(duplicate.error().what())),
                       "the pending keeper gets the same rejection");
-        auto local_retry = session.custom_world_requested("local");
-        fixture.check(local_retry && std::holds_alternative<Snapshot>(*local_retry) &&
-                          local_snapshot && std::get<Snapshot>(*local_retry) == local_snapshot,
+        auto localRetry = session.custom_world_requested("local");
+        fixture.check(localRetry && std::holds_alternative<Snapshot>(*localRetry) &&
+                          localSnapshot && std::get<Snapshot>(*localRetry) == localSnapshot,
                       "the next request uses the original local snapshot");
 
         auto waiting = session.custom_world_requested("waiting");
@@ -535,7 +535,7 @@ const GameTestRegistration custom_world_request_ownership(
                       "the retired session cannot activate a world");
     });
 
-const GameTestRegistration custom_world_activation(
+const GameTestRegistration CUSTOM_WORLD_ACTIVATION(
     "ContextTransport", "CustomWorldActivationSurvivesInactiveCacheCleanup", [](GameTest& fixture) {
         using Snapshot = ServerClientContext::WorldChunksSnapshot;
         NetCompatibilityRules rules(15u);
@@ -599,7 +599,7 @@ const GameTestRegistration custom_world_activation(
                       "external snapshots outlive deactivation and cleanup");
     });
 
-const GameTestRegistration world_membership(
+const GameTestRegistration WORLD_MEMBERSHIP(
     "ContextTransport", "WorldHandlerNeedsCurrentClientMembership", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
@@ -619,7 +619,7 @@ const GameTestRegistration world_membership(
         ASSERT_EQ(added, true);
         (*server)->set_player_world(*worker);
         JsonRpc peer(root.logger());
-        auto set_flag = [&](String const& flag) -> std::expected<void, StarException> {
+        auto setFlag = [&](String const& flag) -> std::expected<void, StarException> {
             auto request = peer.invoke_remote("universe.setFlag", flag);
             if (!request)
                 return std::unexpected(std::move(request.error()));
@@ -628,23 +628,23 @@ const GameTestRegistration world_membership(
                 return std::unexpected(std::move(bytes.error()));
             return (*server)->read_update(*bytes);
         };
-        ASSERT_TRUE(set_flag("attached"));
+        ASSERT_TRUE(setFlag("attached"));
         EXPECT_TRUE((*settings)->flags().contains("attached"));
         ASSERT_TRUE((*worker)->remove_client(MIN_CLIENT_CONNECTION_ID));
         // The world stays alive and the session still references it. Neither is
         // proof that this client can still act on its universe settings.
-        ASSERT_TRUE(set_flag("departed"));
+        ASSERT_TRUE(setFlag("departed"));
         EXPECT_FALSE((*settings)->flags().contains("departed"));
         (*server)->clear_player_world();
         EXPECT_TRUE((*worker)->close());
     });
 
-const GameTestRegistration handler_lock_order(
+const GameTestRegistration HANDLER_LOCK_ORDER(
     "ContextTransport", "BlockedRpcDoesNotHoldContextOrBlockPublisher", [](GameTest& fixture) {
         auto server = make_session(fixture.root(), 4, NetCompatibilityRules(15u));
         ASSERT_TRUE(server);
         std::promise<void> entered, release;
-        auto entered_future = entered.get_future();
+        auto enteredFuture = entered.get_future();
         auto gate = release.get_future();
         JsonRpcHandlers handlers;
         handlers["test.gate"] = [&](Json const&) -> std::expected<Json, StarException> {
@@ -661,7 +661,7 @@ const GameTestRegistration handler_lock_order(
         ASSERT_TRUE(request);
         auto dispatch =
             std::async(std::launch::async, [&] { return (*server)->read_update(*request); });
-        ASSERT_EQ(entered_future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+        ASSERT_EQ(enteredFuture.wait_for(std::chrono::seconds(2)), std::future_status::ready);
         auto publish = std::async(std::launch::async, [&] {
             (*server)->set_admin(true);
             return (*server)->send_update(

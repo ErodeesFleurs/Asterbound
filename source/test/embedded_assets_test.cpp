@@ -74,7 +74,7 @@ struct EmbeddedFixture {
         settings.missingImage = {};
         settings.missingAudio = {};
         settings.allowRemoteAssets = allowRemote;
-        auto sources = installedSources ? fixture.rootSettings().assetSources : StringList{};
+        auto sources = installedSources ? fixture.root_settings().assetSources : StringList{};
         sources.push_back(directory);
         auto createdAssets = Assets::create(logger, random, logMap, settings, std::move(sources));
         if (!createdAssets)
@@ -95,7 +95,7 @@ struct EmbeddedFixture {
     }
 };
 
-std::expected<Image, StarException> embeddedPixels() {
+std::expected<Image, StarException> embedded_pixels() {
     Image image(4, 2, PixelFormat::RGBA32);
     for (unsigned y = 0; y != 2; ++y) {
         for (unsigned x = 0; x != 4; ++x) {
@@ -111,7 +111,7 @@ std::expected<Image, StarException> embeddedPixels() {
     return image;
 }
 
-void expectPixels(Image const& actual, Image const& expected) {
+void expect_pixels(Image const& actual, Image const& expected) {
     ASSERT_EQ(actual.size(), expected.size());
     for (unsigned y = 0; y != expected.height(); ++y) {
         for (unsigned x = 0; x != expected.width(); ++x) {
@@ -135,8 +135,8 @@ binary_path(std::span<char const> bytes,
 }
 
 std::expected<Root::Settings, StarException>
-embeddedRootSettings(GameTest& fixture, String const& directory, bool allowRemote) {
-    auto settings = fixture.rootSettings();
+embedded_root_settings(GameTest& fixture, String const& directory, bool allowRemote) {
+    auto settings = fixture.root_settings();
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
     settings.logDirectory = {};
@@ -154,7 +154,7 @@ embeddedRootSettings(GameTest& fixture, String const& directory, bool allowRemot
     return settings;
 }
 
-std::expected<std::shared_ptr<LuaRoot>, StarException> embeddedRootLua(Root& root) {
+std::expected<std::shared_ptr<LuaRoot>, StarException> embedded_root_lua(Root& root) {
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
@@ -172,7 +172,7 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> embeddedRootLua(Root& roo
 
 }  // namespace
 
-const GameTestRegistration embeddedEncoders(
+const GameTestRegistration EMBEDDED_ENCODERS(
     "EmbeddedAssetsTest", "LuaEncodersPreserveBytesTextAndJson", [](GameTest& fixture) {
         EmbeddedFixture setup;
         auto initialized = setup.init(fixture);
@@ -239,90 +239,90 @@ const GameTestRegistration embeddedEncoders(
     });
 
 const GameTestRegistration
-    embeddedImages("EmbeddedAssetsTest", "ImageEmbeddingFramesAliasesOffsetsAndDirectives",
-                   [](GameTest& fixture) {
-                       EmbeddedFixture setup;
-                       auto initialized = setup.init(fixture);
-                       ASSERT_TRUE(initialized) << initialized.error().what();
-                       auto image = embeddedPixels();
-                       ASSERT_TRUE(image);
-                       auto& lua = *setup.lua;
-                       ASSERT_TRUE(lua.set_path("image", *image));
-                       auto plain = lua.eval<String>("return image:embed('None')");
-                       ASSERT_TRUE(plain) << plain.error().what();
-                       auto loaded = setup.assets->image(*plain);
-                       ASSERT_TRUE(loaded) << loaded.error().what();
-                       expectPixels(**loaded, *image);
-                       auto noFrames = setup.assets->image_frames(*plain);
-                       ASSERT_TRUE(noFrames) << noFrames.error().what();
-                       EXPECT_FALSE(*noFrames);
-                       auto png = setup.assets->bytes(*plain, true);
-                       ASSERT_TRUE(png);
-                       ExternalBuffer source((*png)->span());
-                       auto decoded = Image::read_png(setup.logger, source);
-                       ASSERT_TRUE(decoded) << decoded.error().what();
-                       expectPixels(*decoded, *image);
+    EMBEDDED_IMAGES("EmbeddedAssetsTest", "ImageEmbeddingFramesAliasesOffsetsAndDirectives",
+                    [](GameTest& fixture) {
+                        EmbeddedFixture setup;
+                        auto initialized = setup.init(fixture);
+                        ASSERT_TRUE(initialized) << initialized.error().what();
+                        auto image = embedded_pixels();
+                        ASSERT_TRUE(image);
+                        auto& lua = *setup.lua;
+                        ASSERT_TRUE(lua.set_path("image", *image));
+                        auto plain = lua.eval<String>("return image:embed('None')");
+                        ASSERT_TRUE(plain) << plain.error().what();
+                        auto loaded = setup.assets->image(*plain);
+                        ASSERT_TRUE(loaded) << loaded.error().what();
+                        expect_pixels(**loaded, *image);
+                        auto noFrames = setup.assets->image_frames(*plain);
+                        ASSERT_TRUE(noFrames) << noFrames.error().what();
+                        EXPECT_FALSE(*noFrames);
+                        auto png = setup.assets->bytes(*plain, true);
+                        ASSERT_TRUE(png);
+                        ExternalBuffer source((*png)->span());
+                        auto decoded = Image::read_png(setup.logger, source);
+                        ASSERT_TRUE(decoded) << decoded.error().what();
+                        expect_pixels(*decoded, *image);
 
-                       ASSERT_TRUE(lua.load(R"LUA(
+                        ASSERT_TRUE(lua.load(R"LUA(
     frames = {frameGrid = {size = {1, 2}, dimensions = {2, 1}, begin = {1, 0},
       names = {{"left", "right"}}}, aliases = {alias = "left"}}
   )LUA"));
-                       for (String const& expression :
-                            {String("return image:embed('None', frames, 'text')"),
-                             String("return image:embed('Zlib', frames, 'Zstd')"),
-                             String("return image:embed('Zstd', frames, 'None')"),
-                             String("return image:embed('Zstd', frames)"),
-                             String("return image:embed('None', frames, 'Zlib')"),
-                             String("return image:embed('Zstd', '/embedded.frames')"),
-                             String("return image:embed('Zlib', sb.embedJson(frames, 'Zstd'))")}) {
-                           SCOPED_TRACE(expression.utf8());
-                           auto path = lua.eval<String>(expression);
-                           ASSERT_TRUE(path) << path.error().what();
-                           auto whole = setup.assets->image(*path);
-                           ASSERT_TRUE(whole) << whole.error().what();
-                           expectPixels(**whole, *image);
-                           auto specification = setup.assets->image_frames(*path);
-                           ASSERT_TRUE(specification) << specification.error().what();
-                           ASSERT_TRUE(*specification);
-                           auto aliasRect = (*specification)->get_rect("alias");
-                           auto leftRect = (*specification)->get_rect("left");
-                           ASSERT_TRUE(aliasRect);
-                           ASSERT_TRUE(leftRect);
-                           ASSERT_TRUE(*leftRect);
-                           EXPECT_EQ(*aliasRect, *leftRect);
-                           auto alias = setup.assets->image(*path + ":alias");
-                           ASSERT_TRUE(alias) << alias.error().what();
-                           auto expected = image->sub_image({1, 0}, {1, 2});
-                           ASSERT_TRUE(expected);
-                           expectPixels(**alias, *expected);
-                           auto right = setup.assets->image(*path + ":right?flipy");
-                           ASSERT_TRUE(right) << right.error().what();
-                           ASSERT_EQ((*right)->size(), Vec2U(1, 2));
-                           for (unsigned y = 0; y != 2; ++y) {
-                               auto pixel = (*right)->get(0, y);
-                               auto expectedPixel = image->get(2, 1 - y);
-                               ASSERT_TRUE(pixel);
-                               ASSERT_TRUE(expectedPixel);
-                               EXPECT_EQ(*pixel, *expectedPixel);
-                           }
-                           auto missing = setup.assets->image(*path + ":missing");
-                           ASSERT_FALSE(missing);
-                           EXPECT_TRUE(missing.error().is<AssetException>());
-                           EXPECT_NE(std::string_view(missing.error().what()).find("missing"),
-                                     std::string_view::npos);
-                           auto again = setup.assets->image(*path + ":alias");
-                           ASSERT_TRUE(again) << again.error().what();
-                           expectPixels(**again, *expected);
-                       }
-                   });
+                        for (String const& expression :
+                             {String("return image:embed('None', frames, 'text')"),
+                              String("return image:embed('Zlib', frames, 'Zstd')"),
+                              String("return image:embed('Zstd', frames, 'None')"),
+                              String("return image:embed('Zstd', frames)"),
+                              String("return image:embed('None', frames, 'Zlib')"),
+                              String("return image:embed('Zstd', '/embedded.frames')"),
+                              String("return image:embed('Zlib', sb.embedJson(frames, 'Zstd'))")}) {
+                            SCOPED_TRACE(expression.utf8());
+                            auto path = lua.eval<String>(expression);
+                            ASSERT_TRUE(path) << path.error().what();
+                            auto whole = setup.assets->image(*path);
+                            ASSERT_TRUE(whole) << whole.error().what();
+                            expect_pixels(**whole, *image);
+                            auto specification = setup.assets->image_frames(*path);
+                            ASSERT_TRUE(specification) << specification.error().what();
+                            ASSERT_TRUE(*specification);
+                            auto aliasRect = (*specification)->get_rect("alias");
+                            auto leftRect = (*specification)->get_rect("left");
+                            ASSERT_TRUE(aliasRect);
+                            ASSERT_TRUE(leftRect);
+                            ASSERT_TRUE(*leftRect);
+                            EXPECT_EQ(*aliasRect, *leftRect);
+                            auto alias = setup.assets->image(*path + ":alias");
+                            ASSERT_TRUE(alias) << alias.error().what();
+                            auto expected = image->sub_image({1, 0}, {1, 2});
+                            ASSERT_TRUE(expected);
+                            expect_pixels(**alias, *expected);
+                            auto right = setup.assets->image(*path + ":right?flipy");
+                            ASSERT_TRUE(right) << right.error().what();
+                            ASSERT_EQ((*right)->size(), Vec2U(1, 2));
+                            for (unsigned y = 0; y != 2; ++y) {
+                                auto pixel = (*right)->get(0, y);
+                                auto expectedPixel = image->get(2, 1 - y);
+                                ASSERT_TRUE(pixel);
+                                ASSERT_TRUE(expectedPixel);
+                                EXPECT_EQ(*pixel, *expectedPixel);
+                            }
+                            auto missing = setup.assets->image(*path + ":missing");
+                            ASSERT_FALSE(missing);
+                            EXPECT_TRUE(missing.error().is<AssetException>());
+                            EXPECT_NE(std::string_view(missing.error().what()).find("missing"),
+                                      std::string_view::npos);
+                            auto again = setup.assets->image(*path + ":alias");
+                            ASSERT_TRUE(again) << again.error().what();
+                            expect_pixels(**again, *expected);
+                        }
+                    });
 
-const GameTestRegistration embeddedAudioFont(
+const GameTestRegistration EMBEDDED_AUDIO_FONT(
     "EmbeddedAssetsTest", "EmbeddedWavAndInstalledFontHaveUsableDecodedContent",
     [](GameTest& fixture) {
         EmbeddedFixture setup;
         auto initialized = setup.init(fixture, true, true);
         ASSERT_TRUE(initialized) << initialized.error().what();
-        constexpr std::array<unsigned char, 48> wav = {'R',  'I',  'F',  'F',  40,   0,   0,
+        constexpr std::array<unsigned char, 48> WAV = {'R',  'I',  'F',  'F',  40,   0,   0,
                                                        0,    'W',  'A',  'V',  'E',  'f', 'm',
                                                        't',  ' ',  16,   0,    0,    0,   1,
                                                        0,    1,    0,    0x40, 0x1f, 0,   0,
@@ -331,8 +331,8 @@ const GameTestRegistration embeddedAudioFont(
                                                        0,    0,    0x34, 0x12, 0xfe, 0xff};
         ASSERT_TRUE(
             setup.lua->set_path("wav",
-                                String(std::string_view(reinterpret_cast<char const*>(wav.data()),
-                                                        wav.size()))));
+                                String(std::string_view(reinterpret_cast<char const*>(WAV.data()),
+                                                        WAV.size()))));
         auto audioPath = setup.lua->eval<String>("return sb.embedData(wav, 'Zlib')");
         ASSERT_TRUE(audioPath) << audioPath.error().what();
         auto audio = setup.assets->audio(*audioPath);
@@ -357,8 +357,8 @@ const GameTestRegistration embeddedAudioFont(
         paths.sort();
         auto original = setup.assets->font(paths.front());
         ASSERT_TRUE(original) << original.error().what();
-        auto original_face = (*original)->clone();
-        ASSERT_TRUE(original_face);
+        auto originalFace = (*original)->clone();
+        ASSERT_TRUE(originalFace);
         auto bytes = setup.assets->bytes(paths.front());
         ASSERT_TRUE(bytes) << bytes.error().what();
         auto fontPath = binary_path((*bytes)->span());
@@ -371,23 +371,23 @@ const GameTestRegistration embeddedAudioFont(
         auto width = (*face)->width('A', 18);
         ASSERT_TRUE(width);
         EXPECT_GT(*width, 0u);
-        auto original_width = (*original_face)->width('A', 18);
-        ASSERT_TRUE(original_width);
-        EXPECT_EQ(*width, *original_width);
+        auto originalWidth = (*originalFace)->width('A', 18);
+        ASSERT_TRUE(originalWidth);
+        EXPECT_EQ(*width, *originalWidth);
         ASSERT_TRUE((*face)->set_pixel_size(18));
-        ASSERT_TRUE((*original_face)->set_pixel_size(18));
+        ASSERT_TRUE((*originalFace)->set_pixel_size(18));
         auto rendered = (*face)->render('A');
-        auto expected = (*original_face)->render('A');
+        auto expected = (*originalFace)->render('A');
         ASSERT_TRUE(rendered) << rendered.error().what();
         ASSERT_TRUE(expected) << expected.error().what();
         EXPECT_GT(rendered->image.width(), 0u);
         EXPECT_GT(rendered->image.height(), 0u);
         EXPECT_EQ(rendered->offset, expected->offset);
         EXPECT_EQ(rendered->colored, expected->colored);
-        expectPixels(rendered->image, expected->image);
+        expect_pixels(rendered->image, expected->image);
     });
 
-const GameTestRegistration embeddedErrors(
+const GameTestRegistration EMBEDDED_ERRORS(
     "EmbeddedAssetsTest", "TypedFailuresDoNotPoisonOtherConsumerCaches", [](GameTest& fixture) {
         EmbeddedFixture setup;
         auto initialized = setup.init(fixture);
@@ -445,17 +445,17 @@ const GameTestRegistration embeddedErrors(
             ASSERT_TRUE(raw);
             EXPECT_EQ(**raw, invalid);
         }
-        auto pixels = embeddedPixels();
+        auto pixels = embedded_pixels();
         ASSERT_TRUE(pixels);
         ASSERT_TRUE(setup.lua->set_path("recoveredImage", *pixels));
         auto validImagePath = setup.lua->eval<String>("return recoveredImage:embed('Zstd')");
         ASSERT_TRUE(validImagePath);
         auto recoveredImage = setup.assets->image(*validImagePath);
         ASSERT_TRUE(recoveredImage) << recoveredImage.error().what();
-        expectPixels(**recoveredImage, *pixels);
+        expect_pixels(**recoveredImage, *pixels);
     });
 
-const GameTestRegistration embeddedScriptBoundary(
+const GameTestRegistration EMBEDDED_SCRIPT_BOUNDARY(
     "EmbeddedAssetsTest", "RootCallbacksAndScriptLoadingKeepSeparatePermissions",
     [](GameTest& fixture) {
         RandomService random(0x534352495054);
@@ -464,11 +464,11 @@ const GameTestRegistration embeddedScriptBoundary(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(File::write_file(String("embeddedControl = 17"),
                                      File::relative_to(*directory, "embedded-control.lua")));
-        auto settings = embeddedRootSettings(fixture, *directory, true);
+        auto settings = embedded_root_settings(fixture, *directory, true);
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto lua = embeddedRootLua(**root);
+        auto lua = embedded_root_lua(**root);
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
@@ -512,7 +512,7 @@ const GameTestRegistration embeddedScriptBoundary(
         EXPECT_EQ(recoveredContext->eval<int>("return embeddedControl"), 17);
     });
 
-const GameTestRegistration embeddedDisabled(
+const GameTestRegistration EMBEDDED_DISABLED(
     "EmbeddedAssetsTest", "SafeConfigurationDisablesRawAndAllTypedConsumers",
     [](GameTest& fixture) {
         EmbeddedFixture setup;
@@ -536,11 +536,11 @@ const GameTestRegistration embeddedDisabled(
         ASSERT_FALSE(disabled);
         EXPECT_TRUE(disabled.error().is<AssetException>());
         EXPECT_TRUE(std::string_view(disabled.error().what()).contains("safe.allowRemoteAssets"));
-        auto settings = embeddedRootSettings(fixture, setup.directory, false);
+        auto settings = embedded_root_settings(fixture, setup.directory, false);
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto lua = embeddedRootLua(**root);
+        auto lua = embedded_root_lua(**root);
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
@@ -553,21 +553,21 @@ const GameTestRegistration embeddedDisabled(
         EXPECT_EQ(*result, Json(JsonObject{{"json", true}, {"bytes", true}, {"ordinary", true}}));
     });
 
-const GameTestRegistration embeddedEscapedFrameNames(
+const GameTestRegistration EMBEDDED_ESCAPED_FRAME_NAMES(
     "EmbeddedAssetsTest", "TextFramesPreserveQuotedBackslashAndNulNames", [](GameTest& fixture) {
         RandomService random(0x4652414d454e414d);
         auto directory = File::temporary_directory(random);
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto settings = embeddedRootSettings(fixture, *directory, true);
+        auto settings = embedded_root_settings(fixture, *directory, true);
         ASSERT_TRUE(settings) << settings.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto lua = embeddedRootLua(**root);
+        auto lua = embedded_root_lua(**root);
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto image = embeddedPixels();
+        auto image = embedded_pixels();
         ASSERT_TRUE(image);
         ASSERT_TRUE(context->set_path("image", *image));
         auto expected = image->sub_image({1, 0}, {1, 2});
@@ -586,24 +586,24 @@ const GameTestRegistration embeddedEscapedFrameNames(
             components.subPath = name;
             auto loaded = (*assets)->image(components);
             ASSERT_TRUE(loaded) << loaded.error().what();
-            expectPixels(**loaded, *expected);
+            expect_pixels(**loaded, *expected);
             if (name == "quote\"and\\backslash") {
                 ASSERT_TRUE(context->set_path("embeddedImage", *path));
                 auto luaImage = context->eval<Image>(
                     "return root.assetImage(embeddedImage .. ':' .. frameName)");
                 ASSERT_TRUE(luaImage) << luaImage.error().what();
-                expectPixels(*luaImage, *expected);
+                expect_pixels(*luaImage, *expected);
             }
         }
     });
 
-const GameTestRegistration embeddedPngBudget(
+const GameTestRegistration EMBEDDED_PNG_BUDGET(
     "EmbeddedAssetsTest", "PngDecodedPixelBudgetRejectsBeforePixelAllocation",
     [](GameTest& fixture) {
         EmbeddedFixture setup;
         auto initialized = setup.init(fixture);
         ASSERT_TRUE(initialized) << initialized.error().what();
-        auto image = embeddedPixels();
+        auto image = embedded_pixels();
         ASSERT_TRUE(image);
         Buffer buffer;
         ASSERT_TRUE(image->write_png(setup.logger, buffer));

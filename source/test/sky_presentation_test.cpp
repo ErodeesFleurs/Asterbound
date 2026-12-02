@@ -41,7 +41,7 @@ auto advance_sky(Sky& sky, double dt) {
 }
 }  // namespace
 
-const GameTestRegistration twinkle_frames(
+const GameTestRegistration TWINKLE_FRAMES(
     "CelestialGraphics", "TwinkleWrapsAtPeriodAndRejectsInvalidPhase", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto master = CelestialMasterDatabase::create(root);
@@ -72,15 +72,15 @@ const GameTestRegistration twinkle_frames(
                 ASSERT_EQ(layers->size(), 2u);
                 EXPECT_EQ((*layers)[0].first, "background");
                 EXPECT_EQ((*layers)[1].first, "frames:0");
-                volatile std::uint64_t infinity_bits = 0x7ff0000000000000ull;
-                auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinity_bits));
+                volatile std::uint64_t infinityBits = 0x7ff0000000000000ull;
+                auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinityBits));
                 EXPECT_FALSE(
                     CelestialGraphics::draw_system_twinkle(root, **slave, system, infinity));
             }
         }
     });
 
-const GameTestRegistration sky_derived_parameters(
+const GameTestRegistration SKY_DERIVED_PARAMETERS(
     "SkyPresentationTest", "ChangingWorldKindDropsOnlyTerrestrialFields", [](GameTest& fixture) {
         auto earth = std::make_shared<TerrestrialWorldParameters>();
         earth->dayLength = 111;
@@ -99,24 +99,24 @@ const GameTestRegistration sky_derived_parameters(
         asteroids->ambientLightLevel = Color::rgba(20, 40, 60, 255);
         auto dungeon = std::make_shared<FloatingDungeonWorldParameters>();
         dungeon->ambientLightLevel = Color::rgba(80, 100, 120, 255);
-        auto check_barren = [&](std::shared_ptr<VisitableWorldParameters const> const& world,
-                                Color expected_light) {
+        auto checkBarren = [&](std::shared_ptr<VisitableWorldParameters const> const& world,
+                               Color expectedLight) {
             SkyParameters derived(original, world);
             auto light = derived.skyColoring.maybe_right_ref();
             fixture.check(!derived.dayLength && !derived.spaceLevel && !derived.surfaceLevel &&
                               derived.skyType == SkyType::Barren && !derived.horizonClouds &&
-                              light && light->get() == expected_light,
+                              light && light->get() == expectedLight,
                           "barren sky uses only the new world's ambient light");
             fixture.check(derived.seed == original.seed && derived.settings == original.settings &&
                               derived.horizonImages == original.horizonImages,
                           "derivation retains independent sky fields");
         };
-        check_barren(asteroids, asteroids->ambientLightLevel);
-        check_barren(dungeon, dungeon->ambientLightLevel);
-        check_barren({}, Color::PALETTE_BLACK);
+        checkBarren(asteroids, asteroids->ambientLightLevel);
+        checkBarren(dungeon, dungeon->ambientLightLevel);
+        checkBarren({}, Color::PALETTE_BLACK);
     });
 
-const GameTestRegistration sky_location_retry(
+const GameTestRegistration SKY_LOCATION_RETRY(
     "SkyPresentationTest", "FailedDockSkyRetainsLocationUntilTheSameDockCanBeResolved",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -175,7 +175,7 @@ const GameTestRegistration sky_location_retry(
     });
 
 const GameTestRegistration
-    sky_presentation_time("SkyPresentationTest", "SamplesWithoutAdvancingTheClock",
+    SKY_PRESENTATION_TIME("SkyPresentationTest", "SamplesWithoutAdvancingTheClock",
                           [](GameTest& fixture) {
                               auto sky = Sky::create(fixture.root());
                               ASSERT_TRUE(sky);
@@ -197,7 +197,7 @@ const GameTestRegistration
                           });
 
 const GameTestRegistration
-    sky_presentation_wrap("SkyPresentationTest", "DayAndRotationWrapDoNotSweepBackwards",
+    SKY_PRESENTATION_WRAP("SkyPresentationTest", "DayAndRotationWrapDoNotSweepBackwards",
                           [](GameTest& fixture) {
                               SkyParameters parameters;
                               parameters.dayLength = 60.0f;
@@ -215,7 +215,7 @@ const GameTestRegistration
                               EXPECT_NEAR(std::cos(middle.starRotation), 1.0f, 1e-5f);
                           });
 
-const GameTestRegistration sky_presentation_flight(
+const GameTestRegistration SKY_PRESENTATION_FLIGHT(
     "SkyPresentationTest", "FlightMotionSamplesButTransitionsReset", [](GameTest& fixture) {
         auto sky = Sky::create(fixture.root());
         ASSERT_TRUE(sky);
@@ -248,7 +248,7 @@ const GameTestRegistration sky_presentation_flight(
     });
 
 const GameTestRegistration
-    sky_presentation_reset("SkyPresentationTest", "ClockCorrectionsAndExplicitResetsDiscardHistory",
+    SKY_PRESENTATION_RESET("SkyPresentationTest", "ClockCorrectionsAndExplicitResetsDiscardHistory",
                            [](GameTest& fixture) {
                                auto server = Sky::create(fixture.root());
                                auto client = Sky::create(fixture.root());
@@ -282,7 +282,7 @@ const GameTestRegistration
                                EXPECT_DOUBLE_EQ(sample.epochTime, 100.0);
                            });
 
-const GameTestRegistration sky_failed_preparation(
+const GameTestRegistration SKY_FAILED_PREPARATION(
     "SkyPresentationTest", "FailedPreparationKeepsDefinitionAndMotion", [](GameTest& fixture) {
         SkyParameters parameters;
         parameters.seed = 17;
@@ -332,9 +332,9 @@ const GameTestRegistration sky_failed_preparation(
                       "flying_type() matches FlyingType::None");
         fixture.check((*sky)->warp_phase() == WarpPhase::Maintain,
                       "warp_phase() matches WarpPhase::Maintain");
-        volatile std::uint64_t infinity_bits = 0x7ff0000000000000ull;
+        volatile std::uint64_t infinityBits = 0x7ff0000000000000ull;
         fixture.check(!((*sky)->update(
-                          std::bit_cast<double>(static_cast<std::uint64_t>(infinity_bits)))),
+                          std::bit_cast<double>(static_cast<std::uint64_t>(infinityBits)))),
                       "reject sky.update");
 
         auto after = (*sky)->render_data(0.25f);
@@ -354,11 +354,11 @@ const GameTestRegistration sky_failed_preparation(
         fixture.check(unchanged->second == published->second,
                       "unchanged->second matches published->second");
 
-        auto no_stars = parameters;
-        no_stars.settings = JsonObject{{"stars", JsonObject{{"frames", 0}}},
-                                       {"dayTransitionTime", 0},
-                                       {"flashTimer", 0}};
-        if (!fixture.check(bool((*sky)->jump_to(std::move(no_stars))),
+        auto noStars = parameters;
+        noStars.settings = JsonObject{{"stars", JsonObject{{"frames", 0}}},
+                                      {"dayTransitionTime", 0},
+                                      {"flashTimer", 0}};
+        if (!fixture.check(bool((*sky)->jump_to(std::move(noStars))),
                            "sky.jump_to(move(no_stars))"))
             return;
         auto snapshot = (*sky)->render_data(1.0f);
@@ -369,7 +369,7 @@ const GameTestRegistration sky_failed_preparation(
                       "snapshot.definition->star_frames matches 0u");
     });
 
-const GameTestRegistration cached_disembark_paths(
+const GameTestRegistration CACHED_DISEMBARK_PATHS(
     "SkyPresentationTest", "SelectedPathPreservesKeyframesAndBackwardClock", [](GameTest& fixture) {
         for (auto type : {SkyType::Barren, SkyType::Space}) {
             bool const space = type == SkyType::Space;
@@ -385,7 +385,7 @@ const GameTestRegistration cached_disembark_paths(
 
             auto const origin = space ? String("spaceDisembarkOrigin") : String("disembarkOrigin");
             auto const path = space ? String("spaceDisembarkPath") : String("disembarkPath");
-            auto const unused_path = space ? String("disembarkPath") : String("spaceDisembarkPath");
+            auto const unusedPath = space ? String("disembarkPath") : String("spaceDisembarkPath");
             if (!fixture
                      .check(bool((*sky)
                                      ->start_flying(false, false,
@@ -406,11 +406,11 @@ const GameTestRegistration cached_disembark_paths(
                                                                                                 4}},
                                                                                      {"rotation",
                                                                                       60}}}},
-                                                               {unused_path, false}})),
+                                                               {unusedPath, false}})),
                             "sky.start_flying(false, false,"))
                 return;
 
-            auto check_pose = [&](float x, float y, float degrees) {
+            auto checkPose = [&](float x, float y, float degrees) {
                 auto sample = (*sky)->render_data(1.0f);
 
                 fixture.check(sample.type == SkyType::Orbital,
@@ -425,21 +425,21 @@ const GameTestRegistration cached_disembark_paths(
             (*sky)->state_update();
             if (!fixture.check(bool((*sky)->update(0.5)), "sky.update(0.5)"))
                 return;
-            check_pose(15, -1, 22.5);
+            checkPose(15, -1, 22.5);
             clock->adjust_time(0.5);
             if (!fixture.check(bool((*sky)->update(99)), "sky.update(99)"))
                 return;
-            check_pose(20, 0, 30);
+            checkPose(20, 0, 30);
             clock->adjust_time(1);
             if (!fixture.check(bool((*sky)->update(99)), "sky.update(99)"))
                 return;
             fixture.check((*sky)->flying_type() == FlyingType::Disembarking,
                           "flying_type() matches FlyingType::Disembarking");
-            check_pose(40, 4, 60);
+            checkPose(40, 4, 60);
             clock->adjust_time(-0.75);
             if (!fixture.check(bool((*sky)->update(99)), "sky.update(99)"))
                 return;
-            check_pose(25, 1, 37.5);
+            checkPose(25, 1, 37.5);
             clock->adjust_time(1);
             if (!fixture.check(bool((*sky)->update(99)), "sky.update(99)"))
                 return;
@@ -447,11 +447,11 @@ const GameTestRegistration cached_disembark_paths(
                           "flying_type() matches FlyingType::Warp");
             fixture.check((*sky)->warp_phase() == WarpPhase::SpeedingUp,
                           "warp_phase() matches WarpPhase::SpeedingUp");
-            check_pose(25, 1, 37.5);
+            checkPose(25, 1, 37.5);
         }
     });
 
-const GameTestRegistration cached_arrival_path(
+const GameTestRegistration CACHED_ARRIVAL_PATH(
     "SkyPresentationTest", "RejectedDestinationRetainsPreparedArrival", [](GameTest& fixture) {
         auto sky = Sky::create(fixture.root());
         if (!fixture.check(bool(sky), "sky"))
@@ -489,7 +489,7 @@ const GameTestRegistration cached_arrival_path(
         fixture.check((*sky)->warp_phase() == WarpPhase::Maintain,
                       "warp_phase() matches WarpPhase::Maintain");
 
-        auto check_pose = [&](Vec2F const& position) {
+        auto checkPose = [&](Vec2F const& position) {
             auto sample = (*sky)->render_data(0.0f);
 
             fixture.check(sample.worldOffset == position, "sample.world_offset matches position");
@@ -500,7 +500,7 @@ const GameTestRegistration cached_arrival_path(
                       "warp_phase() matches WarpPhase::SlowingDown");
         fixture.check((*sky)->type() == SkyType::Orbital, "type() matches SkyType::Orbital");
         fixture.check((*sky)->seed() == destination.seed, "seed() matches destination.seed");
-        check_pose({100, 12});
+        checkPose({100, 12});
 
         if (!fixture.check(bool((*sky)->update(1)), "sky.update(1)"))
             return;
@@ -508,19 +508,19 @@ const GameTestRegistration cached_arrival_path(
                       "flying_type() matches FlyingType::Arriving");
         if (!fixture.check(bool((*sky)->update(0.5)), "sky.update(0.5)"))
             return;
-        check_pose({105, 15});
+        checkPose({105, 15});
         if (!fixture.check(bool((*sky)->update(0.5)), "sky.update(0.5)"))
             return;
         fixture.check((*sky)->flying_type() == FlyingType::Arriving,
                       "flying_type() matches FlyingType::Arriving");
-        check_pose({110, 18});
+        checkPose({110, 18});
         if (!fixture.check(bool((*sky)->update(0.125)), "sky.update(0.125)"))
             return;
         fixture.check(!((*sky)->flying()), "reject sky.flying()");
-        check_pose({110, 18});
+        checkPose({110, 18});
     });
 
-const GameTestRegistration sky_bad_network_delta(
+const GameTestRegistration SKY_BAD_NETWORK_DELTA(
     "SkyPresentationTest", "RejectedDeltaCannotPoisonSparseRetry", [](GameTest& fixture) {
         SkyParameters parameters;
         parameters.seed = 7;
@@ -623,7 +623,7 @@ const GameTestRegistration sky_bad_network_delta(
                       "warp_phase() matches WarpPhase::Maintain");
     });
 
-const GameTestRegistration sky_legacy_wire(
+const GameTestRegistration SKY_LEGACY_WIRE(
     "SkyPresentationTest", "LegacyWireOrderAndEmbeddedSettingsStayCompatible",
     [](GameTest& fixture) {
         SkyParameters parameters;
@@ -697,20 +697,20 @@ const GameTestRegistration sky_legacy_wire(
                       "snapshot.definition->parameters.settings matches parameters.settings");
     });
 
-const GameTestRegistration sky_parameter_wire(
+const GameTestRegistration SKY_PARAMETER_WIRE(
     "SkyParametersTest", "StandaloneWireMatchesLegacyPairBodies", [](GameTest& fixture) {
         using LegacySkyBody = std::pair<List<std::pair<String, float>>, Vec2F>;
-        std::optional<LegacySkyBody> const legacy_planet =
+        std::optional<LegacySkyBody> const legacyPlanet =
             LegacySkyBody{{{"planet", 1.25f}, {"clouds", 0.75f}}, Vec2F(0.5f, 0.25f)};
-        List<LegacySkyBody> const legacy_moons = {LegacySkyBody{{{"first", 2.0f}, {"glow", 0.5f}},
-                                                                Vec2F(-0.25f, 0.75f)},
-                                                  LegacySkyBody{{{"second", 0.25f}},
-                                                                Vec2F(0.125f, -0.5f)}};
+        List<LegacySkyBody> const legacyMoons = {LegacySkyBody{{{"first", 2.0f}, {"glow", 0.5f}},
+                                                               Vec2F(-0.25f, 0.75f)},
+                                                 LegacySkyBody{{{"second", 0.25f}},
+                                                               Vec2F(0.125f, -0.5f)}};
         SkyParameters parameters;
         parameters.seed = 635;
         parameters.dayLength = 123;
-        parameters.nearbyPlanet = SkyBody{legacy_planet->first, legacy_planet->second};
-        for (auto const& [layers, position] : legacy_moons)
+        parameters.nearbyPlanet = SkyBody{legacyPlanet->first, legacyPlanet->second};
+        for (auto const& [layers, position] : legacyMoons)
             parameters.nearbyMoons.push_back({layers, position});
         parameters.horizonImages.emplace_back("west", "east");
         parameters.horizonClouds = false;
@@ -723,8 +723,8 @@ const GameTestRegistration sky_parameter_wire(
         for (unsigned version : {2u, 3u}) {
             DataStreamBuffer legacy;
             legacy.set_stream_compatibility_version(version);
-            auto fields = legacy << parameters.seed << parameters.dayLength << legacy_planet
-                                 << legacy_moons << parameters.horizonImages
+            auto fields = legacy << parameters.seed << parameters.dayLength << legacyPlanet
+                                 << legacyMoons << parameters.horizonImages
                                  << parameters.horizonClouds << parameters.skyType
                                  << parameters.skyColoring << parameters.spaceLevel
                                  << parameters.surfaceLevel << parameters.sunType;
@@ -749,17 +749,17 @@ const GameTestRegistration sky_parameter_wire(
             fixture.check(decoded.seed == parameters.seed, "decoded seed matches");
             if (!fixture.check(decoded.nearbyPlanet.has_value(), "decoded planet is present"))
                 return;
-            fixture.check(decoded.nearbyPlanet->layers == legacy_planet->first,
+            fixture.check(decoded.nearbyPlanet->layers == legacyPlanet->first,
                           "decoded planet layers match in order");
-            fixture.check(decoded.nearbyPlanet->position == legacy_planet->second,
+            fixture.check(decoded.nearbyPlanet->position == legacyPlanet->second,
                           "decoded planet position matches");
-            if (!fixture.check(decoded.nearbyMoons.size() == legacy_moons.size(),
+            if (!fixture.check(decoded.nearbyMoons.size() == legacyMoons.size(),
                                "decoded moon count matches"))
                 return;
-            for (std::size_t i = 0; i < legacy_moons.size(); ++i) {
-                fixture.check(decoded.nearbyMoons[i].layers == legacy_moons[i].first,
+            for (std::size_t i = 0; i < legacyMoons.size(); ++i) {
+                fixture.check(decoded.nearbyMoons[i].layers == legacyMoons[i].first,
                               "decoded moon layers match in order");
-                fixture.check(decoded.nearbyMoons[i].position == legacy_moons[i].second,
+                fixture.check(decoded.nearbyMoons[i].position == legacyMoons[i].second,
                               "decoded moon position matches");
             }
             fixture.check(decoded.settings ==
@@ -772,7 +772,7 @@ const GameTestRegistration sky_parameter_wire(
         }
     });
 
-const GameTestRegistration sky_parameter_json(
+const GameTestRegistration SKY_PARAMETER_JSON(
     "SkyParametersTest", "JsonBodiesPreservePositionPriorityAndOptionalArrays",
     [](GameTest& fixture) {
         for (Json const& config : {Json{}, Json(JsonObject{{"seed", 101}}),
@@ -788,19 +788,19 @@ const GameTestRegistration sky_parameter_json(
             fixture.check(sky->horizonImages.empty(), "null or omitted horizon images are empty");
         }
 
-        std::uint64_t const sky_seed = 101;
-        std::uint64_t const moon_seed = 37;
-        JsonArray const planet_layers = {JsonObject{{"image", "planet"}, {"scale", 1.25}},
-                                         JsonObject{{"image", "clouds"}, {"scale", 0.75}}};
+        std::uint64_t const skySeed = 101;
+        std::uint64_t const moonSeed = 37;
+        JsonArray const planetLayers = {JsonObject{{"image", "planet"}, {"scale", 1.25}},
+                                        JsonObject{{"image", "clouds"}, {"scale", 0.75}}};
         JsonArray const horizons = {JsonObject{{"left", "west"}, {"right", "east"}}};
         Json const coloring = SkyColoring{}.to_json();
         auto sky = SkyParameters::create(
-            JsonObject{{"seed", sky_seed},
+            JsonObject{{"seed", skySeed},
                        {"planet", JsonObject{{"pos", JsonArray{0.25, 0.75}},
                                              {"seed", false},
-                                             {"layers", planet_layers}}},
+                                             {"layers", planetLayers}}},
                        {"satellites", JsonArray{JsonObject{{"pos", Json{}},
-                                                           {"seed", moon_seed},
+                                                           {"seed", moonSeed},
                                                            {"layers", JsonArray{}}},
                                                 JsonObject{{"layers", JsonArray{}}}}},
                        {"horizonImages", horizons},
@@ -816,11 +816,11 @@ const GameTestRegistration sky_parameter_json(
         fixture.check(sky->nearbyPlanet->layers ==
                           List<std::pair<String, float>>{{"planet", 1.25f}, {"clouds", 0.75f}},
                       "planet layers and scales match in order");
-        Vec2F const seeded_position(static_random_float(sky_seed, moon_seed, "x"),
-                                    static_random_float(sky_seed, moon_seed, "y"));
+        Vec2F const seededPosition(static_random_float(skySeed, moonSeed, "x"),
+                                   static_random_float(skySeed, moonSeed, "y"));
         if (!fixture.check(sky->nearbyMoons.size() == 2u, "both satellites decode"))
             return;
-        fixture.check(sky->nearbyMoons[0].position == seeded_position,
+        fixture.check(sky->nearbyMoons[0].position == seededPosition,
                       "null position falls back to seed");
         fixture.check(sky->nearbyMoons[1].position == Vec2F(),
                       "omitted position and seed default to zero");
@@ -833,44 +833,44 @@ const GameTestRegistration sky_parameter_json(
         auto planet = encoded->get("planet");
         if (!fixture.check(bool(planet), "encoded planet is present"))
             return;
-        fixture.check(*planet == Json(JsonObject{{"layers", planet_layers},
+        fixture.check(*planet == Json(JsonObject{{"layers", planetLayers},
                                                  {"pos", JsonArray{0.25, 0.75}}}),
                       "planet JSON stores ordered layers and explicit position");
         auto moons = encoded->get("satellites");
         if (!fixture.check(bool(moons), "encoded satellites are present"))
             return;
         fixture.check(*moons == Json(JsonArray{JsonObject{{"layers", JsonArray{}},
-                                                          {"pos", JsonArray{seeded_position[0],
-                                                                            seeded_position[1]}}},
+                                                          {"pos", JsonArray{seededPosition[0],
+                                                                            seededPosition[1]}}},
                                                JsonObject{{"layers", JsonArray{}},
                                                           {"pos", JsonArray{0, 0}}}}),
                       "satellite JSON stores resolved positions in order");
-        auto encoded_coloring = encoded->get("skyColoring");
-        if (!fixture.check(bool(encoded_coloring), "encoded coloring is present"))
+        auto encodedColoring = encoded->get("skyColoring");
+        if (!fixture.check(bool(encodedColoring), "encoded coloring is present"))
             return;
-        fixture.check(*encoded_coloring == coloring, "preferred sky coloring is preserved");
+        fixture.check(*encodedColoring == coloring, "preferred sky coloring is preserved");
 
         for (auto const& key : StringList{"planet", "satellites", "horizonImages"})
-            fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {key, false}}),
+            fixture.check(!SkyParameters::create(JsonObject{{"seed", skySeed}, {key, false}}),
                           "reject a non-null malformed optional field");
         fixture.check(!SkyParameters::create(
-                          JsonObject{{"seed", sky_seed}, {"satellites", JsonArray{Json{}}}}),
+                          JsonObject{{"seed", skySeed}, {"satellites", JsonArray{Json{}}}}),
                       "reject a null satellite within the array");
         fixture.check(!SkyParameters::create(
-                          JsonObject{{"seed", sky_seed}, {"horizonImages", JsonArray{false}}}),
+                          JsonObject{{"seed", skySeed}, {"horizonImages", JsonArray{false}}}),
                       "reject a malformed horizon entry");
         fixture.check(!SkyParameters::create(
-                          JsonObject{{"seed", sky_seed}, {"planet", JsonObject{}}}),
+                          JsonObject{{"seed", skySeed}, {"planet", JsonObject{}}}),
                       "reject a planet without layers");
-        for (Json const& bad_layers : {Json{}, Json(false), Json(JsonArray{false})})
+        for (Json const& badLayers : {Json{}, Json(false), Json(JsonArray{false})})
             fixture.check(!SkyParameters::create(
-                              JsonObject{{"seed", sky_seed},
-                                         {"planet", JsonObject{{"layers", bad_layers}}}}),
+                              JsonObject{{"seed", skySeed},
+                                         {"planet", JsonObject{{"layers", badLayers}}}}),
                           "reject null or malformed layers");
         fixture.check(!SkyParameters::create(
-                          JsonObject{{"seed", sky_seed},
+                          JsonObject{{"seed", skySeed},
                                      {"planet", JsonObject{{"pos", JsonArray{0}},
-                                                           {"seed", moon_seed},
+                                                           {"seed", moonSeed},
                                                            {"layers", JsonArray{}}}}}),
                       "reject malformed explicit position instead of falling back to a valid seed");
     });

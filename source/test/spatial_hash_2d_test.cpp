@@ -92,13 +92,13 @@ TEST(SpatialHash2DTest, ClosedRectanglesMatchBruteForceAcrossSectorEdges) {
 
 TEST(SpatialHash2DTest, InvalidGeometryAndReindexLeaveBothIndexesAndValueIntact) {
     using NarrowGrid = SpatialHash2D<int, float, int, std::int8_t>;
-    auto runtime_float = [](std::uint32_t bits) {
+    auto runtimeFloat = [](std::uint32_t bits) {
         volatile std::uint32_t input = bits;
         return std::bit_cast<float>(static_cast<std::uint32_t>(input));
     };
     for (auto bits : {0u, 0x80000000u, 0xbf800000u, 0x7fc00001u, 0x7f800000u, 0xff800000u}) {
         SCOPED_TRACE(Star::format("create sector size bits {:08x}", bits));
-        EXPECT_FALSE(NarrowGrid::create(runtime_float(bits)));
+        EXPECT_FALSE(NarrowGrid::create(runtimeFloat(bits)));
     }
     auto grid = NarrowGrid::create(2);
     ASSERT_TRUE(grid);
@@ -117,11 +117,11 @@ TEST(SpatialHash2DTest, InvalidGeometryAndReindexLeaveBothIndexesAndValueIntact)
         ASSERT_EQ(stored.size(), 1u);
         EXPECT_EQ(stored[0], original);
     };
-    auto const nan = runtime_float(0x7fc00001u);
-    auto const inf = runtime_float(0x7f800000u);
-    auto const neg_inf = runtime_float(0xff800000u);
+    auto const nan = runtimeFloat(0x7fc00001u);
+    auto const inf = runtimeFloat(0x7f800000u);
+    auto const negInf = runtimeFloat(0xff800000u);
     for (auto bad : {RectF(1, 0, 0, 0), RectF(0, 1, 1, 0), RectF(nan, 0, 1, 1), RectF(0, 0, inf, 1),
-                     RectF(0, neg_inf, 1, 1), RectF(0, 0, 1, nan), RectF(256, 0, 256, 0),
+                     RectF(0, negInf, 1, 1), RectF(0, 0, 1, nan), RectF(256, 0, 256, 0),
                      RectF(-257, 0, -257, 0)}) {
         SCOPED_TRACE(Star::format("rect endpoint bits {:08x} {:08x} {:08x} {:08x}",
                                   std::bit_cast<std::uint32_t>(bad.x_min()),
@@ -143,7 +143,7 @@ TEST(SpatialHash2DTest, InvalidGeometryAndReindexLeaveBothIndexesAndValueIntact)
     }
     for (auto bits : {0u, 0xc0000000u, 0x7fc00001u, 0x7f800000u, 0xff800000u, 0x3f800000u}) {
         SCOPED_TRACE(Star::format("reindex sector size bits {:08x}", bits));
-        EXPECT_FALSE(grid->set_sector_size(runtime_float(bits)));
+        EXPECT_FALSE(grid->set_sector_size(runtimeFloat(bits)));
         unchanged();
     }
     EXPECT_FALSE(grid->set(9, Vec2F(0, 0)));
@@ -167,10 +167,10 @@ TEST(SpatialHash2DTest, IntegerLimitsHugeSparseQueriesAndOversizedEntryTransitio
     using IntegerGrid = SpatialHash2D<int, int, int>;
     auto grid = IntegerGrid::create(1);
     ASSERT_TRUE(grid);
-    constexpr int low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
-    RectI const all(low, low, high, high);
-    ASSERT_TRUE(grid->set(1, Vec2I(low, high), 1));
-    ASSERT_TRUE(grid->set(2, Vec2I(high, low), 2));
+    constexpr int LOW = std::numeric_limits<int>::min(), HIGH = std::numeric_limits<int>::max();
+    RectI const all(LOW, LOW, HIGH, HIGH);
+    ASSERT_TRUE(grid->set(1, Vec2I(LOW, HIGH), 1));
+    ASSERT_TRUE(grid->set(2, Vec2I(HIGH, LOW), 2));
     ASSERT_TRUE(grid->set(3, all, 3));
     auto check = [&](RectI query, std::initializer_list<int> expected) {
         auto hits = grid->query_values(query);
@@ -179,14 +179,14 @@ TEST(SpatialHash2DTest, IntegerLimitsHugeSparseQueriesAndOversizedEntryTransitio
         EXPECT_TRUE(std::ranges::equal(*hits, expected));
     };
     check(all, {1, 2, 3});
-    check(RectI(low, high, low, high), {1, 3});
-    check(RectI(high, low, high, low), {2, 3});
+    check(RectI(LOW, HIGH, LOW, HIGH), {1, 3});
+    check(RectI(HIGH, LOW, HIGH, LOW), {2, 3});
     check(RectI(-1, -1, 1, 1), {3});
-    ASSERT_TRUE(grid->set_sector_size(high));
-    check(RectI(high, low, high, low), {2, 3});
+    ASSERT_TRUE(grid->set_sector_size(HIGH));
+    check(RectI(HIGH, LOW, HIGH, LOW), {2, 3});
     ASSERT_TRUE(grid->set_sector_size(1));
     ASSERT_TRUE(grid->set(3, Vec2I(0, 0)));
-    check(RectI(low, high, low, high), {1});
+    check(RectI(LOW, HIGH, LOW, HIGH), {1});
     check(RectI(0, 0, 0, 0), {3});
     ASSERT_TRUE(grid->set(3, all));
     EXPECT_EQ(grid->remove(3), std::optional<int>(3));
@@ -198,16 +198,16 @@ TEST(SpatialHash2DTest, FloatingSectorConversionChecksExclusiveUpperLimit) {
     ASSERT_TRUE(grid);
     // INT_MAX rounds up to 2^31 as a float. Comparing with float(INT_MAX)
     // would accept that invalid sector and then cast it to a signed int.
-    constexpr float limit = 0x1p31f;
-    constexpr float last = 0x1.fffffep30f;
-    ASSERT_TRUE(grid->set(1, Vec2F(last, -limit), 1));
-    EXPECT_FALSE(grid->set(2, Vec2F(limit, 0), 2));
+    constexpr float LIMIT = 0x1p31f;
+    constexpr float LAST = 0x1.fffffep30f;
+    ASSERT_TRUE(grid->set(1, Vec2F(LAST, -LIMIT), 1));
+    EXPECT_FALSE(grid->set(2, Vec2F(LIMIT, 0), 2));
     EXPECT_FALSE(grid->set(2, Vec2F(0, -0x1.000002p31f), 2));
     EXPECT_FALSE(grid->set_sector_size(std::numeric_limits<float>::min()));
-    auto last_hit = grid->query_values(RectF(last, -limit, last, -limit));
-    ASSERT_TRUE(last_hit);
-    ASSERT_EQ(last_hit->size(), 1u);
-    EXPECT_EQ((*last_hit)[0], 1);
+    auto lastHit = grid->query_values(RectF(LAST, -LIMIT, LAST, -LIMIT));
+    ASSERT_TRUE(lastHit);
+    ASSERT_EQ(lastHit->size(), 1u);
+    EXPECT_EQ((*lastHit)[0], 1);
 }
 
 TEST(SpatialHash2DTest, MoveOnlyPayloadAndLvalueVisitorSurviveOwnerTransfer) {
@@ -238,13 +238,12 @@ TEST(SpatialHash2DTest, SnapshotMembershipSurvivesNestedMutationsAndFirstVisitor
         identities.emplace_back(item.second);
     std::ranges::sort(identities, std::less{},
                       [](auto entry) { return std::addressof(entry.get()); });
-    std::vector<int> expected_order;
+    std::vector<int> expectedOrder;
     for (auto entry : identities)
-        expected_order.push_back(entry.get().value);
-    std::vector<int> single_cell_order;
-    ASSERT_TRUE(
-        grid->for_each(RectF(0, 0, 0, 0), [&](int id) { single_cell_order.push_back(id); }));
-    EXPECT_EQ(single_cell_order, expected_order);
+        expectedOrder.push_back(entry.get().value);
+    std::vector<int> singleCellOrder;
+    ASSERT_TRUE(grid->for_each(RectF(0, 0, 0, 0), [&](int id) { singleCellOrder.push_back(id); }));
+    EXPECT_EQ(singleCellOrder, expectedOrder);
     std::vector<int> outer;
     auto walked =
         grid->for_each(std::array{here, here}, [&](int id) -> std::expected<void, StarException> {
@@ -270,7 +269,7 @@ TEST(SpatialHash2DTest, SnapshotMembershipSurvivesNestedMutationsAndFirstVisitor
             return {};
         });
     ASSERT_TRUE(walked) << walked.error().what();
-    EXPECT_EQ(outer, expected_order);
+    EXPECT_EQ(outer, expectedOrder);
     int calls = 0;
     auto failed = grid->for_each(away, [&](int) -> std::expected<void, StarException> {
         if (++calls == 2)

@@ -34,6 +34,6 @@ int main(int argc, char** argv) {
     auto environment = std::make_unique<GameTestEnvironment>(std::move(parsed->first));
     auto& environmentRef = *environment;
     testing::AddGlobalTestEnvironment(environment.release());
-    registerGameTests(environmentRef);
+    register_game_tests(environmentRef);
     return RUN_ALL_TESTS();
 }

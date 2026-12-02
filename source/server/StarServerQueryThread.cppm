@@ -60,34 +60,34 @@ private:
     static constexpr std::string_view GAME_DIR = "starbound";
     static constexpr std::string_view GAME_DESC = "Starbound";
     static constexpr std::string_view GAME_TYPE = "SMP";
-    static constexpr std::chrono::milliseconds challengeCheckInterval{30000};
-    static constexpr std::chrono::milliseconds responseCacheTime{5000};
+    static constexpr std::chrono::milliseconds CHALLENGE_CHECK_INTERVAL{30000};
+    static constexpr std::chrono::milliseconds RESPONSE_CACHE_TIME{5000};
 
-    [[nodiscard]] std::expected<void, StarException> sendTo(HostAddressWithPort const& address,
-                                                            DataStreamBuffer const& ds);
+    [[nodiscard]] std::expected<void, StarException> send_to_(HostAddressWithPort const& address,
+                                                              DataStreamBuffer const& ds);
     [[nodiscard]] std::expected<bool, StarException>
-    processPacket(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
-    [[nodiscard]] std::expected<void, StarException> buildPlayerResponse();
-    [[nodiscard]] std::expected<void, StarException> buildRuleResponse();
-    bool validChallenge(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
+    process_packet_(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
+    [[nodiscard]] std::expected<void, StarException> build_player_response_();
+    [[nodiscard]] std::expected<void, StarException> build_rule_response_();
+    bool valid_challenge_(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
     [[nodiscard]] std::expected<void, StarException>
-    sendChallenge(HostAddressWithPort const& address);
-    void pruneChallenges();
+    send_challenge_(HostAddressWithPort const& address);
+    void prune_challenges_();
     [[nodiscard]] std::expected<bool, StarException>
-    challengeRequest(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
+    challenge_request_(HostAddressWithPort const& address, std::span<std::uint8_t const> data);
 
     // Server API
-    std::uint8_t serverPlayerCount();
-    bool serverPassworded();
-    std::string_view serverPlugins();
-    [[nodiscard]] std::expected<String, StarException> serverWorldNames();
+    std::uint8_t server_player_count_();
+    bool server_passworded_();
+    std::string_view server_plugins_();
+    [[nodiscard]] std::expected<String, StarException> server_world_names_();
 
-    std::reference_wrapper<UniverseServer> m_universe;
-    std::unique_ptr<UdpServer> m_queryServer;
-    std::stop_source m_stopSource{std::nostopstate};
-    DataStreamBuffer m_playersResponse;
-    DataStreamBuffer m_rulesResponse;
-    DataStreamBuffer m_generalResponse;
+    std::reference_wrapper<UniverseServer> universe_;
+    std::unique_ptr<UdpServer> queryServer_;
+    std::stop_source stopSource_{std::nostopstate};
+    DataStreamBuffer playersResponse_;
+    DataStreamBuffer rulesResponse_;
+    DataStreamBuffer generalResponse_;
 
     class RequestChallenge {
     public:
@@ -95,25 +95,25 @@ private:
         bool before(std::chrono::time_point<std::chrono::steady_clock,
                                             std::chrono::duration<std::uint64_t, std::milli>>
                         time);
-        std::int32_t getChallenge();
+        std::int32_t get_challenge();
     private:
         std::chrono::time_point<std::chrono::steady_clock,
                                 std::chrono::duration<std::uint64_t, std::milli>>
-            m_time;
-        std::int32_t m_challenge;
+            time_;
+        std::int32_t challenge_;
     };
 
-    std::uint16_t m_serverPort;
-    std::uint8_t m_maxPlayers;
-    String m_serverName;
-    HashMap<HostAddress, std::shared_ptr<RequestChallenge>> m_validChallenges;
+    std::uint16_t serverPort_;
+    std::uint8_t maxPlayers_;
+    String serverName_;
+    HashMap<HostAddress, std::shared_ptr<RequestChallenge>> validChallenges_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
-        m_lastChallengeCheck;
+        lastChallengeCheck_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
-        m_lastPlayersResponse;
+        lastPlayersResponse_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
-        m_lastRulesResponse;
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_lastActiveTime;
+        lastRulesResponse_;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastActiveTime_;
 };
 
 }  // namespace Star

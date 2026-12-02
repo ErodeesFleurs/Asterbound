@@ -188,8 +188,8 @@ TEST(RpcPromiseTest, FailingWrapperRemainsQueryable) {
 namespace {
 
 class PollResultTest : public testing::Test {
-    static bool check(bool passed, std::string_view message,
-                      std::source_location at = std::source_location::current()) {
+    static bool check_(bool passed, std::string_view message,
+                       std::source_location at = std::source_location::current()) {
         if (!passed)
             ADD_FAILURE_AT(at.file_name(), static_cast<int>(at.line())) << message;
         return passed;
@@ -211,31 +211,31 @@ class PollResultTest : public testing::Test {
         int polls = 0;
         auto promise =
             source.with_cancellation(std::stop_token{}, String("cancelled"), Progress{polls});
-        if (!check(promise.has_value(), "create observable promise"))
+        if (!check_(promise.has_value(), "create observable promise"))
             return;
         auto pending = promise->poll_result();
-        check(pending && !*pending && polls == 1, "one poll reports pending without a reply");
+        check_(pending && !*pending && polls == 1, "one poll reports pending without a reply");
 
-        if (!check(keeper.fulfill(Json()).has_value(), "fulfill with JSON null"))
+        if (!check_(keeper.fulfill(Json()).has_value(), "fulfill with JSON null"))
             return;
         auto completed = promise->poll_result();
-        check(completed && *completed && **completed && ***completed == Json() && polls == 2,
-              "one more poll reports a successful JSON null");
+        check_(completed && *completed && **completed && ***completed == Json() && polls == 2,
+               "one more poll reports a successful JSON null");
 
         auto failed = RpcPromise<Json>::make_failed("remote error").poll_result();
-        check(failed && *failed && !(**failed) && (**failed).error() == String("remote error"),
-              "remote error is a terminal reply, not a query diagnostic");
+        check_(failed && *failed && !(**failed) && (**failed).error() == String("remote error"),
+               "remote error is a terminal reply, not a query diagnostic");
 
-        auto [aborted, abort_keeper] = RpcPromise<Json>::make_pair();
-        check(abort_keeper.cancel("local cancellation") == true, "cancel pending promise");
+        auto [aborted, abortKeeper] = RpcPromise<Json>::make_pair();
+        check_(abortKeeper.cancel("local cancellation") == true, "cancel pending promise");
         auto cancelled = aborted.poll_result();
-        check(cancelled && *cancelled && !(**cancelled) &&
-                  (**cancelled).error() == String("local cancellation"),
-              "local cancellation is a terminal reply, not a query diagnostic");
+        check_(cancelled && *cancelled && !(**cancelled) &&
+                   (**cancelled).error() == String("local cancellation"),
+               "local cancellation is a terminal reply, not a query diagnostic");
     }
 };
 
-auto const poll_result_registration = [] {
+auto const POLL_RESULT_REGISTRATION = [] {
     auto location = std::source_location::current();
     return testing::RegisterTest("RpcPromiseTest", "PollResultPreservesNullAndTerminalFailures",
                                  nullptr, nullptr, location.file_name(),
@@ -508,17 +508,17 @@ TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
                                       return arguments;
                                   }));
     JsonRpcInterface& interface = sender;
-    auto lvalue_response = [&] {
+    auto lvalueResponse = [&] {
         String method = "echo payload ownership";
         Json arguments = payload("lvalue");
         auto response = interface.invoke_remote(method, arguments);
         EXPECT_EQ(arguments, payload("lvalue"));
         return response;
     }();
-    ASSERT_TRUE(lvalue_response);
-    auto temporary_response =
+    ASSERT_TRUE(lvalueResponse);
+    auto temporaryResponse =
         interface.invoke_remote("echo payload ownership", payload("temporary"));
-    ASSERT_TRUE(temporary_response);
+    ASSERT_TRUE(temporaryResponse);
 
     {
         DataStreamBuffer legacy;
@@ -537,8 +537,8 @@ TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
         EXPECT_EQ(*request, legacy.data());
         ASSERT_TRUE(receiver.receive(request->span()));
     }
-    EXPECT_EQ(lvalue_response->finished(), false);
-    EXPECT_EQ(temporary_response->finished(), false);
+    EXPECT_EQ(lvalueResponse->finished(), false);
+    EXPECT_EQ(temporaryResponse->finished(), false);
     {
         DataStreamBuffer legacy;
         ASSERT_TRUE(legacy.write_container(List<Json>{
@@ -554,15 +554,15 @@ TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
         EXPECT_EQ(*reply, legacy.data());
         ASSERT_TRUE(sender.receive(reply->span()));
     }
-    EXPECT_EQ(lvalue_response->succeeded(), true);
-    EXPECT_EQ(temporary_response->succeeded(), true);
-    auto lvalue_result = lvalue_response->result();
-    ASSERT_TRUE(lvalue_result);
-    EXPECT_EQ(*lvalue_result, std::optional<Json>{payload("lvalue")});
-    auto temporary_result = temporary_response->result();
-    ASSERT_TRUE(temporary_result);
-    EXPECT_EQ(*temporary_result, std::optional<Json>{payload("temporary")});
-    auto error = lvalue_response->error();
+    EXPECT_EQ(lvalueResponse->succeeded(), true);
+    EXPECT_EQ(temporaryResponse->succeeded(), true);
+    auto lvalueResult = lvalueResponse->result();
+    ASSERT_TRUE(lvalueResult);
+    EXPECT_EQ(*lvalueResult, std::optional<Json>{payload("lvalue")});
+    auto temporaryResult = temporaryResponse->result();
+    ASSERT_TRUE(temporaryResult);
+    EXPECT_EQ(*temporaryResult, std::optional<Json>{payload("temporary")});
+    auto error = lvalueResponse->error();
     ASSERT_TRUE(error);
     EXPECT_EQ(*error, std::optional<String>{});
 }
@@ -590,14 +590,14 @@ TEST(JsonRpcTest, StrictFieldsPreserveRequestValidationOrder) {
                                               return arguments;
                                           }));
 
-    std::pair<Json, std::string_view> const invalid_envelopes[] = {
+    std::pair<Json, std::string_view> const invalidEnvelopes[] = {
         {JsonArray{}, "must be Object type"},
         {JsonObject{}, "No such key in Json::get(\"command\")"},
         {JsonObject{{"command", Json()}}, "Cannot convert from null to string"},
         {JsonObject{{"command", "request"}, {"handler", Json()}},
          "No such key in Json::get(\"id\")"},
     };
-    for (auto const& [request, diagnostic] : invalid_envelopes) {
+    for (auto const& [request, diagnostic] : invalidEnvelopes) {
         SCOPED_TRACE(diagnostic);
         DataStreamBuffer wire;
         ASSERT_TRUE(wire.write_container(List<Json>{request}));
@@ -767,8 +767,8 @@ TEST(JsonRpcTest, MalformedResponseLeavesKeeperForValidReply) {
 }
 
 TEST(JsonRpcTest, ErasingAnActiveHandlerKeepsItsClosureAliveUntilReturn) {
-    for (bool clear_all : {false, true}) {
-        SCOPED_TRACE(clear_all ? "clear" : "remove");
+    for (bool clearAll : {false, true}) {
+        SCOPED_TRACE(clearAll ? "clear" : "remove");
         Logger logger;
         JsonRpc sender(logger);
         JsonRpc receiver(logger);
@@ -776,10 +776,10 @@ TEST(JsonRpcTest, ErasingAnActiveHandlerKeepsItsClosureAliveUntilReturn) {
         std::weak_ptr<int> lifetime = token;
         ASSERT_TRUE(
             receiver.register_handler("erase",
-                                      [token = std::move(token), &receiver, clear_all](
+                                      [token = std::move(token), &receiver, clearAll](
                                           Json const&) -> std::expected<Json, StarException> {
                                           std::weak_ptr<int> witness = token;
-                                          if (clear_all)
+                                          if (clearAll)
                                               receiver.clear_handlers();
                                           else if (auto removed = receiver.remove_handler("erase");
                                                    !removed)
@@ -1312,9 +1312,9 @@ static_assert(!std::constructible_from<AutoFailRpcPromiseKeeper<int, NonDefaultV
                                        RpcPromiseKeeper<int, NonDefaultValue>>);
 
 struct AbandonmentProbe {
-    static inline thread_local std::function<void()> on_construction;
+    static inline thread_local std::function<void()> gOnConstruction;
     explicit AbandonmentProbe(std::string_view) {
-        if (auto hook = std::exchange(on_construction, {}))
+        if (auto hook = std::exchange(gOnConstruction, {}))
             hook();
     }
 };
@@ -1326,9 +1326,9 @@ TEST(RpcPromiseTest, AbandonmentHonorsIndependentDecisionDuringReasonConstructio
         AutoFailRpcPromiseKeeper<int, AbandonmentProbe> automatic(keeper);
         EXPECT_FALSE(
             automatic.chain({}));  // A rejected decision leaves the destructor responsible.
-        AbandonmentProbe::on_construction = [&] { EXPECT_TRUE(keeper.fulfill(31)); };
+        AbandonmentProbe::gOnConstruction = [&] { EXPECT_TRUE(keeper.fulfill(31)); };
     }
-    AbandonmentProbe::on_construction = {};
+    AbandonmentProbe::gOnConstruction = {};
     EXPECT_EQ(promise.result().value_or(std::nullopt), 31);
 }
 
@@ -1354,8 +1354,8 @@ TEST(RpcPromiseTest, SharedAutoKeeperForwardsEveryExplicitDecision) {
         EXPECT_EQ(promise.error().value_or(std::nullopt), std::optional<String>{"failed"});
 
     // Even after cancellation multiple explicit requests succeed as discards.
-    auto [cancelled, cancelled_keeper] = RpcPromise<int>::make_pair();
-    shared = std::make_shared<AutoKeeper>(std::move(cancelled_keeper));
+    auto [cancelled, cancelledKeeper] = RpcPromise<int>::make_pair();
+    shared = std::make_shared<AutoKeeper>(std::move(cancelledKeeper));
     ASSERT_EQ(shared->cancel("first"), true);
     std::thread late([alias = shared, &start] {
         start.arrive_and_wait();
@@ -1369,37 +1369,37 @@ TEST(RpcPromiseTest, SharedAutoKeeperForwardsEveryExplicitDecision) {
 }
 
 TEST(RpcPromiseTest, SelfAndIndirectCycleRejectionLeaveKeeperPending) {
-    auto [first, first_keeper] = RpcPromise<int>::make_pair();
-    auto [second, second_keeper] = RpcPromise<int>::make_pair();
-    auto [third, third_keeper] = RpcPromise<int>::make_pair();
-    auto self = first_keeper.chain(first);
+    auto [first, firstKeeper] = RpcPromise<int>::make_pair();
+    auto [second, secondKeeper] = RpcPromise<int>::make_pair();
+    auto [third, thirdKeeper] = RpcPromise<int>::make_pair();
+    auto self = firstKeeper.chain(first);
     ASSERT_FALSE(self);
     EXPECT_TRUE(self.error().is<RpcPromiseException>());
-    ASSERT_TRUE(first_keeper.chain(second));
-    ASSERT_TRUE(second_keeper.chain(third));
-    auto indirect = third_keeper.chain(first);
+    ASSERT_TRUE(firstKeeper.chain(second));
+    ASSERT_TRUE(secondKeeper.chain(third));
+    auto indirect = thirdKeeper.chain(first);
     ASSERT_FALSE(indirect);
     EXPECT_TRUE(indirect.error().is<RpcPromiseException>());
     EXPECT_EQ(third.status(), RpcPromiseStatus::Pending);
-    ASSERT_TRUE(third_keeper.fail("recovered"));
+    ASSERT_TRUE(thirdKeeper.fail("recovered"));
     EXPECT_EQ(first.error().value_or(std::nullopt), std::optional<String>{"recovered"});
 }
 
 TEST(RpcPromiseTest, ConcurrentOppositeDelegationsCommitExactlyOneEdge) {
-    auto [left, left_keeper] = RpcPromise<int>::make_pair();
-    auto [right, right_keeper] = RpcPromise<int>::make_pair();
+    auto [left, leftKeeper] = RpcPromise<int>::make_pair();
+    auto [right, rightKeeper] = RpcPromise<int>::make_pair();
     std::barrier start(2);
     std::expected<void, StarException> forward;
     std::thread producer([&] {
         start.arrive_and_wait();
-        forward = left_keeper.chain(right);
+        forward = leftKeeper.chain(right);
     });
     start.arrive_and_wait();
-    auto reverse = right_keeper.chain(left);
+    auto reverse = rightKeeper.chain(left);
     producer.join();
     ASSERT_NE(forward.has_value(), reverse.has_value());
     EXPECT_TRUE((forward ? reverse : forward).error().is<RpcPromiseException>());
-    ASSERT_TRUE((forward ? right_keeper : left_keeper).fulfill(17));
+    ASSERT_TRUE((forward ? rightKeeper : leftKeeper).fulfill(17));
     EXPECT_EQ(left.result().value_or(std::nullopt), 17);
     EXPECT_EQ(right.result().value_or(std::nullopt), 17);
 }
@@ -1411,9 +1411,9 @@ TEST(RpcPromiseTest, DependencyCyclesThroughScopedAndMixedTypeViewsDoNotPollOrRe
         std::stop_source lifetime;
         auto scoped = source.with_cancellation(lifetime.get_token(), "closed");
         ASSERT_TRUE(scoped);
-        auto scoped_cycle = keeper.chain(*scoped);
-        ASSERT_FALSE(scoped_cycle);
-        EXPECT_TRUE(scoped_cycle.error().is<RpcPromiseException>());
+        auto scopedCycle = keeper.chain(*scoped);
+        ASSERT_FALSE(scopedCycle);
+        EXPECT_TRUE(scopedCycle.error().is<RpcPromiseException>());
         auto counter = std::make_shared<int>(0);
         witness = counter;
         auto wide = scoped->wrap([counter](int value) -> std::expected<long, StarException> {
@@ -1425,9 +1425,9 @@ TEST(RpcPromiseTest, DependencyCyclesThroughScopedAndMixedTypeViewsDoNotPollOrRe
             return static_cast<int>(value);
         });
         ASSERT_TRUE(narrow);
-        auto mixed_cycle = keeper.chain(*narrow);
-        ASSERT_FALSE(mixed_cycle);
-        EXPECT_TRUE(mixed_cycle.error().is<RpcPromiseException>());
+        auto mixedCycle = keeper.chain(*narrow);
+        ASSERT_FALSE(mixedCycle);
+        EXPECT_TRUE(mixedCycle.error().is<RpcPromiseException>());
         EXPECT_EQ(*counter, 0);
         ASSERT_TRUE(keeper.fulfill(12));
         EXPECT_EQ(narrow->result().value_or(std::nullopt), 12);
@@ -1454,10 +1454,10 @@ TEST(RpcPromiseTest, DeepDelegationObservesOnlyRequestedPayload) {
         nodes.reserve(16384);
         nodes.emplace_back(std::move(head));
         while (nodes.size() < 16384) {
-            auto [next, next_keeper] = Promise::make_pair();
+            auto [next, nextKeeper] = Promise::make_pair();
             ASSERT_TRUE(tail.chain(next));
             nodes.emplace_back(std::move(next));
-            tail = std::move(next_keeper);
+            tail = std::move(nextKeeper);
         }
         auto const& root = nodes.front();
         EXPECT_EQ(root.status(), RpcPromiseStatus::Pending);

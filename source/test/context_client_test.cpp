@@ -53,7 +53,7 @@ std::expected<ByteArray, StarException> update_packet(NetCompatibilityRules rule
     return out.take_data();
 }
 
-const GameTestRegistration sparse_worlds(
+const GameTestRegistration SPARSE_WORLDS(
     "ContextTransport", "InactiveWorldDeltasSurviveCleanupUntilStaged", [](GameTest& fixture) {
         NetCompatibilityRules rules(15u);
         auto session = ServerClientContext::create(fixture.root(), 1, {}, rules, Uuid::nil(),
@@ -148,12 +148,12 @@ TEST(ContextClient, HandshakeAndHistoricalFullAndSparseUpdates) {
 
         // The later delta only clears admin. Pending storage writes are not taken
         // destructively; later updates supersede earlier keys without losing others.
-        std::array<char, 4> const admin_delta{0, 3, 0, 0};
+        std::array<char, 4> const adminDelta{0, 3, 0, 0};
         WorldChunks replacement{{key, std::nullopt},
                                 {ByteArray::from_string("empty"), ByteArray{}}};
         auto changed = DataStreamBuffer::serialize(replacement);
         ASSERT_TRUE(changed);
-        auto next = update_packet(rules, {}, *changed, {{"a", *changed}}, ByteArray(admin_delta));
+        auto next = update_packet(rules, {}, *changed, {{"a", *changed}}, ByteArray(adminDelta));
         ASSERT_TRUE(next);
         ASSERT_TRUE(client.read_update(next->span()));
         EXPECT_FALSE(client.is_admin());
@@ -204,10 +204,10 @@ TEST(ContextClient, MalformedUpdatesDoNotDispatchRpcPublishChunksOrPoisonLaterDe
     auto chunks = DataStreamBuffer::serialize(
         WorldChunks{{ByteArray::from_string("k"), ByteArray::from_string("v")}});
     ASSERT_TRUE(chunks);
-    std::array<char, 4> const admin_delta{0, 3, 1, 0};
-    auto packet = update_packet(rules, *rpc, *chunks, {{"good", *chunks}}, ByteArray(admin_delta));
+    std::array<char, 4> const adminDelta{0, 3, 1, 0};
+    auto packet = update_packet(rules, *rpc, *chunks, {{"good", *chunks}}, ByteArray(adminDelta));
     ASSERT_TRUE(packet);
-    auto assert_unmodified = [&] {
+    auto assertUnmodified = [&] {
         EXPECT_EQ(calls, 0u);
         EXPECT_FALSE(client.is_admin());
         EXPECT_TRUE(client.pending_ship_updates().empty());
@@ -217,14 +217,14 @@ TEST(ContextClient, MalformedUpdatesDoNotDispatchRpcPublishChunksOrPoisonLaterDe
     for (std::size_t n = 1; n < packet->size(); ++n) {
         SCOPED_TRACE(n);
         EXPECT_FALSE(client.read_update(packet->span().first(n)));
-        assert_unmodified();
+        assertUnmodified();
     }
-    auto reject = [&](ByteArray const& rpc_frame, ByteArray const& ship_frame,
-                      StringMap<ByteArray> const& custom, ByteArray const& net_frame) {
-        auto malformed = update_packet(rules, rpc_frame, ship_frame, custom, net_frame);
+    auto reject = [&](ByteArray const& rpcFrame, ByteArray const& shipFrame,
+                      StringMap<ByteArray> const& custom, ByteArray const& netFrame) {
+        auto malformed = update_packet(rules, rpcFrame, shipFrame, custom, netFrame);
         ASSERT_TRUE(malformed);
         EXPECT_FALSE(client.read_update(malformed->span()));
-        assert_unmodified();
+        assertUnmodified();
     };
     auto trailing = *chunks;
     trailing.push_back(0);
@@ -235,23 +235,23 @@ TEST(ContextClient, MalformedUpdatesDoNotDispatchRpcPublishChunksOrPoisonLaterDe
     // The staged admin field has already been read before the invalid next index.
     reject(*rpc, *chunks, {}, ByteArray(std::array<char, 4>{0, 3, 1, 7}));
     reject(*rpc, *chunks, {}, ByteArray(std::array<char, 5>{0, 3, 1, 0, 0}));
-    auto bad_rpc = *rpc;
-    bad_rpc.push_back(0);
-    reject(bad_rpc, *chunks, {}, ByteArray(admin_delta));
-    auto bad_outer = *packet;
-    bad_outer.push_back(0);
-    EXPECT_FALSE(client.read_update(bad_outer.span()));
-    assert_unmodified();
+    auto badRpc = *rpc;
+    badRpc.push_back(0);
+    reject(badRpc, *chunks, {}, ByteArray(adminDelta));
+    auto badOuter = *packet;
+    badOuter.push_back(0);
+    EXPECT_FALSE(client.read_update(badOuter.span()));
+    assertUnmodified();
 
     // A valid delta that omits admin must not publish the abandoned field.
     DataStreamBuffer delta;
     EntityDamageTeam team(TeamType::Enemy, 5);
     ASSERT_TRUE(delta << false << std::uint8_t{4} << team << std::uint8_t{0});
-    auto team_only = update_packet(rules, {}, {}, {}, delta.data());
-    ASSERT_TRUE(team_only);
-    ASSERT_TRUE(client.read_update(team_only->span()));
+    auto teamOnly = update_packet(rules, {}, {}, {}, delta.data());
+    ASSERT_TRUE(teamOnly);
+    ASSERT_TRUE(client.read_update(teamOnly->span()));
     EXPECT_EQ(client.team(), team);
-    assert_unmodified();
+    assertUnmodified();
     ASSERT_TRUE(client.read_update(packet->span()));
     EXPECT_TRUE(client.is_admin());
     EXPECT_EQ(calls, 1u);
@@ -263,7 +263,7 @@ TEST(ContextClient, MalformedUpdatesDoNotDispatchRpcPublishChunksOrPoisonLaterDe
     EXPECT_EQ(*response, std::optional<Json>(11));
 }
 
-const GameTestRegistration disk_retry(
+const GameTestRegistration DISK_RETRY(
     "ContextPersistence", "DiskFailureRetiresSessionButPreservesWorldUpdate",
     [](GameTest& fixture) {
         auto universe = TestUniverse::create(fixture.root(), Vec2U(100, 100));
@@ -297,7 +297,7 @@ const GameTestRegistration disk_retry(
         ASSERT_TRUE((*universe)->close());
     });
 
-const GameTestRegistration dock_mapping(
+const GameTestRegistration DOCK_MAPPING(
     "UniverseMap", "DockMappingReconcilesNetworkObjectLifecycle", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto map = std::make_shared<PlayerUniverseMap>();
@@ -307,14 +307,14 @@ const GameTestRegistration dock_mapping(
             return;
         auto& world = **client;
         CelestialCoordinate const system(Vec3I{41, -23, 7});
-        CelestialCoordinate const other_system(Vec3I{41, -23, 8});
+        CelestialCoordinate const otherSystem(Vec3I{41, -23, 8});
         auto station = Uuid::from_hex("11111111222222223333333344444444");
         auto stale = Uuid::from_hex("22222222333333334444444455555555");
         auto ship = Uuid::from_hex("33333333444444445555555566666666");
         if (!fixture.check(station && stale && ship, "decode system object and ship identities"))
             return;
 
-        auto make_object = [&](String const& type, JsonObject parameters)
+        auto makeObject = [&](String const& type, JsonObject parameters)
             -> std::expected<std::shared_ptr<SystemObject>, StarException> {
             auto config = world.system_object_config(type, *station);
             if (!config)
@@ -332,19 +332,19 @@ const GameTestRegistration dock_mapping(
             return fixture.check(bool(updated),
                                  updated ? "update docked client" : updated.error().what());
         };
-        auto send_state = [&](ByteArray const& state) {
+        auto sendState = [&](ByteArray const& state) {
             return apply(
                 std::make_shared<SystemWorldUpdatePacket>(HashMap<Uuid, ByteArray>{{*station,
                                                                                     state}},
                                                           HashMap<Uuid, ByteArray>{}));
         };
-        auto mapped_object = [&] {
+        auto mappedObject = [&] {
             return map->mapped_objects_json(system).and_then(
                 [&](Json const& objects) { return objects.get(station->hex()); });
         };
-        auto check_mapped_object = [&](String const& type, Json orbit, Json parameters,
-                                       std::string_view step) {
-            auto mapped = mapped_object();
+        auto checkMappedObject = [&](String const& type, Json orbit, Json parameters,
+                                     std::string_view step) {
+            auto mapped = mappedObject();
             return fixture.check(mapped == Json(JsonObject{{"typeName", type},
                                                            {"orbit", std::move(orbit)},
                                                            {"parameters", std::move(parameters)}}),
@@ -352,13 +352,13 @@ const GameTestRegistration dock_mapping(
         };
 
         if (!fixture.check(map->add_mapped_object(system, *stale, "stale") &&
-                               map->add_mapped_object(other_system, *stale, "remote"),
+                               map->add_mapped_object(otherSystem, *stale, "remote"),
                            "seed known objects in two systems"))
             return;
-        String const permanent_type("playerstation");
-        String const temporary_type("researchship");
-        auto remote = make_object(permanent_type,
-                                  JsonObject{{"displayName", "Original dock"}, {"probe", 17}});
+        String const permanentType("playerstation");
+        String const temporaryType("researchship");
+        auto remote =
+            makeObject(permanentType, JsonObject{{"displayName", "Original dock"}, {"probe", 17}});
         if (!fixture.check(bool(remote),
                            remote ? "create permanent station" : remote.error().what()))
             return;
@@ -367,7 +367,7 @@ const GameTestRegistration dock_mapping(
         if (!fixture.check(parameters && store,
                            "serialize permanent station and merged parameters"))
             return;
-        Json const merged_parameters(std::move(*parameters));
+        Json const mergedParameters(std::move(*parameters));
         auto start =
             std::make_shared<SystemWorldStartPacket>(system.location(),
                                                      List<ByteArray>{std::move(*store)},
@@ -380,58 +380,58 @@ const GameTestRegistration dock_mapping(
                            "start maps the system and drops objects absent from the packet"))
             return;
         if (!tick() ||
-            !check_mapped_object(permanent_type, {}, merged_parameters,
-                                 "dock remembers permanent station") ||
+            !checkMappedObject(permanentType, {}, mergedParameters,
+                               "dock remembers permanent station") ||
             !tick() ||
-            !check_mapped_object(permanent_type, {}, merged_parameters,
-                                 "unchanged dock retains mapped values"))
+            !checkMappedObject(permanentType, {}, mergedParameters,
+                               "unchanged dock retains mapped values"))
             return;
 
         (*remote)->enter_orbit(system, Vec2F{}, 2.0);
-        auto initial_state = (*remote)->write_net_state(0);
-        if (!fixture.check(bool(initial_state), "encode initial orbit") ||
-            !send_state(initial_state->first) || !tick() ||
-            !check_mapped_object(permanent_type, (*remote)->orbit()->to_json(), merged_parameters,
-                                 "map observes the initial network orbit"))
+        auto initialState = (*remote)->write_net_state(0);
+        if (!fixture.check(bool(initialState), "encode initial orbit") ||
+            !sendState(initialState->first) || !tick() ||
+            !checkMappedObject(permanentType, (*remote)->orbit()->to_json(), mergedParameters,
+                               "map observes the initial network orbit"))
             return;
         (*remote)->enter_orbit(system, Vec2F{}, 3.0);
-        auto changed_state = (*remote)->write_net_state(initial_state->second);
-        Json const changed_orbit = (*remote)->orbit()->to_json();
-        if (!fixture.check(changed_state && !changed_state->first.empty(),
+        auto changedState = (*remote)->write_net_state(initialState->second);
+        Json const changedOrbit = (*remote)->orbit()->to_json();
+        if (!fixture.check(changedState && !changedState->first.empty(),
                            "encode changed orbit delta") ||
-            !send_state(changed_state->first) || !tick() ||
-            !check_mapped_object(permanent_type, changed_orbit, merged_parameters,
-                                 "same dock observes the changed network orbit"))
+            !sendState(changedState->first) || !tick() ||
+            !checkMappedObject(permanentType, changedOrbit, mergedParameters,
+                               "same dock observes the changed network orbit"))
             return;
 
         auto replace = [&](String const& type, JsonObject overrides) {
-            auto replacement = make_object(type, std::move(overrides));
+            auto replacement = makeObject(type, std::move(overrides));
             if (!fixture.check(bool(replacement), replacement ? "create replacement dock object"
                                                               : replacement.error().what()))
                 return false;
-            auto replacement_store = (*replacement)->net_store();
-            if (!fixture.check(bool(replacement_store), "serialize replacement dock object"))
+            auto replacementStore = (*replacement)->net_store();
+            if (!fixture.check(bool(replacementStore), "serialize replacement dock object"))
                 return false;
-            return apply(std::make_shared<SystemObjectCreatePacket>(std::move(*replacement_store)));
+            return apply(std::make_shared<SystemObjectCreatePacket>(std::move(*replacementStore)));
         };
-        auto full_state = (*remote)->write_net_state(0);
-        if (!fixture.check(bool(full_state), "encode full state for the replacement replica") ||
-            !replace(permanent_type,
+        auto fullState = (*remote)->write_net_state(0);
+        if (!fixture.check(bool(fullState), "encode full state for the replacement replica") ||
+            !replace(permanentType,
                      JsonObject{{"displayName", "Replacement dock"}, {"probe", 23}}) ||
-            !send_state(full_state->first) || !tick())
+            !sendState(fullState->first) || !tick())
             return;
-        auto replacement_name =
-            mapped_object()
+        auto replacementName =
+            mappedObject()
                 .and_then([](Json const& object) { return object.get("parameters"); })
                 .and_then([](Json const& parameters) { return parameters.get("displayName"); });
         if (!fixture
-                 .check(replacement_name == Json("Replacement dock"),
+                 .check(replacementName == Json("Replacement dock"),
                         "same UUID, type and orbit still use the replacement object's parameters"))
             return;
-        if (!replace(temporary_type, JsonObject{{"displayName", "Must not persist"}}) ||
-            !send_state(full_state->first) || !tick() ||
-            !check_mapped_object(temporary_type, {}, JsonObject{},
-                                 "temporary dock stores neither orbit nor parameters"))
+        if (!replace(temporaryType, JsonObject{{"displayName", "Must not persist"}}) ||
+            !sendState(fullState->first) || !tick() ||
+            !checkMappedObject(temporaryType, {}, JsonObject{},
+                               "temporary dock stores neither orbit nor parameters"))
             return;
 
         map->set_server_uuid(std::nullopt);
@@ -441,18 +441,18 @@ const GameTestRegistration dock_mapping(
                            "dock reports mapping failure with no active role"))
             return;
         map->set_server_uuid(*ship);
-        if (!tick() || !check_mapped_object(temporary_type, {}, JsonObject{},
-                                            "same dock retries in the newly active role"))
+        if (!tick() || !checkMappedObject(temporaryType, {}, JsonObject{},
+                                          "same dock retries in the newly active role"))
             return;
         map->set_server_uuid(Uuid::nil());
         if (!fixture.check(map->add_mapped_object(system, *stale, "stale") &&
                                world.synchronize_map() &&
                                map->mapped_objects_json(system) ==
                                    Json(JsonObject{{station->hex(),
-                                                    JsonObject{{"typeName", temporary_type},
+                                                    JsonObject{{"typeName", temporaryType},
                                                                {"orbit", Json{}},
                                                                {"parameters", JsonObject{}}}}}) &&
-                               map->mapped_objects_json(other_system) ==
+                               map->mapped_objects_json(otherSystem) ==
                                    Json(JsonObject{
                                        {stale->hex(), JsonObject{{"typeName", "remote"},
                                                                  {"orbit", Json{}},

@@ -21,20 +21,21 @@ import star.native_runtime;
 import star.algorithm;
 using namespace Star;
 
-std::expected<FormattedJson, StarException> GenericInputFormat::toJson(String const& input) const {
+std::expected<FormattedJson, StarException> GenericInputFormat::to_json(String const& input) const {
     return FormattedJson::parse(input);
 }
 
-std::expected<String, StarException> GenericInputFormat::fromJson(FormattedJson const& json) const {
+std::expected<String, StarException>
+GenericInputFormat::from_json(FormattedJson const& json) const {
     return json.repr();
 }
 
-std::expected<FormattedJson, StarException> GenericInputFormat::getDefault() const {
+std::expected<FormattedJson, StarException> GenericInputFormat::get_default() const {
     return FormattedJson::of_type(Json::Type::Null);
 }
 
 std::expected<FormattedJson, StarException>
-CommaSeparatedStrings::toJson(String const& input) const {
+CommaSeparatedStrings::to_json(String const& input) const {
     auto trimmed = input.trim();
     if (!trimmed)
         return std::unexpected(std::move(trimmed.error()));
@@ -54,7 +55,7 @@ CommaSeparatedStrings::toJson(String const& input) const {
 }
 
 std::expected<String, StarException>
-CommaSeparatedStrings::fromJson(FormattedJson const& json) const {
+CommaSeparatedStrings::from_json(FormattedJson const& json) const {
     auto array = json.to_json().to_array();
     if (!array)
         return std::unexpected(std::move(array.error()));
@@ -68,19 +69,19 @@ CommaSeparatedStrings::fromJson(FormattedJson const& json) const {
     return strings.join(", ");
 }
 
-std::expected<FormattedJson, StarException> CommaSeparatedStrings::getDefault() const {
+std::expected<FormattedJson, StarException> CommaSeparatedStrings::get_default() const {
     return FormattedJson::of_type(Json::Type::Array);
 }
 
-std::expected<FormattedJson, StarException> StringInputFormat::toJson(String const& input) const {
+std::expected<FormattedJson, StarException> StringInputFormat::to_json(String const& input) const {
     return FormattedJson::create(Json(input));
 }
 
-std::expected<String, StarException> StringInputFormat::fromJson(FormattedJson const& json) const {
+std::expected<String, StarException> StringInputFormat::from_json(FormattedJson const& json) const {
     return json.to_json().to_string();
 }
 
-std::expected<FormattedJson, StarException> StringInputFormat::getDefault() const {
+std::expected<FormattedJson, StarException> StringInputFormat::get_default() const {
     return FormattedJson::create(Json(""));
 }
 
@@ -89,7 +90,7 @@ static void append_line_ending(String& text) {
                                                             : std::string_view{"\n"});
 }
 
-std::expected<String, StarException> Star::reprWithLineEnding(FormattedJson const& json) {
+std::expected<String, StarException> Star::repr_with_line_ending(FormattedJson const& json) {
     auto repr = json.repr();
     if (!repr)
         return std::unexpected(std::move(repr.error()));
@@ -98,7 +99,7 @@ std::expected<String, StarException> Star::reprWithLineEnding(FormattedJson cons
 }
 
 std::expected<void, StarException> OutputOnSeparateLines::out(FormattedJson const& json) {
-    auto repr = reprWithLineEnding(json);
+    auto repr = repr_with_line_ending(json);
     if (!repr)
         return std::unexpected(std::move(repr.error()));
     return Star::print("{}", *repr);
@@ -109,13 +110,13 @@ std::expected<void, StarException> OutputOnSeparateLines::flush() {
 }
 
 std::expected<void, StarException> ArrayOutput::out(FormattedJson const& json) {
-    if (!m_unique || !m_results.contains(json))
-        m_results.push_back(json);
+    if (!unique_ || !results_.contains(json))
+        results_.push_back(json);
     return {};
 }
 
 std::expected<void, StarException> ArrayOutput::flush() {
-    auto repr = FormattedJson::repr_array(m_results);
+    auto repr = FormattedJson::repr_array(results_);
     if (!repr)
         return std::unexpected(std::move(repr.error()));
     append_line_ending(*repr);
@@ -124,19 +125,20 @@ std::expected<void, StarException> ArrayOutput::flush() {
     // buffer by length so no formatter copies it or truncates embedded NULs.
     auto const& bytes = repr->utf8();
     auto written = std::fwrite(bytes.data(), 1, bytes.size(), stdout);
-    bool write_failed = written != bytes.size() || std::ferror(stdout);
-    auto flush_status = std::fflush(stdout);
-    if (write_failed)
+    bool writeFailed = written != bytes.size() || std::ferror(stdout);
+    auto flushStatus = std::fflush(stdout);
+    if (writeFailed)
         return std::unexpected(IOException("Failed to write console output"));
-    if (flush_status != 0)
+    if (flushStatus != 0)
         return std::unexpected(IOException("Failed to flush console output"));
     return {};
 }
 
 std::expected<FormattedJson, StarException>
-Star::addOrSet(bool add, std::shared_ptr<::Star::json_path::Path> path, FormattedJson const& input,
-               InsertLocation insert_location, FormattedJson const& value) {
-    auto empty_path_op =
+Star::add_or_set(bool add, std::shared_ptr<::Star::json_path::Path> path,
+                 FormattedJson const& input, InsertLocation insertLocation,
+                 FormattedJson const& value) {
+    auto emptyPathOp =
         [&value,
          add](FormattedJson const& document) -> std::expected<FormattedJson, StarException> {
         if (!add || document.type() == Json::Type::Null)
@@ -144,19 +146,19 @@ Star::addOrSet(bool add, std::shared_ptr<::Star::json_path::Path> path, Formatte
         return std::unexpected(
             JsonException("Cannot add a value to the entire document, it is not empty."));
     };
-    auto object_op = [&value, &insert_location](FormattedJson const& object, String const& key)
+    auto objectOp = [&value, &insertLocation](FormattedJson const& object, String const& key)
         -> std::expected<FormattedJson, StarException> {
-        if (std::holds_alternative<AtBeginning>(insert_location))
+        if (std::holds_alternative<AtBeginning>(insertLocation))
             return object.prepend(key, value);
-        if (std::holds_alternative<AtEnd>(insert_location))
+        if (std::holds_alternative<AtEnd>(insertLocation))
             return object.append(key, value);
-        if (std::holds_alternative<BeforeKey>(insert_location))
-            return object.insert_before(key, value, std::get<BeforeKey>(insert_location).key);
-        if (std::holds_alternative<AfterKey>(insert_location))
-            return object.insert_after(key, value, std::get<AfterKey>(insert_location).key);
+        if (std::holds_alternative<BeforeKey>(insertLocation))
+            return object.insert_before(key, value, std::get<BeforeKey>(insertLocation).key);
+        if (std::holds_alternative<AfterKey>(insertLocation))
+            return object.insert_after(key, value, std::get<AfterKey>(insertLocation).key);
         return object.set(key, value);
     };
-    auto array_op = [&value, add](FormattedJson const& array, std::optional<std::size_t> index)
+    auto arrayOp = [&value, add](FormattedJson const& array, std::optional<std::size_t> index)
         -> std::expected<FormattedJson, StarException> {
         if (index) {
             if (add)
@@ -165,13 +167,13 @@ Star::addOrSet(bool add, std::shared_ptr<::Star::json_path::Path> path, Formatte
         }
         return array.append(value);
     };
-    return path->apply(input, empty_path_op, object_op, array_op);
+    return path->apply(input, emptyPathOp, objectOp, arrayOp);
 }
 
 [[nodiscard]]
-std::expected<void, StarException>
-forEachFileRecursive(Logger& logger, String const& directory,
-                     std::function<std::expected<void, StarException>(String const&)> const& func) {
+std::expected<void, StarException> for_each_file_recursive(
+    Logger& logger, String const& directory,
+    std::function<std::expected<void, StarException>(String const&)> const& func) {
     auto entries = File::directory_entries(directory);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
@@ -191,7 +193,7 @@ forEachFileRecursive(Logger& logger, String const& directory,
             }
         }
         if (entry.second) {
-            auto visited = forEachFileRecursive(logger, filename, func);
+            auto visited = for_each_file_recursive(logger, filename, func);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
         } else {
@@ -203,20 +205,21 @@ forEachFileRecursive(Logger& logger, String const& directory,
     return {};
 }
 
-std::expected<StringList, StarException> Star::findFiles(Logger& logger,
-                                                         FindInput const& findArgs) {
+std::expected<StringList, StarException> Star::find_files(Logger& logger,
+                                                          FindInput const& findArgs) {
     StringList matches;
     auto visited =
-        forEachFileRecursive(logger, findArgs.directory,
-                             [&findArgs, &matches](
-                                 String const& filename) -> std::expected<void, StarException> {
-                                 auto matchesSuffix = filename.ends_with(findArgs.filenameSuffix);
-                                 if (!matchesSuffix)
-                                     return std::unexpected(std::move(matchesSuffix.error()));
-                                 if (*matchesSuffix)
-                                     matches.push_back(filename);
-                                 return {};
-                             });
+        for_each_file_recursive(logger, findArgs.directory,
+                                [&findArgs, &matches](
+                                    String const& filename) -> std::expected<void, StarException> {
+                                    auto matchesSuffix =
+                                        filename.ends_with(findArgs.filenameSuffix);
+                                    if (!matchesSuffix)
+                                        return std::unexpected(std::move(matchesSuffix.error()));
+                                    if (*matchesSuffix)
+                                        matches.push_back(filename);
+                                    return {};
+                                });
     if (!visited)
         return std::unexpected(std::move(visited.error()));
     return matches;
@@ -225,8 +228,8 @@ std::expected<StringList, StarException> Star::findFiles(Logger& logger,
 using JsonOutput = std::function<std::expected<void, StarException>(FormattedJson const&)>;
 
 [[nodiscard]]
-std::expected<void, StarException> forEachChild(FormattedJson const& parent,
-                                                JsonOutput const& output) {
+std::expected<void, StarException> for_each_child(FormattedJson const& parent,
+                                                  JsonOutput const& output) {
     if (parent.is_type(Json::Type::Object)) {
         auto object = parent.to_json().to_object();
         if (!object)
@@ -271,21 +274,21 @@ std::expected<void, StarException> process(JsonOutput const& output, Command con
                 return {};
             return std::unexpected(std::move(value.error()));
         }
-        auto emitted = get.children ? forEachChild(*value, output) : output(*value);
+        auto emitted = get.children ? for_each_child(*value, output) : output(*value);
         if (!emitted && get.opt && emitted.error().is<json_path::TraversalException>())
             return {};
         return emitted;
     }
     if (std::holds_alternative<SetCommand>(command)) {
         auto const& set = std::get<SetCommand>(command);
-        auto value = addOrSet(false, set.path, input, options.insertLocation, set.value);
+        auto value = add_or_set(false, set.path, input, options.insertLocation, set.value);
         if (!value)
             return std::unexpected(std::move(value.error()));
         return output(*value);
     }
     if (std::holds_alternative<AddCommand>(command)) {
         auto const& add = std::get<AddCommand>(command);
-        auto value = addOrSet(true, add.path, input, options.insertLocation, add.value);
+        auto value = add_or_set(true, add.path, input, options.insertLocation, add.value);
         if (!value)
             return std::unexpected(std::move(value.error()));
         return output(*value);
@@ -319,7 +322,7 @@ std::expected<void, StarException> process(Logger& logger, JsonOutput output,
     if (std::holds_alternative<FileInput>(input)) {
         files.push_back(std::get<FileInput>(input).filename);
     } else {
-        auto found = findFiles(logger, std::get<FindInput>(input));
+        auto found = find_files(logger, std::get<FindInput>(input));
         if (!found)
             return std::unexpected(std::move(found.error()));
         files = std::move(*found);
@@ -327,7 +330,7 @@ std::expected<void, StarException> process(Logger& logger, JsonOutput output,
     for (String const& file : files) {
         if (options.inPlace) {
             output = [&file](FormattedJson const& json) -> std::expected<void, StarException> {
-                auto repr = reprWithLineEnding(json);
+                auto repr = repr_with_line_ending(json);
                 if (!repr)
                     return std::unexpected(std::move(repr.error()));
                 return File::overwrite_file_with_rename(*repr, file);
@@ -343,13 +346,13 @@ std::expected<void, StarException> process(Logger& logger, JsonOutput output,
     return {};
 }
 
-std::shared_ptr<::Star::json_path::Path> parsePath(String const& path) {
+std::shared_ptr<::Star::json_path::Path> parse_path(String const& path) {
     if (path.utf8().starts_with("/"))
         return std::make_shared<json_path::Pointer>(path);
     return std::make_shared<json_path::QueryPath>(path);
 }
 
-std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parseGetPath(String const& path) {
+std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parse_get_path(String const& path) {
     auto text = path.utf8();
     bool children = false;
     if (text.ends_with("/*") || text.ends_with(".*")) {
@@ -359,11 +362,11 @@ std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parseGetPath(String co
         text.resize(text.size() - 3);
         children = true;
     }
-    return {parsePath(String(std::move(text))), children};
+    return {parse_path(String(std::move(text))), children};
 }
 
 [[nodiscard]]
-std::expected<std::optional<ParsedArgs>, StarException> parseArgs(int argc, char** argv) {
+std::expected<std::optional<ParsedArgs>, StarException> parse_args(int argc, char** argv) {
     ParsedArgs parsed;
     int next = 1;
     auto available = [&] { return argc - next; };
@@ -378,12 +381,12 @@ std::expected<std::optional<ParsedArgs>, StarException> parseArgs(int argc, char
         if (arg == "--get" || arg == "--opt") {
             if (!noCommand() || available() < 1)
                 return {};
-            auto [path, children] = parseGetPath(take());
+            auto [path, children] = parse_get_path(take());
             parsed.command = GetCommand{std::move(path), arg == "--opt", children};
         } else if (arg == "--set" || arg == "--add") {
             if (!noCommand() || available() < 2)
                 return {};
-            auto path = parsePath(take());
+            auto path = parse_path(take());
             auto value = FormattedJson::parse(take());
             if (!value)
                 return std::unexpected(std::move(value.error()));
@@ -394,7 +397,7 @@ std::expected<std::optional<ParsedArgs>, StarException> parseArgs(int argc, char
         } else if (arg == "--remove" || arg == "--edit") {
             if (!noCommand() || available() < 1)
                 return {};
-            auto path = parsePath(take());
+            auto path = parse_path(take());
             if (arg == "--remove")
                 parsed.command = RemoveCommand{std::move(path)};
             else
@@ -402,7 +405,7 @@ std::expected<std::optional<ParsedArgs>, StarException> parseArgs(int argc, char
         } else if (arg == "--editor-image") {
             if (available() < 1)
                 return {};
-            parsed.options.editorImages.push_back(parsePath(take()));
+            parsed.options.editorImages.push_back(parse_path(take()));
         } else if (arg == "--input") {
             if (available() < 1)
                 return {};
@@ -514,7 +517,7 @@ std::expected<std::optional<ParsedArgs>, StarException> parseArgs(int argc, char
 }
 
 [[nodiscard]]
-std::expected<String, StarException> readStdin() {
+std::expected<String, StarException> read_stdin() {
     String result;
     char buffer[1024];
     while (!std::feof(stdin)) {
@@ -529,7 +532,7 @@ std::expected<String, StarException> readStdin() {
 [[nodiscard]]
 std::expected<int, StarException> run(int argc, char** argv) {
     Logger logger;
-    auto parsed = parseArgs(argc, argv);
+    auto parsed = parse_args(argc, argv);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     if (!*parsed) {
@@ -587,16 +590,16 @@ std::expected<int, StarException> run(int argc, char** argv) {
                     parsedArgs.options, parsedArgs.inputs);
     }
     if (parsedArgs.inputs.empty()) {
-        auto input = readStdin();
+        auto input = read_stdin();
         if (!input)
             return std::unexpected(std::move(input.error()));
         auto processed =
-            process(output->toFunction(), parsedArgs.command, parsedArgs.options, *input);
+            process(output->to_function(), parsedArgs.command, parsedArgs.options, *input);
         if (!processed)
             return std::unexpected(std::move(processed.error()));
     } else {
         for (Input const& input : parsedArgs.inputs) {
-            auto processed = process(logger, output->toFunction(), parsedArgs.command,
+            auto processed = process(logger, output->to_function(), parsedArgs.command,
                                      parsedArgs.options, input);
             if (!processed)
                 return std::unexpected(std::move(processed.error()));

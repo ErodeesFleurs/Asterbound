@@ -21,12 +21,12 @@ import star.vector;
 using namespace Star;
 
 namespace {
-std::filesystem::path patchFsPath(String const& path) {
+std::filesystem::path patch_fs_path(String const& path) {
     return std::filesystem::path(path.utf8());
 }
 
 std::expected<void, StarException>
-writeJsonPatchFixture(String const& directory, String const& suffix, String const& patch) {
+write_json_patch_fixture(String const& directory, String const& suffix, String const& patch) {
     for (auto const& [name, contents] :
          std::array{std::pair{String("preload.config"), String("[]")},
                     std::pair{String("target.json"), String(R"({"base":true})")},
@@ -40,7 +40,7 @@ writeJsonPatchFixture(String const& directory, String const& suffix, String cons
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
-patchTestAssets(GameTest& fixture, String const& directory, Logger& logger) {
+patch_test_assets(GameTest& fixture, String const& directory, Logger& logger) {
     Assets::Settings settings{};
     settings.workerPoolSize = 1;
     settings.assetTimeToLive = 600;
@@ -64,28 +64,29 @@ struct PatchReadContext {
         if (!created)
             return std::unexpected(std::move(created.error()));
         directory = std::move(*created);
-        auto written = writeJsonPatchFixture(directory, suffix,
-                                             suffix == ".patch"
-                                                 ? String("{}")
-                                                 : String("function patch(data) return data end"));
+        auto written =
+            write_json_patch_fixture(directory, suffix,
+                                     suffix == ".patch"
+                                         ? String("{}")
+                                         : String("function patch(data) return data end"));
         if (!written)
             return std::unexpected(std::move(written.error()));
-        auto indexed = patchTestAssets(fixture, directory, logger);
+        auto indexed = patch_test_assets(fixture, directory, logger);
         if (!indexed)
             return std::unexpected(std::move(indexed.error()));
         assets = std::move(*indexed);
-        patch_path = File::relative_to(directory, "target.json" + suffix);
+        patchPath = File::relative_to(directory, "target.json" + suffix);
         return {};
     }
 
     String directory;
-    String patch_path;
+    String patchPath;
     Logger logger;
     std::shared_ptr<Assets> assets;
 };
 
 std::expected<void, StarException>
-writeImagePatchFixture(GameTest& fixture, String const& directory, String const& patch) {
+write_image_patch_fixture(GameTest& fixture, String const& directory, String const& patch) {
     auto written = File::write_file(String("[]"), File::relative_to(directory, "preload.config"));
     if (!written)
         return std::unexpected(std::move(written.error()));
@@ -116,8 +117,8 @@ writeImagePatchFixture(GameTest& fixture, String const& directory, String const&
 }
 
 std::expected<void, StarException>
-writePatchProvider(String const& directory,
-                   std::initializer_list<std::pair<String, String>> files) {
+write_patch_provider(String const& directory,
+                     std::initializer_list<std::pair<String, String>> files) {
     auto created = File::create_directory(directory);
     if (!created)
         return std::unexpected(std::move(created.error()));
@@ -130,18 +131,18 @@ writePatchProvider(String const& directory,
 }
 }  // namespace
 
-const GameTestRegistration shared_frame_files(
+const GameTestRegistration SHARED_FRAME_FILES(
     "AssetsTest", "UnpatchedFrameFilesShareAndParseErrorsRemainRetryable", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
-        ASSERT_TRUE(writePatchProvider(base, {{"preload.config", "[]"},
-                                              {"default.frames", "{}"},
-                                              {"broken.frames", "{broken"},
-                                              {"unique.frames", "{}"}}));
+        ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
+                                                {"default.frames", "{}"},
+                                                {"broken.frames", "{broken"},
+                                                {"unique.frames", "{}"}}));
         Logger logger;
-        auto assets = patchTestAssets(fixture, base, logger);
+        auto assets = patch_test_assets(fixture, base, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         auto first = (*assets)->image_frames("/first.png");
         ASSERT_TRUE(first && *first);
@@ -168,16 +169,16 @@ const GameTestRegistration shared_frame_files(
         EXPECT_NE(*reloaded, *first);
     });
 
-const GameTestRegistration stateful_frame_files(
+const GameTestRegistration STATEFUL_FRAME_FILES(
     "AssetsTest", "StatefulFramePatchesKeepPerImageExecutionAndRequestSpelling",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
-        ASSERT_TRUE(writePatchProvider(base, {{"preload.config", "[]"},
-                                              {"default.frames", "{}"},
-                                              {"default.frames.patch.lua", R"(
+        ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
+                                                {"default.frames", "{}"},
+                                                {"default.frames.patch.lua", R"(
         local calls = 0
         function patch(data, path)
           calls = calls + 1
@@ -186,7 +187,7 @@ const GameTestRegistration stateful_frame_files(
         end
       )"}}));
         Logger logger;
-        auto assets = patchTestAssets(fixture, base, logger);
+        auto assets = patch_test_assets(fixture, base, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         auto first = (*assets)->image_frames("/a.png");
         auto again = (*assets)->image_frames("/a.png");
@@ -199,14 +200,14 @@ const GameTestRegistration stateful_frame_files(
         EXPECT_TRUE((*mixed)->frames.contains("/DEFAULT.frames3"));
     });
 
-const GameTestRegistration catalog_frame_files(
+const GameTestRegistration CATALOG_FRAME_FILES(
     "AssetsTest", "LoadScriptsInvalidatePositiveNegativeAndPatchedFrameSelections",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto base = File::relative_to(*directory, "base");
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             base,
             {{"preload.config", "[]"},
              {"a.frames", "{}"},
@@ -232,14 +233,14 @@ const GameTestRegistration catalog_frame_files(
         assets.add("/post-load-ok.json", 'true')
       )"}}));
         Logger logger;
-        auto assets = patchTestAssets(fixture, base, logger);
+        auto assets = patch_test_assets(fixture, base, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         // A failing Lua assertion aborts its group but does not fail Assets::create.
         EXPECT_EQ((*assets)->asset_exists("/on-load-ok.json"), true);
         EXPECT_EQ((*assets)->asset_exists("/post-load-ok.json"), true);
     });
 
-const GameTestRegistration assetsRemovedLooseJsonPatches(
+const GameTestRegistration ASSETS_REMOVED_LOOSE_JSON_PATCHES(
     "AssetsPatchReadTest", "RemovedLooseJsonPatchesKeepBaseAndLaterPatch", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
@@ -249,9 +250,9 @@ const GameTestRegistration assetsRemovedLooseJsonPatches(
             auto patch = suffix == ".patch"
                              ? String(R"({"removed":true})")
                              : String("function patch(data) data.removed = true return data end");
-            ASSERT_TRUE(writeJsonPatchFixture(*directory, suffix, patch));
+            ASSERT_TRUE(write_json_patch_fixture(*directory, suffix, patch));
             Logger logger;
-            auto assets = patchTestAssets(fixture, *directory, logger);
+            auto assets = patch_test_assets(fixture, *directory, logger);
             ASSERT_TRUE(assets) << assets.error().what();
             // Removal happens only after Assets has indexed the genuine loose patch.
             ASSERT_TRUE(File::remove(File::relative_to(*directory, "target.json" + suffix)));
@@ -261,12 +262,12 @@ const GameTestRegistration assetsRemovedLooseJsonPatches(
         }
     });
 
-const GameTestRegistration assetsNestedPatchGroups(
+const GameTestRegistration ASSETS_NESTED_PATCH_GROUPS(
     "AssetsPatchReadTest", "NestedGroupsCommitOnlySuccessfulGroups", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        ASSERT_TRUE(writeJsonPatchFixture(*directory, ".patch", R"([
+        ASSERT_TRUE(write_json_patch_fixture(*directory, ".patch", R"([
       {"op":"add","path":"/before","value":true},
       [
         {"op":"add","path":"/discarded","value":true},
@@ -279,7 +280,7 @@ const GameTestRegistration assetsNestedPatchGroups(
       {"op":"add","path":"/after","value":true}
     ])"));
         Logger logger;
-        auto assets = patchTestAssets(fixture, *directory, logger);
+        auto assets = patch_test_assets(fixture, *directory, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         auto loaded = (*assets)->json("/target.json");
         ASSERT_TRUE(loaded) << loaded.error().what();
@@ -290,22 +291,22 @@ const GameTestRegistration assetsNestedPatchGroups(
                                            {"later", true}}));
     });
 
-const GameTestRegistration assetsRemovedCachedLuaPatch(
+const GameTestRegistration ASSETS_REMOVED_CACHED_LUA_PATCH(
     "AssetsPatchReadTest", "RemovedCachedLuaPatchIsNotInvokedForAnotherTarget",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
-            writeJsonPatchFixture(*directory, ".patch.lua",
-                                  "function patch(data) data.removed = true return data end"));
+            write_json_patch_fixture(*directory, ".patch.lua",
+                                     "function patch(data) data.removed = true return data end"));
         ASSERT_TRUE(File::write_file(String(R"({"warmup":true})"),
                                      File::relative_to(*directory, "warmup.json")));
         ASSERT_TRUE(File::write_file(
             String(R"([{"paths":["/warmup.json"],"patches":["/target.json.patch.lua"]}])"),
             File::relative_to(*directory, "zz-warmup.patchlist")));
         Logger logger;
-        auto assets = patchTestAssets(fixture, *directory, logger);
+        auto assets = patch_test_assets(fixture, *directory, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         auto warmup = (*assets)->json("/warmup.json");
         ASSERT_TRUE(warmup) << warmup.error().what();
@@ -317,7 +318,7 @@ const GameTestRegistration assetsRemovedCachedLuaPatch(
         EXPECT_EQ(*loaded, Json(JsonObject{{"base", true}, {"later", true}}));
     });
 
-const GameTestRegistration assetsPatchSyntaxAndRuntimeErrors(
+const GameTestRegistration ASSETS_PATCH_SYNTAX_AND_RUNTIME_ERRORS(
     "AssetsPatchReadTest", "JsonAndLuaSyntaxAndLuaRuntimeErrorsRemainFailures",
     [](GameTest& fixture) {
         for (auto const& [suffix, patch] :
@@ -331,9 +332,9 @@ const GameTestRegistration assetsPatchSyntaxAndRuntimeErrors(
             auto directory = File::temporary_directory(fixture.root().random());
             ASSERT_TRUE(directory);
             auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-            ASSERT_TRUE(writeJsonPatchFixture(*directory, suffix, patch));
+            ASSERT_TRUE(write_json_patch_fixture(*directory, suffix, patch));
             Logger logger;
-            auto assets = patchTestAssets(fixture, *directory, logger);
+            auto assets = patch_test_assets(fixture, *directory, logger);
             ASSERT_TRUE(assets) << assets.error().what();
             auto loaded = (*assets)->json("/target.json");
             ASSERT_FALSE(loaded);
@@ -341,17 +342,17 @@ const GameTestRegistration assetsPatchSyntaxAndRuntimeErrors(
         }
     });
 
-const GameTestRegistration assetsPatchReplacedWithDirectory(
+const GameTestRegistration ASSETS_PATCH_REPLACED_WITH_DIRECTORY(
     "AssetsPatchReadTest", "PatchReplacedWithDirectoryRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
             PatchReadContext setup;
             auto initialized = setup.init(fixture, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
-            auto const& patchPath = setup.patch_path;
+            auto const& patchPath = setup.patchPath;
             ASSERT_TRUE(File::remove(patchPath));
             std::error_code ec;
-            ASSERT_TRUE(std::filesystem::create_directory(patchFsPath(patchPath), ec))
+            ASSERT_TRUE(std::filesystem::create_directory(patch_fs_path(patchPath), ec))
                 << ec.message();
             auto loaded = setup.assets->json("/target.json");
             ASSERT_FALSE(loaded);
@@ -359,22 +360,22 @@ const GameTestRegistration assetsPatchReplacedWithDirectory(
         }
     });
 
-const GameTestRegistration assetsPatchReplacedWithBrokenSymlink(
+const GameTestRegistration ASSETS_PATCH_REPLACED_WITH_BROKEN_SYMLINK(
     "AssetsPatchReadTest", "PatchReplacedWithBrokenSymlinkRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
             PatchReadContext setup;
             auto initialized = setup.init(fixture, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
-            auto const& patchPath = setup.patch_path;
+            auto const& patchPath = setup.patchPath;
             ASSERT_TRUE(File::remove(patchPath));
             std::error_code ec;
-            std::filesystem::create_symlink(patchFsPath(File::relative_to(setup.directory,
-                                                                          "absent-link-target")),
-                                            patchFsPath(patchPath), ec);
+            std::filesystem::create_symlink(patch_fs_path(File::relative_to(setup.directory,
+                                                                            "absent-link-target")),
+                                            patch_fs_path(patchPath), ec);
             if (ec)
                 GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
-            auto status = std::filesystem::symlink_status(patchFsPath(patchPath), ec);
+            auto status = std::filesystem::symlink_status(patch_fs_path(patchPath), ec);
             ASSERT_FALSE(ec) << ec.message();
             ASSERT_TRUE(std::filesystem::is_symlink(status));
             auto loaded = setup.assets->json("/target.json");
@@ -383,14 +384,14 @@ const GameTestRegistration assetsPatchReplacedWithBrokenSymlink(
         }
     });
 
-const GameTestRegistration assetsUnreadablePatch(
+const GameTestRegistration ASSETS_UNREADABLE_PATCH(
     "AssetsPatchReadTest", "UnreadablePatchRemainsFailure", [](GameTest& fixture) {
         for (String const& suffix : {String(".patch"), String(".patch.lua")}) {
             SCOPED_TRACE(suffix.utf8());
             PatchReadContext setup;
             auto initialized = setup.init(fixture, suffix);
             ASSERT_TRUE(initialized) << initialized.error().what();
-            auto path = patchFsPath(setup.patch_path);
+            auto path = patch_fs_path(setup.patchPath);
             std::error_code ec;
             auto original = std::filesystem::status(path, ec).permissions();
             ASSERT_FALSE(ec) << ec.message();
@@ -403,7 +404,7 @@ const GameTestRegistration assetsUnreadablePatch(
             if (ec)
                 GTEST_SKIP() << "cannot remove file read permissions here: " << ec.message();
             // Root/CAP_DAC_OVERRIDE and some filesystems can still read a mode-000 file.
-            if (File::read_file(setup.patch_path))
+            if (File::read_file(setup.patchPath))
                 GTEST_SKIP() << "this process can still read a mode-000 patch";
             auto loaded = setup.assets->json("/target.json");
             ASSERT_FALSE(loaded);
@@ -411,17 +412,17 @@ const GameTestRegistration assetsUnreadablePatch(
         }
     });
 
-const GameTestRegistration assetsRemovedLooseImageLuaPatch(
+const GameTestRegistration ASSETS_REMOVED_LOOSE_IMAGE_LUA_PATCH(
     "AssetsPatchReadTest", "RemovedLooseImageLuaPatchKeepsPixelsAndLaterPatch",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
-            writeImagePatchFixture(fixture, *directory,
-                                   "function patch(image) return image:process('?flipx') end"));
+            write_image_patch_fixture(fixture, *directory,
+                                      "function patch(image) return image:process('?flipx') end"));
         Logger logger;
-        auto assets = patchTestAssets(fixture, *directory, logger);
+        auto assets = patch_test_assets(fixture, *directory, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_TRUE(File::remove(File::relative_to(*directory, "target.png.patch.lua")));
         auto loaded = (*assets)->image("/target.png");
@@ -435,7 +436,7 @@ const GameTestRegistration assetsRemovedLooseImageLuaPatch(
         EXPECT_EQ(*right, (Vec4B{255, 0, 0, 255}));
     });
 
-const GameTestRegistration assetsImageLuaPatchErrors(
+const GameTestRegistration ASSETS_IMAGE_LUA_PATCH_ERRORS(
     "AssetsPatchReadTest", "ImageLuaSyntaxAndRuntimeErrorsRemainFailures", [](GameTest& fixture) {
         for (String const& patch :
              {String("function patch(image) this is not Lua end"),
@@ -444,16 +445,16 @@ const GameTestRegistration assetsImageLuaPatchErrors(
             auto directory = File::temporary_directory(fixture.root().random());
             ASSERT_TRUE(directory);
             auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-            ASSERT_TRUE(writeImagePatchFixture(fixture, *directory, patch));
+            ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, patch));
             Logger logger;
-            auto assets = patchTestAssets(fixture, *directory, logger);
+            auto assets = patch_test_assets(fixture, *directory, logger);
             ASSERT_TRUE(assets) << assets.error().what();
             auto loaded = (*assets)->image("/target.png");
             ASSERT_FALSE(loaded);
         }
     });
 
-const GameTestRegistration assetsLuaPatchProvider(
+const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
     "AssetsPatchReadTest", "LuaPatchFailureUsesExecutingProviderInsteadOfOverriddenPath",
     [](GameTest& fixture) {
         for (bool image : {false, true}) {
@@ -483,9 +484,9 @@ const GameTestRegistration assetsLuaPatchProvider(
                     File::relative_to(*shadow, "_metadata")));
                 String pass = "function patch(value) return value end";
                 if (image) {
-                    ASSERT_TRUE(writeImagePatchFixture(fixture, *target, pass));
+                    ASSERT_TRUE(write_image_patch_fixture(fixture, *target, pass));
                 } else {
-                    ASSERT_TRUE(writeJsonPatchFixture(*target, ".patch.lua", pass));
+                    ASSERT_TRUE(write_json_patch_fixture(*target, ".patch.lua", pass));
                 }
                 String patchFile =
                     image ? String("target.png.patch.lua") : String("target.json.patch.lua");
@@ -564,7 +565,7 @@ const GameTestRegistration assetsLuaPatchProvider(
         }
     });
 
-const GameTestRegistration assetsMissingResourceSummary(
+const GameTestRegistration ASSETS_MISSING_RESOURCE_SUMMARY(
     "AssetsPatchReadTest", "MissingResourceKeepsUnderlyingReasonInStructuredSummary",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -573,7 +574,7 @@ const GameTestRegistration assetsMissingResourceSummary(
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;
-        auto assets = patchTestAssets(fixture, *directory, logger);
+        auto assets = patch_test_assets(fixture, *directory, logger);
         ASSERT_TRUE(assets) << assets.error().what();
         auto loaded = (*assets)->json("/missing-summary.json");
         ASSERT_FALSE(loaded);
@@ -586,7 +587,7 @@ const GameTestRegistration assetsMissingResourceSummary(
         EXPECT_TRUE(summary->patchProvider.empty());
     });
 
-const GameTestRegistration assetsSourceSpecificPatchReplacement(
+const GameTestRegistration ASSETS_SOURCE_SPECIFIC_PATCH_REPLACEMENT(
     "AssetsPatchReadTest", "SourceSpecificReplacementPreservesOrderAndSameContextReads",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -597,17 +598,17 @@ const GameTestRegistration assetsSourceSpecificPatchReplacement(
         auto shadow = File::relative_to(*directory, "shadow");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
-            writePatchProvider(base, {{"preload.config", "[]"},
-                                      {"target.json", R"({"trace":[]})"},
-                                      {"target.json.patch",
-                                       R"([{"op":"add","path":"/trace/-","value":"before"}])"}}));
-        ASSERT_TRUE(writePatchProvider(
+            write_patch_provider(base, {{"preload.config", "[]"},
+                                        {"target.json", R"({"trace":[]})"},
+                                        {"target.json.patch",
+                                         R"([{"op":"add","path":"/trace/-","value":"before"}])"}}));
+        ASSERT_TRUE(write_patch_provider(
             original,
             {{"_metadata", R"({"name":"original_provider"})"},
              {"shared.patch", R"([{"op":"add","path":"/trace/-","value":"original"}])"},
              {"zz.patchlist",
               R"([{"paths":["/target.json"],"patches":["/shared.patch","/shared.patch"]}])"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             shadow,
             {{"_metadata", R"({"name":"shadow_provider"})"},
              {"shared.patch", R"([{"op":"add","path":"/trace/-","value":"shadow"}])"},
@@ -618,7 +619,7 @@ const GameTestRegistration assetsSourceSpecificPatchReplacement(
       end)"},
              {"zz.patchlist",
               R"([{"paths":["/target.json"],"patches":["/shared.patch","/later.lua"]}])"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             repair,
             {{"_metadata", R"({"name":"repair_provider","scripts":{"postLoad":["/repair.lua"]}})"},
              {"repair.lua", R"(
@@ -671,7 +672,7 @@ const GameTestRegistration assetsSourceSpecificPatchReplacement(
         EXPECT_EQ(*loaded, *expected);
     });
 
-const GameTestRegistration assetsReplacePreviouslyFailedPatch(
+const GameTestRegistration ASSETS_REPLACE_PREVIOUSLY_FAILED_PATCH(
     "AssetsPatchReadTest", "SourceSpecificReplacementInvalidatesEarlierFailure",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -680,14 +681,14 @@ const GameTestRegistration assetsReplacePreviouslyFailedPatch(
         auto base = File::relative_to(*directory, "base");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
-            writePatchProvider(base,
-                               {{"preload.config", "[]"},
-                                {"target.json", R"({"base":true})"},
-                                {"target.json.patch.lua",
-                                 "function patch(data) error('replace_cached_failure') end"}}));
-        ASSERT_TRUE(writePatchProvider(repair, {{"_metadata",
-                                                 R"({"scripts":{"postLoad":["/repair.lua"]}})"},
-                                                {"repair.lua", R"(
+            write_patch_provider(base,
+                                 {{"preload.config", "[]"},
+                                  {"target.json", R"({"base":true})"},
+                                  {"target.json.patch.lua",
+                                   "function patch(data) error('replace_cached_failure') end"}}));
+        ASSERT_TRUE(write_patch_provider(repair, {{"_metadata",
+                                                   R"({"scripts":{"postLoad":["/repair.lua"]}})"},
+                                                  {"repair.lua", R"(
         local original = assets.origin("/target.json.patch.lua")
         assert(not pcall(assets.json, "/target.json"))
         assets.add("/replacement.lua", "function patch(data) data.repaired = true return data end")
@@ -707,7 +708,7 @@ const GameTestRegistration assetsReplacePreviouslyFailedPatch(
         EXPECT_EQ(*observed, Json(JsonObject{{"base", true}, {"repaired", true}}));
     });
 
-const GameTestRegistration assetsReplacementPatchProvider(
+const GameTestRegistration ASSETS_REPLACEMENT_PATCH_PROVIDER(
     "AssetsPatchReadTest", "ReplacementFailureUsesHeldReplacementProvider", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -715,9 +716,9 @@ const GameTestRegistration assetsReplacementPatchProvider(
         auto base = File::relative_to(*directory, "base");
         auto replacement = File::relative_to(*directory, "replacement");
         auto shadow = File::relative_to(*directory, "shadow");
-        ASSERT_TRUE(writePatchProvider(base, {{"preload.config", "[]"},
-                                              {"target.json", R"({"base":true})"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
+                                                {"target.json", R"({"base":true})"}}));
+        ASSERT_TRUE(write_patch_provider(
             replacement,
             {{"_metadata",
               R"({"name":"actual_replacement","friendlyName":"Actual replacement provider","scripts":{"onLoad":["/repair.lua"]}})"},
@@ -727,7 +728,7 @@ const GameTestRegistration assetsReplacementPatchProvider(
         local original = assets.origin("/target.json.patch.lua")
         assert(assets.patchReplace("/target.json", "/target.json.patch.lua", original, "/replacement.lua"))
       )"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             shadow,
             {{"_metadata",
               R"({"name":"unexecuted_shadow","friendlyName":"Unexecuted replacement shadow"})"},
@@ -759,14 +760,14 @@ const GameTestRegistration assetsReplacementPatchProvider(
         EXPECT_EQ(diagnostic.find("Unexecuted replacement shadow"), std::string_view::npos);
     });
 
-const GameTestRegistration assetsSourceBytesReadFailure(
+const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(
     "AssetsPatchReadTest", "SourceBytesReadFailureKeepsRequestedProvider", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             original,
             {{"_metadata", R"({"name":"raw_original","friendlyName":"Raw original provider"})"},
              {"preload.config", "[]"},
@@ -782,10 +783,10 @@ const GameTestRegistration assetsSourceBytesReadFailure(
         error("missing raw provider")
       end)"}}));
         ASSERT_TRUE(
-            writePatchProvider(shadow,
-                               {{"_metadata",
-                                 R"({"name":"raw_shadow","friendlyName":"Raw shadow provider"})"},
-                                {"raw.txt", "shadow bytes"}}));
+            write_patch_provider(shadow,
+                                 {{"_metadata",
+                                   R"({"name":"raw_shadow","friendlyName":"Raw shadow provider"})"},
+                                  {"raw.txt", "shadow bytes"}}));
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
@@ -807,7 +808,7 @@ const GameTestRegistration assetsSourceBytesReadFailure(
         EXPECT_EQ(diagnostic.find("Raw shadow provider"), std::string_view::npos);
     });
 
-const GameTestRegistration assetsRetargetSourceSpecificPatch(
+const GameTestRegistration ASSETS_RETARGET_SOURCE_SPECIFIC_PATCH(
     "AssetsPatchReadTest", "SourceSpecificRetargetAppendsAndPreservesForeignPatches",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -818,28 +819,28 @@ const GameTestRegistration assetsRetargetSourceSpecificPatch(
         auto foreign = File::relative_to(*directory, "foreign");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
-            writePatchProvider(base,
-                               {{"preload.config", "[]"},
-                                {"old.json", R"({"weights":{"old":1},"trace":[]})"},
-                                {"new.json", R"({"weights":{"new":1},"trace":[]})"},
-                                {"old.json.patch",
-                                 R"([{"op":"add","path":"/trace/-","value":"early-old"}])"},
-                                {"new.json.patch",
-                                 R"([{"op":"add","path":"/trace/-","value":"early-new"}])"}}));
-        ASSERT_TRUE(writePatchProvider(
+            write_patch_provider(base,
+                                 {{"preload.config", "[]"},
+                                  {"old.json", R"({"weights":{"old":1},"trace":[]})"},
+                                  {"new.json", R"({"weights":{"new":1},"trace":[]})"},
+                                  {"old.json.patch",
+                                   R"([{"op":"add","path":"/trace/-","value":"early-old"}])"},
+                                  {"new.json.patch",
+                                   R"([{"op":"add","path":"/trace/-","value":"early-new"}])"}}));
+        ASSERT_TRUE(write_patch_provider(
             original,
             {{"_metadata", R"({"name":"retarget_original"})"},
              {"disable.patch",
               R"([{"op":"replace","path":"/weights/old","value":0},{"op":"add","path":"/trace/-","value":"original"}])"},
              {"zz.patchlist",
               R"([{"paths":["/old.json"],"patches":["/disable.patch","/disable.patch"]}])"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             foreign, {{"disable.patch", R"([{"op":"add","path":"/trace/-","value":"foreign"}])"},
                       {"zz.patchlist",
                        R"([{"paths":["/old.json","/new.json"],"patches":["/disable.patch"]}])"}}));
-        ASSERT_TRUE(writePatchProvider(repair, {{"_metadata",
-                                                 R"({"scripts":{"postLoad":["/retarget.lua"]}})"},
-                                                {"retarget.lua", R"(
+        ASSERT_TRUE(write_patch_provider(repair, {{"_metadata",
+                                                   R"({"scripts":{"postLoad":["/retarget.lua"]}})"},
+                                                  {"retarget.lua", R"(
         local original
         for path, metadata in pairs(assets.sourcePaths(true)) do
           if metadata.name == "retarget_original" then original = path end
@@ -880,7 +881,7 @@ const GameTestRegistration assetsRetargetSourceSpecificPatch(
         EXPECT_EQ(*replacement, *expectedNew);
     });
 
-const GameTestRegistration assetsLoadScriptReplacement(
+const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT(
     "AssetsPatchReadTest", "LoadScriptReplacementPreservesDeclarationsAndProviderIsolation",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -889,7 +890,7 @@ const GameTestRegistration assetsLoadScriptReplacement(
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
         auto repair = File::relative_to(*directory, "repair");
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             original,
             {{"_metadata",
               R"({"name":"load_original","scripts":{"onLoad":["/already.lua"],"postLoad":["/first.lua","/shared-load.lua","/last.lua"]}})"},
@@ -901,11 +902,11 @@ const GameTestRegistration assetsLoadScriptReplacement(
              {"ordinary.lua", "error('ordinary game script must remain ordinary')"},
              {"replacement.lua",
               "error('indexed replacement must not run instead of newFiles')"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             shadow,
             {{"_metadata", R"({"name":"load_shadow","scripts":{"postLoad":["/shared-load.lua"]}})"},
              {"shared-load.lua", "assets.add('/shadow-load.json', {executed = true})"}}));
-        ASSERT_TRUE(writePatchProvider(
+        ASSERT_TRUE(write_patch_provider(
             repair,
             {{"_metadata",
               R"({"name":"load_repair","scripts":{"onLoad":["/setup.lua"],"postLoad":["/check.lua"]}})"},
@@ -957,7 +958,7 @@ const GameTestRegistration assetsLoadScriptReplacement(
                   "error('ordinary game script must remain ordinary')");
     });
 
-const GameTestRegistration assetsLoadScriptReplacementProvider(
+const GameTestRegistration ASSETS_LOAD_SCRIPT_REPLACEMENT_PROVIDER(
     "AssetsPatchReadTest", "LoadScriptReplacementFailureUsesHeldProviderAndKeepsFailurePolicy",
     [](GameTest& fixture) {
         for (bool syntax : {false, true}) {
@@ -968,14 +969,14 @@ const GameTestRegistration assetsLoadScriptReplacementProvider(
             auto original = File::relative_to(*directory, "original");
             auto replacement = File::relative_to(*directory, "replacement");
             auto shadow = File::relative_to(*directory, "shadow");
-            ASSERT_TRUE(writePatchProvider(
+            ASSERT_TRUE(write_patch_provider(
                 original,
                 {{"_metadata",
                   R"({"name":"load_target","scripts":{"postLoad":["/shared-load.lua","/skipped.lua"]}})"},
                  {"preload.config", "[]"},
                  {"shared-load.lua", "assets.add('/unexecuted-original.json', {})"},
                  {"skipped.lua", "assets.add('/skipped.json', {})"}}));
-            ASSERT_TRUE(writePatchProvider(
+            ASSERT_TRUE(write_patch_provider(
                 replacement,
                 {{"_metadata",
                   R"({"name":"actual_load_replacement","friendlyName":"Actual load replacement provider","scripts":{"onLoad":["/setup.lua"],"postLoad":["/check-skipped.lua"]}})"},
@@ -994,7 +995,7 @@ const GameTestRegistration assetsLoadScriptReplacementProvider(
           assert(not assets.loadScriptReplace(original, "/skipped.lua", "/replacement.lua"))
           assets.add("/skipped-check.json", {closed = true})
         )"}}));
-            ASSERT_TRUE(writePatchProvider(
+            ASSERT_TRUE(write_patch_provider(
                 shadow,
                 {{"_metadata",
                   R"({"name":"unexecuted_load_shadow","friendlyName":"Unexecuted load replacement shadow","scripts":{"postLoad":["/shared-load.lua"]}})"},
@@ -1045,7 +1046,7 @@ const GameTestRegistration assetsLoadScriptReplacementProvider(
         }
     });
 
-const GameTestRegistration assetsPackedSourceBytes(
+const GameTestRegistration ASSETS_PACKED_SOURCE_BYTES(
     "AssetsPatchReadTest", "SourceBytesPreservesExactPackedMembershipAndRawBinary",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1054,15 +1055,15 @@ const GameTestRegistration assetsPackedSourceBytes(
         auto original = File::relative_to(*directory, "original");
         auto shadow = File::relative_to(*directory, "shadow");
         auto packed = File::relative_to(*directory, "original.pak");
-        ASSERT_TRUE(writePatchProvider(original, {{"_metadata", R"({"name":"packed_original"})"},
-                                                  {"preload.config", "[]"},
-                                                  {"CaseSensitive.txt",
-                                                   String(std::string_view("one\0two", 7))}}));
+        ASSERT_TRUE(write_patch_provider(original, {{"_metadata", R"({"name":"packed_original"})"},
+                                                    {"preload.config", "[]"},
+                                                    {"CaseSensitive.txt",
+                                                     String(std::string_view("one\0two", 7))}}));
         ASSERT_TRUE(
-            writePatchProvider(shadow,
-                               {{"_metadata", R"({"scripts":{"postLoad":["/read-packed.lua"]}})"},
-                                {"CaseSensitive.txt", "shadow"},
-                                {"read-packed.lua", R"(
+            write_patch_provider(shadow,
+                                 {{"_metadata", R"({"scripts":{"postLoad":["/read-packed.lua"]}})"},
+                                  {"CaseSensitive.txt", "shadow"},
+                                  {"read-packed.lua", R"(
         local original
         for path, metadata in pairs(assets.sourcePaths(true)) do
           if metadata.name == "packed_original" then original = path end
@@ -1092,7 +1093,7 @@ const GameTestRegistration assetsPackedSourceBytes(
         EXPECT_EQ(*observed, Json(JsonObject{{"length", 7}, {"exact", true}}));
     });
 
-const GameTestRegistration guardedCollectionRepairs(
+const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
     "AssetsPatchReadTest", "CollectionRepairsKeepUnknownContentAndRejectPartialEdits",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1103,26 +1104,26 @@ const GameTestRegistration guardedCollectionRepairs(
         auto foreign = File::relative_to(*directory, "foreign");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
-            writePatchProvider(known, {{"_metadata", R"({"name":"fixture_known","version":"1"})"},
-                                       {"preload.config", "[]"},
-                                       {"accepted.json", "{\r\n\"value\":1\r\n}"},
-                                       {"changed.json", "{\n\"value\":3\n}"},
-                                       {"partial.json", "{\n\"value\":1\n}"}}));
-        ASSERT_TRUE(
-            writePatchProvider(future, {{"_metadata", R"({"name":"fixture_future","version":"2"})"},
-                                        {"future.json", "{\n\"value\":1\n}"}}));
-        ASSERT_TRUE(writePatchProvider(foreign, {{"_metadata",
-                                                  R"({"name":"fixture_foreign","version":"1"})"},
-                                                 {"foreign.json", "{\n\"value\":1\n}"}}));
+            write_patch_provider(known, {{"_metadata", R"({"name":"fixture_known","version":"1"})"},
+                                         {"preload.config", "[]"},
+                                         {"accepted.json", "{\r\n\"value\":1\r\n}"},
+                                         {"changed.json", "{\n\"value\":3\n}"},
+                                         {"partial.json", "{\n\"value\":1\n}"}}));
+        ASSERT_TRUE(write_patch_provider(future, {{"_metadata",
+                                                   R"({"name":"fixture_future","version":"2"})"},
+                                                  {"future.json", "{\n\"value\":1\n}"}}));
+        ASSERT_TRUE(write_patch_provider(foreign, {{"_metadata",
+                                                    R"({"name":"fixture_foreign","version":"1"})"},
+                                                   {"foreign.json", "{\n\"value\":1\n}"}}));
         auto bundled = fixture.root().assets();
         ASSERT_TRUE(bundled);
         auto loader = (*bundled)->bytes("/scripts/asterbound/compat/collection.lua");
         ASSERT_TRUE(loader);
         ASSERT_TRUE(
-            writePatchProvider(repair,
-                               {{"_metadata", R"({"scripts":{"onLoad":["/repair.lua"]}})"},
-                                {"repair.lua",
-                                 String(std::string_view((*loader)->begin(), (*loader)->end()))}}));
+            write_patch_provider(repair,
+                                 {{"_metadata", R"({"scripts":{"onLoad":["/repair.lua"]}})"},
+                                  {"repair.lua", String(std::string_view((*loader)->begin(),
+                                                                         (*loader)->end()))}}));
         for (std::string_view component :
              {"scripts", "scripts/asterbound", "scripts/asterbound/compat"})
             ASSERT_TRUE(File::create_directory(File::relative_to(repair, component)));

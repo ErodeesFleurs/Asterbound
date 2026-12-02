@@ -45,9 +45,9 @@ TEST(RectTest, CircleTouchesCornersAndCollapsedOrReversedEdges) {
     EXPECT_TRUE(reversed.intersects_circle({4, 4}, 4));
     EXPECT_TRUE(reversed.intersects_circle({8, 4}, 0));
     EXPECT_FALSE(reversed.intersects_circle({8, 4}, -1));
-    constexpr int low = std::numeric_limits<int>::lowest();
-    constexpr int high = std::numeric_limits<int>::max();
-    EXPECT_FALSE(RectI(low, 0, low, 0).intersects_circle({high, 0}, high));
+    constexpr int LOW = std::numeric_limits<int>::lowest();
+    constexpr int HIGH = std::numeric_limits<int>::max();
+    EXPECT_FALSE(RectI(LOW, 0, LOW, 0).intersects_circle({HIGH, 0}, HIGH));
 }
 
 TEST(RectTest, EdgeContactsKeepDirectedTimeAndMetadata) {
@@ -181,14 +181,14 @@ TEST(RectTest, ContainsPoint) {
 TEST(RectTest, EdgeIntersection) {
     RectF rect1 = {10, 10, 20, 20};
 
-    Line2F line0_1 = {{3, 3}, {4, 4}};
-    auto res = rect1.edge_intersection(line0_1);
+    Line2F line01 = {{3, 3}, {4, 4}};
+    auto res = rect1.edge_intersection(line01);
     EXPECT_FALSE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
 
-    Line2F line1_1 = {{9, 12}, {10, 12}};
-    res = rect1.edge_intersection(line1_1);
+    Line2F line11 = {{9, 12}, {10, 12}};
+    res = rect1.edge_intersection(line11);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_TRUE(res.glances);
@@ -196,8 +196,8 @@ TEST(RectTest, EdgeIntersection) {
     EXPECT_TRUE(std::fabs(res.point[1] - 12) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.t - 1.0f) < 0.0001f);
 
-    Line2F line1_2 = {{9, 12}, {11, 12}};
-    res = rect1.edge_intersection(line1_2);
+    Line2F line12 = {{9, 12}, {11, 12}};
+    res = rect1.edge_intersection(line12);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
@@ -205,8 +205,8 @@ TEST(RectTest, EdgeIntersection) {
     EXPECT_TRUE(std::fabs(res.point[1] - 12) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.t - 0.5f) < 0.0001f);
 
-    Line2F line1_3 = {{10, 12}, {11, 12}};
-    res = rect1.edge_intersection(line1_3);
+    Line2F line13 = {{10, 12}, {11, 12}};
+    res = rect1.edge_intersection(line13);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
@@ -214,124 +214,124 @@ TEST(RectTest, EdgeIntersection) {
     EXPECT_TRUE(std::fabs(res.point[1] - 12) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.t) < 0.0001f);
 
-    Line2F line1_4 = {{10, 12}, {10, 13}};
-    res = rect1.edge_intersection(line1_4);
+    Line2F line14 = {{10, 12}, {10, 13}};
+    res = rect1.edge_intersection(line14);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 12) < 0.0001f);
 
-    Line2F line2_1 = {{10, 10}, {11, 10}};
-    res = rect1.edge_intersection(line2_1);
+    Line2F line21 = {{10, 10}, {11, 10}};
+    res = rect1.edge_intersection(line21);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_2 = {{15, 9}, {20, 15}};
-    res = rect1.edge_intersection(line2_2);
+    Line2F line22 = {{15, 9}, {20, 15}};
+    res = rect1.edge_intersection(line22);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_3 = {{15, 9}, {21, 15}};
-    res = rect1.edge_intersection(line2_3);
+    Line2F line23 = {{15, 9}, {21, 15}};
+    res = rect1.edge_intersection(line23);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_4 = {{15, 10}, {21, 15}};
-    res = rect1.edge_intersection(line2_4);
+    Line2F line24 = {{15, 10}, {21, 15}};
+    res = rect1.edge_intersection(line24);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_5 = {{15, 11}, {20, 15}};
-    res = rect1.edge_intersection(line2_5);
+    Line2F line25 = {{15, 11}, {20, 15}};
+    res = rect1.edge_intersection(line25);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 20) < 0.0001f);
 
-    Line2F line2_6 = {{9, 9}, {11, 11}};
-    res = rect1.edge_intersection(line2_6);
+    Line2F line26 = {{9, 9}, {11, 11}};
+    res = rect1.edge_intersection(line26);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_7 = {{9, 11}, {11, 9}};
-    res = rect1.edge_intersection(line2_7);
+    Line2F line27 = {{9, 11}, {11, 9}};
+    res = rect1.edge_intersection(line27);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line2_8 = {{10, 10.5}, {10, 10}};
-    res = rect1.edge_intersection(line2_8);
+    Line2F line28 = {{10, 10.5}, {10, 10}};
+    res = rect1.edge_intersection(line28);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10.5) < 0.0001f);
 
-    Line2F line2_9 = {{10, 10}, {10, 10.5}};
-    res = rect1.edge_intersection(line2_9);
+    Line2F line29 = {{10, 10}, {10, 10.5}};
+    res = rect1.edge_intersection(line29);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line3_1 = {{10, 10}, {20, 10}};
-    res = rect1.edge_intersection(line3_1);
+    Line2F line31 = {{10, 10}, {20, 10}};
+    res = rect1.edge_intersection(line31);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line3_2 = {{9, 10}, {21, 10}};
-    res = rect1.edge_intersection(line3_2);
+    Line2F line32 = {{9, 10}, {21, 10}};
+    res = rect1.edge_intersection(line32);
     EXPECT_TRUE(res.intersects);
     EXPECT_TRUE(res.coincides);
     EXPECT_TRUE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line3_3 = {{9, 8}, {15, 20}};
-    res = rect1.edge_intersection(line3_3);
+    Line2F line33 = {{9, 8}, {15, 20}};
+    res = rect1.edge_intersection(line33);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line3_4 = {{9, 8}, {16, 22}};
-    res = rect1.edge_intersection(line3_4);
+    Line2F line34 = {{9, 8}, {16, 22}};
+    res = rect1.edge_intersection(line34);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line4_1 = {{9, 9}, {21, 21}};
-    res = rect1.edge_intersection(line4_1);
+    Line2F line41 = {{9, 9}, {21, 21}};
+    res = rect1.edge_intersection(line41);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
     EXPECT_TRUE(std::fabs(res.point[0] - 10) < 0.0001f);
     EXPECT_TRUE(std::fabs(res.point[1] - 10) < 0.0001f);
 
-    Line2F line4_2 = {{9, 21}, {21, 9}};
-    res = rect1.edge_intersection(line4_2);
+    Line2F line42 = {{9, 21}, {21, 9}};
+    res = rect1.edge_intersection(line42);
     EXPECT_TRUE(res.intersects);
     EXPECT_FALSE(res.coincides);
     EXPECT_FALSE(res.glances);
@@ -385,33 +385,33 @@ TEST(RectTest, ThreeDimensionalAspectAndCube) {
 }
 
 TEST(RectTest, IntegralCentersTruncateTowardZeroWithoutOverflow) {
-    constexpr int lo = std::numeric_limits<int>::lowest(), hi = std::numeric_limits<int>::max();
-    EXPECT_EQ(RectI(lo, hi - 1, lo + 1, hi).center(), Vec2I(lo + 1, hi - 1));
-    EXPECT_EQ(RectI(-2, hi, 1, lo).center(), Vec2I(0, 0));
-    constexpr unsigned uhi = std::numeric_limits<unsigned>::max();
-    EXPECT_EQ(RectU(uhi, 0, uhi - 1, uhi).center(), Vec2U(uhi - 1, uhi / 2));
+    constexpr int LO = std::numeric_limits<int>::lowest(), HI = std::numeric_limits<int>::max();
+    EXPECT_EQ(RectI(LO, HI - 1, LO + 1, HI).center(), Vec2I(LO + 1, HI - 1));
+    EXPECT_EQ(RectI(-2, HI, 1, LO).center(), Vec2I(0, 0));
+    constexpr unsigned UHI = std::numeric_limits<unsigned>::max();
+    EXPECT_EQ(RectU(UHI, 0, UHI - 1, UHI).center(), Vec2U(UHI - 1, UHI / 2));
     EXPECT_EQ(RectI::with_center({-3, 4}, {3, 5}), RectI(-4, 2, -2, 6));
-    RectI point(lo, hi, lo, hi);
-    point.set_center({hi, lo});
-    EXPECT_EQ(point, RectI(hi, lo, hi, lo));
+    RectI point(LO, HI, LO, HI);
+    point.set_center({HI, LO});
+    EXPECT_EQ(point, RectI(HI, LO, HI, LO));
 }
 
 TEST(RectTest, IntegralAspectHandlesFullWidthAndRejectsInvalidResultsAtomically) {
-    constexpr auto lo = std::numeric_limits<int>::lowest(), hi = std::numeric_limits<int>::max();
+    constexpr auto LO = std::numeric_limits<int>::lowest(), HI = std::numeric_limits<int>::max();
     auto full = RectI::inf();
     EXPECT_FALSE(full.set_aspect({1, 0}));
     EXPECT_FALSE(full.set_aspect({-1, 1}));
     EXPECT_FALSE(full.set_aspect({1, 2}));
     EXPECT_EQ(full, RectI::inf());
     ASSERT_TRUE(full.make_cube());
-    EXPECT_EQ(full, RectI(-hi, -hi, hi, hi));
+    EXPECT_EQ(full, RectI(-HI, -HI, HI, HI));
 
-    RectI shifted{lo, hi, hi, hi};
+    RectI shifted{LO, HI, HI, HI};
     EXPECT_FALSE(shifted.make_cube());
-    EXPECT_EQ(shifted, RectI(lo, hi, hi, hi));
-    RectU near_origin{0, 0, 8, 2};
-    EXPECT_FALSE(near_origin.make_cube());
-    EXPECT_EQ(near_origin, RectU(0, 0, 8, 2));
+    EXPECT_EQ(shifted, RectI(LO, HI, HI, HI));
+    RectU nearOrigin{0, 0, 8, 2};
+    EXPECT_FALSE(nearOrigin.make_cube());
+    EXPECT_EQ(nearOrigin, RectU(0, 0, 8, 2));
     RectI reversed{4, 0, 2, 5};
     EXPECT_FALSE(reversed.set_aspect({1, 1}));
     EXPECT_EQ(reversed, RectI(4, 0, 2, 5));
@@ -426,12 +426,12 @@ static_assert(has_directed_box_intersection<RectU>);
 
 TEST(RectTest, DirectedIntegerIntersectionWidensBeforeSubtracting) {
     RectI full = RectI::inf();
-    constexpr auto span = static_cast<std::intmax_t>(std::numeric_limits<int>::max()) -
+    constexpr auto SPAN = static_cast<std::intmax_t>(std::numeric_limits<int>::max()) -
                           static_cast<std::intmax_t>(std::numeric_limits<int>::lowest());
     auto tied = full.intersection(full);
     ASSERT_TRUE(tied.intersects);
     EXPECT_FALSE(tied.glances);
-    EXPECT_EQ(tied.overlap[0], -span);
+    EXPECT_EQ(tied.overlap[0], -SPAN);
     EXPECT_EQ(tied.overlap[1], 0);
 
     auto separated = RectU(2, 0, 3, 4).intersection(RectU(7, 0, 8, 4));

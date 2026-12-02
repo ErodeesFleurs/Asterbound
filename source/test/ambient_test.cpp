@@ -35,7 +35,7 @@ TEST(AmbientConfigTest, TrackConfiguration) {
     EXPECT_FALSE(AmbientTrackGroup::create(JsonObject{{"tracks", JsonArray{"valid", 42}}}));
 }
 
-const GameTestRegistration ambient_track_failure(
+const GameTestRegistration AMBIENT_TRACK_FAILURE(
     "AmbientTest", "FailedTrackDoesNotBlockNextSelection", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto assets = root.assets();
@@ -62,7 +62,7 @@ const GameTestRegistration ambient_track_failure(
     });
 
 const GameTestRegistration
-    ambient_voice_lifecycle("AmbientTest", "VoiceLifecycle", [](GameTest& fixture) {
+    AMBIENT_VOICE_LIFECYCLE("AmbientTest", "VoiceLifecycle", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto assets = root.assets();
         ASSERT_TRUE(assets);
@@ -97,9 +97,9 @@ const GameTestRegistration
         auto silent = manager.update_ambient({}, true);
         ASSERT_TRUE(silent);
         EXPECT_FALSE(*silent);
-        auto stable_weather = manager.update_weather(tracks);
-        ASSERT_TRUE(stable_weather);
-        EXPECT_FALSE(*stable_weather);
+        auto stableWeather = manager.update_weather(tracks);
+        ASSERT_TRUE(stableWeather);
+        EXPECT_FALSE(*stableWeather);
         std::array<std::int16_t, 2048> samples{};
         ASSERT_TRUE(mixer.read(samples, samples.size()));
         EXPECT_FALSE((*first)->finished());
@@ -114,7 +114,7 @@ const GameTestRegistration
         ASSERT_TRUE(mixer.read(samples, samples.size()));
         EXPECT_TRUE((*restarted)->finished());
         EXPECT_TRUE((*weather)->finished());
-        auto clear_weather = manager.update_weather({});
-        ASSERT_TRUE(clear_weather);
-        EXPECT_FALSE(*clear_weather);
+        auto clearWeather = manager.update_weather({});
+        ASSERT_TRUE(clearWeather);
+        EXPECT_FALSE(*clearWeather);
     });

@@ -30,14 +30,14 @@ public:
 
     // Load the given texture into the texture group if it is not loaded, and
     // return the texture pointer.
-    [[nodiscard]] std::expected<TexturePtr, StarException> loadTexture(AssetPath const& imagePath);
+    [[nodiscard]] std::expected<TexturePtr, StarException> load_texture(AssetPath const& imagePath);
 
     // If the texture is loaded and ready, returns the texture pointer, otherwise
     // queues the texture using Assets::try_image and returns nullptr.
-    [[nodiscard]] std::expected<TexturePtr, StarException> tryTexture(AssetPath const& imagePath);
+    [[nodiscard]] std::expected<TexturePtr, StarException> try_texture(AssetPath const& imagePath);
 
     // Has the texture been loaded?
-    bool textureLoaded(AssetPath const& imagePath) const;
+    bool texture_loaded(AssetPath const& imagePath) const;
 
     // Frees textures unused for textureTimeout milliseconds (configuration units).
     // Full scans are spaced by one tenth of that timeout, capped at one second.
@@ -48,18 +48,18 @@ private:
     // Returns the texture parameters.  If tryTexture is true, then returns none
     // if the texture is not loaded, and queues it, otherwise loads texture
     // immediately
-    [[nodiscard]] std::expected<TexturePtr, StarException> loadTexture(AssetPath const& imagePath,
-                                                                       bool tryTexture);
+    [[nodiscard]] std::expected<TexturePtr, StarException> load_texture_(AssetPath const& imagePath,
+                                                                         bool tryTexture);
 
-    Root& m_root;
-    std::shared_ptr<TextureGroup> m_textureGroup;
+    Root& root_;
+    std::shared_ptr<TextureGroup> textureGroup_;
     HashMap<AssetPath, std::pair<TexturePtr, std::chrono::time_point<std::chrono::steady_clock,
                                                                      std::chrono::milliseconds>>>
-        m_textureMap;
-    HashMap<std::shared_ptr<Image const>, TexturePtr> m_textureDeduplicationMap;
-    std::shared_ptr<TrackerListener> m_reload_tracker;
-    ListenerSubscription m_reload_subscription;
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_lastCleanup{};
+        textureMap_;
+    HashMap<std::shared_ptr<Image const>, TexturePtr> textureDeduplicationMap_;
+    std::shared_ptr<TrackerListener> reloadTracker_;
+    ListenerSubscription reloadSubscription_;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastCleanup_{};
 };
 
 }  // namespace Star

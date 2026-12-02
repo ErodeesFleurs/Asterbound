@@ -58,60 +58,60 @@ bool check_result(GameTest& test, quest_test_result auto const& result, std::str
 }
 
 const GameTestRegistration
-    legacy_wire("QuestDescriptorTest", "IndependentLegacyWireLayout", [](GameTest& test) {
+    LEGACY_WIRE("QuestDescriptorTest", "IndependentLegacyWireLayout", [](GameTest& test) {
         auto item = ItemDescriptor::create("woodenchair", 3, JsonObject{{"marker", "list"}});
         if (!check_result(test, item, "construct wire item"))
             return;
-        String const item_name("bandage"), npc_species("human"), npc_type("guard"),
-            monster_type("poptop");
-        Json const item_params = JsonObject{{"quality", 7}};
-        JsonObject const type_params{{"aggression", true}};
-        List<ItemDescriptor> const item_list{*item};
-        std::optional<String> const entity_id("host"), species("floran"), location_id("place");
+        String const itemName("bandage"), npcSpecies("human"), npcType("guard"),
+            monsterType("poptop");
+        Json const itemParams = JsonObject{{"quality", 7}};
+        JsonObject const typeParams{{"aggression", true}};
+        List<ItemDescriptor> const itemList{*item};
+        std::optional<String> const entityId("host"), species("floran"), locationId("place");
         std::optional<Gender> const gender(Gender::Female);
-        std::optional<std::uint64_t> const npc_seed(0xb020304050607080ull);
+        std::optional<std::uint64_t> const npcSeed(0xb020304050607080ull);
         RectF const region(-2.0f, 7.5f, 9.0f, 13.0f);
         CelestialCoordinate const coordinate(Vec3I(-81, 57, 29), 2, 4);
         Json const arbitrary = JsonObject{{"key", JsonArray{true, 18, "text"}}, {"type", "json"}};
         std::array<QuestParamDetail, 10> const details{std::monostate{},
-                                                       QuestItem{item_name, item_params},
+                                                       QuestItem{itemName, itemParams},
                                                        QuestItemTag("healing"),
-                                                       QuestItemList(item_list),
-                                                       QuestEntity{entity_id, species, gender},
-                                                       QuestLocation{location_id, region},
-                                                       QuestMonsterType{monster_type, type_params},
-                                                       QuestNpcType{npc_species, npc_type,
-                                                                    type_params, npc_seed},
+                                                       QuestItemList(itemList),
+                                                       QuestEntity{entityId, species, gender},
+                                                       QuestLocation{locationId, region},
+                                                       QuestMonsterType{monsterType, typeParams},
+                                                       QuestNpcType{npcSpecies, npcType, typeParams,
+                                                                    npcSeed},
                                                        QuestCoordinate{coordinate},
                                                        arbitrary};
         for (std::uint8_t tag = 0; tag < details.size(); ++tag) {
             QuestParam const param{details[tag], String("test name"), Json(JsonArray{"portrait"}),
                                    String("/quest-marker.png")};
-            auto emit_legacy_param = [&](DataStream& stream)
+            auto emitLegacyParam = [&](DataStream& stream)
                 -> std::expected<std::reference_wrapper<DataStream>, StarException> {
                 // Use only pre-existing primitive/container codecs: no QuestParamDetail or Quest field operators.
                 auto payload = stream << tag;
                 switch (tag) {
                     case 1:
-                        payload = payload << item_name << item_params;
+                        payload = payload << itemName << itemParams;
                         break;
                     case 2:
                         payload = payload << String("healing");
                         break;
                     case 3:
-                        payload = payload << item_list;
+                        payload = payload << itemList;
                         break;
                     case 4:
-                        payload = payload << entity_id << species << gender;
+                        payload = payload << entityId << species << gender;
                         break;
                     case 5:
-                        payload = payload << location_id << region;
+                        payload = payload << locationId << region;
                         break;
                     case 6:
-                        payload = payload << monster_type << type_params;
+                        payload = payload << monsterType << typeParams;
                         break;
                     case 7:
-                        payload = payload << npc_species << npc_type << type_params << npc_seed;
+                        payload = payload << npcSpecies << npcType << typeParams << npcSeed;
                         break;
                     case 8:
                         payload = payload << coordinate;
@@ -122,41 +122,41 @@ const GameTestRegistration
                 }
                 return payload << param.name << param.portrait << param.indicator;
             };
-            DataStreamBuffer legacy_param;
-            auto emitted = emit_legacy_param(legacy_param);
+            DataStreamBuffer legacyParam;
+            auto emitted = emitLegacyParam(legacyParam);
             auto actual = DataStreamBuffer::serialize(param);
             if (!check_result(test, emitted, "encode legacy parameter") ||
                 !check_result(test, actual, "encode native parameter"))
                 return;
             auto const arm = std::format("legacy parameter tag {}", tag);
-            test.check(*actual == legacy_param.data(), arm);
-            auto decoded = DataStreamBuffer::deserialize<QuestParam>(legacy_param.span());
+            test.check(*actual == legacyParam.data(), arm);
+            auto decoded = DataStreamBuffer::deserialize<QuestParam>(legacyParam.span());
             if (!check_result(test, decoded, arm) || !test.check(*decoded == param, arm))
                 return;
 
-            String const id("quest.instance"), template_id("quest.template"), key("key");
+            String const id("quest.instance"), templateId("quest.template"), key("key");
             std::uint64_t const seed = 0x7010203040506080ull;
             std::optional<String> const stagehand("staging.entity");
-            QuestArcDescriptor const arc{{QuestDescriptor{id, template_id, {{key, param}}, seed}},
+            QuestArcDescriptor const arc{{QuestDescriptor{id, templateId, {{key, param}}, seed}},
                                          stagehand};
-            DataStreamBuffer legacy_arc;
-            auto count = legacy_arc.write_vlq_u(1);
-            auto identity = legacy_arc << id << template_id;
-            auto params_count = legacy_arc.write_vlq_u(1);
-            auto parameter_key = legacy_arc << key;
-            auto parameter_bytes = emit_legacy_param(legacy_arc) << seed << stagehand;
+            DataStreamBuffer legacyArc;
+            auto count = legacyArc.write_vlq_u(1);
+            auto identity = legacyArc << id << templateId;
+            auto paramsCount = legacyArc.write_vlq_u(1);
+            auto parameterKey = legacyArc << key;
+            auto parameterBytes = emitLegacyParam(legacyArc) << seed << stagehand;
             if (!check_result(test, count, "encode legacy arc count") ||
                 !check_result(test, identity, "encode legacy IDs") ||
-                !check_result(test, params_count, "encode legacy parameter count") ||
-                !check_result(test, parameter_key, "encode legacy parameter key") ||
-                !check_result(test, parameter_bytes, "encode legacy parameter, seed and stagehand"))
+                !check_result(test, paramsCount, "encode legacy parameter count") ||
+                !check_result(test, parameterKey, "encode legacy parameter key") ||
+                !check_result(test, parameterBytes, "encode legacy parameter, seed and stagehand"))
                 return;
-            auto actual_arc = DataStreamBuffer::serialize(arc);
-            auto decoded_arc = DataStreamBuffer::deserialize<QuestArcDescriptor>(legacy_arc.span());
-            if (!check_result(test, actual_arc, "encode arc") ||
-                !check_result(test, decoded_arc, "decode old arc"))
+            auto actualArc = DataStreamBuffer::serialize(arc);
+            auto decodedArc = DataStreamBuffer::deserialize<QuestArcDescriptor>(legacyArc.span());
+            if (!check_result(test, actualArc, "encode arc") ||
+                !check_result(test, decodedArc, "decode old arc"))
                 return;
-            test.check(*actual_arc == legacy_arc.data() && *decoded_arc == arc,
+            test.check(*actualArc == legacyArc.data() && *decodedArc == arc,
                        std::format("legacy arc with arm {}", tag));
         }
     });
@@ -170,7 +170,7 @@ test_root(GameTest& test, String const& directory,
     for (auto const& [name, contents] : files)
         if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
             return std::unexpected(std::move(written.error()));
-    auto settings = test.rootSettings();
+    auto settings = test.root_settings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile.reset();
@@ -208,13 +208,13 @@ attach_quest_player(Root& root, WorldServer& world, String const& directory) {
 }
 
 const GameTestRegistration
-    offer_identity("QuestManagerTest", "OfferAndRetirementIdentity", [](GameTest& test) {
+    OFFER_IDENTITY("QuestManagerTest", "OfferAndRetirementIdentity", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!check_result(test, directory, "create isolated quest world"))
             return;
         auto cleanup = make_scope_exit(
             [&] { check_result(test, File::remove_all(*directory), "remove quest world"); });
-        auto root_result = test_root(
+        auto rootResult = test_root(
             test, *directory,
             {{"player.config.patch",
               R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
@@ -240,9 +240,9 @@ const GameTestRegistration
         end
       end
     )"}});
-        if (!check_result(test, root_result, "create isolated Root"))
+        if (!check_result(test, rootResult, "create isolated Root"))
             return;
-        auto& root = **root_result;
+        auto& root = **rootResult;
         auto file = File::ephemeral_file(root.random());
         if (!check_result(test, file, "create world file"))
             return;
@@ -272,28 +272,28 @@ const GameTestRegistration
         auto manager = (*player)->quest_manager();
         class QuestSink final : public LogSink {
         public:
-            explicit QuestSink(QuestManager& manager) : m_manager(manager) {}
+            explicit QuestSink(QuestManager& manager) : manager_(manager) {}
             std::expected<void, StarException> log(std::string_view message,
                                                    LogLevel level) override {
                 if (level == LogLevel::Info && message.contains("reject quest preparation"))
                     return std::unexpected(StarException("quest preparation unavailable"));
                 if (level == LogLevel::Info && message.contains("retire during questFail"))
-                    return m_manager.update(0);
+                    return manager_.update(0);
                 return {};
             }
         private:
-            QuestManager& m_manager;
+            QuestManager& manager_;
         };
         auto sink = std::make_shared<QuestSink>(*manager);
         root.logger().add_sink(sink);
         auto remove = make_scope_exit([&] { root.logger().remove_sink(sink); });
-        auto make_quest = [&](String id, String template_id) {
-            QuestArcDescriptor arc{{QuestDescriptor{std::move(id), std::move(template_id), {}, 41}},
+        auto makeQuest = [&](String id, String templateId) {
+            QuestArcDescriptor arc{{QuestDescriptor{std::move(id), std::move(templateId), {}, 41}},
                                    {}};
             return Quest::create(root, arc, 0, **player);
         };
-        auto old = make_quest("same", "successor");
-        auto candidate = make_quest("same", "identity");
+        auto old = makeQuest("same", "successor");
+        auto candidate = makeQuest("same", "identity");
         if (!check_result(test, old, "create original") ||
             !check_result(test, candidate, "create candidate") ||
             !check_result(test, manager->offer(*old), "publish original"))
@@ -332,31 +332,30 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
-    disk_rng("QuestDescriptorTest", "NestedDiskWrappersAndLegacySeedDraws", [](GameTest& test) {
+    DISK_RNG("QuestDescriptorTest", "NestedDiskWrappersAndLegacySeedDraws", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!check_result(test, directory, "create private disk fixture"))
             return;
         auto cleanup = make_scope_exit(
             [&] { check_result(test, File::remove_all(*directory), "remove disk fixture"); });
-        auto root_result = test_root(test, *directory);
-        if (!check_result(test, root_result, "create deterministic Root"))
+        auto rootResult = test_root(test, *directory);
+        if (!check_result(test, rootResult, "create deterministic Root"))
             return;
-        auto& root = **root_result;
+        auto& root = **rootResult;
         // Warm versioning before testing the descriptor stream rather than Root initialization.
         auto versions = root.versioning_database();
         if (!check_result(test, versions, "load versioning database"))
             return;
         JsonObject const
-            rich_params{{"item", JsonObject{{"type", "item"}, {"item", "bandage"}}},
-                        {"list",
-                         JsonObject{{"type", "itemList"},
-                                    {"items", JsonArray{"torch", JsonArray{"bandage", 3}}}}},
-                        {"raw", JsonObject{{"type", "json"},
-                                           {"name", "old"},
-                                           {"portrait", "old"},
-                                           {"indicator", "old"},
-                                           {"arbitrary",
-                                            JsonArray{false, JsonObject{{"nested", "kept"}}}}}}};
+            richParams{{"item", JsonObject{{"type", "item"}, {"item", "bandage"}}},
+                       {"list", JsonObject{{"type", "itemList"},
+                                           {"items", JsonArray{"torch", JsonArray{"bandage", 3}}}}},
+                       {"raw", JsonObject{{"type", "json"},
+                                          {"name", "old"},
+                                          {"portrait", "old"},
+                                          {"indicator", "old"},
+                                          {"arbitrary",
+                                           JsonArray{false, JsonObject{{"nested", "kept"}}}}}}};
         Json const input = JsonObject{{"stagehandUniqueId", "stagehand"},
                                       {"quests", JsonArray{"short-form",
                                                            JsonObject{{"questId", "implicit"},
@@ -364,11 +363,11 @@ const GameTestRegistration
                                                                       {"parameters", JsonObject{}}},
                                                            JsonObject{{"questId", "explicit"},
                                                                       {"templateId", "template"},
-                                                                      {"parameters", rich_params},
+                                                                      {"parameters", richParams},
                                                                       {"seed", 263u}}}}};
-        constexpr std::uint64_t random_seed = 0xa5a2a67889e4ull;
-        RandomSource expected(random_seed);
-        root.random().seed(random_seed);
+        constexpr std::uint64_t RANDOM_SEED = 0xa5a2a67889e4ull;
+        RandomSource expected(RANDOM_SEED);
+        root.random().seed(RANDOM_SEED);
         auto arc = QuestArcDescriptor::from_json(root, input);
         if (!check_result(test, arc, "parse mixed-form quest arc") ||
             !test.check(arc->quests.size() == 3, "arc order and size"))
@@ -395,37 +394,37 @@ const GameTestRegistration
         if (!check_result(test, ordinary, "emit ordinary JSON") ||
             !check_result(test, disk, "emit disk JSON"))
             return;
-        auto const raw_json = ordinary->query("quests[2].parameters.raw");
-        test.check(raw_json == Json(JsonObject{{"type", "json"},
-                                               {"name", "current name"},
-                                               {"portrait", Json()},
-                                               {"indicator", "current indicator"},
-                                               {"arbitrary",
-                                                JsonArray{false, JsonObject{{"nested", "kept"}}}}}),
+        auto const rawJson = ordinary->query("quests[2].parameters.raw");
+        test.check(rawJson == Json(JsonObject{{"type", "json"},
+                                              {"name", "current name"},
+                                              {"portrait", Json()},
+                                              {"indicator", "current indicator"},
+                                              {"arbitrary",
+                                               JsonArray{false, JsonObject{{"nested", "kept"}}}}}),
                    "opaque JSON preserves arbitrary keys but current metadata takes precedence");
         test.check(ordinary->query("quests[2].parameters.item.item.name") == Json("bandage"),
                    "ordinary JSON item is not wrapped");
-        auto disk_arc = VersionedJson::from_json(*disk);
-        if (!check_result(test, disk_arc, "read disk arc wrapper"))
+        auto diskArc = VersionedJson::from_json(*disk);
+        if (!check_result(test, diskArc, "read disk arc wrapper"))
             return;
-        auto disk_quest = disk_arc->content.query("quests[2]").and_then(VersionedJson::from_json);
-        if (!check_result(test, disk_quest, "read nested disk descriptor wrapper"))
+        auto diskQuest = diskArc->content.query("quests[2]").and_then(VersionedJson::from_json);
+        if (!check_result(test, diskQuest, "read nested disk descriptor wrapper"))
             return;
-        auto disk_item =
-            disk_quest->content.query("parameters.item.item").and_then(VersionedJson::from_json);
-        auto disk_list_item = disk_quest->content.query("parameters.list.items[1]")
-                                  .and_then(VersionedJson::from_json);
-        if (!check_result(test, disk_item, "read nested disk item wrapper") ||
-            !check_result(test, disk_list_item, "read wrapped list item"))
+        auto diskItem =
+            diskQuest->content.query("parameters.item.item").and_then(VersionedJson::from_json);
+        auto diskListItem =
+            diskQuest->content.query("parameters.list.items[1]").and_then(VersionedJson::from_json);
+        if (!check_result(test, diskItem, "read nested disk item wrapper") ||
+            !check_result(test, diskListItem, "read wrapped list item"))
             return;
-        test.check(disk_arc->identifier == "QuestArcDescriptor" &&
-                       disk_quest->identifier == "QuestDescriptor" &&
-                       disk_item->identifier == "Item" && disk_list_item->identifier == "Item" &&
-                       disk_list_item->content.get_uint("count") == std::uint64_t{3},
+        test.check(diskArc->identifier == "QuestArcDescriptor" &&
+                       diskQuest->identifier == "QuestDescriptor" &&
+                       diskItem->identifier == "Item" && diskListItem->identifier == "Item" &&
+                       diskListItem->content.get_uint("count") == std::uint64_t{3},
                    "disk preserves all versioned layers and list count");
 
-        root.random().seed(random_seed);
-        expected.seed(random_seed);
+        root.random().seed(RANDOM_SEED);
+        expected.seed(RANDOM_SEED);
         auto loaded = QuestArcDescriptor::disk_load(root, *disk);
         if (!check_result(test, loaded, "restore nested versioned arc"))
             return;
@@ -433,19 +432,19 @@ const GameTestRegistration
             (void)expected.next_u64();
         test.check(root.random().next_u64() == expected.next_u64(),
                    "disk loading draws once per explicitly seeded descriptor");
-        auto loaded_json = loaded->to_json();
-        auto loaded_disk = loaded->disk_store(root);
-        test.check(loaded_json && *loaded_json == *ordinary && loaded_disk && *loaded_disk == *disk,
+        auto loadedJson = loaded->to_json();
+        auto loadedDisk = loaded->disk_store(root);
+        test.check(loadedJson && *loadedJson == *ordinary && loadedDisk && *loadedDisk == *disk,
                    "disk and ordinary JSON semantics survive restore");
     });
 
-const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIndicators", [](GameTest& test) {
+const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIndicators", [](GameTest& test) {
     auto directory = File::temporary_directory(test.root().random());
     if (!check_result(test, directory, "create private quest runtime fixture"))
         return;
     auto cleanup = make_scope_exit(
         [&] { check_result(test, File::remove_all(*directory), "remove runtime fixture"); });
-    auto root_result = test_root(
+    auto rootResult = test_root(
         test, *directory,
         {{"player.config.patch",
           R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
@@ -500,9 +499,9 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
           return true
         end
       )"}});
-    if (!check_result(test, root_result, "create runtime Root"))
+    if (!check_result(test, rootResult, "create runtime Root"))
         return;
-    auto& root = **root_result;
+    auto& root = **rootResult;
     auto file = File::ephemeral_file(root.random());
     if (!check_result(test, file, "create world backing file"))
         return;
@@ -535,9 +534,9 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
                                 {"templateId", "descriptor-required"},
                                 {"seed", 913u},
                                 {"parameters", JsonObject{}}}};
-    Json const arc_json =
+    Json const arcJson =
         JsonObject{{"quests", std::move(stages)}, {"stagehandUniqueId", "runtime-stagehand"}};
-    auto arc = QuestArcDescriptor::from_json(root, arc_json);
+    auto arc = QuestArcDescriptor::from_json(root, arcJson);
     auto objects = root.object_database();
     if (!check_result(test, arc, "parse runtime arc") ||
         !check_result(test, objects, "load object catalog"))
@@ -546,36 +545,36 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
         (*objects)->create_object("stoneteleporter",
                                   JsonObject{{"scripts", JsonArray{}},
                                              {"offeredQuests",
-                                              JsonArray{"missing-template", arc_json}},
+                                              JsonArray{"missing-template", arcJson}},
                                              {"questIndicatorPosition", JsonArray{3, 4}}});
     if (!check_result(test, publisher, "create real arc publisher") || !*publisher ||
         !check_result(test, (*publisher)->set_tile_position({64, 53}), "position publisher"))
         return;
     test.check(manager->can_start(*arc) == false, "late arc prerequisite blocks the whole arc");
-    auto before_grant = manager->get_quest_indicator(*publisher);
-    if (!check_result(test, before_grant, "scan ineligible offers"))
+    auto beforeGrant = manager->get_quest_indicator(*publisher);
+    if (!check_result(test, beforeGrant, "scan ineligible offers"))
         return;
-    test.check(!*before_grant, "publisher has no eligible offer before grant");
+    test.check(!*beforeGrant, "publisher has no eligible offer before grant");
     auto required = ItemDescriptor::create("copperbar", 17u);
     if (!check_result(test, required, "construct required item") ||
         !check_result(test, (*player)->give_item(*required), "grant live prerequisite"))
         return;
     test.check(manager->can_start(*arc) == true, "eligibility reads live inventory");
-    auto after_grant = manager->get_quest_indicator(*publisher);
+    auto afterGrant = manager->get_quest_indicator(*publisher);
     auto position = (*publisher)->quest_indicator_position();
     auto assets = root.assets();
-    if (!check_result(test, after_grant, "scan eligible offers") ||
+    if (!check_result(test, afterGrant, "scan eligible offers") ||
         !check_result(test, position, "get object indicator anchor") ||
         !check_result(test, assets, "load configured indicator image") ||
-        !test.check(after_grant->has_value(), "show eligible publisher indicator"))
+        !test.check(afterGrant->has_value(), "show eligible publisher indicator"))
         return;
     auto image = (*assets)
                      ->json("/quests/quests.config:indicators.questgiver.image")
                      .and_then([](Json const& value) { return value.to_string(); });
     if (!check_result(test, image, "read questgiver image"))
         return;
-    auto const& [offered_image, offered_position] = **after_grant;
-    test.check(offered_image == *image && offered_position == *position,
+    auto const& [offeredImage, offeredPosition] = **afterGrant;
+    test.check(offeredImage == *image && offeredPosition == *position,
                "offer picks the expected image and object anchor");
 
     auto initial = arc->to_json();
@@ -593,10 +592,10 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     test.check(lua->has_value() && std::holds_alternative<LuaBoolean>(**lua) &&
                    std::get<LuaBoolean>(**lua),
                "Lua observes stable descriptors, seed, and separate mutable runtime parameters");
-    auto after_offer = manager->get_quest_indicator(*publisher);
-    if (!check_result(test, after_offer, "scan retired offer"))
+    auto afterOffer = manager->get_quest_indicator(*publisher);
+    if (!check_result(test, afterOffer, "scan retired offer"))
         return;
-    test.check(!*after_offer, "started quest retires the repeated offer");
+    test.check(!*afterOffer, "started quest retires the repeated offer");
     auto store = (*quest)->disk_store();
     if (!check_result(test, store, "persist live quest"))
         return;
@@ -604,10 +603,10 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     if (!check_result(test, loaded, "restore live quest"))
         return;
     auto original = (*loaded)->quest_arc_descriptor().to_json();
-    auto runtime_param = (*loaded)->parameters().find_ref("payload");
+    auto runtimeParam = (*loaded)->parameters().find_ref("payload");
     auto changed =
-        runtime_param
-            ? runtime_param->get().to_json()
+        runtimeParam
+            ? runtimeParam->get().to_json()
             : std::expected<Json, StarException>(std::unexpected(StarException("missing payload")));
     test.check(original && *original == *initial && changed &&
                    changed->get_string("value") == String("runtime changed"),
@@ -643,19 +642,19 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     }
 
     // The old set traversal, not the Lua array order, decides which lookup or match wins.
-    StringList lua_order{"order-a", "order-b", "order-c"};
+    StringList luaOrder{"order-a", "order-b", "order-c"};
     StringList order;
     for (;;) {
-        order = StringSet::from(lua_order).values();
-        if (order.front() != lua_order.front())
+        order = StringSet::from(luaOrder).values();
+        if (order.front() != luaOrder.front())
             break;
-        if (!std::ranges::next_permutation(lua_order).found) {
+        if (!std::ranges::next_permutation(luaOrder).found) {
             test.check(false, "the indicator fixture needs differing set and Lua array orders");
             return;
         }
     }
     (*player)->set_generic_property("questIndicatorProbe",
-                                    JsonArray{lua_order[0], lua_order[1], lua_order[2]});
+                                    JsonArray{luaOrder[0], luaOrder[1], luaOrder[2]});
     auto ordered = (*quest)->call_script("ordered_indicators", {});
     if (!check_result(test, ordered, "install legacy indicator set") ||
         !test.check(*ordered && std::holds_alternative<LuaBoolean>(**ordered) &&
@@ -672,10 +671,10 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
                                                  {},
                                                  {},
                                                  "/first.png"});
-    auto first_match = (*quest)->custom_indicator(*chair);
-    if (!check_result(test, first_match, "scan two matches before a missing parameter"))
+    auto firstMatch = (*quest)->custom_indicator(*chair);
+    if (!check_result(test, firstMatch, "scan two matches before a missing parameter"))
         return;
-    test.check(*first_match == String("/first.png"),
+    test.check(*firstMatch == String("/first.png"),
                "first match wins and the later missing parameter is not read");
 
     auto portraits = (*quest)->call_script("check_portraits", {});
@@ -691,38 +690,38 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
         return;
     auto sample = (*preview)->quest_descriptor().parameters.find_ref("sample");
     auto giver = (*preview)->parameters().find_ref("questGiver");
-    auto preview_player = (*preview)->parameters().find_ref("player");
-    if (!test.check(sample && giver && preview_player && sample->get().portrait,
+    auto previewPlayer = (*preview)->parameters().find_ref("player");
+    if (!test.check(sample && giver && previewPlayer && sample->get().portrait,
                     "preview fills the example and both actors"))
         return;
     auto layers = sample->get().portrait->to_array();
     if (!check_result(test, layers, "decode preview portrait layers"))
         return;
     test.check(!layers->empty() && sample->get().portrait == giver->get().portrait &&
-                   sample->get().portrait == preview_player->get().portrait,
+                   sample->get().portrait == previewPlayer->get().portrait,
                "preview exports the same full-player portrait for the example and both actors");
     if (!check_result(test, manager->preview_dialog(*preview, "offer"),
                       "lease the preview without custom portraits"))
         return;
-    auto preview_view = manager->pending_dialog("preview");
-    if (!check_result(test, preview_view, "export the preview dialog"))
+    auto previewView = manager->pending_dialog("preview");
+    if (!check_result(test, previewView, "export the preview dialog"))
         return;
-    test.check(preview_view->get_array("portrait") == JsonArray{} &&
-                   preview_view->get_array("objectivePortrait") == JsonArray{},
+    test.check(previewView->get_array("portrait") == JsonArray{} &&
+                   previewView->get_array("objectivePortrait") == JsonArray{},
                "preview dialog keeps both absent layers as empty arrays");
-    auto preview_token = preview_view->get_uint("token");
-    if (!check_result(test, preview_token, "read absent-portrait preview token") ||
-        !check_result(test, manager->finish_dialog(*preview_token, "close"),
+    auto previewToken = previewView->get_uint("token");
+    if (!check_result(test, previewToken, "read absent-portrait preview token") ||
+        !check_result(test, manager->finish_dialog(*previewToken, "close"),
                       "close the first preview") ||
         !check_result(test, manager->preview_dialog(*quest, "offer"),
                       "lease the explicitly empty portraits"))
         return;
-    auto empty_view = manager->pending_dialog("preview");
-    if (!check_result(test, empty_view, "export explicitly empty preview layers"))
+    auto emptyView = manager->pending_dialog("preview");
+    if (!check_result(test, emptyView, "export explicitly empty preview layers"))
         return;
-    test.check(empty_view->get_string("id") == String("runtime-0") &&
-                   empty_view->get_array("portrait") == JsonArray{} &&
-                   empty_view->get_array("objectivePortrait") == JsonArray{},
+    test.check(emptyView->get_string("id") == String("runtime-0") &&
+                   emptyView->get_array("portrait") == JsonArray{} &&
+                   emptyView->get_array("objectivePortrait") == JsonArray{},
                "preview dialog keeps explicitly empty layers as arrays too");
 
     auto replacement = File::write_file(
@@ -741,7 +740,7 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
 });
 
 const GameTestRegistration
-    reward_completion("QuestInstanceTest", "RewardsResumeWithoutReplay", [](GameTest& test) {
+    REWARD_COMPLETION("QuestInstanceTest", "RewardsResumeWithoutReplay", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!check_result(test, directory, "create private quest completion fixture"))
             return;
@@ -751,7 +750,7 @@ const GameTestRegistration
                           File::create_directories(File::relative_to(*directory, "assets/quests")),
                           "create initial quest patch directory"))
             return;
-        auto root_result =
+        auto rootResult =
             test_root(test, *directory,
                       {{"player.config.patch",
                         R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
@@ -802,9 +801,9 @@ const GameTestRegistration
         end
       end
     )"}});
-        if (!check_result(test, root_result, "create isolated completion Root"))
+        if (!check_result(test, rootResult, "create isolated completion Root"))
             return;
-        auto& root = **root_result;
+        auto& root = **rootResult;
         auto file = File::ephemeral_file(root.random());
         if (!check_result(test, file, "create completion world backing file"))
             return;
@@ -841,7 +840,7 @@ const GameTestRegistration
             !check_result(test, manager->offer(*quest), "start completion quest"))
             return;
         manager->set_as_tracked((*quest)->quest_id());
-        auto reward_revision = (*quest)->rewards_revision();
+        auto rewardRevision = (*quest)->rewards_revision();
         auto lua = (*quest)->call_script("check_add_reward", {});
         if (!check_result(test, lua, "invoke real Lua reward API") ||
             !test.check(*lua && std::holds_alternative<LuaBoolean>(**lua) &&
@@ -849,22 +848,22 @@ const GameTestRegistration
                         "Lua raises specific null and overflow errors rather than accepting either "
                         "reward") ||
             !test.check((*quest)->money() == 17 && (*quest)->rewards().size() == 2 &&
-                            (*quest)->rewards_revision() == reward_revision,
+                            (*quest)->rewards_revision() == rewardRevision,
                         "rejected additions leave the accumulated total and item snapshot intact"))
             return;
 
         auto record = (*quest)->disk_store().and_then(VersionedJson::from_json);
         if (!check_result(test, record, "read saved active quest payload"))
             return;
-        auto saved_rewards = record->content.get_array("rewards");
-        if (!check_result(test, saved_rewards, "read saved reward slots") ||
-            !test.check(saved_rewards->size() == 2, "disk store contains both reward slots"))
+        auto savedRewards = record->content.get_array("rewards");
+        if (!check_result(test, savedRewards, "read saved reward slots") ||
+            !test.check(savedRewards->size() == 2, "disk store contains both reward slots"))
             return;
-        saved_rewards->insert(saved_rewards->begin() + 1, Json{});
-        auto legacy_content = record->content.set("rewards", std::move(*saved_rewards));
-        if (!check_result(test, legacy_content, "add a real legacy null slot"))
+        savedRewards->insert(savedRewards->begin() + 1, Json{});
+        auto legacyContent = record->content.set("rewards", std::move(*savedRewards));
+        if (!check_result(test, legacyContent, "add a real legacy null slot"))
             return;
-        record->content = std::move(*legacy_content);
+        record->content = std::move(*legacyContent);
         auto legacy = Quest::disk_load(root, record->to_json());
         if (!check_result(test, legacy, "load quest record with historical null reward slot"))
             return;
@@ -878,13 +877,13 @@ const GameTestRegistration
         auto versions = root.versioning_database();
         if (!check_result(test, versions, "load item versioning for the malformed reward"))
             return;
-        auto encoded_null = ItemDescriptor{}.disk_store(**versions);
-        if (!check_result(test, encoded_null, "wrap an empty descriptor as a non-null item record"))
+        auto encodedNull = ItemDescriptor{}.disk_store(**versions);
+        if (!check_result(test, encodedNull, "wrap an empty descriptor as a non-null item record"))
             return;
-        auto invalid_content = record->content.set("rewards", JsonArray{std::move(*encoded_null)});
-        if (!check_result(test, invalid_content, "replace rewards with a wrapped empty item"))
+        auto invalidContent = record->content.set("rewards", JsonArray{std::move(*encodedNull)});
+        if (!check_result(test, invalidContent, "replace rewards with a wrapped empty item"))
             return;
-        record->content = std::move(*invalid_content);
+        record->content = std::move(*invalidContent);
         test.check(!Quest::disk_load(root, record->to_json()),
                    "reject a non-null item record that resolves to null");
 
@@ -893,27 +892,27 @@ const GameTestRegistration
         if (!check_result(test, bandage, "construct first inventory probe") ||
             !check_result(test, copper, "construct second inventory probe"))
             return;
-        auto bandage_before = (*player)->has_count_of_item(*bandage);
-        auto copper_before = (*player)->has_count_of_item(*copper);
-        auto money_before = inventory->currency("money");
-        auto count_is = [&](String const& property, int count) {
+        auto bandageBefore = (*player)->has_count_of_item(*bandage);
+        auto copperBefore = (*player)->has_count_of_item(*copper);
+        auto moneyBefore = inventory->currency("money");
+        auto countIs = [&](String const& property, int count) {
             return (*player)->get_generic_property(property) == Json(count);
         };
-        auto granted_items_once = [&] {
-            return (*player)->has_count_of_item(*bandage) == bandage_before + 2 &&
-                   (*player)->has_count_of_item(*copper) == copper_before + 4;
+        auto grantedItemsOnce = [&] {
+            return (*player)->has_count_of_item(*bandage) == bandageBefore + 2 &&
+                   (*player)->has_count_of_item(*copper) == copperBefore + 4;
         };
-        auto callbacks_ran_once = [&] {
-            return count_is("completionCalls", 1) && count_is("completionTeardowns", 1) &&
+        auto callbacksRanOnce = [&] {
+            return countIs("completionCalls", 1) && countIs("completionTeardowns", 1) &&
                    (*player)->get_generic_property("completionReentered") == Json(true);
         };
 
-        auto wallet_fault = (*quest)->complete(2);
-        if (!test.check(!wallet_fault, "invalid native wallet config escapes completion") ||
-            !test.check(granted_items_once() && inventory->currency("money") == money_before,
+        auto walletFault = (*quest)->complete(2);
+        if (!test.check(!walletFault, "invalid native wallet config escapes completion") ||
+            !test.check(grantedItemsOnce() && inventory->currency("money") == moneyBefore,
                         "native wallet failure occurs after real item payout but before "
                         "currency") ||
-            !test.check(callbacks_ran_once() && (*quest)->state() == QuestState::Complete,
+            !test.check(callbacksRanOnce() && (*quest)->state() == QuestState::Complete,
                         "reentrant complete, fail and abandon leave the outer transition in "
                         "control") ||
             !check_result(test, manager->update(0),
@@ -923,19 +922,19 @@ const GameTestRegistration
                         "pending ephemeral quest retains its allocation and tracking"))
             return;
 
-        auto repaired_wallet =
+        auto repairedWallet =
             File::write_file(String("[]"),
                              File::relative_to(*directory, "assets/currencies.config.patch"));
-        if (!check_result(test, repaired_wallet, "repair only the wallet asset") ||
+        if (!check_result(test, repairedWallet, "repair only the wallet asset") ||
             !check_result(test, root.reload(), "reload the repaired wallet"))
             return;
-        auto followup_fault = (*quest)->complete();
-        if (!test.check(!followup_fault && std::string_view(followup_fault.error().what())
-                                               .contains("resolved to null"),
+        auto followupFault = (*quest)->complete();
+        if (!test.check(!followupFault && std::string_view(followupFault.error().what())
+                                              .contains("resolved to null"),
                         "in-process retry advances to the chosen follow-up and propagates its "
                         "construction failure") ||
-            !test.check(granted_items_once() && inventory->currency("money") == money_before + 17 &&
-                            callbacks_ran_once(),
+            !test.check(grantedItemsOnce() && inventory->currency("money") == moneyBefore + 17 &&
+                            callbacksRanOnce(),
                         "in-process retry pays currency but neither regifts items nor reruns "
                         "callbacks") ||
             !test.check(!manager->find_quest("reward-second") &&
@@ -944,11 +943,11 @@ const GameTestRegistration
             return;
 
         auto pending = manager->disk_store();
-        auto repaired_followup = File::write_file(
+        auto repairedFollowup = File::write_file(
             String(R"({"id":"reward-last","script":"/reward-proof.lua","showAcceptDialog":false})"),
             File::relative_to(*directory, "assets/reward-last.questtemplate"));
         if (!check_result(test, pending, "save the pending completion after both payouts") ||
-            !check_result(test, repaired_followup, "repair the selected follow-up asset") ||
+            !check_result(test, repairedFollowup, "repair the selected follow-up asset") ||
             !check_result(test, root.reload(), "reload the repaired follow-up") ||
             !check_result(test, manager->uninit(), "detach saved quest instances") ||
             !check_result(test, manager->disk_load(*pending),
@@ -969,30 +968,30 @@ const GameTestRegistration
         test.check(!manager->find_quest("reward-second") &&
                        manager->tracked_quest_id() == String("reward-third"),
                    "repeat does not publish a different successor or steal tracking");
-        test.check(granted_items_once() && inventory->currency("money") == money_before + 17 &&
-                       callbacks_ran_once() && count_is("completionFollowups", 1),
+        test.check(grantedItemsOnce() && inventory->currency("money") == moneyBefore + 17 &&
+                       callbacksRanOnce() && countIs("completionFollowups", 1),
                    "reloaded and repeated completion do not replay payout or callbacks");
-        auto restored_arc = followup->quest_arc_descriptor().to_json();
-        auto expected_arc = arc.to_json();
-        if (!check_result(test, restored_arc, "encode the restored arc") ||
-            !check_result(test, expected_arc, "encode the original arc"))
+        auto restoredArc = followup->quest_arc_descriptor().to_json();
+        auto expectedArc = arc.to_json();
+        if (!check_result(test, restoredArc, "encode the restored arc") ||
+            !check_result(test, expectedArc, "encode the original arc"))
             return;
         test.check(&resumed->quest_arc_descriptor() == &followup->quest_arc_descriptor() &&
-                       *restored_arc == *expected_arc,
+                       *restoredArc == *expectedArc,
                    "the restored quest and its follow-up own the same authoritative arc");
-        auto first_param = resumed->parameters().find_ref("probe");
-        auto next_param = followup->parameters().find_ref("probe");
-        if (!test.check(first_param && next_param,
+        auto firstParam = resumed->parameters().find_ref("probe");
+        auto nextParam = followup->parameters().find_ref("probe");
+        if (!test.check(firstParam && nextParam,
                         "provide independent live parameters for both advances of a shared arc"))
             return;
-        auto first_value = first_param->get().to_json().and_then(
+        auto firstValue = firstParam->get().to_json().and_then(
             [](Json const& param) { return param.get_string("value"); });
-        auto next_value = next_param->get().to_json();
-        auto expected_value = probe.to_json();
-        if (!check_result(test, next_value, "encode the live successor parameter") ||
-            !check_result(test, expected_value, "encode the original successor parameter"))
+        auto nextValue = nextParam->get().to_json();
+        auto expectedValue = probe.to_json();
+        if (!check_result(test, nextValue, "encode the live successor parameter") ||
+            !check_result(test, expectedValue, "encode the original successor parameter"))
             return;
-        test.check(first_value == String("updated") && *next_value == *expected_value,
+        test.check(firstValue == String("updated") && *nextValue == *expectedValue,
                    "a completion script edit persists on its own stage without changing the "
                    "follow-up");
 
@@ -1003,25 +1002,25 @@ const GameTestRegistration
         if (!check_result(test, progress, "inspect the finalized save shape") ||
             !test.check(!*progress, "finished quest uses the legacy completed shape"))
             return;
-        auto reloaded_complete = Quest::disk_load(root, finished->to_json());
-        if (!check_result(test, reloaded_complete, "load the legacy-shaped completed quest") ||
-            !check_result(test, (*reloaded_complete)->init(**player, **world, {}),
+        auto reloadedComplete = Quest::disk_load(root, finished->to_json());
+        if (!check_result(test, reloadedComplete, "load the legacy-shaped completed quest") ||
+            !check_result(test, (*reloadedComplete)->init(**player, **world, {}),
                           "attach the completed quest"))
             return;
-        auto detach_complete = make_scope_exit([&] {
-            check_result(test, (*reloaded_complete)->uninit(), "detach the completed quest");
+        auto detachComplete = make_scope_exit([&] {
+            check_result(test, (*reloadedComplete)->uninit(), "detach the completed quest");
         });
-        if (!check_result(test, (*reloaded_complete)->complete(1),
+        if (!check_result(test, (*reloadedComplete)->complete(1),
                           "repeat a completed quest after a second load"))
             return;
-        test.check(granted_items_once() && inventory->currency("money") == money_before + 17 &&
-                       callbacks_ran_once() && count_is("completionFollowups", 1) &&
+        test.check(grantedItemsOnce() && inventory->currency("money") == moneyBefore + 17 &&
+                       callbacksRanOnce() && countIs("completionFollowups", 1) &&
                        manager->find_quest("reward-third") == followup &&
                        !manager->find_quest("reward-second"),
                    "a saved completed quest is terminal, not an unpaid legacy quest");
     });
 
-const GameTestRegistration manager_disk(
+const GameTestRegistration MANAGER_DISK(
     "QuestDescriptorTest", "ManagerDiskLoadTransactionAndLegacySeeds", [](GameTest& test) {
         auto directory = File::temporary_directory(test.root().random());
         if (!check_result(test, directory, "create private manager disk fixture"))
@@ -1034,30 +1033,30 @@ const GameTestRegistration manager_disk(
                               File::relative_to(*directory, "assets/versioning")),
                           "create private versioning asset directory"))
             return;
-        auto base_versions = test.root().versioning_database();
-        if (!check_result(test, base_versions, "load baseline versioning"))
+        auto baseVersions = test.root().versioning_database();
+        if (!check_result(test, baseVersions, "load baseline versioning"))
             return;
-        auto base_item = (*base_versions)->make_current_versioned_json("Item", JsonObject{});
-        if (!check_result(test, base_item, "read existing Item version"))
+        auto baseItem = (*baseVersions)->make_current_versioned_json("Item", JsonObject{});
+        if (!check_result(test, baseItem, "read existing Item version"))
             return;
-        auto migration_script =
-            String(std::format("versioning/Item_{}_questdiskproof_0_1.lua", base_item->version));
-        auto root_result =
+        auto migrationScript =
+            String(std::format("versioning/Item_{}_questdiskproof_0_1.lua", baseItem->version));
+        auto rootResult =
             test_root(test, *directory,
                       {{"player.config.patch",
                         R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
                        {"manager-disk.questtemplate", R"({"id":"manager-disk"})"},
                        {"versioning/subVersioning.config.patch",
                         R"([{"op":"add","path":"/Item","value":{"questdiskproof":1}}])"},
-                       {std::move(migration_script), R"(
+                       {std::move(migrationScript), R"(
         function update(item)
           item.parameters.questDiskProof = sb.makeUuid()
           return item
         end
       )"}});
-        if (!check_result(test, root_result, "create manager disk Root"))
+        if (!check_result(test, rootResult, "create manager disk Root"))
             return;
-        auto& root = **root_result;
+        auto& root = **rootResult;
         auto factory = root.player_factory();
         if (!check_result(test, factory, "load player factory"))
             return;
@@ -1077,71 +1076,70 @@ const GameTestRegistration manager_disk(
                 ->make_current_versioned_json(identifier, fields)
                 .transform(&VersionedJson::to_json);
         };
-        auto stage = [&](String const& id, String const& template_id, std::optional<Json> seed = {},
+        auto stage = [&](String const& id, String const& templateId, std::optional<Json> seed = {},
                          Json parameters = JsonObject{}) {
             JsonObject fields{{"questId", id},
-                              {"templateId", template_id},
+                              {"templateId", templateId},
                               {"parameters", std::move(parameters)}};
             if (seed)
                 fields.set("seed", std::move(*seed));
             return wrap("QuestDescriptor", std::move(fields));
         };
-        auto quest_record = [&](JsonArray stages, Json state,
-                                std::size_t arc_position =
-                                    0) -> std::expected<Json, StarException> {
+        auto questRecord = [&](JsonArray stages, Json state,
+                               std::size_t arcPosition = 0) -> std::expected<Json, StarException> {
             auto arc = wrap("QuestArcDescriptor", JsonObject{{"quests", std::move(stages)},
                                                              {"stagehandUniqueId", "fixture"}});
             if (!arc)
                 return std::unexpected(std::move(arc.error()));
             return wrap("Quest", JsonObject{{"state", std::move(state)},
                                             {"arc", std::move(*arc)},
-                                            {"arcPos", arc_position},
+                                            {"arcPos", arcPosition},
                                             {"parameters", JsonObject{}},
                                             {"money", 0},
                                             {"rewards", JsonArray{}},
                                             {"lastUpdatedOn", 31}});
         };
-        auto explicit_stage = stage("tracked", "manager-disk", Json(723u));
-        auto missing_seed = stage("implicit", "manager-disk");
-        auto null_seed = stage("null", "manager-disk", Json{});
-        auto secondary_stage = stage("secondary", "manager-disk");
-        auto missing_template = stage("removed", "removed-manager-disk-template");
-        if (!check_result(test, explicit_stage, "wrap explicitly seeded stage") ||
-            !check_result(test, missing_seed, "wrap implicitly seeded stage") ||
-            !check_result(test, null_seed, "wrap null-seeded stage") ||
-            !check_result(test, secondary_stage, "wrap secondary stage") ||
-            !check_result(test, missing_template, "wrap missing-template stage"))
+        auto explicitStage = stage("tracked", "manager-disk", Json(723u));
+        auto missingSeed = stage("implicit", "manager-disk");
+        auto nullSeed = stage("null", "manager-disk", Json{});
+        auto secondaryStage = stage("secondary", "manager-disk");
+        auto missingTemplate = stage("removed", "removed-manager-disk-template");
+        if (!check_result(test, explicitStage, "wrap explicitly seeded stage") ||
+            !check_result(test, missingSeed, "wrap implicitly seeded stage") ||
+            !check_result(test, nullSeed, "wrap null-seeded stage") ||
+            !check_result(test, secondaryStage, "wrap secondary stage") ||
+            !check_result(test, missingTemplate, "wrap missing-template stage"))
             return;
-        auto tracked_record =
-            quest_record(JsonArray{*explicit_stage, *missing_seed, *null_seed}, "Active");
-        auto secondary_record = quest_record(JsonArray{*secondary_stage}, "Active");
-        auto skipped_record = quest_record(JsonArray{*missing_seed, *missing_template}, false, 99);
-        if (!check_result(test, tracked_record, "wrap tracked quest") ||
-            !check_result(test, secondary_record, "wrap secondary quest") ||
-            !check_result(test, skipped_record, "wrap skipped quest"))
+        auto trackedRecord =
+            questRecord(JsonArray{*explicitStage, *missingSeed, *nullSeed}, "Active");
+        auto secondaryRecord = questRecord(JsonArray{*secondaryStage}, "Active");
+        auto skippedRecord = questRecord(JsonArray{*missingSeed, *missingTemplate}, false, 99);
+        if (!check_result(test, trackedRecord, "wrap tracked quest") ||
+            !check_result(test, secondaryRecord, "wrap secondary quest") ||
+            !check_result(test, skippedRecord, "wrap skipped quest"))
             return;
-        Json const input = JsonObject{{"quests", JsonObject{{"tracked", *tracked_record},
-                                                            {"secondary", *secondary_record},
-                                                            {"removed", *skipped_record}}},
+        Json const input = JsonObject{{"quests", JsonObject{{"tracked", *trackedRecord},
+                                                            {"secondary", *secondaryRecord},
+                                                            {"removed", *skippedRecord}}},
                                       {"currentQuest", "tracked"}};
-        auto input_records =
+        auto inputRecords =
             input.get("quests").and_then([](Json const& value) { return value.iterate_object(); });
-        if (!check_result(test, input_records, "read actual record iteration order"))
+        if (!check_result(test, inputRecords, "read actual record iteration order"))
             return;
 
-        constexpr std::uint64_t seed = 0xac4b1938562971u;
-        RandomService expected(seed);
-        std::uint64_t implicit_seed = 0, null_seed_draw = 0, secondary_seed = 0;
-        for (auto const& entry : *input_records) {
+        constexpr std::uint64_t SEED = 0xac4b1938562971u;
+        RandomService expected(SEED);
+        std::uint64_t implicitSeed = 0, nullSeedDraw = 0, secondarySeed = 0;
+        for (auto const& entry : *inputRecords) {
             auto const& id = entry.first;
             if (id == "tracked") {
                 for (int i = 0; i != 4; ++i)
                     (void)expected.next_u64();
-                implicit_seed = expected.next_u64();
-                null_seed_draw = expected.next_u64();
+                implicitSeed = expected.next_u64();
+                nullSeedDraw = expected.next_u64();
             } else if (id == "secondary") {
                 (void)expected.next_u64();
-                secondary_seed = expected.next_u64();
+                secondarySeed = expected.next_u64();
             } else {
                 // Includes the stage after the first valid template and stops before
                 // state validation or the second round of default draws.
@@ -1149,7 +1147,7 @@ const GameTestRegistration manager_disk(
                 (void)expected.next_u64();
             }
         }
-        root.random().seed(seed);
+        root.random().seed(SEED);
         auto loaded = manager->disk_load(input);
         if (!check_result(test, loaded, "restore manager disk fixture"))
             return;
@@ -1167,9 +1165,9 @@ const GameTestRegistration manager_disk(
             return;
         test.check(arc.stagehandUniqueId == String("fixture"), "restore the arc stagehand");
         test.check(arc.quests[0].seed == 723u, "preserve explicit seed");
-        test.check(arc.quests[1].seed == implicit_seed, "absent seed takes the second-pass draw");
-        test.check(arc.quests[2].seed == null_seed_draw, "null seed takes the second-pass draw");
-        test.check(secondary->quest_descriptor().seed == secondary_seed,
+        test.check(arc.quests[1].seed == implicitSeed, "absent seed takes the second-pass draw");
+        test.check(arc.quests[2].seed == nullSeedDraw, "null seed takes the second-pass draw");
+        test.check(secondary->quest_descriptor().seed == secondarySeed,
                    "preserve draw order across records");
 
         if (!check_result(test, manager->preview_dialog(tracked, "complete"),
@@ -1186,14 +1184,14 @@ const GameTestRegistration manager_disk(
             return;
         test.check(before->get_string("currentQuest") == String("tracked"),
                    "preserve the currentQuest disk field");
-        root.random().seed(seed);
-        expected.seed(seed);
+        root.random().seed(SEED);
+        expected.seed(SEED);
         for (int i = 0; i != 6; ++i)
             (void)expected.next_u64();
-        auto invalid_current =
-            manager->disk_load(JsonObject{{"quests", JsonObject{{"tracked", *tracked_record}}},
+        auto invalidCurrent =
+            manager->disk_load(JsonObject{{"quests", JsonObject{{"tracked", *trackedRecord}}},
                                           {"currentQuest", true}});
-        test.check(!invalid_current, "reject a non-string currentQuest");
+        test.check(!invalidCurrent, "reject a non-string currentQuest");
         test.check(root.random().next_u64() == expected.next_u64(),
                    "validate currentQuest after the legacy draws");
         test.check(manager->find_quest("tracked") == tracked &&
@@ -1207,21 +1205,20 @@ const GameTestRegistration manager_disk(
             return;
         test.check(*after == *before, "invalid currentQuest preserves subsequent disk output");
 
-        auto invalid_state = quest_record(JsonArray{*missing_seed}, false);
-        auto invalid_position = quest_record(JsonArray{*missing_seed}, "Active", 1);
-        auto malformed_stage = stage("malformed", "manager-disk", {}, false);
-        if (!check_result(test, invalid_state, "wrap malformed-state quest") ||
-            !check_result(test, invalid_position, "wrap out-of-range-position quest") ||
-            !check_result(test, malformed_stage, "wrap stage with malformed parameters"))
+        auto invalidState = questRecord(JsonArray{*missingSeed}, false);
+        auto invalidPosition = questRecord(JsonArray{*missingSeed}, "Active", 1);
+        auto malformedStage = stage("malformed", "manager-disk", {}, false);
+        if (!check_result(test, invalidState, "wrap malformed-state quest") ||
+            !check_result(test, invalidPosition, "wrap out-of-range-position quest") ||
+            !check_result(test, malformedStage, "wrap stage with malformed parameters"))
             return;
-        auto invalid_arc = quest_record(JsonArray{*missing_template, *malformed_stage}, "Active");
-        if (!check_result(test, invalid_arc, "wrap malformed arc containing a removed template"))
+        auto invalidArc = questRecord(JsonArray{*missingTemplate, *malformedStage}, "Active");
+        if (!check_result(test, invalidArc, "wrap malformed arc containing a removed template"))
             return;
-        for (auto const& [record, draws] :
-             {std::pair{*invalid_state, 1}, std::pair{*invalid_arc, 1},
-              std::pair{*invalid_position, 2}}) {
-            root.random().seed(seed);
-            expected.seed(seed);
+        for (auto const& [record, draws] : {std::pair{*invalidState, 1}, std::pair{*invalidArc, 1},
+                                            std::pair{*invalidPosition, 2}}) {
+            root.random().seed(SEED);
+            expected.seed(SEED);
             for (int i = 0; i != draws; ++i)
                 (void)expected.next_u64();
             test.check(!manager->disk_load(JsonObject{{"quests", JsonObject{{"bad", record}}}}),
@@ -1232,48 +1229,48 @@ const GameTestRegistration manager_disk(
                        "malformed quest leaves the old quest and lease intact");
         }
 
-        auto legacy_item =
+        auto legacyItem =
             (*versions)->make_current_versioned_json("Item",
                                                      JsonObject{{"name", "bandage"},
                                                                 {"count", 1},
                                                                 {"parameters", JsonObject{}}});
-        if (!check_result(test, legacy_item, "write current nested Item wrapper") ||
-            !test.check(legacy_item->subVersions.value("questdiskproof") == 1u,
+        if (!check_result(test, legacyItem, "write current nested Item wrapper") ||
+            !test.check(legacyItem->subVersions.value("questdiskproof") == 1u,
                         "fixture installs Item migration"))
             return;
-        legacy_item->subVersions["questdiskproof"] = 0;
-        auto migrating_stage =
+        legacyItem->subVersions["questdiskproof"] = 0;
+        auto migratingStage =
             stage("migration", "manager-disk", {},
                   JsonObject{
-                      {"probe", JsonObject{{"type", "item"}, {"item", legacy_item->to_json()}}}});
-        if (!check_result(test, migrating_stage, "wrap stage containing legacy Item"))
+                      {"probe", JsonObject{{"type", "item"}, {"item", legacyItem->to_json()}}}});
+        if (!check_result(test, migratingStage, "wrap stage containing legacy Item"))
             return;
-        auto migrating_record = quest_record(JsonArray{*migrating_stage}, "Active");
-        if (!check_result(test, migrating_record, "wrap quest containing the migrating stage"))
+        auto migratingRecord = questRecord(JsonArray{*migratingStage}, "Active");
+        if (!check_result(test, migratingRecord, "wrap quest containing the migrating stage"))
             return;
-        root.random().seed(seed);
-        expected.seed(seed);
+        root.random().seed(SEED);
+        expected.seed(SEED);
         (void)Uuid(expected);
         (void)expected.next_u64();
-        auto second_uuid = Uuid(expected).hex();
-        auto second_seed = expected.next_u64();
-        auto migrated_load = manager->disk_load(
-            JsonObject{{"quests", JsonObject{{"migration", *migrating_record}}}});
-        if (!check_result(test, migrated_load, "restore quest with nested Item migration"))
+        auto secondUuid = Uuid(expected).hex();
+        auto secondSeed = expected.next_u64();
+        auto migratedLoad =
+            manager->disk_load(JsonObject{{"quests", JsonObject{{"migration", *migratingRecord}}}});
+        if (!check_result(test, migratedLoad, "restore quest with nested Item migration"))
             return;
         test.check(root.random().next_u64() == expected.next_u64(),
                    "nested migration replays both RNG passes");
         auto migrated = manager->find_quest("migration");
         if (!test.check(static_cast<bool>(migrated), "publish the migrated quest"))
             return;
-        test.check(migrated->quest_descriptor().seed == second_seed,
+        test.check(migrated->quest_descriptor().seed == secondSeed,
                    "migrated arc retains the second seed draw");
         auto probe = migrated->quest_descriptor().parameters.find_ref("probe");
         if (!test.check(probe && std::holds_alternative<QuestItem>(probe->get().detail),
                         "restore nested Item parameter"))
             return;
         test.check(std::get<QuestItem>(probe->get().detail)
-                           .parameters.get_string("questDiskProof") == second_uuid,
+                           .parameters.get_string("questDiskProof") == secondUuid,
                    "restore the result of the second nested Item migration");
         test.check(!manager->tracked_quest_id() && !manager->dialog_valid(*token) &&
                        !manager->find_quest("tracked"),

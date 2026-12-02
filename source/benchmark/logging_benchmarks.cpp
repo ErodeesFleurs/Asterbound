@@ -18,19 +18,19 @@ import star.thread;
 import star.vector;
 
 namespace {
-constexpr std::size_t batch_size = 64;
-constexpr std::size_t caller_count = 4;
-constexpr std::size_t capture_capacity = batch_size * caller_count;
-constexpr std::string_view space = "logging-benchmark-space";
-constexpr Star::Vec4B color{17, 43, 127, 255};
+constexpr std::size_t BATCH_SIZE = 64;
+constexpr std::size_t CALLER_COUNT = 4;
+constexpr std::size_t CAPTURE_CAPACITY = BATCH_SIZE * CALLER_COUNT;
+constexpr std::string_view SPACE = "logging-benchmark-space";
+constexpr Star::Vec4B COLOR{17, 43, 127, 255};
 
-static_assert(batch_size <= Star::SpatialLogger::MAX_LINES &&
-              batch_size <= Star::SpatialLogger::MAX_POINTS &&
-              batch_size <= Star::SpatialLogger::MAX_TEXT);
+static_assert(BATCH_SIZE <= Star::SpatialLogger::MAX_LINES &&
+              BATCH_SIZE <= Star::SpatialLogger::MAX_POINTS &&
+              BATCH_SIZE <= Star::SpatialLogger::MAX_TEXT);
 
-std::array<std::string, batch_size> fixture() {
-    std::array<std::string, batch_size> messages;
-    for (std::size_t i = 0; i != batch_size; ++i)
+std::array<std::string, BATCH_SIZE> fixture() {
+    std::array<std::string, BATCH_SIZE> messages;
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i)
         messages[i] = std::format("logging-fixture seq={:02} payload=0123456789abcdef", i);
     return messages;
 }
@@ -73,12 +73,12 @@ public:
         return {};
     }
 
-    bool validate(std::array<std::string, batch_size> const& expected,
+    bool validate(std::array<std::string, BATCH_SIZE> const& expected,
                   std::size_t repetitions = 1) const {
-        if (count.load(std::memory_order_relaxed) != batch_size * repetitions)
+        if (count.load(std::memory_order_relaxed) != BATCH_SIZE * repetitions)
             return false;
-        std::array<std::size_t, batch_size> seen{};
-        for (std::size_t i = 0; i != batch_size * repetitions; ++i) {
+        std::array<std::size_t, BATCH_SIZE> seen{};
+        for (std::size_t i = 0; i != BATCH_SIZE * repetitions; ++i) {
             auto const& output = entries[i];
             if (output.size > output.bytes.size() || output.level != Star::LogLevel::Info)
                 return false;
@@ -95,7 +95,7 @@ public:
         count.store(0, std::memory_order_relaxed);
     }
     std::atomic<std::size_t> count{0};
-    std::array<Entry, capture_capacity> entries;
+    std::array<Entry, CAPTURE_CAPACITY> entries;
 };
 
 void logger_messages(benchmark::State& state, bool formatted, std::size_t sinks,
@@ -113,7 +113,7 @@ void logger_messages(benchmark::State& state, bool formatted, std::size_t sinks,
     for (auto _ : state) {
         (void)_;
         bool success = true;
-        for (std::size_t i = 0; i != batch_size; ++i) {
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
             auto result = formatted
                               ? logger.info("logging-fixture seq={:02} payload=0123456789abcdef", i)
                               : logger.log(Star::LogLevel::Info, messages[i]);
@@ -132,7 +132,7 @@ void logger_messages(benchmark::State& state, bool formatted, std::size_t sinks,
         if (!require(state, success))
             break;
     }
-    account(state, batch_size, batch_size * messages[0].size(),
+    account(state, BATCH_SIZE, BATCH_SIZE * messages[0].size(),
             disabled ? "threshold rejects messages; no sink calls"
                      : "preallocated complete-byte capture sinks");
 }
@@ -147,7 +147,7 @@ void concurrent_callers(benchmark::State& state) {
     std::atomic<unsigned> completed{0};
     std::atomic<bool> stop{false};
     std::atomic<bool> success{true};
-    std::array<Star::ThreadFunction<void>, caller_count> threads;
+    std::array<Star::ThreadFunction<void>, CALLER_COUNT> threads;
     auto cleanup = Star::make_scope_exit([&] {
         stop.store(true, std::memory_order_relaxed);
         generation.fetch_add(1, std::memory_order_release);
@@ -194,19 +194,19 @@ void concurrent_callers(benchmark::State& state) {
         generation.fetch_add(1, std::memory_order_release);
         generation.notify_all();
         auto done = completed.load(std::memory_order_acquire);
-        while (done != caller_count) {
+        while (done != CALLER_COUNT) {
             completed.wait(done, std::memory_order_acquire);
             done = completed.load(std::memory_order_acquire);
         }
         state.PauseTiming();
-        bool valid = success.load() && sink->validate(messages, caller_count);
+        bool valid = success.load() && sink->validate(messages, CALLER_COUNT);
         sink->reset();
         completed.store(0, std::memory_order_relaxed);
         state.ResumeTiming();
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size * caller_count, batch_size * caller_count * messages[0].size(),
+    account(state, BATCH_SIZE * CALLER_COUNT, BATCH_SIZE * CALLER_COUNT * messages[0].size(),
             "4 persistent native callers; includes wakeup/completion; process CPU time");
 }
 
@@ -235,7 +235,7 @@ void repeated_diagnostic(benchmark::State& state) {
         state.ResumeTiming();
         if (!require(state, valid))
             break;
-        for (std::size_t i = 0; i != batch_size; ++i) {
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
             if (auto result = logger.error_exception("script update", repeat); !result) {
                 state.SkipWithError(result.error().what());
                 return;
@@ -247,23 +247,23 @@ void repeated_diagnostic(benchmark::State& state) {
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size, 0,
+    account(state, BATCH_SIZE, 0,
             "one seeded identity; equal independent summary; Debug enabled; no Lua execution");
 }
 
-bool valid_file(std::string_view contents, std::array<std::string, batch_size> const& messages,
+bool valid_file(std::string_view contents, std::array<std::string, BATCH_SIZE> const& messages,
                 std::size_t batches) {
-    constexpr std::size_t prefix_size = 22;  // [HH:MM:SS.mmm] [Info]
+    constexpr std::size_t PREFIX_SIZE = 22;  // [HH:MM:SS.mmm] [Info]
     std::size_t cursor = 0;
     for (std::size_t batch = 0; batch != batches; ++batch) {
         for (auto const& message : messages) {
-            auto width = prefix_size + message.size() + 1;
+            auto width = PREFIX_SIZE + message.size() + 1;
             if (contents.size() - cursor < width)
                 return false;
             auto line = contents.substr(cursor, width);
             if (line[0] != '[' || line[3] != ':' || line[6] != ':' || line[9] != '.' ||
                 line.substr(13, 9) != "] [Info] " ||
-                line.substr(prefix_size, message.size()) != message || line.back() != '\n')
+                line.substr(PREFIX_SIZE, message.size()) != message || line.back() != '\n')
                 return false;
             for (auto offset : {1, 2, 4, 5, 7, 8, 10, 11, 12})
                 if (line[offset] < '0' || line[offset] > '9')
@@ -331,7 +331,7 @@ void file_lines(benchmark::State& state, bool multiline) {
     else
         require(state,
                 valid_file(std::string_view(contents->span()), messages, state.iterations()));
-    account(state, batch_size, batch_size * (messages[0].size() + 23),
+    account(state, BATCH_SIZE, BATCH_SIZE * (messages[0].size() + 23),
             multiline ? "long multiline records; warm private temp file; no durability claim"
                       : "warm private temp file; complete timestamped lines; no durability claim");
 }
@@ -342,41 +342,41 @@ void spatial_append_drain(benchmark::State& state, bool observed) {
     auto messages = fixture();
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i != batch_size; ++i) {
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
             Star::Vec2F position{static_cast<float>(i), 13.0f};
-            logger.log_line(space, position, Star::Vec2F{19.0f, 23.0f}, color);
-            logger.log_point(space, position, color);
-            logger.log_text(space, Star::String(messages[i]), position, color);
+            logger.log_line(SPACE, position, Star::Vec2F{19.0f, 23.0f}, COLOR);
+            logger.log_point(SPACE, position, COLOR);
+            logger.log_text(SPACE, Star::String(messages[i]), position, COLOR);
         }
         if (!observed)
             state.PauseTiming();
-        auto lines = logger.get_lines(space, true);
-        auto points = logger.get_points(space, true);
-        auto texts = logger.get_text(space, true);
+        auto lines = logger.get_lines(SPACE, true);
+        auto points = logger.get_points(SPACE, true);
+        auto texts = logger.get_text(SPACE, true);
         benchmark::DoNotOptimize(lines.size());
         benchmark::DoNotOptimize(points.size());
         benchmark::DoNotOptimize(texts.size());
         if (observed)
             state.PauseTiming();
-        bool valid = lines.size() == (observed ? batch_size : 0) &&
-                     points.size() == (observed ? batch_size : 0) &&
-                     texts.size() == (observed ? batch_size : 0);
+        bool valid = lines.size() == (observed ? BATCH_SIZE : 0) &&
+                     points.size() == (observed ? BATCH_SIZE : 0) &&
+                     texts.size() == (observed ? BATCH_SIZE : 0);
         if (valid && observed) {
-            for (std::size_t i = 0; i != batch_size; ++i) {
+            for (std::size_t i = 0; i != BATCH_SIZE; ++i) {
                 Star::Vec2F position{static_cast<float>(i), 13.0f};
                 valid &= lines[i].begin == position && lines[i].end == Star::Vec2F{19.0f, 23.0f} &&
-                         lines[i].color == color && points[i].position == position &&
-                         points[i].color == color && texts[i].text == Star::String(messages[i]) &&
-                         texts[i].position == position && texts[i].color == color;
+                         lines[i].color == COLOR && points[i].position == position &&
+                         points[i].color == COLOR && texts[i].text == Star::String(messages[i]) &&
+                         texts[i].position == position && texts[i].color == COLOR;
             }
         }
-        valid &= logger.get_lines(space, true).empty() && logger.get_points(space, true).empty() &&
-                 logger.get_text(space, true).empty();
+        valid &= logger.get_lines(SPACE, true).empty() && logger.get_points(SPACE, true).empty() &&
+                 logger.get_text(SPACE, true).empty();
         state.ResumeTiming();
         if (!require(state, valid))
             break;
     }
-    account(state, batch_size * 3, 0,
+    account(state, BATCH_SIZE * 3, 0,
             observed ? "line/point/text append and owning drain"
                      : "unobserved line/point/text append; empty drain untimed");
 }
@@ -385,31 +385,31 @@ void spatial_capacity(benchmark::State& state) {
     Star::SpatialLogger logger;
     logger.set_observed(true);
     for (std::size_t i = 0; i != Star::SpatialLogger::MAX_POINTS; ++i)
-        logger.log_point(space, Star::Vec2F{static_cast<float>(i), -1.0f}, color);
+        logger.log_point(SPACE, Star::Vec2F{static_cast<float>(i), -1.0f}, COLOR);
     std::uint64_t batches = 0;
     for (auto _ : state) {
         (void)_;
-        for (std::size_t i = 0; i != batch_size; ++i)
-            logger.log_point(space, Star::Vec2F{static_cast<float>(i), 13.0f}, color);
+        for (std::size_t i = 0; i != BATCH_SIZE; ++i)
+            logger.log_point(SPACE, Star::Vec2F{static_cast<float>(i), 13.0f}, COLOR);
         ++batches;
     }
-    auto points = logger.get_points(space, true);
+    auto points = logger.get_points(SPACE, true);
     bool valid = points.size() == Star::SpatialLogger::MAX_POINTS;
-    auto appended = batches * batch_size;
-    auto initial_remaining =
+    auto appended = batches * BATCH_SIZE;
+    auto initialRemaining =
         appended < Star::SpatialLogger::MAX_POINTS ? Star::SpatialLogger::MAX_POINTS - appended : 0;
     if (valid) {
         for (std::size_t i = 0; i != points.size(); ++i) {
             auto expected =
-                i < initial_remaining
+                i < initialRemaining
                     ? Star::Vec2F{static_cast<float>(i + appended), -1.0f}
-                    : Star::Vec2F{static_cast<float>((appended - (points.size() - i)) % batch_size),
+                    : Star::Vec2F{static_cast<float>((appended - (points.size() - i)) % BATCH_SIZE),
                                   13.0f};
-            valid &= points[i].position == expected && points[i].color == color;
+            valid &= points[i].position == expected && points[i].color == COLOR;
         }
     }
-    require(state, valid && logger.get_points(space, true).empty());
-    account(state, batch_size, 0,
+    require(state, valid && logger.get_points(SPACE, true).empty());
+    account(state, BATCH_SIZE, 0,
             "200000 retained points; capacity-bound append/evict; final full drain untimed");
 }
 
@@ -441,10 +441,10 @@ void spatial_observed(benchmark::State& state) {
 // packet encoding, contextual updates, connection queues, or network delivery.
 void log_map_batch(benchmark::State& state, bool local) {
     using Payload = Star::Map<Star::String, Star::String>;
-    constexpr std::size_t recipients = 4;
+    constexpr std::size_t RECIPIENTS = 4;
     Payload expected;
     auto messages = fixture();
-    for (std::size_t i = 0; i != batch_size; ++i)
+    for (std::size_t i = 0; i != BATCH_SIZE; ++i)
         expected[Star::String(std::format("server_world_{:02}_update", i))] =
             Star::String(messages[i]);
     Star::LogMap map;
@@ -454,7 +454,7 @@ void log_map_batch(benchmark::State& state, bool local) {
         for (auto const& [key, value] : expected)
             map.set_value(key, value);
         state.ResumeTiming();
-        std::array<std::shared_ptr<Payload const>, recipients> delivered;
+        std::array<std::shared_ptr<Payload const>, RECIPIENTS> delivered;
         auto payload = std::make_shared<Payload const>(local ? map.snapshot() : map.drain());
         delivered.fill(payload);
         state.PauseTiming();
@@ -466,7 +466,7 @@ void log_map_batch(benchmark::State& state, bool local) {
         if (!require(state, valid))
             break;
     }
-    account(state, recipients, 0,
+    account(state, RECIPIENTS, 0,
             local ? "local tick; 64 map entries; simulated payload fanout only"
                   : "dedicated tick; 64 map entries; simulated payload fanout only");
 }

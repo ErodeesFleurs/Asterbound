@@ -24,9 +24,9 @@ class SteamDesktopService final : public DesktopService {
 public:
     SteamDesktopService(std::shared_ptr<PcPlatformServicesState> state);
 
-    void openUrl(String const& url) override;
+    void open_url(String const& url) override;
 private:
-    std::shared_ptr<PcPlatformServicesState> m_state;
+    std::shared_ptr<PcPlatformServicesState> state_;
 };
 
 }  // namespace Star

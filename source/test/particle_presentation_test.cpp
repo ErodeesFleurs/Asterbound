@@ -49,18 +49,18 @@ Particle moving_particle() {
     return particle;
 }
 
-const GameTestRegistration particle_json_names(
+const GameTestRegistration PARTICLE_JSON_NAMES(
     "ParticleConfig", "EnumNamesPreserveDefaultsCaseAndJsonRoundTrip", [](GameTest& fixture) {
         auto defaults = Particle::create(fixture.root(), JsonObject{});
         ASSERT_TRUE(defaults) << defaults.error().what();
         EXPECT_EQ(defaults->type, Particle::Type::Variance);
         EXPECT_EQ(defaults->destructionAction, Particle::DestructionAction::None);
         EXPECT_EQ(defaults->layer, Particle::Layer::Middle);
-        auto default_json = defaults->to_json();
-        ASSERT_TRUE(default_json) << default_json.error().what();
-        EXPECT_EQ(default_json->get_string("type"), String("variance"));
-        EXPECT_EQ(default_json->get_string("destructionAction"), String("none"));
-        EXPECT_EQ(default_json->get_string("layer"), String("middle"));
+        auto defaultJson = defaults->to_json();
+        ASSERT_TRUE(defaultJson) << defaultJson.error().what();
+        EXPECT_EQ(defaultJson->get_string("type"), String("variance"));
+        EXPECT_EQ(defaultJson->get_string("destructionAction"), String("none"));
+        EXPECT_EQ(defaultJson->get_string("layer"), String("middle"));
 
         auto configured =
             Particle::create(fixture.root(), JsonObject{{"type", "EmBeR"},
@@ -82,12 +82,12 @@ const GameTestRegistration particle_json_names(
         EXPECT_EQ(stored->get_string("layer"), String("front"));
         auto restored = Particle::create(fixture.root(), *stored);
         ASSERT_TRUE(restored) << restored.error().what();
-        auto restored_json = restored->to_json();
-        ASSERT_TRUE(restored_json) << restored_json.error().what();
-        EXPECT_EQ(*restored_json, *stored);
+        auto restoredJson = restored->to_json();
+        ASSERT_TRUE(restoredJson) << restoredJson.error().what();
+        EXPECT_EQ(*restoredJson, *stored);
     });
 
-const GameTestRegistration particle_json_name_errors(
+const GameTestRegistration PARTICLE_JSON_NAME_ERRORS(
     "ParticleConfig", "EnumNamesRejectUnknownUnicodeAndInvalidEnumValues", [](GameTest& fixture) {
         for (String const& key : {String("type"), String("destructionAction"), String("layer")}) {
             for (String const& name :
@@ -117,7 +117,7 @@ const GameTestRegistration particle_json_name_errors(
         }
     });
 
-const GameTestRegistration particle_json_defaults(
+const GameTestRegistration PARTICLE_JSON_DEFAULTS(
     "ParticleConfig", "TypedDefaultsPreserveNullsAndVelocityPrecedence", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto variance = Particle::create(root, JsonObject{{"velocity", JsonArray{4, -2}}});
@@ -158,14 +158,13 @@ const GameTestRegistration particle_json_defaults(
         EXPECT_EQ(textured->image, AssetPath("/fx/spark.png?flipx"));
         EXPECT_EQ(textured->destructionImage, AssetPath("/fx/blast.png?flipy"));
 
-        auto explicit_final =
-            Particle::create(root, JsonObject{{"type", "ember"},
-                                              {"velocity", Json()},
-                                              {"initialVelocity", JsonArray{1, 2}},
-                                              {"finalVelocity", JsonArray{3, 4}}});
-        ASSERT_TRUE(explicit_final) << explicit_final.error().what();
-        EXPECT_EQ(explicit_final->velocity, Vec2F(1, 2));
-        EXPECT_EQ(explicit_final->finalVelocity, Vec2F(3, 4));
+        auto explicitFinal = Particle::create(root, JsonObject{{"type", "ember"},
+                                                               {"velocity", Json()},
+                                                               {"initialVelocity", JsonArray{1, 2}},
+                                                               {"finalVelocity", JsonArray{3, 4}}});
+        ASSERT_TRUE(explicitFinal) << explicitFinal.error().what();
+        EXPECT_EQ(explicitFinal->velocity, Vec2F(1, 2));
+        EXPECT_EQ(explicitFinal->finalVelocity, Vec2F(3, 4));
 
         for (String const& key :
              {String("color"), String("light"), String("position"), String("velocity"),
@@ -178,10 +177,10 @@ const GameTestRegistration particle_json_defaults(
         EXPECT_FALSE(Particle::create(root, JsonObject{{"string", 42}, {"image", "valid.png"}}));
     });
 
-const GameTestRegistration legacy_particle_wire(
+const GameTestRegistration LEGACY_PARTICLE_WIRE(
     "ParticleWire", "FixedBytesTruncateAtomicallyAndRebuildDrawableAndShrinkState",
     [](GameTest& fixture) {
-        constexpr char legacy[] =
+        constexpr char LEGACY[] =
             "\x04\x40\x40\0\0"  // Textured (signed VLQ), size = 3
             "\x22"
             "/rendering/sprites/error.png?flipx"              // length-prefixed texture
@@ -198,7 +197,7 @@ const GameTestRegistration legacy_particle_wire(
             "/after.png"               // Shrink (signed VLQ), destruction image
             "\x40\0\0\0\x3e\x80\0\0"   // destruction time = 2, lifetime = .25
             "\0\0\0\x02\0\x01\0\x01";  // Front (fixed int), fg/liquid/underwater/wind
-        ByteArray bytes({legacy, sizeof(legacy) - 1});
+        ByteArray bytes({LEGACY, sizeof(LEGACY) - 1});
         auto& root = fixture.root();
         auto animation =
             Animation::create(root, JsonObject{{"animationCycle", 1.0}, {"mode", "LoopForever"}});
@@ -211,9 +210,9 @@ const GameTestRegistration legacy_particle_wire(
         source.directives = String("?flipy");
         source.fullbright = true;
         Particle decoded;
-        constexpr std::uint64_t identity = 17;
+        constexpr std::uint64_t IDENTITY = 17;
         decoded.sample_presentation(source, source.presentation_state(), WorldGeometry(), 1, 0,
-                                    identity);
+                                    IDENTITY);
         decoded.string = "/old.png";
         decoded.animation.emplace(std::move(*animation));
         decoded.destructionSet = decoded.trail = true;
@@ -262,13 +261,13 @@ const GameTestRegistration legacy_particle_wire(
         EXPECT_FLOAT_EQ(decoded.size, 2.25f);
 
         decoded.sample_presentation(source, source.presentation_state(), WorldGeometry(), 1, 0,
-                                    identity);
+                                    IDENTITY);
         EXPECT_EQ(decoded.image, source.image);
 
-        auto animated_bytes = std::to_array(legacy);
-        animated_bytes.front() = '\x06';
+        auto animatedBytes = std::to_array(LEGACY);
+        animatedBytes.front() = '\x06';
         ASSERT_TRUE(
-            DataStreamBuffer::deserialize(decoded, std::span(animated_bytes).first(bytes.size())));
+            DataStreamBuffer::deserialize(decoded, std::span(animatedBytes).first(bytes.size())));
         EXPECT_EQ(decoded.type, Particle::Type::Animated);
         EXPECT_FALSE(decoded.animation);
         EXPECT_TRUE(decoded.directives);
@@ -276,7 +275,7 @@ const GameTestRegistration legacy_particle_wire(
     });
 
 const GameTestRegistration
-    particle_sampling("ParticlePresentation", "RepeatedSamplesDoNotAdvanceSimulationAndResetSnaps",
+    PARTICLE_SAMPLING("ParticlePresentation", "RepeatedSamplesDoNotAdvanceSimulationAndResetSnaps",
                       [](GameTest& fixture) {
                           WorldGeometry geometry(100, 100);
                           auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
@@ -289,10 +288,10 @@ const GameTestRegistration
 
                           ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
                           ASSERT_EQ(manager.count(), 1u);
-                          auto logical_position = manager.particles()[0].position;
-                          auto logical_rotation = manager.particles()[0].rotation;
-                          auto logical_lifetime = manager.particles()[0].timeToLive;
-                          auto logical_light = manager.particles()[0].light;
+                          auto logicalPosition = manager.particles()[0].position;
+                          auto logicalRotation = manager.particles()[0].rotation;
+                          auto logicalLifetime = manager.particles()[0].timeToLive;
+                          auto logicalLight = manager.particles()[0].light;
                           auto* allocation = samples.data();
                           auto capacity = samples.capacity();
                           for (float alpha : {0.0f, 0.25f, 1.0f, 0.5f, 0.5f, -1.0f, 2.0f}) {
@@ -301,27 +300,27 @@ const GameTestRegistration
                               EXPECT_FLOAT_EQ(samples[0].position[0], 99.5f + clamped);
                               EXPECT_FLOAT_EQ(samples[0].rotation, 4 * clamped);
                               EXPECT_EQ(samples[0].light,
-                                        Color::PALETTE_WHITE.mix(logical_light, clamped));
+                                        Color::PALETTE_WHITE.mix(logicalLight, clamped));
                               EXPECT_EQ(samples.data(), allocation);
                               EXPECT_EQ(samples.capacity(), capacity);
-                              EXPECT_EQ(manager.particles()[0].position, logical_position);
-                              EXPECT_EQ(manager.particles()[0].rotation, logical_rotation);
-                              EXPECT_EQ(manager.particles()[0].timeToLive, logical_lifetime);
-                              EXPECT_EQ(manager.particles()[0].light, logical_light);
+                              EXPECT_EQ(manager.particles()[0].position, logicalPosition);
+                              EXPECT_EQ(manager.particles()[0].rotation, logicalRotation);
+                              EXPECT_EQ(manager.particles()[0].timeToLive, logicalLifetime);
+                              EXPECT_EQ(manager.particles()[0].light, logicalLight);
                               EXPECT_EQ(manager.count(), 1u);
                           }
 
                           // Skip all display frames for the next tick: history must still advance.
                           ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
                           manager.sample_particles(0, samples);
-                          EXPECT_EQ(samples[0].position, logical_position);
+                          EXPECT_EQ(samples[0].position, logicalPosition);
                           manager.reset_presentation();
                           manager.sample_particles(0, samples);
                           EXPECT_EQ(samples[0].position, manager.particles()[0].position);
                           EXPECT_EQ(samples[0].rotation, manager.particles()[0].rotation);
                       });
 
-const GameTestRegistration wrapped_particle_sampling(
+const GameTestRegistration WRAPPED_PARTICLE_SAMPLING(
     "ParticlePresentation", "WrappedEndpointsAndDestructionUseSemanticState",
     [](GameTest& fixture) {
         Particle current = moving_particle();
@@ -370,7 +369,7 @@ const GameTestRegistration wrapped_particle_sampling(
         EXPECT_FLOAT_EQ(sample.rotation, 0);
     });
 
-const GameTestRegistration particle_lifetime_sampling(
+const GameTestRegistration PARTICLE_LIFETIME_SAMPLING(
     "ParticlePresentation", "BirthDeathCompactionAndClearKeepStableIdentities",
     [](GameTest& fixture) {
         WorldGeometry geometry(100, 100);
@@ -427,7 +426,7 @@ const GameTestRegistration particle_lifetime_sampling(
         EXPECT_TRUE(samples.empty());
     });
 
-const GameTestRegistration particle_trail_sampling(
+const GameTestRegistration PARTICLE_TRAIL_SAMPLING(
     "ParticlePresentation", "RenderingNeverSpawnsTrailsAndBatchCapacityIsRetained",
     [](GameTest& fixture) {
         WorldGeometry geometry(100, 100);
@@ -470,7 +469,7 @@ void expect_frame_path(Animation const& animation, String const& path) {
     }
 }
 
-const GameTestRegistration particle_move_ownership(
+const GameTestRegistration PARTICLE_MOVE_OWNERSHIP(
     "ParticleValue", "MovesTransferPayloadAndAnimationAndPreserveSelfAssignment",
     [](GameTest& fixture) {
         auto source = moving_particle();
@@ -519,7 +518,7 @@ const GameTestRegistration particle_move_ownership(
         EXPECT_TRUE(assigned.trail && assigned.destructionSet);
     });
 
-const GameTestRegistration particle_tick_retries(
+const GameTestRegistration PARTICLE_TICK_RETRIES(
     "ParticlePresentation", "LazyAnimationFailureKeepsBatchAndHistoryUntilRepaired",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -527,15 +526,15 @@ const GameTestRegistration particle_tick_retries(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
-        auto write_asset = [&](String const& name, String const& text) {
+        auto writeAsset = [&](String const& name, String const& text) {
             return File::write_file(text, File::relative_to(overlay, name));
         };
-        ASSERT_TRUE(write_asset("preload.config", "[]"));
-        String valid_config =
+        ASSERT_TRUE(writeAsset("preload.config", "[]"));
+        String validConfig =
             R"({"mode":"LoopForever","frameNumber":4,"variants":2,"frames":"/tick-sheet.png","centered":false})";
-        ASSERT_TRUE(write_asset("ready.animation", valid_config));
-        ASSERT_TRUE(write_asset("repair.animation", R"({"frameNumber":0})"));
-        auto settings = fixture.rootSettings();
+        ASSERT_TRUE(writeAsset("ready.animation", validConfig));
+        ASSERT_TRUE(writeAsset("repair.animation", R"({"frameNumber":0})"));
+        auto settings = fixture.root_settings();
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
         settings.includeUGC = false;
@@ -584,13 +583,13 @@ const GameTestRegistration particle_tick_retries(
         ASSERT_FALSE(display[2].animation);
         ASSERT_FALSE(display[3].animation);
 
-        constexpr std::uint64_t seed = 73;
-        root.random().seed(seed);
+        constexpr std::uint64_t SEED = 73;
+        root.random().seed(SEED);
         auto failed = manager.update(0.5f, region, 0);
         ASSERT_FALSE(failed);
         EXPECT_TRUE(std::string_view(failed.error().what()).contains("frameNumber"))
             << failed.error().what();
-        EXPECT_EQ(root.random().next_u64(), RandomSource(seed).next_u64());
+        EXPECT_EQ(root.random().next_u64(), RandomSource(SEED).next_u64());
         ASSERT_EQ(manager.count(), 4u);
         auto const& unchanged = manager.particles();
         EXPECT_EQ(unchanged[0].position, Vec2F(10.5f, 20));
@@ -610,11 +609,11 @@ const GameTestRegistration particle_tick_retries(
         EXPECT_EQ(display[1].position, Vec2F(10.25f, 20));
         EXPECT_EQ(display[1].string, String("trail source"));
 
-        ASSERT_TRUE(write_asset("repair.animation", valid_config));
+        ASSERT_TRUE(writeAsset("repair.animation", validConfig));
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(root.assets());
-        root.random().seed(seed);
-        RandomSource oracle(seed);
+        root.random().seed(SEED);
+        RandomSource oracle(SEED);
         auto retried = manager.update(0.5f, region, 0);
         ASSERT_TRUE(retried) << retried.error().what();
         ASSERT_EQ(manager.count(), 4u);
@@ -644,7 +643,7 @@ const GameTestRegistration particle_tick_retries(
         EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
     });
 
-const GameTestRegistration particle_tick_skips_obsolete_assets(
+const GameTestRegistration PARTICLE_TICK_SKIPS_OBSOLETE_ASSETS(
     "ParticlePresentation", "CullingAndDestructionDoNotLoadUnusedAnimations",
     [](GameTest& fixture) {
         WorldGeometry geometry(100, 100);
@@ -702,7 +701,7 @@ const GameTestRegistration particle_tick_skips_obsolete_assets(
         EXPECT_EQ(particles[2].velocity, Vec2F(2, 0));
     });
 
-const GameTestRegistration animated_particle_sampling(
+const GameTestRegistration ANIMATED_PARTICLE_SAMPLING(
     "ParticlePresentation", "AnimationClockSamplesAreIndependentAndCrossLoopBoundaries",
     [](GameTest& fixture) {
         WorldGeometry geometry(100, 100);
@@ -761,7 +760,7 @@ const GameTestRegistration animated_particle_sampling(
         }
     });
 
-const GameTestRegistration animation_tag_paths(
+const GameTestRegistration ANIMATION_TAG_PATHS(
     "SpriteAnimation", "TagChangesAndSameFrameIndexOwnership", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto tagged = Animation::create(root,
@@ -811,7 +810,7 @@ const GameTestRegistration animation_tag_paths(
         expect_frame_path(*empty, "");
     });
 
-const GameTestRegistration animation_config_domains(
+const GameTestRegistration ANIMATION_CONFIG_DOMAINS(
     "SpriteAnimation", "InvalidFieldsFailBeforeVariantDraw", [](GameTest& fixture) {
         auto& root = fixture.root();
         ASSERT_TRUE(root.assets());
@@ -825,10 +824,10 @@ const GameTestRegistration animation_config_domains(
         };
         // A fast-math caller need not materialize a constant NaN/Inf argument.
         // Build the IEEE payload at runtime, before packing it into JSON.
-        volatile std::uint64_t nan_bits = 0x7ff8000000000001ull;
-        volatile std::uint64_t infinity_bits = 0x7ff0000000000000ull;
-        auto nan = std::bit_cast<double>(static_cast<std::uint64_t>(nan_bits));
-        auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinity_bits));
+        volatile std::uint64_t nanBits = 0x7ff8000000000001ull;
+        volatile std::uint64_t infinityBits = 0x7ff0000000000000ull;
+        auto nan = std::bit_cast<double>(static_cast<std::uint64_t>(nanBits));
+        auto infinity = std::bit_cast<double>(static_cast<std::uint64_t>(infinityBits));
         invalid({{"frameNumber", 0}}, "frameNumber");
         invalid({{"frameNumber", -1}}, "frameNumber");
         invalid({{"frameNumber", 2.5}}, "frameNumber");
@@ -854,7 +853,7 @@ const GameTestRegistration animation_config_domains(
         EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
     });
 
-const GameTestRegistration animation_frame_bounds(
+const GameTestRegistration ANIMATION_FRAME_BOUNDS(
     "SpriteAnimation", "LargestVariantFrameResetAndFractionalLifetime", [](GameTest& fixture) {
         auto& root = fixture.root();
         ASSERT_TRUE(root.assets());
@@ -889,20 +888,20 @@ const GameTestRegistration animation_frame_bounds(
         EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
     });
 
-const GameTestRegistration animation_clock_limits(
+const GameTestRegistration ANIMATION_CLOCK_LIMITS(
     "SpriteAnimation", "RepresentableFramesAndTimersSurviveIntermediateOverflow",
     [](GameTest& fixture) {
-        auto huge_sheet =
+        auto hugeSheet =
             Animation::create(fixture.root(),
                               JsonObject{{"animationCycle", 0x1.4p-118f},
                                          {"frameNumber", std::numeric_limits<int>::max()},
                                          {"frames", "/sheet.png"},
                                          {"centered", false}});
-        ASSERT_TRUE(huge_sheet) << huge_sheet.error().what();
+        ASSERT_TRUE(hugeSheet) << hugeSheet.error().what();
         // Float frame duration rounds down to denorm_min. The raw quotient exceeds
         // INT_MAX even though the sampled time is still inside the first cycle.
-        huge_sheet->sample_playback(huge_sheet->playback_state(), 0x1.2p-118f);
-        expect_frame_path(*huge_sheet, "/sheet.png:2147483646");
+        hugeSheet->sample_playback(hugeSheet->playback_state(), 0x1.2p-118f);
+        expect_frame_path(*hugeSheet, "/sheet.png:2147483646");
 
         const float cycle = std::numeric_limits<float>::max();
         const float step = cycle * 0.75f;
@@ -914,7 +913,7 @@ const GameTestRegistration animation_clock_limits(
         EXPECT_FLOAT_EQ(clock->playback_state().timer, static_cast<float>(2.0 * step - cycle));
     });
 
-const GameTestRegistration particle_variance_draw_order(
+const GameTestRegistration PARTICLE_VARIANCE_DRAW_ORDER(
     "ParticleConfig", "VariancePreservesFieldMappingAliasingAndBothRandomStreams",
     [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -945,7 +944,7 @@ const GameTestRegistration particle_variance_draw_order(
             auto original = particle;
             auto const& deviations = mode == Mode::Self ? original : variance;
             RandomSource oracle(73);
-            RandomSource presentation_oracle(29);
+            RandomSource presentationOracle(29);
             std::array<float, 11> draws;
             for (auto& value : draws)
                 value = oracle.uniform_float();
@@ -977,7 +976,7 @@ const GameTestRegistration particle_variance_draw_order(
             EXPECT_EQ(particle.baseSize, original.baseSize);
             EXPECT_EQ(particle.approach, original.approach);
             EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
-            EXPECT_EQ(root.presentation_random().next_u64(), presentation_oracle.next_u64());
+            EXPECT_EQ(root.presentation_random().next_u64(), presentationOracle.next_u64());
         }
     });
 

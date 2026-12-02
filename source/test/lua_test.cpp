@@ -80,13 +80,13 @@ static_assert(readable_path<LuaTable> && !readable_path<LuaStackValue>);
 static_assert(writable_path<std::string_view> && !writable_path<NoMatrixLuaConverter>);
 
 template <typename T, typename U>
-void expectLuaAlternative(std::expected<LuaValue, StarException> result, U const& expected) {
+void expect_lua_alternative(std::expected<LuaValue, StarException> result, U const& expected) {
     ASSERT_TRUE(result) << result.error().what();
     ASSERT_TRUE(std::holds_alternative<T>(*result));
     EXPECT_EQ(std::get<T>(*result), expected);
 }
 
-void expectLuaNil(std::expected<LuaValue, StarException> result) {
+void expect_lua_nil(std::expected<LuaValue, StarException> result) {
     ASSERT_TRUE(result) << result.error().what();
     if (!std::holds_alternative<LuaNilType>(*result)) {
         auto rendered = print_lua_value(*result);
@@ -137,9 +137,9 @@ TEST(LuaTest, ColorCodecDistinguishesMalformedColorAndUnicodeFailures) {
     auto malformed = context->eval<Color>("return '#ggg'");
     ASSERT_FALSE(malformed);
     EXPECT_TRUE(malformed.error().is<LuaConversionException>());
-    auto malformed_utf8 = context->eval<Color>("return 'red\\xff'");
-    ASSERT_FALSE(malformed_utf8);
-    EXPECT_TRUE(malformed_utf8.error().is<UnicodeException>());
+    auto malformedUtf8 = context->eval<Color>("return 'red\\xff'");
+    ASSERT_FALSE(malformedUtf8);
+    EXPECT_TRUE(malformedUtf8.error().is<UnicodeException>());
     EXPECT_EQ(context->eval<Color>("return '#1234'"), Color::rgba(0x11, 0x22, 0x33, 0x44));
 }
 
@@ -265,17 +265,17 @@ TEST(LuaTest, CheckedTextRetainsStringNulAndNestedTableConventions) {
     return {[key] = value}
   )LUA");
     ASSERT_TRUE(table);
-    auto registry_size = (*engine)->create_raw_function([](auto state) {
+    auto registrySize = (*engine)->create_raw_function([](auto state) {
         lua_pushinteger(state, lua_rawlen(state, LUA_REGISTRYINDEX));
         return 1;
     });
-    ASSERT_TRUE(registry_size);
-    auto before = registry_size->invoke<LuaInt>();
+    ASSERT_TRUE(registrySize);
+    auto before = registrySize->invoke<LuaInt>();
     ASSERT_TRUE(before);
     TextBuffer output;
     ASSERT_TRUE(write_text(output, LuaValue(*table)));
     EXPECT_EQ(output.view(), "{{é: true}: {1: -42, 2: 1.23457, 3: -0, 4: false, 5: payload}}");
-    EXPECT_EQ(registry_size->invoke<LuaInt>(), *before);
+    EXPECT_EQ(registrySize->invoke<LuaInt>(), *before);
 }
 
 TEST(LuaTest, CheckedTextUsesActualOpaqueRegistryHandles) {
@@ -292,14 +292,14 @@ TEST(LuaTest, CheckedTextUsesActualOpaqueRegistryHandles) {
     auto label = [](std::string_view kind, int handle) {
         return Star::format("<{} reg:{}>", kind, handle);
     };
-    auto check_root = [&](auto const& value, std::string_view kind) {
+    auto checkRoot = [&](auto const& value, std::string_view kind) {
         auto printed = print_lua_value(LuaValue(value));
         ASSERT_TRUE(printed);
         EXPECT_EQ(printed->utf8(), label(kind, value.handle_index()));
     };
-    check_root(*function, "function");
-    check_root(*thread, "thread");
-    check_root(*userdata, "userdata");
+    checkRoot(*function, "function");
+    checkRoot(*thread, "thread");
+    checkRoot(*userdata, "userdata");
 
     ASSERT_TRUE(context->set("f", *function));
     ASSERT_TRUE(context->set("t", *thread));
@@ -322,13 +322,13 @@ TEST(LuaTest, CheckedTextUsesActualOpaqueRegistryHandles) {
     ASSERT_TRUE(probe);
     auto slots = probe->invoke<LuaTupleReturn<int, int, int>>();
     ASSERT_TRUE(slots);
-    auto const& [function_slot, thread_slot, userdata_slot] =
+    auto const& [functionSlot, threadSlot, userdataSlot] =
         static_cast<std::tuple<int, int, int> const&>(*slots);
     auto printed = print_lua_value(LuaValue(*table));
     ASSERT_TRUE(printed);
-    EXPECT_EQ(printed->utf8(), "{key: {" + label("function", function_slot) + ": {" +
-                                   label("thread", thread_slot) + ": " +
-                                   label("userdata", userdata_slot) + "}}}");
+    EXPECT_EQ(printed->utf8(), "{key: {" + label("function", functionSlot) + ": {" +
+                                   label("thread", threadSlot) + ": " +
+                                   label("userdata", userdataSlot) + "}}}");
 }
 
 TEST(LuaTest, CheckedTextValidatesEachEntryBeforeOutputAndRestoresStack) {
@@ -417,11 +417,11 @@ TEST(LuaTest, EscapedLoadstringKeepsOnlyItsLuaEnvironment) {
     auto weak = observer->eval<LuaTable>("setmetatable({}, {__mode = 'v'})");
     ASSERT_TRUE(weak);
     ASSERT_TRUE(observer->set("seen", *weak));
-    int retired_slot;
+    int retiredSlot;
     {
         auto origin = (*engine)->create_context();
         ASSERT_TRUE(origin);
-        retired_slot = origin->handle_index();
+        retiredSlot = origin->handle_index();
         ASSERT_TRUE(origin->set("seen", *weak));
         ASSERT_TRUE(origin->load("marker = 41; seen[1], seen[2] = _ENV, loadstring"));
         auto loader = origin->get<LuaFunction>("loadstring");
@@ -431,7 +431,7 @@ TEST(LuaTest, EscapedLoadstringKeepsOnlyItsLuaEnvironment) {
 
     auto unrelated = (*engine)->create_table();
     ASSERT_TRUE(unrelated);
-    ASSERT_EQ(unrelated->handle_index(), retired_slot);
+    ASSERT_EQ(unrelated->handle_index(), retiredSlot);
     ASSERT_TRUE(unrelated->set("marker", 99));
     ASSERT_TRUE((*engine)->collect_garbage());
     EXPECT_EQ(observer->eval<bool>("seen[1] ~= nil and escaped('return _ENV')() == seen[1]"), true);
@@ -636,7 +636,7 @@ TEST(LuaTest, CoroutineTest) {
 }
 
 template <typename T>
-testing::AssertionResult roundTripEqual(LuaContext const& context, T t) {
+testing::AssertionResult round_trip_equal(LuaContext const& context, T t) {
     auto result = context.invoke_path<T>("roundTrip", t);
     if (!result)
         return testing::AssertionFailure() << result.error().what();
@@ -675,11 +675,11 @@ TEST(LuaTest, Converters) {
     EXPECT_TRUE(luaContext.invoke_path<Vec2F>("roundTrip", vecCompare) == vecCompare);
     EXPECT_TRUE(luaContext.invoke_path<PolyF>("roundTrip", polyCompare) == polyCompare);
 
-    EXPECT_TRUE(roundTripEqual(luaContext, PolyF()));
-    EXPECT_TRUE(roundTripEqual(luaContext, List<int>{1, 2, 3, 4}));
-    EXPECT_TRUE(roundTripEqual(luaContext, List<PolyF>{PolyF(), PolyF()}));
-    EXPECT_TRUE(roundTripEqual(luaContext, std::optional<int>(1)));
-    EXPECT_TRUE(roundTripEqual(luaContext, std::optional<int>()));
+    EXPECT_TRUE(round_trip_equal(luaContext, PolyF()));
+    EXPECT_TRUE(round_trip_equal(luaContext, List<int>{1, 2, 3, 4}));
+    EXPECT_TRUE(round_trip_equal(luaContext, List<PolyF>{PolyF(), PolyF()}));
+    EXPECT_TRUE(round_trip_equal(luaContext, std::optional<int>(1)));
+    EXPECT_TRUE(round_trip_equal(luaContext, std::optional<int>()));
 
     auto listCompare = List<int>{1, 2, 3, 4};
     EXPECT_TRUE(luaContext.invoke_path<List<int>>("roundTrip", JsonArray{1, 2, 3, 4}) ==
@@ -895,7 +895,7 @@ TEST(LuaTest, GlobalTest) {
     ASSERT_TRUE(luaEngineResult);
     auto& luaEngine = *luaEngineResult;
     ASSERT_TRUE((luaEngine->set_global("globalfoo", LuaInt(42))));
-    expectLuaAlternative<LuaInt>(luaEngine->get_global("globalfoo"), 42);
+    expect_lua_alternative<LuaInt>(luaEngine->get_global("globalfoo"), 42);
 
     auto luaContextResult = luaEngine->create_context();
     ASSERT_TRUE(luaContextResult);
@@ -906,7 +906,7 @@ TEST(LuaTest, GlobalTest) {
       end
     )SCRIPT")));
 
-    expectLuaAlternative<LuaInt>(luaContext.invoke_path("test"), 42);
+    expect_lua_alternative<LuaInt>(luaContext.invoke_path("test"), 42);
 }
 
 TEST(LuaTest, ArgTest) {
@@ -955,8 +955,8 @@ TEST(LuaTest, ArrayTest) {
     auto& arrayTable = std::get<LuaTable>(*arrayValue);
 
     EXPECT_EQ(arrayTable.length(), 5);
-    expectLuaAlternative<LuaInt>(arrayTable.get(2), 4);
-    expectLuaAlternative<LuaInt>(arrayTable.get(5), 10);
+    expect_lua_alternative<LuaInt>(arrayTable.get(2), 4);
+    expect_lua_alternative<LuaInt>(arrayTable.get(5), 10);
 
     List<std::pair<int, int>> values;
     ASSERT_TRUE((arrayTable.iterate([&values](LuaValue const& key, LuaValue const& value)
@@ -990,14 +990,14 @@ TEST(LuaTest, PathTest) {
     )SCRIPT")));
 
     EXPECT_EQ(luaContext.contains_path("foo.bar.baz"), true);
-    expectLuaAlternative<LuaInt>(luaContext.get_path("foo.bar.baz"), 1);
+    expect_lua_alternative<LuaInt>(luaContext.get_path("foo.bar.baz"), 1);
     EXPECT_EQ(luaContext.contains_path("foo.nothing.at.all"), false);
 
     ASSERT_TRUE((luaContext.set_path("foo.bar.baf", LuaInt(5))));
-    expectLuaAlternative<LuaInt>(luaContext.invoke_path("test"), 5);
+    expect_lua_alternative<LuaInt>(luaContext.invoke_path("test"), 5);
 
     ASSERT_TRUE((luaContext.set_path("new.table.value", LuaInt(5))));
-    expectLuaAlternative<LuaInt>(luaContext.get_path("new.table.value"), 5);
+    expect_lua_alternative<LuaInt>(luaContext.get_path("new.table.value"), 5);
 }
 
 TEST(LuaTest, DottedPathsUseCompleteByteKeysAndTableMetamethods) {
@@ -1038,7 +1038,7 @@ TEST(LuaTest, DottedPathsUseCompleteByteKeysAndTableMetamethods) {
     ASSERT_TRUE(context->set_path(std::string_view{}, false));
     EXPECT_EQ(context->contains_path(""), true);
     EXPECT_EQ(context->get_path<bool>(""), false);
-    expectLuaNil(context->get_path(".."));
+    expect_lua_nil(context->get_path(".."));
     EXPECT_FALSE(context->set_path("..", 0));
     EXPECT_FALSE(context->get_path<int>("proxy.read_error.x"));
     EXPECT_FALSE(context->set_path("proxy.write_error.x", 1));
@@ -1171,8 +1171,8 @@ TEST(LuaTest, CallbackTest) {
       end
     )SCRIPT")));
 
-    expectLuaAlternative<LuaInt>(luaContext.invoke_path("test1"), 16);
-    expectLuaNil(luaContext.invoke_path("test2"));
+    expect_lua_alternative<LuaInt>(luaContext.invoke_path("test1"), 16);
+    expect_lua_nil(luaContext.invoke_path("test2"));
 }
 
 struct CallbackReturnProbe {
@@ -1403,7 +1403,7 @@ TEST(LuaTest, Scope2) {
     ASSERT_TRUE((context1.invoke_path("init1")));
     EXPECT_EQ(context1.get_path<int>("scopeState.val"), 10);
 
-    expectLuaNil(context2.get_path("scopeState"));
+    expect_lua_nil(context2.get_path("scopeState"));
 
     ASSERT_TRUE((context2.invoke_path("init2")));
     EXPECT_EQ(context2.get_path<int>("scopeState.val"), 20);
@@ -1490,12 +1490,12 @@ TEST(LuaTest, Integers) {
       n6 = 5
     )SCRIPT")));
 
-    expectLuaAlternative<LuaInt>(context.get("n1"), 0);
-    expectLuaAlternative<LuaInt>(context.get("n2"), 1);
-    expectLuaAlternative<LuaFloat>(context.get("n3"), 1.0);
-    expectLuaAlternative<LuaFloat>(context.get("n4"), 1.1);
-    expectLuaAlternative<LuaFloat>(context.get("n5"), 5.0);
-    expectLuaAlternative<LuaInt>(context.get("n6"), 5);
+    expect_lua_alternative<LuaInt>(context.get("n1"), 0);
+    expect_lua_alternative<LuaInt>(context.get("n2"), 1);
+    expect_lua_alternative<LuaFloat>(context.get("n3"), 1.0);
+    expect_lua_alternative<LuaFloat>(context.get("n4"), 1.1);
+    expect_lua_alternative<LuaFloat>(context.get("n5"), 5.0);
+    expect_lua_alternative<LuaInt>(context.get("n6"), 5);
 }
 
 TEST(LuaTest, Require) {
@@ -1556,10 +1556,10 @@ TEST(LuaTest, SourceProvidersUseFullLiveStackAndDeduplicate) {
     ASSERT_TRUE(contextResult);
     auto context = std::move(*contextResult);
     ASSERT_TRUE((context.set_require_function([&](LuaStackValue environment, StringView) {
-        constexpr std::string_view helper_source =
+        constexpr std::string_view HELPER_SOURCE =
             "function helper(n) if n == 0 then error('original-provider-marker') end "
             "local result = helper(n - 1); return result end";
-        return environment.stack().load(environment, std::span(helper_source), helperPath);
+        return environment.stack().load(environment, std::span(HELPER_SOURCE), helperPath);
     })));
     ASSERT_TRUE((context.load("require '/helper.lua'; function entry() local result = helper(2); "
                               "return result end; "
@@ -2205,7 +2205,7 @@ TEST(LuaTest, Multi) {
     EXPECT_EQ(d, 5);
     EXPECT_EQ(e, 10);
 
-    expectLuaNil(context4.invoke_path("emptycallbacktest"));
+    expect_lua_nil(context4.invoke_path("emptycallbacktest"));
 }
 
 TEST(LuaTest, Limits) {
@@ -2741,21 +2741,21 @@ TEST(LuaTest, ProfilingCopiesRootsAndSharesChildren) {
     EXPECT_EQ(child->name, String("inner"));
     EXPECT_EQ(child->nameScope, String("global"));
     EXPECT_TRUE(child->calls.empty());
-    auto root_time = root.totalTime;
-    auto child_time = child->totalTime;
+    auto rootTime = root.totalTime;
+    auto childTime = child->totalTime;
     EXPECT_GT(root.selfTime, 0);
-    EXPECT_GT(child_time, 0);
-    EXPECT_EQ(root_time, root.selfTime + child_time);
-    EXPECT_EQ(child_time, child->selfTime);
+    EXPECT_GT(childTime, 0);
+    EXPECT_EQ(rootTime, root.selfTime + childTime);
+    EXPECT_EQ(childTime, child->selfTime);
 
     ASSERT_EQ(context->invoke_path<int>("outer"), 529);
     auto second = (*engine)->get_profile();
     ASSERT_EQ(second.size(), 1u);
     ASSERT_EQ(second[0].calls.size(), 1u);
     EXPECT_EQ(second[0].calls.begin()->second, child);
-    EXPECT_EQ(second[0].totalTime, 2 * root_time);
-    EXPECT_EQ(root.totalTime, root_time);
-    EXPECT_EQ(child->totalTime, 2 * child_time);
+    EXPECT_EQ(second[0].totalTime, 2 * rootTime);
+    EXPECT_EQ(root.totalTime, rootTime);
+    EXPECT_EQ(child->totalTime, 2 * childTime);
 
     (*engine)->set_profiling_enabled(false);
     EXPECT_TRUE((*engine)->get_profile().empty());
@@ -2765,8 +2765,8 @@ TEST(LuaTest, ProfilingCopiesRootsAndSharesChildren) {
     ASSERT_EQ(fresh.size(), 1u);
     ASSERT_EQ(fresh[0].calls.size(), 1u);
     EXPECT_NE(fresh[0].calls.begin()->second, child);
-    EXPECT_EQ(fresh[0].totalTime, root_time);
-    EXPECT_EQ(child->totalTime, 2 * child_time);
+    EXPECT_EQ(fresh[0].totalTime, rootTime);
+    EXPECT_EQ(child->totalTime, 2 * childTime);
 }
 
 TEST(LuaTest, PromiseUserdataObservesSharedOutcome) {
@@ -3017,8 +3017,8 @@ TEST(LuaTest, FixedReturnTuplesReserveCapacityAndPadMissingValues) {
     auto context = (*created)->create_context();
     ASSERT_TRUE(context);
     ASSERT_TRUE(context->load("function one() return 7 end"));
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
-        using Result = LuaTupleReturn<decltype((void)I, std::optional<int>{})...>;
+    [&]<std::size_t... i>(std::index_sequence<i...>) {
+        using Result = LuaTupleReturn<decltype((void)i, std::optional<int>{})...>;
         auto verify = [](Result const& result) {
             std::apply(
                 [](auto const& first, auto const&... rest) {
@@ -3103,8 +3103,8 @@ TEST(LuaTest, RequireExecutesOnCallingCoroutine) {
     auto context = (*engine)->create_context();
     ASSERT_TRUE(context);
     ASSERT_TRUE(context->set_require_function([](LuaStackValue environment, StringView) {
-        constexpr std::string_view script = "moduleIsMain = select(2, coroutine.running())";
-        return environment.stack().load(environment, std::span(script));
+        constexpr std::string_view SCRIPT = "moduleIsMain = select(2, coroutine.running())";
+        return environment.stack().load(environment, std::span(SCRIPT));
     }));
     ASSERT_TRUE(context->load("function loadModule() require 'module'; return moduleIsMain end"));
     auto function = context->get<LuaFunction>("loadModule");
@@ -3129,8 +3129,8 @@ TEST(LuaTest, StackLoadRejectsForeignEnvironment) {
     ASSERT_TRUE(otherContext);
     LuaStackValue* callingEnvironment = nullptr;
     ASSERT_TRUE(otherContext->set_require_function([&](LuaStackValue environment, StringView) {
-        constexpr std::string_view script = "foreignExecuted = true";
-        return environment.stack().load(*callingEnvironment, std::span(script));
+        constexpr std::string_view SCRIPT = "foreignExecuted = true";
+        return environment.stack().load(*callingEnvironment, std::span(SCRIPT));
     }));
     ASSERT_TRUE(context->set_require_function([&](LuaStackValue environment, StringView) {
         callingEnvironment = &environment;
@@ -3156,8 +3156,8 @@ TEST(LuaTest, StackLoadRejectsNonTableEnvironment) {
     auto context = (*engine)->create_context();
     ASSERT_TRUE(context);
     ASSERT_TRUE(context->set_require_function([](LuaStackValue environment, StringView) {
-        constexpr std::string_view script = "executed = true";
-        return environment.stack().load(environment.stack().value(1), std::span(script));
+        constexpr std::string_view SCRIPT = "executed = true";
+        return environment.stack().load(environment.stack().value(1), std::span(SCRIPT));
     }));
     auto loaded = context->load("require 'not a table'");
     ASSERT_FALSE(loaded);
@@ -3177,8 +3177,8 @@ TEST(LuaTest, StackLoadRejectsDifferentCoroutineEnvironment) {
     LuaStackValue* callingEnvironment = nullptr;
     ASSERT_TRUE(context->set_require_function([&](LuaStackValue environment, StringView) {
         if (callingEnvironment) {
-            constexpr std::string_view script = "executed = true";
-            return environment.stack().load(*callingEnvironment, std::span(script));
+            constexpr std::string_view SCRIPT = "executed = true";
+            return environment.stack().load(*callingEnvironment, std::span(SCRIPT));
         }
         callingEnvironment = &environment;
         auto result = context->load("require 'main'");

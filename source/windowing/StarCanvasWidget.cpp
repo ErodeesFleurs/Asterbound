@@ -173,7 +173,7 @@ void CanvasWidget::draw_text(String s, TextPositioning position, unsigned fontSi
     TextStyle style;
     style.fontSize = fontSize;
     style.color = color;
-    style.shadow = fontModeToColor(mode).to_rgba();
+    style.shadow = font_mode_to_color(mode).to_rgba();
     style.lineSpacing = lineSpacing;
     style.font = std::move(font);
     style.directives = processingDirectives;
@@ -271,7 +271,7 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
     if (!renderer)
         return std::unexpected(std::move(renderer.error()));
     auto& target = renderer->get();
-    auto priorClip = target.scissorRect();
+    auto priorClip = target.scissor_rect();
     bool changedClip = false;
     auto setClip = [&](std::optional<RectF> const& local) -> std::expected<void, StarException> {
         auto clip = priorClip;
@@ -285,7 +285,7 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
             clip = RectI(pixels.min(), pixels.max().piecewise_max(pixels.min()));
         }
         changedClip = true;
-        return target.setScissorRect(clip);
+        return target.set_scissor_rect(clip);
     };
     std::expected<void, StarException> rendered;
     for (auto const& op : renderOps_) {
@@ -336,7 +336,7 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
         }
     }
     if (changedClip) {
-        auto restored = target.setScissorRect(priorClip);
+        auto restored = target.set_scissor_rect(priorClip);
         if (!restored) {
             if (!rendered)
                 return std::unexpected(rendered.error().with_context(

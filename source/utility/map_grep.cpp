@@ -27,23 +27,23 @@ struct SearchParameters {
 };
 using MatchReporter =
     std::function<std::expected<void, StarException>(String const&, Vec2I const&)>;
-String const map_filename_suffix = ".json";
+String const MAP_FILENAME_SUFFIX = ".json";
 
 [[nodiscard]]
 std::expected<std::optional<String>, StarException> match_tile(SearchParameters const& search,
                                                                tiled::Tile const& tile) {
     auto const& properties = tile.properties;
     if (std::holds_alternative<TileName>(search.criteria)) {
-        auto const& name_pattern = std::get<TileName>(search.criteria);
-        auto tile_name = properties.opt<String>("//name");
-        if (!tile_name)
-            return std::unexpected(std::move(tile_name.error()));
-        if (*tile_name) {
-            auto matches = (**tile_name).regex_match(name_pattern);
+        auto const& namePattern = std::get<TileName>(search.criteria);
+        auto tileName = properties.opt<String>("//name");
+        if (!tileName)
+            return std::unexpected(std::move(tileName.error()));
+        if (*tileName) {
+            auto matches = (**tileName).regex_match(namePattern);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
             if (*matches)
-                return std::move(*tile_name);
+                return std::move(*tileName);
         }
     } else if (std::holds_alternative<TileProperty>(search.criteria)) {
         auto const& property = std::get<TileProperty>(search.criteria);
@@ -66,24 +66,24 @@ std::expected<std::optional<String>, StarException> match_tile(SearchParameters 
 }
 
 [[nodiscard]]
-std::expected<void, StarException>
-grep_tile_layer(SearchParameters const& search, TmxMap const& map, TmxTileLayer const& tile_layer,
-                MatchReporter const& callback) {
+std::expected<void, StarException> grep_tile_layer(SearchParameters const& search,
+                                                   TmxMap const& map, TmxTileLayer const& tileLayer,
+                                                   MatchReporter const& callback) {
     auto visited =
-        tile_layer.for_each_tile(map,
-                                 [&](Vec2I pos,
-                                     Tile const& tile) -> std::expected<bool, StarException> {
-                                     auto name =
-                                         match_tile(search, static_cast<tiled::Tile const&>(tile));
-                                     if (!name)
-                                         return std::unexpected(std::move(name.error()));
-                                     if (*name) {
-                                         auto reported = callback(**name, pos);
-                                         if (!reported)
-                                             return std::unexpected(std::move(reported.error()));
-                                     }
-                                     return false;
-                                 });
+        tileLayer.for_each_tile(map,
+                                [&](Vec2I pos,
+                                    Tile const& tile) -> std::expected<bool, StarException> {
+                                    auto name =
+                                        match_tile(search, static_cast<tiled::Tile const&>(tile));
+                                    if (!name)
+                                        return std::unexpected(std::move(name.error()));
+                                    if (*name) {
+                                        auto reported = callback(**name, pos);
+                                        if (!reported)
+                                            return std::unexpected(std::move(reported.error()));
+                                    }
+                                    return false;
+                                });
     if (!visited)
         return std::unexpected(std::move(visited.error()));
     return {};
@@ -163,7 +163,7 @@ std::expected<void, StarException> grep_directory(Root& root, SearchParameters c
             if (!searched)
                 return std::unexpected(std::move(searched.error()));
         } else {
-            auto matches = entry.first.ends_with(map_filename_suffix);
+            auto matches = entry.first.ends_with(MAP_FILENAME_SUFFIX);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
             if (*matches) {
@@ -208,16 +208,16 @@ std::expected<MatchCriteria, StarException> parse_match_criteria(String const& t
 
 int main(int argc, char* argv[]) {
     auto run = [&]() -> std::expected<int, StarException> {
-        auto native_runtime = NativeRuntime::create();
-        if (!native_runtime)
-            return std::unexpected(std::move(native_runtime.error()));
-        auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Warn, false, {}});
-        if (!root_loader)
-            return std::unexpected(std::move(root_loader.error()));
-        root_loader->set_summary("Search Tiled map files for specific materials or objects.");
-        root_loader->add_argument("MaterialId|ObjectName|Property=Value", OptionParser::Required);
-        root_loader->add_argument("JsonMapFile", OptionParser::Multiple);
-        auto initialized = root_loader->command_init_or_die(native_arguments(argc, argv));
+        auto nativeRuntime = NativeRuntime::create();
+        if (!nativeRuntime)
+            return std::unexpected(std::move(nativeRuntime.error()));
+        auto rootLoader = RootLoader::create({{}, {}, {}, LogLevel::Warn, false, {}});
+        if (!rootLoader)
+            return std::unexpected(std::move(rootLoader.error()));
+        rootLoader->set_summary("Search Tiled map files for specific materials or objects.");
+        rootLoader->add_argument("MaterialId|ObjectName|Property=Value", OptionParser::Required);
+        rootLoader->add_argument("JsonMapFile", OptionParser::Multiple);
+        auto initialized = rootLoader->command_init_or_die(native_arguments(argc, argv));
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto const& files = initialized->second.arguments;

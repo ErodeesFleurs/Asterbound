@@ -46,8 +46,8 @@ TEST(PerlinTest, EmptyCopiesAndMovedFromObjectsHaveCanonicalState) {
     static_assert(std::is_nothrow_move_assignable_v<PerlinD>);
     PerlinD empty;
     expect_empty(empty);
-    PerlinD copied_empty(empty);
-    expect_empty(copied_empty);
+    PerlinD copiedEmpty(empty);
+    expect_empty(copiedEmpty);
     auto original = PerlinD::create(JsonObject{{"type", "billow"}, {"octaves", 3}}, 913);
     ASSERT_TRUE(original);
     PerlinD copied(*original);
@@ -68,19 +68,19 @@ TEST(PerlinTest, EmptyCopiesAndMovedFromObjectsHaveCanonicalState) {
 TEST(PerlinTest, ExplicitSeedOverridesWithoutMutatingConfig) {
     Json config = JsonObject{{"type", "ridgedMulti"}, {"seed", "ignored"}, {"octaves", 3},
                              {"bias", -0.25},         {"gain", 1.75},      {"offset", 0.75}};
-    constexpr std::uint64_t seed = 0x8030000000000321ull;
-    auto override = PerlinD::create(config, seed);
+    constexpr std::uint64_t SEED = 0x8030000000000321ull;
+    auto override = PerlinD::create(config, SEED);
     ASSERT_TRUE(override);
     EXPECT_FALSE(PerlinD::create(config));
     auto encoded = override->to_json();
     ASSERT_TRUE(encoded);
-    auto actual_seed = encoded->get_uint("seed");
-    ASSERT_TRUE(actual_seed);
-    EXPECT_EQ(*actual_seed, seed);
+    auto actualSeed = encoded->get_uint("seed");
+    ASSERT_TRUE(actualSeed);
+    EXPECT_EQ(*actualSeed, SEED);
     auto restored = PerlinD::create(*encoded);
     ASSERT_TRUE(restored);
     expect_same_samples(*override, *restored);
-    auto other = PerlinD::create(config, seed + 1);
+    auto other = PerlinD::create(config, SEED + 1);
     ASSERT_TRUE(other);
     auto first = override->get(0.125, -0.25, 1.75);
     auto second = other->get(0.125, -0.25, 1.75);
@@ -150,8 +150,8 @@ TEST(PerlinTest, ParsedParametersAreReusableAndNormalizeOctaves) {
 TEST(PerlinTest, LegacyStoredPlaceholdersIgnoreUnusedNoiseParameters) {
     auto canonical = PerlinF{}.to_json();
     ASSERT_TRUE(canonical);
-    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-    for (auto [octaves, frequency] : {std::pair{-1.0, 1.0}, std::pair{2.0, nan}}) {
+    constexpr double NAN = std::numeric_limits<double>::quiet_NaN();
+    for (auto [octaves, frequency] : {std::pair{-1.0, 1.0}, std::pair{2.0, NAN}}) {
         JsonObject stored{{"type", "uninitialized"},
                           {"seed", 913},
                           {"octaves", octaves},

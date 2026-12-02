@@ -39,61 +39,61 @@ public:
     ThreadedRenderer(ThreadedRenderer const&) = delete;
     ThreadedRenderer& operator=(ThreadedRenderer const&) = delete;
 
-    [[nodiscard]] std::expected<void, StarException> startFrame();
-    [[nodiscard]] std::expected<void, StarException> finishFrame();
-    FrameTicket frameTicket() const;
-    [[nodiscard]] std::expected<void, StarException> consumeFrame(FrameTicket ticket);
+    [[nodiscard]] std::expected<void, StarException> start_frame();
+    [[nodiscard]] std::expected<void, StarException> finish_frame();
+    FrameTicket frame_ticket() const;
+    [[nodiscard]] std::expected<void, StarException> consume_frame(FrameTicket ticket);
     [[nodiscard]] std::expected<void, StarException> retire(FrameTicket ticket);
     // Ordered synchronous barrier; main must service it after any pending swap.
     // Also called by the worker on every exit path, before joining.
     [[nodiscard]] std::expected<void, StarException> drain();
     // Main only, worker paused after final drain, before Application/Root dies.
     // Clears every native owner/backend reference even after a device error.
-    [[nodiscard]] std::expected<void, StarException> releaseResources();
-    [[nodiscard]] std::expected<void, StarException> setScreenSize(Vec2U size);
+    [[nodiscard]] std::expected<void, StarException> release_resources();
+    [[nodiscard]] std::expected<void, StarException> set_screen_size(Vec2U size);
 
-    Vec2U screenSize() const override;
-    [[nodiscard]] std::expected<void, StarException> loadConfig(Json const& config) override;
+    Vec2U screen_size() const override;
+    [[nodiscard]] std::expected<void, StarException> load_config(Json const& config) override;
     [[nodiscard]] std::expected<void, StarException>
-    loadEffectConfig(String const& name, Json const& config,
-                     StringMap<String> const& shaders) override;
+    load_effect_config(String const& name, Json const& config,
+                       StringMap<String> const& shaders) override;
     [[nodiscard]] std::expected<void, StarException>
-    setEffectParameter(String const& name, RenderEffectParameter const& value) override;
+    set_effect_parameter(String const& name, RenderEffectParameter const& value) override;
     [[nodiscard]] std::expected<void, StarException>
-    setEffectScriptableParameter(String const& effect, String const& name,
-                                 RenderEffectParameter const& value) override;
-    std::optional<RenderEffectParameter> getEffectScriptableParameter(String const& effect,
-                                                                      String const& name) override;
+    set_effect_scriptable_parameter(String const& effect, String const& name,
+                                    RenderEffectParameter const& value) override;
+    std::optional<RenderEffectParameter>
+    get_effect_scriptable_parameter(String const& effect, String const& name) override;
     [[nodiscard]] std::expected<void, StarException>
-    setEffectTexture(String const& name, ImageView const& image) override;
+    set_effect_texture(String const& name, ImageView const& image) override;
     [[nodiscard]] std::expected<bool, StarException>
-    switchEffectConfig(String const& name) override;
+    switch_effect_config(String const& name) override;
     [[nodiscard]] std::expected<void, StarException>
-    setScissorRect(std::optional<RectI> const& rect) override;
-    std::optional<RectI> scissorRect() const override;
+    set_scissor_rect(std::optional<RectI> const& rect) override;
+    std::optional<RectI> scissor_rect() const override;
     [[nodiscard]] std::expected<TexturePtr, StarException>
-    createTexture(Image const& image, TextureAddressing addressing = TextureAddressing::Clamp,
-                  TextureFiltering filtering = TextureFiltering::Nearest) override;
-    void setSizeLimitEnabled(bool enabled) override;
-    void setMultiTexturingEnabled(bool enabled) override;
-    [[nodiscard]] std::expected<void, StarException> setMultiSampling(unsigned samples) override;
-    [[nodiscard]] std::expected<void, StarException> setMainHDR(bool enabled) override;
+    create_texture(Image const& image, TextureAddressing addressing = TextureAddressing::Clamp,
+                   TextureFiltering filtering = TextureFiltering::Nearest) override;
+    void set_size_limit_enabled(bool enabled) override;
+    void set_multi_texturing_enabled(bool enabled) override;
+    [[nodiscard]] std::expected<void, StarException> set_multi_sampling(unsigned samples) override;
+    [[nodiscard]] std::expected<void, StarException> set_main_hdr(bool enabled) override;
     [[nodiscard]] std::expected<void, StarException>
-    setOutputSettings(RenderOutputSettings const& settings) override;
+    set_output_settings(RenderOutputSettings const& settings) override;
     [[nodiscard]] std::expected<std::shared_ptr<TextureGroup>, StarException>
-    createTextureGroup(TextureGroupSize size = TextureGroupSize::Medium,
-                       TextureFiltering filtering = TextureFiltering::Nearest) override;
+    create_texture_group(TextureGroupSize size = TextureGroupSize::Medium,
+                         TextureFiltering filtering = TextureFiltering::Nearest) override;
     [[nodiscard]] std::expected<std::shared_ptr<RenderBuffer>, StarException>
-    createRenderBuffer() override;
-    List<RenderPrimitive>& immediatePrimitives() override;
+    create_render_buffer() override;
+    List<RenderPrimitive>& immediate_primitives() override;
     void render(RenderPrimitive primitive) override;
     [[nodiscard]] std::expected<void, StarException>
-    renderBuffer(std::shared_ptr<RenderBuffer> const& buffer,
-                 Mat3F const& transform = Mat3F::identity()) override;
+    render_buffer(std::shared_ptr<RenderBuffer> const& buffer,
+                  Mat3F const& transform = Mat3F::identity()) override;
     [[nodiscard]] std::expected<void, StarException>
     flush(Mat3F const& transform = Mat3F::identity()) override;
 private:
-    std::shared_ptr<ThreadedRendererState> m_state;
+    std::shared_ptr<ThreadedRendererState> state_;
 };
 }  // namespace Star
 
