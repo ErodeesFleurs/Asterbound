@@ -60,12 +60,12 @@ import star.fireable_item;
 
 export module star.fireable_item_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 makeFireableItemCallbacks(FireableItem& fireableItem);
 }
 
-namespace Star::LuaBindings::FireableItemCallbacks {
+namespace Star::lua_bindings::FireableItemCallbacks {
 [[nodiscard]] std::expected<void, StarException> fire(FireableItem& fireableItem,
                                                       std::optional<String> const& mode);
 [[nodiscard]] std::expected<void, StarException> triggerCooldown(FireableItem& fireableItem);
@@ -84,12 +84,12 @@ bool coolingDown(FireableItem& fireableItem);
 [[nodiscard]] std::expected<bool, StarException> ownerEnergyLocked(FireableItem& fireableItem);
 [[nodiscard]] std::expected<bool, StarException> ownerConsumeEnergy(FireableItem& fireableItem,
                                                                     float energy);
-}  // namespace Star::LuaBindings::FireableItemCallbacks
+}  // namespace Star::lua_bindings::FireableItemCallbacks
 
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeFireableItemCallbacks(FireableItem& fireableItem) {
+lua_bindings::makeFireableItemCallbacks(FireableItem& fireableItem) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -230,8 +230,8 @@ LuaBindings::makeFireableItemCallbacks(FireableItem& fireableItem) {
 // (defaults to Primary)
 // @return nil
 std::expected<void, StarException>
-LuaBindings::FireableItemCallbacks::fire(FireableItem& fireableItem,
-                                         std::optional<String> const& mode) {
+lua_bindings::FireableItemCallbacks::fire(FireableItem& fireableItem,
+                                          std::optional<String> const& mode) {
     auto fireMode = FireMode::Primary;
     if (mode) {
         auto alt = mode->equals_ignore_case("Alt");
@@ -257,7 +257,7 @@ LuaBindings::FireableItemCallbacks::fire(FireableItem& fireableItem,
 //
 // @return nil
 std::expected<void, StarException>
-LuaBindings::FireableItemCallbacks::triggerCooldown(FireableItem& fireableItem) {
+lua_bindings::FireableItemCallbacks::triggerCooldown(FireableItem& fireableItem) {
     return fireableItem.triggerCooldown();
 }
 
@@ -266,8 +266,8 @@ LuaBindings::FireableItemCallbacks::triggerCooldown(FireableItem& fireableItem) 
 //
 // @param cooldownTime time in seconds for this cooldown period
 // @return nil
-void LuaBindings::FireableItemCallbacks::setCooldown(FireableItem& fireableItem,
-                                                     float cooldownTime) {
+void lua_bindings::FireableItemCallbacks::setCooldown(FireableItem& fireableItem,
+                                                      float cooldownTime) {
     fireableItem.setCoolingDown(cooldownTime > 0);
     fireableItem.setFireTimer(cooldownTime);
 }
@@ -275,7 +275,7 @@ void LuaBindings::FireableItemCallbacks::setCooldown(FireableItem& fireableItem,
 // Ends the item's cooldown, readying it to fire
 //
 // @return nil
-void LuaBindings::FireableItemCallbacks::endCooldown(FireableItem& fireableItem) {
+void lua_bindings::FireableItemCallbacks::endCooldown(FireableItem& fireableItem) {
     fireableItem.setCoolingDown(false);
     fireableItem.setFireTimer(0);
 }
@@ -283,7 +283,7 @@ void LuaBindings::FireableItemCallbacks::endCooldown(FireableItem& fireableItem)
 // Returns the item's default cooldown time
 //
 // @return the default cooldown time in seconds
-float LuaBindings::FireableItemCallbacks::cooldown_time(FireableItem& fireableItem) {
+float lua_bindings::FireableItemCallbacks::cooldown_time(FireableItem& fireableItem) {
     return fireableItem.cooldown_time();
 }
 
@@ -298,15 +298,15 @@ float LuaBindings::FireableItemCallbacks::cooldown_time(FireableItem& fireableIt
 // and no default value is given.
 // @return[2] the value of the configuration option, or the given default value.
 std::expected<Json, StarException>
-LuaBindings::FireableItemCallbacks::fireableParam(FireableItem& fireableItem, String const& name,
-                                                  Json const& def) {
+lua_bindings::FireableItemCallbacks::fireableParam(FireableItem& fireableItem, String const& name,
+                                                   Json const& def) {
     return fireableItem.fireableParam(name, def);
 }
 
 // Gets the current fire mode of the item
 //
 // @return string representation of the fire mode: 'Primary', 'Alt' or 'None'
-String LuaBindings::FireableItemCallbacks::fireMode(FireableItem& fireableItem) {
+String lua_bindings::FireableItemCallbacks::fireMode(FireableItem& fireableItem) {
     if (fireableItem.fireMode() == FireMode::Primary)
         return "Primary";
     else if (fireableItem.fireMode() == FireMode::Alt)
@@ -318,14 +318,14 @@ String LuaBindings::FireableItemCallbacks::fireMode(FireableItem& fireableItem) 
 // Determine whether the item is currently ready to be fired
 //
 // @return true if the item is ready
-bool LuaBindings::FireableItemCallbacks::ready(FireableItem& fireableItem) {
+bool lua_bindings::FireableItemCallbacks::ready(FireableItem& fireableItem) {
     return fireableItem.ready();
 }
 
 // Determine whether the item is currently firing
 //
 // @return true if the item is firing
-bool LuaBindings::FireableItemCallbacks::firing(FireableItem& fireableItem) {
+bool lua_bindings::FireableItemCallbacks::firing(FireableItem& fireableItem) {
     return fireableItem.firing();
 }
 
@@ -333,14 +333,14 @@ bool LuaBindings::FireableItemCallbacks::firing(FireableItem& fireableItem) {
 //
 // @return true if the item is winding up
 std::expected<bool, StarException>
-LuaBindings::FireableItemCallbacks::windingUp(FireableItem& fireableItem) {
+lua_bindings::FireableItemCallbacks::windingUp(FireableItem& fireableItem) {
     return fireableItem.windup();
 }
 
 // Determine whether the item is currently cooling down from firing
 //
 // @return true if the item is cooling down
-bool LuaBindings::FireableItemCallbacks::coolingDown(FireableItem& fireableItem) {
+bool lua_bindings::FireableItemCallbacks::coolingDown(FireableItem& fireableItem) {
     return fireableItem.coolingDown();
 }
 
@@ -348,7 +348,7 @@ bool LuaBindings::FireableItemCallbacks::coolingDown(FireableItem& fireableItem)
 //
 // @return true if the owner's energy is full
 std::expected<bool, StarException>
-LuaBindings::FireableItemCallbacks::ownerFullEnergy(FireableItem& fireableItem) {
+lua_bindings::FireableItemCallbacks::ownerFullEnergy(FireableItem& fireableItem) {
     auto owner = fireableItem.owner();
     if (!owner)
         return std::unexpected(std::move(owner.error()));
@@ -359,7 +359,7 @@ LuaBindings::FireableItemCallbacks::ownerFullEnergy(FireableItem& fireableItem) 
 //
 // @return the owner's current energy
 std::expected<bool, StarException>
-LuaBindings::FireableItemCallbacks::ownerEnergy(FireableItem& fireableItem) {
+lua_bindings::FireableItemCallbacks::ownerEnergy(FireableItem& fireableItem) {
     auto owner = fireableItem.owner();
     if (!owner)
         return std::unexpected(std::move(owner.error()));
@@ -373,7 +373,7 @@ LuaBindings::FireableItemCallbacks::ownerEnergy(FireableItem& fireableItem) {
 //
 // @return true if the owner's energy pool is currently locked
 std::expected<bool, StarException>
-LuaBindings::FireableItemCallbacks::ownerEnergyLocked(FireableItem& fireableItem) {
+lua_bindings::FireableItemCallbacks::ownerEnergyLocked(FireableItem& fireableItem) {
     auto owner = fireableItem.owner();
     if (!owner)
         return std::unexpected(std::move(owner.error()));
@@ -385,7 +385,7 @@ LuaBindings::FireableItemCallbacks::ownerEnergyLocked(FireableItem& fireableItem
 // @param amount the amount of energy to consume
 // @return true if the energy was consumed successfully
 std::expected<bool, StarException>
-LuaBindings::FireableItemCallbacks::ownerConsumeEnergy(FireableItem& fireableItem, float energy) {
+lua_bindings::FireableItemCallbacks::ownerConsumeEnergy(FireableItem& fireableItem, float energy) {
     auto owner = fireableItem.owner();
     if (!owner)
         return std::unexpected(std::move(owner.error()));

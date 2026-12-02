@@ -967,14 +967,14 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
             if (auto result = p.second->add_actor_movement_callbacks(*m_movement_controller);
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto player_callbacks_result = LuaBindings::make_player_callbacks(root(), *this);
+            auto player_callbacks_result = lua_bindings::make_player_callbacks(root(), *this);
             if (!player_callbacks_result)
                 return std::unexpected(std::move(player_callbacks_result.error()));
             auto player_callbacks = std::move(*player_callbacks_result);
             if (auto result = p.second->add_callbacks("player", std::move(player_callbacks));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto entity_callbacks_result = LuaBindings::makeEntityCallbacks(*this);
+            auto entity_callbacks_result = lua_bindings::makeEntityCallbacks(*this);
             if (!entity_callbacks_result)
                 return std::unexpected(std::move(entity_callbacks_result.error()));
             auto entity_callbacks = std::move(*entity_callbacks_result);
@@ -982,21 +982,21 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
                 !result)
                 return std::unexpected(std::move(result.error()));
             auto status_callbacks_result =
-                LuaBindings::make_status_controller_callbacks(*m_status_controller);
+                lua_bindings::make_status_controller_callbacks(*m_status_controller);
             if (!status_callbacks_result)
                 return std::unexpected(std::move(status_callbacks_result.error()));
             auto status_callbacks = std::move(*status_callbacks_result);
             if (auto result = p.second->add_callbacks("status", std::move(status_callbacks));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto songbook_callbacks_result = LuaBindings::make_songbook_callbacks(*m_songbook);
+            auto songbook_callbacks_result = lua_bindings::make_songbook_callbacks(*m_songbook);
             if (!songbook_callbacks_result)
                 return std::unexpected(std::move(songbook_callbacks_result.error()));
             auto songbook_callbacks = std::move(*songbook_callbacks_result);
             if (auto result = p.second->add_callbacks("songbook", std::move(songbook_callbacks));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto animator_callbacks_result = LuaBindings::make_networked_animator_callbacks(
+            auto animator_callbacks_result = lua_bindings::make_networked_animator_callbacks(
                 humanoid()->networked_animator()->get());
             if (!animator_callbacks_result)
                 return std::unexpected(std::move(animator_callbacks_result.error()));
@@ -1006,7 +1006,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
                 return std::unexpected(std::move(result.error()));
             if (m_client) {
                 auto celestial_callbacks_result =
-                    LuaBindings::make_celestial_callbacks(root(), m_client->get());
+                    lua_bindings::make_celestial_callbacks(root(), m_client->get());
                 if (!celestial_callbacks_result)
                     return std::unexpected(std::move(celestial_callbacks_result.error()));
                 auto celestial_callbacks = std::move(*celestial_callbacks_result);
@@ -1016,7 +1016,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
                     return std::unexpected(std::move(result.error()));
             }
             if (auto client = universe_client(); client && world.isClient()) {
-                auto callbacks = LuaBindings::make_client_character_callbacks(client->get());
+                auto callbacks = lua_bindings::make_client_character_callbacks(client->get());
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
                 if (auto result = p.second->add_callbacks("client", std::move(*callbacks)); !result)
@@ -1041,7 +1041,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
     if (world.isClient()) {
         if (auto result = m_scripted_animator.set_scripts(humanoid()->animation_scripts()); !result)
             return std::unexpected(std::move(result.error()));
-        auto animation_callbacks_result = LuaBindings::make_scripted_animator_callbacks(
+        auto animation_callbacks_result = lua_bindings::make_scripted_animator_callbacks(
             humanoid()->networked_animator()->get(),
             [&parameters = m_scripted_animation_parameters](String const& name,
                                                             Json const& default_value)
@@ -1055,7 +1055,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
                                                             std::move(animation_callbacks));
             !result)
             return std::unexpected(std::move(result.error()));
-        auto entity_callbacks_result = LuaBindings::makeEntityCallbacks(*this);
+        auto entity_callbacks_result = lua_bindings::makeEntityCallbacks(*this);
         if (!entity_callbacks_result)
             return std::unexpected(std::move(entity_callbacks_result.error()));
         auto entity_callbacks = std::move(*entity_callbacks_result);
@@ -1722,8 +1722,8 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
     auto check_path =
         [&](String const& path) -> std::expected<std::optional<String>, StarException> {
         auto locator = AssetPath::split(path);
-        if (locator.base_path.empty() || !locator.directives.empty() ||
-            (locator.sub_path && message != PresentationMessage::Cinematic))
+        if (locator.basePath.empty() || !locator.directives.empty() ||
+            (locator.subPath && message != PresentationMessage::Cinematic))
             return Star::format("Invalid presentation asset path '{}'", path);
         if (!assets) {
             auto loaded = root.assets();
@@ -1732,7 +1732,7 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
             assets = std::move(*loaded);
         }
         // asset_exists only validates/folds the supplied UTF-8 key and probes the index.
-        auto exists = assets->asset_exists(locator.base_path);
+        auto exists = assets->asset_exists(locator.basePath);
         if (!exists)
             return String(exists.error().what());
         if (!*exists)
@@ -2532,8 +2532,8 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
 
     if (is_client)
         root().spatialLogger().log_poly("world", m_movement_controller->collision_body(),
-                                        isMaster() ? Color::palette_orange.to_rgba()
-                                                   : Color::palette_yellow.to_rgba());
+                                        isMaster() ? Color::PALETTE_ORANGE.to_rgba()
+                                                   : Color::PALETTE_YELLOW.to_rgba());
     return {};
 }
 
@@ -4684,7 +4684,7 @@ void Player::queue_item_pickup_message(std::shared_ptr<Item> const& item) {
 
 std::expected<void, StarException> Player::add_chat_message(String const& message,
                                                             Json const& config) {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!isSlave()));
     }
     auto mouth_result = mouth_position();
@@ -4699,14 +4699,14 @@ std::expected<void, StarException> Player::add_chat_message(String const& messag
 }
 
 void Player::add_emote(HumanoidEmote const& emote, std::optional<float> emote_cooldown) {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!isSlave()));
     }
     m_emote_state = emote;
     m_emote_cooldown_timer = GameTimer(emote_cooldown.value_or(m_config->emote_cooldown));
 }
 std::expected<void, StarException> Player::set_dance(std::optional<String> const& dance_name) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(!isSlave());
     assert(!isSlave());
     return m_dance.set(root(), dance_name);
@@ -4759,7 +4759,7 @@ std::expected<void, StarException> Player::instrument_equipped(String const& ins
 }
 
 std::expected<void, StarException> Player::interact(InteractAction action) {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!isSlave()));
     }
     queue_interact_action(RpcPromise<InteractAction>::make_fulfilled(std::move(action)));
@@ -4767,7 +4767,7 @@ std::expected<void, StarException> Player::interact(InteractAction action) {
 }
 
 std::expected<void, StarException> Player::add_effect_emitters(StringSet const& emitters) {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!isSlave()));
     }
     m_effect_emitter->add_effect_sources("normal", emitters);
@@ -5384,7 +5384,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
                 if (script.second->initialized()) {
                     if (auto result = script.second->remove_callbacks("animator"); !result)
                         return std::unexpected(std::move(result.error()));
-                    auto callbacks_result = LuaBindings::make_networked_animator_callbacks(
+                    auto callbacks_result = lua_bindings::make_networked_animator_callbacks(
                         humanoid()->networked_animator()->get());
                     if (!callbacks_result)
                         return std::unexpected(std::move(callbacks_result.error()));
@@ -5412,7 +5412,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
             if (auto result = m_scripted_animator.set_scripts(humanoid()->animation_scripts());
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto animation_callbacks_result = LuaBindings::make_scripted_animator_callbacks(
+            auto animation_callbacks_result = lua_bindings::make_scripted_animator_callbacks(
                 humanoid()->networked_animator()->get(),
                 [&parameters = m_scripted_animation_parameters](String const& name,
                                                                 Json const& default_value)
@@ -5426,7 +5426,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
                                                                 std::move(animation_callbacks));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto entity_callbacks_result = LuaBindings::makeEntityCallbacks(*this);
+            auto entity_callbacks_result = lua_bindings::makeEntityCallbacks(*this);
             if (!entity_callbacks_result)
                 return std::unexpected(std::move(entity_callbacks_result.error()));
             auto entity_callbacks = std::move(*entity_callbacks_result);

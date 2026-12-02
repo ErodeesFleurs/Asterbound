@@ -96,7 +96,7 @@ std::expected<void, StarException> setGameBindings(GuiContext& context, Json con
                 if (!number)
                     return std::unexpected(std::move(number.error()));
                 if (*number != std::to_underlying(chord->key) ||
-                    chord->key > key_names.back().first)
+                    chord->key > KEY_NAMES.back().first)
                     return std::unexpected(
                         StarException::format("Invalid numeric key {} for {}", *number, name));
             }
@@ -127,7 +127,7 @@ BindingsMenu::create(GuiContext& guiContext, Json const& config) {
     auto input = guiContext.input();
     if (!input)
         return std::unexpected(std::move(input.error()));
-    auto callbacks = LuaBindings::make_input_callbacks(input->get());
+    auto callbacks = lua_bindings::make_input_callbacks(input->get());
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     if (auto result = menu->add_callbacks("input", std::move(*callbacks)); !result)

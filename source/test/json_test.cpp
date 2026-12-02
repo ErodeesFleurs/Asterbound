@@ -236,7 +236,7 @@ TEST(JsonTest, ColorErrorsRetainTypeAndValidParsingRecovers) {
     auto malformed = json_to_color(Json("#ggg"));
     ASSERT_FALSE(malformed);
     EXPECT_TRUE(malformed.error().is<ColorException>());
-    EXPECT_EQ(json_to_color(Json("RED")), Color::palette_red);
+    EXPECT_EQ(json_to_color(Json("RED")), Color::PALETTE_RED);
     EXPECT_EQ(json_to_color(Json("#1234")), Color::rgba(0x11, 0x22, 0x33, 0x44));
 }
 
@@ -1186,22 +1186,22 @@ TEST(JsonTest, Query) {
     EXPECT_EQ((*result48), Json("default"));
     auto error49 = v.query("blargh");
     ASSERT_FALSE(error49);
-    EXPECT_TRUE(error49.error().is<JsonPath::TraversalException>());
+    EXPECT_TRUE(error49.error().is<json_path::TraversalException>());
     auto error50 = v.query("baz.funk");
     ASSERT_FALSE(error50);
-    EXPECT_TRUE(error50.error().is<JsonPath::TraversalException>());
+    EXPECT_TRUE(error50.error().is<json_path::TraversalException>());
     auto error51 = v.query("baz.baf[3]");
     ASSERT_FALSE(error51);
-    EXPECT_TRUE(error51.error().is<JsonPath::TraversalException>());
+    EXPECT_TRUE(error51.error().is<json_path::TraversalException>());
     auto error52 = v.query("baz.baf[whee]", Json());
     ASSERT_FALSE(error52);
-    EXPECT_TRUE(error52.error().is<JsonPath::ParsingException>());
+    EXPECT_TRUE(error52.error().is<json_path::ParsingException>());
     auto error53 = v.query("baz.baf[[]", Json());
     ASSERT_FALSE(error53);
-    EXPECT_TRUE(error53.error().is<JsonPath::ParsingException>());
+    EXPECT_TRUE(error53.error().is<json_path::ParsingException>());
     auto error54 = v.query("baz..baf", Json());
     ASSERT_FALSE(error54);
-    EXPECT_TRUE(error54.error().is<JsonPath::ParsingException>());
+    EXPECT_TRUE(error54.error().is<json_path::ParsingException>());
     auto error55 = v.query("baf.nothing");
     ASSERT_FALSE(error55);
     EXPECT_TRUE(error55.error().is<JsonException>());

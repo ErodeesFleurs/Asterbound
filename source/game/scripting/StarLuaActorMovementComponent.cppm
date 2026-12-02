@@ -72,7 +72,7 @@ private:
 
 [[nodiscard]] inline std::expected<void, StarException>
 LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& controller) {
-    auto built = LuaBindings::make_movement_controller_callbacks(controller);
+    auto built = lua_bindings::make_movement_controller_callbacks(controller);
     if (!built)
         return std::unexpected(std::move(built.error()));
     auto callbacks = std::move(*built);

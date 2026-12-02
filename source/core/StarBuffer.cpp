@@ -30,12 +30,12 @@ buffer_seek_position(std::size_t current, std::size_t size, StreamOffset offset,
 }
 }  // namespace
 
-Buffer::Buffer() : m_pos(0) {
+Buffer::Buffer() : pos_(0) {
     set_mode(IOMode::ReadWrite);
 }
 
-Buffer::Buffer(std::size_t initial_size) : Buffer() {
-    reset(initial_size);
+Buffer::Buffer(std::size_t initialSize) : Buffer() {
+    reset(initialSize);
 }
 
 Buffer::Buffer(ByteArray b) : Buffer() {
@@ -51,14 +51,14 @@ Buffer::Buffer(Buffer&& buffer) : Buffer() {
 }
 
 [[nodiscard]] std::expected<StreamOffset, StarException> Buffer::pos() {
-    return m_pos;
+    return pos_;
 }
 
 [[nodiscard]] std::expected<void, StarException> Buffer::seek(StreamOffset pos, IOSeek mode) {
-    auto position = buffer_seek_position(m_pos, m_bytes.size(), pos, mode);
+    auto position = buffer_seek_position(pos_, bytes_.size(), pos, mode);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    m_pos = *position;
+    pos_ = *position;
     return {};
 }
 
@@ -70,45 +70,45 @@ Buffer::Buffer(Buffer&& buffer) : Buffer() {
 }
 
 [[nodiscard]] std::expected<bool, StarException> Buffer::at_end() {
-    return m_pos >= m_bytes.size();
+    return pos_ >= bytes_.size();
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> Buffer::read(std::span<char> data) {
-    auto result = do_read(m_pos, data);
+    auto result = do_read_(pos_, data);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_pos += *result;
+    pos_ += *result;
     return *result;
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> Buffer::write(std::span<char const> data) {
-    auto result = do_write(m_pos, data);
+    auto result = do_write_(pos_, data);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_pos += *result;
+    pos_ += *result;
     return *result;
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
-Buffer::read_absolute(StreamOffset read_position, std::span<char> data) {
-    if (read_position < 0 || !std::in_range<std::size_t>(read_position))
+Buffer::read_absolute(StreamOffset readPosition, std::span<char> data) {
+    if (readPosition < 0 || !std::in_range<std::size_t>(readPosition))
         return std::unexpected(IOException("Error, readPosition out of range"));
-    return do_read(static_cast<std::size_t>(read_position), data);
+    return do_read_(static_cast<std::size_t>(readPosition), data);
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
-Buffer::write_absolute(StreamOffset write_position, std::span<char const> data) {
-    if (write_position < 0 || !std::in_range<std::size_t>(write_position))
+Buffer::write_absolute(StreamOffset writePosition, std::span<char const> data) {
+    if (writePosition < 0 || !std::in_range<std::size_t>(writePosition))
         return std::unexpected(IOException("Error, writePosition out of range"));
-    return do_write(static_cast<std::size_t>(write_position), data);
+    return do_write_(static_cast<std::size_t>(writePosition), data);
 }
 
 [[nodiscard]] std::expected<void, StarException> Buffer::open(IOMode mode) {
     set_mode(mode);
     if (mode & IOMode::Write && mode & IOMode::Truncate)
-        m_bytes.resize(0);
+        bytes_.resize(0);
     if (mode & IOMode::Append)
-        m_pos = m_bytes.size();
+        pos_ = bytes_.size();
     return {};
 }
 
@@ -117,27 +117,27 @@ Buffer::write_absolute(StreamOffset write_position, std::span<char const> data) 
 }
 
 [[nodiscard]] std::expected<StreamOffset, StarException> Buffer::size() {
-    if (!std::in_range<StreamOffset>(m_bytes.size()))
+    if (!std::in_range<StreamOffset>(bytes_.size()))
         return std::unexpected(IOException("Error, buffer size out of range"));
-    return static_cast<StreamOffset>(m_bytes.size());
+    return static_cast<StreamOffset>(bytes_.size());
 }
 
 ByteArray& Buffer::data() {
-    return m_bytes;
+    return bytes_;
 }
 
 ByteArray const& Buffer::data() const {
-    return m_bytes;
+    return bytes_;
 }
 
 ByteArray Buffer::take_data() {
-    ByteArray ret = std::move(m_bytes);
+    ByteArray ret = std::move(bytes_);
     reset(0);
     return ret;
 }
 
 std::size_t Buffer::data_size() const {
-    return m_bytes.size();
+    return bytes_.size();
 }
 
 void Buffer::reserve(std::size_t size) {
@@ -145,39 +145,39 @@ void Buffer::reserve(std::size_t size) {
 }
 
 void Buffer::clear() {
-    m_pos = 0;
-    m_bytes.clear();
+    pos_ = 0;
+    bytes_.clear();
 }
 
 bool Buffer::empty() const {
-    return m_bytes.empty();
+    return bytes_.empty();
 }
 
-void Buffer::reset(std::size_t new_size) {
-    m_pos = 0;
-    m_bytes.fill(new_size, 0);
+void Buffer::reset(std::size_t newSize) {
+    pos_ = 0;
+    bytes_.fill(newSize, 0);
 }
 
 void Buffer::reset(ByteArray b) {
-    m_pos = 0;
-    m_bytes = std::move(b);
+    pos_ = 0;
+    bytes_ = std::move(b);
 }
 
 Buffer& Buffer::operator=(Buffer const& buffer) = default;
 
 Buffer& Buffer::operator=(Buffer&& buffer) {
     IODevice::operator=(buffer);
-    m_pos = buffer.m_pos;
-    m_bytes = std::move(buffer.m_bytes);
+    pos_ = buffer.pos_;
+    bytes_ = std::move(buffer.bytes_);
 
-    buffer.m_pos = 0;
-    buffer.m_bytes = ByteArray();
+    buffer.pos_ = 0;
+    buffer.bytes_ = ByteArray();
 
     return *this;
 }
 
-[[nodiscard]] std::expected<std::size_t, StarException> Buffer::do_read(std::size_t pos,
-                                                                        std::span<char> data) {
+[[nodiscard]] std::expected<std::size_t, StarException> Buffer::do_read_(std::size_t pos,
+                                                                         std::span<char> data) {
     auto len = data.size();
     if (len == 0)
         return 0;
@@ -185,16 +185,16 @@ Buffer& Buffer::operator=(Buffer&& buffer) {
     if (!is_readable())
         return std::unexpected(IOException("Error, read called on non-readable Buffer"));
 
-    if (pos >= m_bytes.size())
+    if (pos >= bytes_.size())
         return 0;
 
-    auto source = m_bytes.span().subspan(pos, std::min(m_bytes.size() - pos, len));
+    auto source = bytes_.span().subspan(pos, std::min(bytes_.size() - pos, len));
     std::ranges::copy(source, data.begin());
     return source.size();
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
-Buffer::do_write(std::size_t pos, std::span<char const> data) {
+Buffer::do_write_(std::size_t pos, std::span<char const> data) {
     auto len = data.size();
     if (len == 0)
         return 0;
@@ -206,40 +206,40 @@ Buffer::do_write(std::size_t pos, std::span<char const> data) {
         pos > static_cast<std::size_t>(std::numeric_limits<StreamOffset>::max()) - len)
         return std::unexpected(IOException("Error, write position out of range"));
 
-    m_bytes.write_from(data, pos);
+    bytes_.write_from(data, pos);
     return len;
 }
 
-ExternalBuffer::ExternalBuffer() : m_pos(0), m_bytes() {
+ExternalBuffer::ExternalBuffer() : pos_(0), bytes_() {
     set_mode(IOMode::Read);
 }
 
-ExternalBuffer::ExternalBuffer(std::span<char const> external_data) : ExternalBuffer() {
-    reset(external_data);
+ExternalBuffer::ExternalBuffer(std::span<char const> externalData) : ExternalBuffer() {
+    reset(externalData);
 }
 
 [[nodiscard]] std::expected<StreamOffset, StarException> ExternalBuffer::pos() {
-    return m_pos;
+    return pos_;
 }
 
 [[nodiscard]] std::expected<void, StarException> ExternalBuffer::seek(StreamOffset pos,
                                                                       IOSeek mode) {
-    auto position = buffer_seek_position(m_pos, m_bytes.size(), pos, mode);
+    auto position = buffer_seek_position(pos_, bytes_.size(), pos, mode);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    m_pos = *position;
+    pos_ = *position;
     return {};
 }
 
 [[nodiscard]] std::expected<bool, StarException> ExternalBuffer::at_end() {
-    return m_pos >= m_bytes.size();
+    return pos_ >= bytes_.size();
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> ExternalBuffer::read(std::span<char> data) {
-    auto result = do_read(m_pos, data);
+    auto result = do_read_(pos_, data);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_pos += *result;
+    pos_ += *result;
     return *result;
 }
 
@@ -249,10 +249,10 @@ ExternalBuffer::write(std::span<char const>) {
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
-ExternalBuffer::read_absolute(StreamOffset read_position, std::span<char> data) {
-    if (read_position < 0 || !std::in_range<std::size_t>(read_position))
+ExternalBuffer::read_absolute(StreamOffset readPosition, std::span<char> data) {
+    if (readPosition < 0 || !std::in_range<std::size_t>(readPosition))
         return std::unexpected(IOException("Error, readPosition out of range"));
-    return do_read(static_cast<std::size_t>(read_position), data);
+    return do_read_(static_cast<std::size_t>(readPosition), data);
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
@@ -265,32 +265,32 @@ ExternalBuffer::write_absolute(StreamOffset, std::span<char const>) {
 }
 
 [[nodiscard]] std::expected<StreamOffset, StarException> ExternalBuffer::size() {
-    if (!std::in_range<StreamOffset>(m_bytes.size()))
+    if (!std::in_range<StreamOffset>(bytes_.size()))
         return std::unexpected(IOException("Error, buffer size out of range"));
-    return static_cast<StreamOffset>(m_bytes.size());
+    return static_cast<StreamOffset>(bytes_.size());
 }
 
 std::size_t ExternalBuffer::data_size() const {
-    return m_bytes.size();
+    return bytes_.size();
 }
 
 bool ExternalBuffer::empty() const {
-    return m_bytes.empty();
+    return bytes_.empty();
 }
 
 ExternalBuffer::operator bool() const {
-    return !m_bytes.empty();
+    return !bytes_.empty();
 }
 
-void ExternalBuffer::reset(std::span<char const> external_data) {
-    m_pos = 0;
-    m_bytes = external_data;
+void ExternalBuffer::reset(std::span<char const> externalData) {
+    pos_ = 0;
+    bytes_ = externalData;
 }
 
 [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> Buffer::clone() {
     auto cloned = std::make_unique<Buffer>(*this);
     // Reset position to 0 while preserving mode and data.
-    cloned->m_pos = 0;
+    cloned->pos_ = 0;
     return cloned;
 }
 
@@ -299,17 +299,17 @@ void ExternalBuffer::reset(std::span<char const> external_data) {
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException>
-ExternalBuffer::do_read(std::size_t pos, std::span<char> data) {
+ExternalBuffer::do_read_(std::size_t pos, std::span<char> data) {
     auto len = data.size();
     if (!is_readable())
         return std::unexpected(IOException("Error, read called on non-readable Buffer"));
     if (len == 0)
         return 0;
 
-    if (pos >= m_bytes.size())
+    if (pos >= bytes_.size())
         return 0;
 
-    auto source = m_bytes.subspan(pos, std::min(m_bytes.size() - pos, len));
+    auto source = bytes_.subspan(pos, std::min(bytes_.size() - pos, len));
     std::ranges::copy(source, data.begin());
     return source.size();
 }

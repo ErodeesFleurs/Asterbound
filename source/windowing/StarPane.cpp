@@ -278,8 +278,8 @@ std::expected<bool, StarException> Pane::sendEvent(InputEvent const& event) {
                 std::shared_ptr<Widget> topWidget = widget;
                 std::shared_ptr<Widget> child = getChildAt(mousePos);
                 if (child->active() && child->interactive()) {
-                    if (buttonDown && (buttonDown->mouse_button == MouseButton::Left ||
-                                       buttonDown->mouse_button == MouseButton::Right)) {
+                    if (buttonDown && (buttonDown->mouseButton == MouseButton::Left ||
+                                       buttonDown->mouseButton == MouseButton::Right)) {
                         if (!newClickDown)
                             newClickDown = child;
 
@@ -579,7 +579,7 @@ std::expected<LuaCallbacks, StarException> Pane::makePaneCallbacks() {
     LuaCallbacks callbacks;
     // Lua can retain these callbacks after their pane has been released.
     auto registerPaneCallback = [&]<typename Function>(String name, Function function)
-    requires requires { typename FunctionTraits<Function>::argument_types; }
+    requires requires { typename FunctionTraits<Function>::ArgumentTypes; }
     {
         auto guarded = [owner = weak_from_this(), function = std::move(function)]<typename... Args>(
                            std::type_identity<std::tuple<Pane&, Args...>>) mutable {
@@ -590,15 +590,15 @@ std::expected<LuaCallbacks, StarException> Pane::makePaneCallbacks() {
                     return std::unexpected(GuiException("Pane callback target no longer exists"));
                 return std::invoke(function, *pane, std::forward<Args>(args)...);
             };
-        }(std::type_identity<typename FunctionTraits<Function>::argument_types>{});
+        }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
         return callbacks.register_callback(std::move(name), std::move(guarded));
     };
 
     auto toWidget =
         registerPaneCallback("toWidget",
                              [](Pane& pane) -> std::expected<LuaCallbacks, StarException> {
-                                 return LuaBindings::makeWidgetCallbacks(pane.context(), pane,
-                                                                         pane.reader());
+                                 return lua_bindings::makeWidgetCallbacks(pane.context(), pane,
+                                                                          pane.reader());
                              });
     if (!toWidget)
         return std::unexpected(std::move(toWidget.error()));
@@ -741,8 +741,8 @@ std::expected<LuaCallbacks, StarException> Pane::makePaneCallbacks() {
                                  if (!added)
                                      return std::unexpected(std::move(added.error()));
                                  auto bindings =
-                                     LuaBindings::makeWidgetCallbacks(pane.context(), **widget,
-                                                                      guiReader);
+                                     lua_bindings::makeWidgetCallbacks(pane.context(), **widget,
+                                                                       guiReader);
                                  if (!bindings) {
                                      pane.removeChild(**widget);
                                      return std::unexpected(std::move(bindings.error()));

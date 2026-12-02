@@ -4,8 +4,8 @@ import std;
 import star.byte_array;
 import star.format;
 import star.compression;
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
 
 namespace Star {
 
@@ -25,7 +25,7 @@ public:
                                                               ByteArray& output, int level = 0);
     [[nodiscard]] std::expected<void, StarException>
     decompress(std::span<char const> input, ByteArray& output,
-               std::size_t limit = max_uncompressed_size);
+               std::size_t limit = MAX_UNCOMPRESSED_SIZE);
 private:
     friend class CompressionStream;
     friend class DecompressionStream;
@@ -35,9 +35,9 @@ private:
     struct DecompressionDeleter {
         void operator()(ZSTD_DCtx* context) const noexcept;
     };
-    std::unique_ptr<ZSTD_CCtx, CompressionDeleter> m_compressor;
-    std::unique_ptr<ZSTD_DCtx, DecompressionDeleter> m_decompressor;
-    ByteArray m_scratch;
+    std::unique_ptr<ZSTD_CCtx, CompressionDeleter> compressor_;
+    std::unique_ptr<ZSTD_DCtx, DecompressionDeleter> decompressor_;
+    ByteArray scratch_;
 };
 
 class CompressionStream {
@@ -56,8 +56,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> reset();
 private:
     CompressionStream() = default;
-    std::unique_ptr<ZSTD_CCtx, ZstdContext::CompressionDeleter> m_context;
-    bool m_failed = false;
+    std::unique_ptr<ZSTD_CCtx, ZstdContext::CompressionDeleter> context_;
+    bool failed_ = false;
 };
 
 struct DecompressionResult {
@@ -81,14 +81,14 @@ public:
     // the decoder terminal until reset(). This does not roll back codec state.
     [[nodiscard]] std::expected<void, StarException>
     decompress(std::span<char const> input, ByteArray& output,
-               std::size_t limit = max_uncompressed_size);
+               std::size_t limit = MAX_UNCOMPRESSED_SIZE);
     [[nodiscard]] std::expected<ByteArray, StarException>
-    decompress(std::span<char const> input, std::size_t limit = max_uncompressed_size);
+    decompress(std::span<char const> input, std::size_t limit = MAX_UNCOMPRESSED_SIZE);
     [[nodiscard]] std::expected<void, StarException> reset();
 private:
     DecompressionStream() = default;
-    std::unique_ptr<ZSTD_DCtx, ZstdContext::DecompressionDeleter> m_context;
-    bool m_failed = false;
+    std::unique_ptr<ZSTD_DCtx, ZstdContext::DecompressionDeleter> context_;
+    bool failed_ = false;
 };
 
 class ZstdCompression {
@@ -101,9 +101,9 @@ public:
     compress(std::span<char const> input, int level = 0);
     [[nodiscard]] static std::expected<void, StarException>
     decompress(std::span<char const> input, ByteArray& output,
-               std::size_t limit = max_uncompressed_size);
+               std::size_t limit = MAX_UNCOMPRESSED_SIZE);
     [[nodiscard]] static std::expected<ByteArray, StarException>
-    decompress(std::span<char const> input, std::size_t limit = max_uncompressed_size);
+    decompress(std::span<char const> input, std::size_t limit = MAX_UNCOMPRESSED_SIZE);
 };
 
 }  // namespace Star

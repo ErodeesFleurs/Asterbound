@@ -73,19 +73,23 @@ are not mechanically renamed with formatting changes. For a rename, use a
 compilation database covering the affected targets and compile the consumers,
 including platform-specific consumers. `.clang-tidy` needs a frontend compatible
 with the project's C++ modules and their BMIs.
-Review renames by declaration and callers, not by global text substitution:
-standard-library protocols (`value_type`, `begin`), SDK overrides, ABI entry points,
-and the established `Star` namespace keep their required names. Keep module
-imports and exports consistent. Lua names, configuration and save keys, asset
-paths, packet encodings, and third-party code are not C++ style targets.
+Review renames by declaration and callers, not by global text substitution.
+Standard-library customization names (`value_type`, `begin`, `std::formatter`),
+SDK overrides, ABI declarations, and the established `Star` namespace keep
+their required spellings. Prefer declaration-specific naming suppressions to
+new global exceptions. For example, the public `hasher` aliases preserve the
+unordered-container interface, while `ZSTD_CCtx` and `ZSTD_DCtx` match zstd's C API.
 
-In `source/base`, these rules apply to native declarations, including aggregate
-designators and fields read by friend test/benchmark fixtures. For example, use
-`Assets::Settings::workerPoolSize` and `AnimatedPartSet::ActiveStateInformation::nextFrame`.
-Keep the `star.*` module names (imports), enum enumerators (existing convention),
-`LuaUserDataMethods<Image>::make` (Lua binding protocol), and `IODevice` override
-names (base-class contract). The Lua method `drawInto` and the embedded-asset
-`framespath` marker are data consumed outside C++; they are not rename targets.
+The native naming migration covers `source/core` and `source/base`, including
+aggregate designators, dependent template uses, and fields read by friend
+test/benchmark fixtures. Examples include `AssetPath::basePath`,
+`Assets::Settings::workerPoolSize`, and `AnimatedPartSet::ActiveStateInformation::nextFrame`.
+Keep `star.*` module names, existing enum enumerators, Lua binding hooks such as
+`LuaUserDataMethods<Image>::make`, and inherited contracts such as `IODevice`
+overrides. Update the native version constants in both `StarVersion.cppm` and
+`StarVersion.cpp.in`, without changing CMake substitutions. Lua names such as
+`drawInto`, asset markers such as `framespath`, configuration/save keys, wire
+encodings, and third-party declarations are not native rename targets.
 
 Use names such as `size()` and `data()` only when the contracts match the standard library.
 Use spans for bounded ranges, references for required borrows and optional
@@ -129,7 +133,7 @@ values in named locals and preserve first-error, ownership and transaction order
 
 ### Path search
 
-- `AStar::Search` constrains `search_node`/`search_edge_for` by the operations it
+- `a_star::Search` constrains `search_node`/`search_edge_for` by the operations it
   uses: copyable values, node `<`, numeric cost and compatible source/target.
   Nodes need neither default construction nor all relational operators.
   Search data structs use unprefixed public fields.
@@ -145,8 +149,9 @@ values in named locals and preserve first-error, ownership and transaction order
   disengages it without changing the terminal outcome. Lua `result()` remains
   repeatable. Native snake_case names do not rename Lua methods/parameter keys.
 - Per-call budgets count candidates, including stale entries. The legacy total
-  cutoff remains `closed_count > max_nodes_to_search`; closest-path finalization
-  is outside the candidate budget. Neither limit is a wall-time guarantee.
+  cutoff triggers only when the number of closed nodes exceeds the configured
+  limit. Closest-path finalization is outside the candidate budget; neither limit
+  is a wall-time guarantee.
 - Platform searches preserve wrapping `WorldGeometry`, two-times-Manhattan
   weighting, neighbor order, zero-cost Land edges and source-based distance
   filtering. Cache only immutable standing-polygon bounds; never retain world
@@ -157,7 +162,7 @@ values in named locals and preserve first-error, ownership and transaction order
 ### Numeric and geometry contracts
 
 - `std::clamp` requires ordered bounds; legacy `Star::clamp` returns the upper bound for reversed ranges. Preserve interpolation, rounding, wrapping and fast-math-safe finite classification. Byte-order helpers accept padding-free integrals and 32/64-bit floats, not aggregates/pointers; decode with `from_byte_order`. Raw reversal permits unaligned/null zero-length ranges, but ranges must be disjoint or identical.
-- `MathCommon` uses operation-specific concepts. `near_equal` compares integral pairs without signedness loss and floating pairs with relative epsilon; mixed integer/floating inputs require explicit conversion. `near_zero` retains its minimum-normal threshold, not an epsilon tolerance. Floating helpers require finite inputs/intermediates.
+- `star.math_common` uses operation-specific concepts. `near_equal` compares integral pairs without signedness loss and floating pairs with relative epsilon; mixed integer/floating inputs require explicit conversion. `near_zero` retains its minimum-normal threshold, not an epsilon tolerance. Floating helpers require finite inputs/intermediates.
 - `fractional_part` uses floor semantics without an integer-range limit and preserves signed zero through a local precise-FP region; a zero branch alone can be folded away under fast-math on ARM. `positive_mod` requires a positive integer modulus; floating zero modulus preserves its input. `wrap_difference` accepts signed integers or floats and preserves half-period direction. Angles use typed reduction into `[-pi, pi)` without adding pi first; a local full-precision constant avoids the pinned standard module's double-rounded `pi_v<long double>`. Degree-conversion constants retain their previous double values; byte quantization retains saturation and truncation.
 - `Line` accepts non-boolean arithmetic coordinates/positive dimensions; 2D constraints must not exclude integer/3D basics. `min()`/`max()` are oriented endpoints. Preserve tolerances, truncation, endpoint/degenerate behavior; boolean intersection shares the full-result predicate without unused outputs.
 - `Matrix3` defaults to zero and owns nine unpadded row-major elements (`Mat3F` 36 bytes, `Mat3D` 72 bytes). It multiplies column vectors without homogeneous division. `rotate`/`translate`/`scale` left-multiply the complete matrix, including a general third row; `operator*=` right-multiplies with self-aliasing. JSON/Lua/DataStream retain row/byte order.
@@ -214,7 +219,7 @@ values in named locals and preserve first-error, ownership and transaction order
 
 ### Asset locators
 
-- `AssetPath` owns `base_path`, `sub_path` and `directives`. Parsing helpers
+- `AssetPath` owns `basePath`, `subPath` and `directives`. Parsing helpers
   borrow byte views only during the call. The first `:` before `?` introduces a
   sub-path; later colons are ordinary bytes. Only `/` separates directories.
   Do not apply filesystem normalization or fold `..`.
@@ -265,7 +270,7 @@ values in named locals and preserve first-error, ownership and transaction order
   The default builder keeps object key strings in a separate stack and moves them into the final map. Numeric arrays allocate no key storage, and derived builders still receive string callbacks.
 - `FormattedJson::create` reuses semantic values; the parser moves scalar values into their nodes and retains numeric spellings. `create_array(span)` preserves child formatting. Insert, replace and erase copy only retained tokens. Built-in read paths borrow intermediate nodes; custom parsers retain the owning traversal because they can reenter. Preserve asymmetric trivia ownership, duplicate-key reveal and wire order.
   Shared child tokens are read-only so an old snapshot's formatting cannot diverge from its semantic value. `json_tool --array` and `--array-unique` serialize the collected results directly, without building a second DOM or printing an incomplete batch on a formatting error.
-- JsonPath free APIs use snake_case (`path_get_ref`, `path_apply`, `path_update`, `parse_pointer`). Readable and editable value protocols are separate; concrete parser/operation callables stay typed through traversal, including move-only mutable callbacks. Runtime `Path` keeps custom parser support and dispatches built-in parser variants once per call. Borrowed paths/callbacks never outlive their synchronous call.
+- `json_path` free APIs use snake_case (`path_get_ref`, `path_apply`, `path_update`, `parse_pointer`). Readable and editable value protocols are separate; concrete parser/operation callables stay typed through traversal, including move-only mutable callbacks. Runtime `Path` keeps custom parser support and dispatches built-in parser variants once per call. Borrowed paths/callbacks never outlive their synchronous call.
 - `path_update` pins the original immutable root once before calling the parser or operation. Replacing the caller's root during a callback does not change the leaf being visited or the ancestors used to rebuild the result.
 - `json_patch` search mutations resolve, match and modify in one traversal. `path_update` returns `expected<optional<Json>, StarException>`: an empty optional means no change and must not rebuild ancestors; a contained null Json is a replacement. Keep the first match, per-operation field/error order, lazy unreachable path suffixes and immutable snapshots. Search `move` deliberately adds before rewriting the original source array, unlike ordinary move. Nested Assets patch groups commit only after complete success; preserve test-failure versus patch-error categories.
 
@@ -284,8 +289,8 @@ these rules concern preparation within those boundaries.
 ### Presentation views and animation caches
 
 - Share one `PresentationContext` across each frame's geometry, lighting and overlays. Its interpolation/epoch is presentation state; discontinuities select current poses without changing the epoch.
-- Query `NetworkedAnimator::sample(alpha)` views for sampled data, passing them to nested pose work. Root views borrow independent scratch slots; copies share overrides and reuse waits for the last copy. Animators outlive views. Views/attachment borrows cannot cross logical updates, equipment/configuration changes or reloads. Samples do not mutate logical animation/NetElements; `prepareAnimatorPose()` and its view overload prepare tick/display poses respectively.
-- Cache discrete properties only for matching configuration/state/frames; evaluate timing/interpolation each sample. Mutable `parts()` disables cross-sample reuse, including after assignment; inspect via `constParts()`. Validation stays lazy and failures retryable. Local edits invalidate cached transforms for all view copies, not independent views; reused slots clear transforms, and zoom/flip stays outside the cache.
+- Query `NetworkedAnimator::sample(alpha)` views for sampled data, passing them to nested pose work. Root views borrow independent scratch slots. Copies share overrides and reuse waits for the last copy. Animators outlive views. Views/attachment borrows cannot cross logical updates, equipment/configuration changes or reloads. Samples do not mutate logical animation/NetElements; `prepare_animator_pose()` and its view overload prepare tick/display poses respectively.
+- Cache discrete properties only for matching configuration/state/frames; evaluate timing/interpolation each sample. Mutable `parts()` disables cross-sample reuse, including after assignment; inspect via `const_parts()`. Validation stays lazy and failures retryable. Local edits invalidate cached transforms only for sharing views, not independent views; reused slots clear transforms, and zoom/flip stays outside the cache.
 
 ### Tick-owned effects
 

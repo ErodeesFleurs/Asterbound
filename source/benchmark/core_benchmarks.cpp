@@ -605,13 +605,13 @@ public:
         return m_key.sign(message);
     }
 private:
-    static Star::Curve25519::KeySet make_key(std::span<std::uint8_t const, 32> seed) {
-        auto key = Star::Curve25519::KeySet::from_seed(seed);
+    static Star::curve25519::KeySet make_key(std::span<std::uint8_t const, 32> seed) {
+        auto key = Star::curve25519::KeySet::from_seed(seed);
         if (!key)
             Star::fatal_error(key.error().what(), false);
         return std::move(*key);
     }
-    Star::Curve25519::KeySet m_key;
+    Star::curve25519::KeySet m_key;
 };
 
 class Verifier {
@@ -621,18 +621,18 @@ public:
         return m_key.verify(signature, message);
     }
 private:
-    static Star::Curve25519::Verifier make_key(std::span<std::uint8_t const, 32> public_key) {
-        auto key = Star::Curve25519::Verifier::create(public_key);
+    static Star::curve25519::Verifier make_key(std::span<std::uint8_t const, 32> public_key) {
+        auto key = Star::curve25519::Verifier::create(public_key);
         if (!key)
             Star::fatal_error(key.error().what(), false);
         return std::move(*key);
     }
-    Star::Curve25519::Verifier m_key;
+    Star::curve25519::Verifier m_key;
 };
 
 bool verify(std::span<std::uint8_t const, 64> signature,
             std::span<std::uint8_t const, 32> public_key, std::span<char const> message) {
-    return Star::Curve25519::verify(signature, public_key, message);
+    return Star::curve25519::verify(signature, public_key, message);
 }
 
 enum class Operation { Keygen, Sign, Verify, ReusedVerifier };
@@ -711,7 +711,7 @@ struct Edge {
     friend bool operator==(Edge const&, Edge const&) = default;
 };
 
-using Search = Star::AStar::Search<Edge, unsigned>;
+using Search = Star::a_star::Search<Edge, unsigned>;
 
 enum class Shape { Chain, Tree, UnreachableBest };
 
@@ -1114,8 +1114,8 @@ bool validate(benchmark::State& state, std::vector<Fixture> const& fixtures,
         auto result = execute<operation>(fixture);
         auto text = [&]() -> std::string {
             if constexpr (operation == Operation::Split || operation == Operation::Construct) {
-                if (result.base_path != fixture.m_base || !result.sub_path ||
-                    result.sub_path->utf8() != fixture.m_original_subpath)
+                if (result.basePath != fixture.m_base || !result.subPath ||
+                    result.subPath->utf8() != fixture.m_original_subpath)
                     return {};
                 return Star::AssetPath::join(result).utf8();
             } else if constexpr (operation == Operation::WriteText)
@@ -1962,7 +1962,7 @@ void utility_calls(benchmark::State& state) {
     Logger logger;
     LogMap log_map;
     auto context = makeContext();
-    auto callbacks = LuaBindings::make_utility_callbacks(random, logger, log_map);
+    auto callbacks = lua_bindings::make_utility_callbacks(random, logger, log_map);
     if (!checked(state, context) || !checked(state, callbacks) ||
         !checked(state, context->set_callbacks("sb", *callbacks)))
         return;

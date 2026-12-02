@@ -1167,7 +1167,7 @@ std::expected<WidgetConstructResult, StarException> WidgetParser::labelHandler(S
     auto text = config.get_string("value", "");
     if (!text)
         return std::unexpected(std::move(text.error()));
-    Color color = Color::palette_white;
+    Color color = Color::PALETTE_WHITE;
     auto has1 = config.contains("color");
     if (!has1)
         return std::unexpected(std::move(has1.error()));

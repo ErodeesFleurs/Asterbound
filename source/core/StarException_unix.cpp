@@ -15,12 +15,12 @@ NativeStack NativeStack::capture() {
 #ifdef STAR_USE_CPPTRACE
     return NativeStack(cpptrace::generate_object_trace(1));
 #else
-    std::array<void*, stack_limit> addresses;
+    std::array<void*, STACK_LIMIT> addresses;
     auto count = backtrace(addresses.data(), static_cast<int>(addresses.size()));
     NativeStack stack;
-    stack.m_frames.reserve(count);
+    stack.frames_.reserve(count);
     for (int i = 0; i < count; ++i) {
-        auto& frame = stack.m_frames.emplace_back(reinterpret_cast<std::uintptr_t>(addresses[i]));
+        auto& frame = stack.frames_.emplace_back(reinterpret_cast<std::uintptr_t>(addresses[i]));
         Dl_info info{};
         if (dladdr(addresses[i], &info)) {
             if (info.dli_fname)
@@ -37,16 +37,16 @@ void NativeStack::append_to(TextBuffer& output) const {
     cpptrace::formatter formatter;
     formatter.paths(cpptrace::formatter::path_mode::basename);
     // cpptrace's string API omits the newline appended by its print API.
-    output.append(formatter.format(m_trace.resolve()));
+    output.append(formatter.format(trace_.resolve()));
     output.append("\n\nCaptured objects:");
-    for (std::size_t i = 0; i < m_trace.frames.size(); ++i) {
-        auto const& frame = m_trace.frames[i];
+    for (std::size_t i = 0; i < trace_.frames.size(); ++i) {
+        auto const& frame = trace_.frames[i];
         std::format_to(std::back_inserter(output), "\n[{}] 0x{:x} {} +0x{:x}", i, frame.raw_address,
                        frame.object_path, frame.object_address);
     }
 #else
-    for (std::size_t i = 0; i < m_frames.size(); ++i) {
-        auto const& frame = m_frames[i];
+    for (std::size_t i = 0; i < frames_.size(); ++i) {
+        auto const& frame = frames_[i];
         if (i)
             output.push_back('\n');
         std::format_to(std::back_inserter(output), "[{}] {:#x}", i, frame.address);
@@ -61,7 +61,7 @@ void NativeStack::append_to(TextBuffer& output) const {
             output.append(current.dli_sname);
         }
     }
-    if (m_frames.size() == stack_limit)
+    if (frames_.size() == STACK_LIMIT)
         output.append("\n[Stack Output Limit Reached]");
 #endif
 }

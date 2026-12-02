@@ -504,7 +504,7 @@ CelestialMasterDatabase::init(std::optional<String> const& database_file) {
                 return std::unexpected(std::move(restored_blocks.error()));
             auto renamed =
                 File::rename(*database_file, Star::format("{}.{}.fail", *database_file,
-                                                          Time::milliseconds_since_epoch()));
+                                                          time::milliseconds_since_epoch()));
             if (!renamed)
                 return std::unexpected(std::move(renamed.error()));
             auto replacement = File::open(*database_file, IOMode::ReadWrite);

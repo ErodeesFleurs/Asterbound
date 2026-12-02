@@ -16,12 +16,12 @@ import star.line;
 namespace Star {
 
 enum class LogLevel { Debug, Info, Warn, Error };
-inline constexpr auto log_level_names = sorted_enum_names(
+inline constexpr auto LOG_LEVEL_NAMES = sorted_enum_names(
     std::to_array<std::pair<LogLevel, std::string_view>>({{LogLevel::Debug, "Debug"},
                                                           {LogLevel::Info, "Info"},
                                                           {LogLevel::Warn, "Warn"},
                                                           {LogLevel::Error, "Error"}}));
-static_assert(valid_enum_names<log_level_names>());
+static_assert(valid_enum_names<LOG_LEVEL_NAMES>());
 
 // A sink for Logger messages.
 class LogSink {
@@ -35,7 +35,7 @@ public:
     void set_level(LogLevel level);
     [[nodiscard]] LogLevel level() const noexcept;
 private:
-    std::atomic<LogLevel> m_level;
+    std::atomic<LogLevel> level_;
 };
 
 class StdoutLogSink : public LogSink {
@@ -43,7 +43,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> log(std::string_view msg,
                                                          LogLevel level) override;
 private:
-    std::mutex m_log_mutex;
+    std::mutex logMutex_;
 };
 
 class FileLogSink : public LogSink {
@@ -52,30 +52,30 @@ private:
         explicit ConstructionKey() = default;
     };
 public:
-    FileLogSink(ConstructionKey, String filename, std::uint64_t size_limit, unsigned backups,
-                String backup_filename)
-        : m_output(std::move(filename)),
-          m_size_limit(size_limit),
-          m_backups(backups),
-          m_backup_filename(std::move(backup_filename)) {}
+    FileLogSink(ConstructionKey, String filename, std::uint64_t sizeLimit, unsigned backups,
+                String backupFilename)
+        : output_(std::move(filename)),
+          sizeLimit_(sizeLimit),
+          backups_(backups),
+          backupFilename_(std::move(backupFilename)) {}
 
     // Zero disables size-based rotation. Oversized records remain whole, rotating
     // before the next record. The sink exclusively owns writes to this file.
     [[nodiscard]] static std::expected<std::shared_ptr<FileLogSink>, StarException>
-    create(String const& filename, LogLevel level, bool truncate, std::uint64_t size_limit = 0,
-           unsigned backups = 10, std::optional<String> backup_filename = {});
+    create(String const& filename, LogLevel level, bool truncate, std::uint64_t sizeLimit = 0,
+           unsigned backups = 10, std::optional<String> backupFilename = {});
 
     [[nodiscard]] std::expected<void, StarException> log(std::string_view msg,
                                                          LogLevel level) override;
 private:
-    File m_output;
-    std::uint64_t m_size_limit;
-    unsigned m_backups;
-    String m_backup_filename;
+    File output_;
+    std::uint64_t sizeLimit_;
+    unsigned backups_;
+    String backupFilename_;
     // A failed write may have partially succeeded; refresh only on that path.
-    std::optional<std::uint64_t> m_size = 0;
-    std::string m_line;
-    std::mutex m_log_mutex;
+    std::optional<std::uint64_t> size_ = 0;
+    std::string line_;
+    std::mutex logMutex_;
 };
 
 // A fixed-address log domain. Its sinks never affect another owner.
@@ -127,12 +127,12 @@ public:
     bool loggable(LogLevel level);
 private:
     using SinkRegistry = HashSet<std::shared_ptr<LogSink>>;
-    std::shared_ptr<SinkRegistry const> sink_snapshot(LogLevel level);
-    static bool accepts(SinkRegistry const& sinks, LogLevel level);
+    std::shared_ptr<SinkRegistry const> sink_snapshot_(LogLevel level);
+    static bool accepts_(SinkRegistry const& sinks, LogLevel level);
     [[nodiscard]] std::expected<void, StarException>
-    dispatch(SinkRegistry const& sinks, LogLevel level, std::string_view message);
+    dispatch_(SinkRegistry const& sinks, LogLevel level, std::string_view message);
     [[nodiscard]] static std::expected<void, StarException>
-    dispatch_locked(SinkRegistry const& sinks, LogLevel level, std::string_view message);
+    dispatch_locked_(SinkRegistry const& sinks, LogLevel level, std::string_view message);
 
     struct RepeatedException {
         LogLevel level;
@@ -141,15 +141,15 @@ private:
         std::shared_ptr<ExceptionSummary const> summary;
         std::chrono::steady_clock::time_point reported;
         std::uint64_t repeats = 0;
-        std::uint64_t delivery_id = 0;
+        std::uint64_t deliveryId = 0;
     };
-    std::vector<RepeatedException> m_repeated_exceptions;
-    std::uint64_t m_delivery_sequence = 0;
+    std::vector<RepeatedException> repeatedExceptions_;
+    std::uint64_t deliverySequence_ = 0;
 
-    std::shared_ptr<StdoutLogSink> m_stdout_sink;
-    std::shared_ptr<SinkRegistry const> m_sinks;
-    std::mutex m_registry_mutex;
-    std::recursive_mutex m_dispatch_mutex;
+    std::shared_ptr<StdoutLogSink> stdoutSink_;
+    std::shared_ptr<SinkRegistry const> sinks_;
+    std::mutex registryMutex_;
+    std::recursive_mutex dispatchMutex_;
 };
 
 // Stateless diagnostics for process/bootstrap code without a business owner.
@@ -203,17 +203,17 @@ public:
     void restore_missing(Map<String, String> const& drained);
     void clear();
 private:
-    HashMap<String, String> m_values;
-    mutable std::mutex m_mutex;
+    HashMap<String, String> values_;
+    mutable std::mutex mutex_;
 };
 
 // Logging for spatial data.  Divided into multiple named coordinate spaces.
 class SpatialLogger {
 public:
     // Maximum count of objects stored per space
-    static constexpr std::size_t max_lines = 200000;
-    static constexpr std::size_t max_points = 200000;
-    static constexpr std::size_t max_text = 10000;
+    static constexpr std::size_t MAX_LINES = 200000;
+    static constexpr std::size_t MAX_POINTS = 200000;
+    static constexpr std::size_t MAX_TEXT = 10000;
 
     struct Line {
         Vec2F begin;
@@ -238,29 +238,29 @@ public:
     void log_point(std::string_view space, Vec2F const& position, Vec4B const& color);
     void log_text(std::string_view space, String text, Vec2F const& position, Vec4B const& color);
 
-    Deque<Line> get_lines(std::string_view space, bool and_clear);
-    Deque<Point> get_points(std::string_view space, bool and_clear);
-    Deque<LogText> get_text(std::string_view space, bool and_clear);
+    Deque<Line> get_lines(std::string_view space, bool andClear);
+    Deque<Point> get_points(std::string_view space, bool andClear);
+    Deque<LogText> get_text(std::string_view space, bool andClear);
     void clear();
     bool observed() const noexcept;
     void set_observed(bool observed);
 private:
-    std::mutex m_mutex;
-    StringMap<Deque<Line>> m_lines;
-    StringMap<Deque<Point>> m_points;
-    StringMap<Deque<LogText>> m_text;
-    std::atomic<bool> m_observed{false};
+    std::mutex mutex_;
+    StringMap<Deque<Line>> lines_;
+    StringMap<Deque<Point>> points_;
+    StringMap<Deque<LogText>> text_;
+    std::atomic<bool> observed_{false};
 };
 
 template <typename... Args>
 requires(format_argument<Args> && ...)
 [[nodiscard]] std::expected<void, StarException>
 Logger::logf(LogLevel level, std::format_string<Args...> msg, Args const&... args) {
-    auto sinks = sink_snapshot(level);
+    auto sinks = sink_snapshot_(level);
     if (!sinks)
         return {};
     auto output = Star::format_checked(msg, args...);
-    return dispatch(*sinks, level, output);
+    return dispatch_(*sinks, level, output);
 }
 
 template <typename... Args>
@@ -303,7 +303,7 @@ export module star.logging;
 
 export namespace Star {
 using ::Star::LogLevel;
-using ::Star::log_level_names;
+using ::Star::LOG_LEVEL_NAMES;
 using ::Star::LogSink;
 using ::Star::StdoutLogSink;
 using ::Star::FileLogSink;

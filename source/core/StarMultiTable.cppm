@@ -24,26 +24,26 @@ concept multi_table_ordered_range =
 // Provides a method for storing, retrieving, and interpolating uneven
 // n-variate data.  Access times involve a binary search over the domain of
 // each dimension, so is O(log(n)*m) where n is the size of the largest
-// dimension, and m is the table_rank.
-template <typename ElementT, typename PositionT, std::size_t table_rank>
-requires(table_rank > 0)
+// dimension, and m is tableRank.
+template <typename ElementT, typename PositionT, std::size_t tableRank>
+requires(tableRank > 0)
 class MultiTable {
 public:
     using Element = ElementT;
     using Position = PositionT;
-    static constexpr std::size_t rank = table_rank;
+    static constexpr std::size_t RANK = tableRank;
 
-    using MultiArray = Star::MultiArray<ElementT, table_rank>;
+    using MultiArray = Star::MultiArray<ElementT, tableRank>;
 
     using Interpolator2 = Star::MultiArrayInterpolator2<MultiArray, Position>;
     using Interpolator4 = Star::MultiArrayInterpolator4<MultiArray, Position>;
     using PiecewiseInterpolator = Star::MultiArrayPiecewiseInterpolator<MultiArray, Position>;
 
-    using PositionArray = Array<Position, rank>;
+    using PositionArray = Array<Position, RANK>;
     using SizeArray = typename MultiArray::SizeArray;
     using IndexArray = typename MultiArray::IndexArray;
     using Range = List<Position>;
-    using RangeArray = Array<Range, rank>;
+    using RangeArray = Array<Range, RANK>;
 
     MultiTable() = default;
     MultiTable(MultiTable const&) = default;
@@ -55,10 +55,10 @@ public:
     operator=(MultiTable&& other) noexcept(std::is_nothrow_move_assignable_v<RangeArray> &&
                                            std::is_nothrow_move_assignable_v<MultiArray>) {
         if (this != std::addressof(other)) {
-            m_ranges = std::move(other.m_ranges);
-            m_array = std::move(other.m_array);
-            m_interpolation_mode = other.m_interpolation_mode;
-            m_bound_mode = other.m_bound_mode;
+            ranges_ = std::move(other.ranges_);
+            array_ = std::move(other.array_);
+            interpolationMode_ = other.interpolationMode_;
+            boundMode_ = other.boundMode_;
         }
         return *this;
     }
@@ -72,16 +72,16 @@ public:
                  target = std::move(source);
              })
     {
-        if (dim >= rank)
+        if (dim >= RANK)
             return std::unexpected(MathException("MultiTable range dimension is out of bounds"));
         if (!std::is_sorted(range.begin(), range.end()))
             return std::unexpected(MathException("MultiTable ranges must be nondecreasing"));
-        SizeArray sizes = m_array.extents();
+        SizeArray sizes = array_.extents();
         sizes[dim] = range.size();
-        auto resized = m_array.resize(sizes);
+        auto resized = array_.resize(sizes);
         if (!resized)
             return std::unexpected(std::move(resized.error()));
-        m_ranges[dim] = std::move(range);
+        ranges_[dim] = std::move(range);
         return {};
     }
 
@@ -94,88 +94,88 @@ public:
              })
     {
         SizeArray sizes;
-        for (std::size_t dim = 0; dim < rank; ++dim) {
+        for (std::size_t dim = 0; dim < RANK; ++dim) {
             if (!std::is_sorted(ranges[dim].begin(), ranges[dim].end()))
                 return std::unexpected(MathException("MultiTable ranges must be nondecreasing"));
             sizes[dim] = ranges[dim].size();
         }
-        auto resized = m_array.resize(sizes);
+        auto resized = array_.resize(sizes);
         if (!resized)
             return std::unexpected(std::move(resized.error()));
-        m_ranges = std::move(ranges);
+        ranges_ = std::move(ranges);
         return {};
     }
 
     // Adopt an already populated grid without allocating another one.
     [[nodiscard]] std::expected<void, StarException> assign(RangeArray ranges, MultiArray data)
     requires(multi_table_ordered_range<Range> &&
-             requires(RangeArray& target_ranges, RangeArray&& source_ranges,
-                      MultiArray& target_data, MultiArray&& source_data) {
-                 target_ranges = std::move(source_ranges);
-                 target_data = std::move(source_data);
+             requires(RangeArray& targetRanges, RangeArray&& sourceRanges, MultiArray& targetData,
+                      MultiArray&& sourceData) {
+                 targetRanges = std::move(sourceRanges);
+                 targetData = std::move(sourceData);
              })
     {
-        for (std::size_t dim = 0; dim < rank; ++dim) {
+        for (std::size_t dim = 0; dim < RANK; ++dim) {
             if (!std::is_sorted(ranges[dim].begin(), ranges[dim].end()))
                 return std::unexpected(MathException("MultiTable ranges must be nondecreasing"));
             if (ranges[dim].size() != data.extent(dim))
                 return std::unexpected(
                     MathException("MultiTable ranges do not match the data extents"));
         }
-        m_ranges = std::move(ranges);
-        m_array = std::move(data);
+        ranges_ = std::move(ranges);
+        array_ = std::move(data);
         return {};
     }
 
     void clear() {
-        for (auto& range : m_ranges)
+        for (auto& range : ranges_)
             range.clear();
-        m_array.clear();
+        array_.clear();
     }
 
     [[nodiscard]] std::expected<void, StarException> set(IndexArray const& index, Element element)
     requires requires(MultiArray& array, Element&& value) { array.set(index, std::move(value)); }
     {
-        return m_array.set(index, std::move(element));
+        return array_.set(index, std::move(element));
     }
 
     typename MultiArray::Storage::reference operator[](IndexArray const& index) {
-        return m_array(index);
+        return array_(index);
     }
 
     typename MultiArray::Storage::const_reference operator[](IndexArray const& index) const {
-        return m_array(index);
+        return array_(index);
     }
 
     [[nodiscard]] auto at(IndexArray const& index) &
     requires requires(MultiArray& array) { array.at(index); }
     {
-        return m_array.at(index);
+        return array_.at(index);
     }
 
     [[nodiscard]] auto at(IndexArray const& index) const&
     requires requires(MultiArray const& array) { array.at(index); }
     {
-        return m_array.at(index);
+        return array_.at(index);
     }
 
     void at(IndexArray const&) && = delete;
     void at(IndexArray const&) const&& = delete;
 
     MultiArray const& array() const& {
-        return m_array;
+        return array_;
     }
     MultiArray const& array() const&& = delete;
 
     auto view() &
     requires requires(MultiArray& array) { array.view(); }
     {
-        return m_array.view();
+        return array_.view();
     }
     auto view() const&
     requires requires(MultiArray const& array) { array.view(); }
     {
-        return m_array.view();
+        return array_.view();
     }
     void view() && = delete;
     void view() const&& = delete;
@@ -183,30 +183,30 @@ public:
     auto elements() &
     requires requires(MultiArray& array) { array.elements(); }
     {
-        return m_array.elements();
+        return array_.elements();
     }
     auto elements() const&
     requires requires(MultiArray const& array) { array.elements(); }
     {
-        return m_array.elements();
+        return array_.elements();
     }
     void elements() && = delete;
     void elements() const&& = delete;
 
     InterpolationMode interpolation_mode() const {
-        return m_interpolation_mode;
+        return interpolationMode_;
     }
 
-    void set_interpolation_mode(InterpolationMode interpolation_mode) {
-        m_interpolation_mode = interpolation_mode;
+    void set_interpolation_mode(InterpolationMode interpolationMode) {
+        interpolationMode_ = interpolationMode;
     }
 
     BoundMode bound_mode() const {
-        return m_bound_mode;
+        return boundMode_;
     }
 
-    void set_bound_mode(BoundMode bound_mode) {
-        m_bound_mode = bound_mode;
+    void set_bound_mode(BoundMode boundMode) {
+        boundMode_ = boundMode;
     }
 
     [[nodiscard]] std::expected<Element, StarException>
@@ -218,26 +218,25 @@ public:
         piecewise.interpolate(array, coord);
     }
     {
-        for (std::size_t dim = 0; dim < rank; ++dim) {
-            if (m_ranges[dim].empty() || m_array.extent(dim) == 0)
+        for (std::size_t dim = 0; dim < RANK; ++dim) {
+            if (ranges_[dim].empty() || array_.extent(dim) == 0)
                 return std::unexpected(
                     MathException("Cannot interpolate a MultiTable with an empty axis"));
         }
 
-        if (m_interpolation_mode == InterpolationMode::HalfStep) {
-            PiecewiseInterpolator piecewise_interpolator(StepWeightOperator<Position>(),
-                                                         m_bound_mode);
-            return piecewise_interpolator.interpolate(m_array, to_index_space(coord));
+        if (interpolationMode_ == InterpolationMode::HalfStep) {
+            PiecewiseInterpolator piecewiseInterpolator(StepWeightOperator<Position>(), boundMode_);
+            return piecewiseInterpolator.interpolate(array_, to_index_space_(coord));
 
-        } else if (m_interpolation_mode == InterpolationMode::Linear) {
-            Interpolator2 interpolator2(LinearWeightOperator<Position>(), m_bound_mode);
-            return interpolator2.interpolate(m_array, to_index_space(coord));
+        } else if (interpolationMode_ == InterpolationMode::Linear) {
+            Interpolator2 interpolator2(LinearWeightOperator<Position>(), boundMode_);
+            return interpolator2.interpolate(array_, to_index_space_(coord));
 
-        } else if (m_interpolation_mode == InterpolationMode::Cubic) {
+        } else if (interpolationMode_ == InterpolationMode::Cubic) {
             // MultiTable uses cubic weights with linear extrapolation (not
             // configurable atm)
-            Interpolator4 interpolator4(Cubic4WeightOperator<Position>(true), m_bound_mode);
-            return interpolator4.interpolate(m_array, to_index_space(coord));
+            Interpolator4 interpolator4(Cubic4WeightOperator<Position>(true), boundMode_);
+            return interpolator4.interpolate(array_, to_index_space_(coord));
 
         } else {
             return std::unexpected(
@@ -259,26 +258,26 @@ public:
         std::is_default_constructible_v<PositionArray> &&
         requires(Position& target, typename Range::reference source) { target = source; })
     void eval(OpType&& op) {
-        m_array.for_each([&](IndexArray const& index, auto&& element) {
+        array_.for_each([&](IndexArray const& index, auto&& element) {
             PositionArray point;
-            for (std::size_t dim = 0; dim < rank; ++dim)
-                point[dim] = m_ranges[dim][index[dim]];
+            for (std::size_t dim = 0; dim < RANK; ++dim)
+                point[dim] = ranges_[dim][index[dim]];
             element = std::invoke(op, point);
         });
     }
 private:
-    PositionArray to_index_space(PositionArray const& coord) const {
-        PositionArray index_coord;
-        for (std::size_t i = 0; i < rank; ++i)
-            index_coord[i] =
-                inverse_linear_interpolate_lower(m_ranges[i].begin(), m_ranges[i].end(), coord[i]);
-        return index_coord;
+    PositionArray to_index_space_(PositionArray const& coord) const {
+        PositionArray indexCoord;
+        for (std::size_t i = 0; i < RANK; ++i)
+            indexCoord[i] =
+                inverse_linear_interpolate_lower(ranges_[i].begin(), ranges_[i].end(), coord[i]);
+        return indexCoord;
     }
 
-    RangeArray m_ranges;
-    MultiArray m_array;
-    InterpolationMode m_interpolation_mode = InterpolationMode::Linear;
-    BoundMode m_bound_mode = BoundMode::Clamp;
+    RangeArray ranges_;
+    MultiArray array_;
+    InterpolationMode interpolationMode_ = InterpolationMode::Linear;
+    BoundMode boundMode_ = BoundMode::Clamp;
 };
 
 using MultiTable2F = MultiTable<float, float, 2>;

@@ -209,7 +209,7 @@ class WorldClient;
 class Item;
 class ScriptedEntity;
 
-namespace LuaBindings {
+namespace lua_bindings {
 
 [[nodiscard]] std::expected<void, StarException> addWorldDebugCallbacks(Root& root,
                                                                         LuaCallbacks& callbacks);
@@ -564,11 +564,11 @@ liquidAt(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint);
 destroyLiquid(World& world, Vec2F const& position);
 bool isTileProtected(World& world, Vec2F const& position);
 }  // namespace WorldEnvironmentCallbacks
-}  // namespace LuaBindings
+}  // namespace lua_bindings
 
 }  // namespace Star
 
-namespace Star { namespace LuaBindings {
+namespace Star { namespace lua_bindings {
 
 enum class EntityBoundMode { MetaBoundBox, CollisionArea, Position };
 
@@ -4163,19 +4163,19 @@ WorldDebugCallbacks::debugText(Root& root, LuaEngine& engine, LuaVariadic<LuaVal
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::entityQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
                                   LuaValue const& pos2, std::optional<LuaTable> options) {
-    return LuaBindings::entityQuery<Entity>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entityQuery<Entity>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::monsterQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
                                    LuaValue const& pos2, std::optional<LuaTable> options) {
-    return LuaBindings::entityQuery<Monster>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entityQuery<Monster>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::npcQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
                                LuaValue const& pos2, std::optional<LuaTable> options) {
-    return LuaBindings::entityQuery<Npc>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entityQuery<Npc>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
@@ -4190,30 +4190,30 @@ WorldEntityCallbacks::objectQuery(World& world, LuaEngine& engine, Vec2F const& 
         objectName = name.value_or(String{});
     }
 
-    return LuaBindings::entityQuery<Object>(world, engine, pos1, pos2, std::move(options),
-                                            [&objectName](std::shared_ptr<Object> const& entity)
-                                                -> std::expected<bool, StarException> {
-                                                if (objectName.empty())
-                                                    return true;
-                                                auto nameResult = entity->name();
-                                                if (!nameResult)
-                                                    return std::unexpected(
-                                                        std::move(nameResult.error()));
-                                                auto name = std::move(*nameResult);
-                                                return name == objectName;
-                                            });
+    return lua_bindings::entityQuery<Object>(world, engine, pos1, pos2, std::move(options),
+                                             [&objectName](std::shared_ptr<Object> const& entity)
+                                                 -> std::expected<bool, StarException> {
+                                                 if (objectName.empty())
+                                                     return true;
+                                                 auto nameResult = entity->name();
+                                                 if (!nameResult)
+                                                     return std::unexpected(
+                                                         std::move(nameResult.error()));
+                                                 auto name = std::move(*nameResult);
+                                                 return name == objectName;
+                                             });
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::itemDropQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
                                     LuaValue const& pos2, std::optional<LuaTable> options) {
-    return LuaBindings::entityQuery<ItemDrop>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entityQuery<ItemDrop>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::playerQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
                                   LuaValue const& pos2, std::optional<LuaTable> options) {
-    return LuaBindings::entityQuery<Player>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entityQuery<Player>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
@@ -4257,26 +4257,26 @@ WorldEntityCallbacks::loungeableQuery(World& world, LuaEngine& engine, Vec2F con
         return pos && pos->orientation == orientation;
     };
 
-    return LuaBindings::entityQuery<LoungeableObject>(world, engine, pos1, pos2, std::move(options),
-                                                      filter);
+    return lua_bindings::entityQuery<LoungeableObject>(world, engine, pos1, pos2,
+                                                       std::move(options), filter);
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
                                       Vec2F const& point2, std::optional<LuaTable> options) {
-    return LuaBindings::entityLineQuery<Entity>(world, engine, point1, point2, std::move(options));
+    return lua_bindings::entityLineQuery<Entity>(world, engine, point1, point2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::objectLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
                                       Vec2F const& point2, std::optional<LuaTable> options) {
-    return LuaBindings::entityLineQuery<Object>(world, engine, point1, point2, std::move(options));
+    return lua_bindings::entityLineQuery<Object>(world, engine, point1, point2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
 WorldEntityCallbacks::npcLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
                                    Vec2F const& point2, std::optional<LuaTable> options) {
-    return LuaBindings::entityLineQuery<Npc>(world, engine, point1, point2, std::move(options));
+    return lua_bindings::entityLineQuery<Npc>(world, engine, point1, point2, std::move(options));
 }
 
 std::expected<bool, StarException> WorldEntityCallbacks::entityExists(World& world,
@@ -5214,7 +5214,7 @@ WorldEnvironmentCallbacks::material(World& world, LuaEngine& engine, Vec2F const
 
     auto material_id = world.material(Vec2I::floor(position), layer);
     if (material_id == null_material_id) {
-        return lua_nil;
+        return LUA_NIL;
     } else if (material_id == empty_material_id) {
         return false;
     } else {
@@ -5252,7 +5252,7 @@ std::expected<LuaValue, StarException> WorldEnvironmentCallbacks::mod(World& wor
         return engine.create_string(name->get());
     }
 
-    return lua_nil;
+    return LUA_NIL;
 }
 
 std::expected<float, StarException>
@@ -5533,4 +5533,4 @@ WorldEnvironmentCallbacks::placeMod(World& world, Vec2I const& arg1, String cons
 
     return world.modifyTile(tilePosition, placeMod, allowOverlap);
 }
-}}  // namespace Star::LuaBindings
+}}  // namespace Star::lua_bindings

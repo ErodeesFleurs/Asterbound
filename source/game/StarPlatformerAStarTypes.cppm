@@ -28,7 +28,7 @@ struct Edge {
     Node target;
 };
 
-using Path = AStar::Path<Edge>;
+using Path = a_star::Path<Edge>;
 
 struct Parameters {
     friend bool operator==(Parameters const& lhs, Parameters const& rhs) = default;

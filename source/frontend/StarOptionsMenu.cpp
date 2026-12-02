@@ -456,7 +456,7 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf() {
         return std::unexpected(std::move(head_rotation.error()));
     m_head_rotation_button->setChecked(*head_rotation);
     if (!context().applicationController()->p2pNetworkingService()) {
-        m_p2pJoinableLabel->setColor(Color::palette_dark_gray);
+        m_p2pJoinableLabel->setColor(Color::PALETTE_DARK_GRAY);
         m_clientP2PJoinableButton->setEnabled(false);
         m_clientP2PJoinableButton->setChecked(false);
     }

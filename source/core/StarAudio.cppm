@@ -7,16 +7,16 @@ import star.io_device;
 
 namespace Star {
 
-extern float const default_perceptual_range_db;
-extern float const default_perceptual_boost_range_db;
+extern float const DEFAULT_PERCEPTUAL_RANGE_DB;
+extern float const DEFAULT_PERCEPTUAL_BOOST_RANGE_DB;
 
-float perceptual_to_amplitude(float perceptual, float normalized_max = 1.f,
-                              float range = default_perceptual_range_db,
-                              float boost_range = default_perceptual_boost_range_db);
+float perceptual_to_amplitude(float perceptual, float normalizedMax = 1.f,
+                              float range = DEFAULT_PERCEPTUAL_RANGE_DB,
+                              float boostRange = DEFAULT_PERCEPTUAL_BOOST_RANGE_DB);
 
-float amplitude_to_perceptual(float amp, float normalized_max = 1.f,
-                              float range = default_perceptual_range_db,
-                              float boost_range = default_perceptual_boost_range_db);
+float amplitude_to_perceptual(float amp, float normalizedMax = 1.f,
+                              float range = DEFAULT_PERCEPTUAL_RANGE_DB,
+                              float boostRange = DEFAULT_PERCEPTUAL_BOOST_RANGE_DB);
 
 class CompressedAudioImpl;
 class UncompressedAudioImpl;
@@ -100,23 +100,23 @@ public:
     // channels in the file is higher, only populates lower channels, if it is
     // lower, the last channel is copied to the remaining channels.  Attempts to
     // fill the buffer as much as possible up to end of stream.  May fail to fill
-    // an entire buffer depending on the destination_sample_rate / velocity /
+    // an entire buffer depending on the destinationSampleRate / velocity /
     // available samples.
     [[nodiscard]] std::expected<std::size_t, StarException>
-    resample(unsigned destination_channels, unsigned destination_sample_rate,
-             std::span<std::int16_t> destination_buffer, double velocity = 1.0);
+    resample(unsigned destinationChannels, unsigned destinationSampleRate,
+             std::span<std::int16_t> destinationBuffer, double velocity = 1.0);
 
     String const& name() const;
     void set_name(String name);
 private:
     Audio();
     // If audio is uncompressed, this will be null.
-    std::unique_ptr<CompressedAudioImpl> m_compressed;
-    std::unique_ptr<UncompressedAudioImpl> m_uncompressed;
+    std::unique_ptr<CompressedAudioImpl> compressed_;
+    std::unique_ptr<UncompressedAudioImpl> uncompressed_;
 
-    std::unique_ptr<std::int16_t[]> m_working_buffer;
-    std::size_t m_working_capacity = 0;
-    String m_name;
+    std::unique_ptr<std::int16_t[]> workingBuffer_;
+    std::size_t workingCapacity_ = 0;
+    String name_;
 };
 
 }  // namespace Star
@@ -128,7 +128,7 @@ using ::Star::amplitude_to_perceptual;
 using ::Star::Audio;
 using ::Star::AudioException;
 using ::Star::AudioExceptionTag;
-using ::Star::default_perceptual_boost_range_db;
-using ::Star::default_perceptual_range_db;
+using ::Star::DEFAULT_PERCEPTUAL_BOOST_RANGE_DB;
+using ::Star::DEFAULT_PERCEPTUAL_RANGE_DB;
 using ::Star::perceptual_to_amplitude;
 }  // namespace Star

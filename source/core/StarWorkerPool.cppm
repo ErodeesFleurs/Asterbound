@@ -29,7 +29,7 @@ template <typename ResultType>
 concept worker_result = std::is_object_v<ResultType> && !std::is_array_v<ResultType> &&
                         std::constructible_from<ResultType, ResultType&&>;
 
-namespace WorkerPoolDetail {
+namespace worker_pool_detail {
 // A single publisher initializes the result/error before releasing ready.
 // Readers never inspect either field while pending. Only timed waiters need
 // the mutex: pairing the ready transition with it prevents lost CV wakeups.
@@ -74,7 +74,7 @@ struct CompletionState {
         return {};
     }
 };
-}  // namespace WorkerPoolDetail
+}  // namespace worker_pool_detail
 
 // A shared completion signal carrying an owning failure diagnostic.
 class WorkerPoolHandle {
@@ -85,9 +85,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> finish() const;
 private:
     friend WorkerPool;
-    using CompletionState = WorkerPoolDetail::CompletionState;
+    using CompletionState = worker_pool_detail::CompletionState;
     explicit WorkerPoolHandle(std::shared_ptr<CompletionState> state);
-    std::shared_ptr<CompletionState> m_state;
+    std::shared_ptr<CompletionState> state_;
 };
 
 // Results stay owned by the shared promise and can be observed repeatedly.
@@ -95,35 +95,35 @@ template <worker_result ResultType>
 class WorkerPoolPromise {
 public:
     bool done() const {
-        return m_state->done();
+        return state_->done();
     }
     [[nodiscard]] std::expected<bool, StarException> wait(unsigned millis) const {
-        return m_state->wait(millis);
+        return state_->wait(millis);
     }
     [[nodiscard]] std::expected<bool, StarException> poll() const {
-        return m_state->wait(0);
+        return state_->wait(0);
     }
 
     [[nodiscard]] std::expected<std::reference_wrapper<ResultType>, StarException> get() & {
-        if (auto ready = m_state->finish(); !ready)
+        if (auto ready = state_->finish(); !ready)
             return std::unexpected(std::move(ready.error()));
-        return std::reference_wrapper<ResultType>(*m_state->result);
+        return std::reference_wrapper<ResultType>(*state_->result);
     }
     [[nodiscard]] std::expected<std::reference_wrapper<ResultType const>, StarException>
     get() const& {
-        if (auto ready = m_state->finish(); !ready)
+        if (auto ready = state_->finish(); !ready)
             return std::unexpected(std::move(ready.error()));
-        return std::reference_wrapper<ResultType const>(*m_state->result);
+        return std::reference_wrapper<ResultType const>(*state_->result);
     }
     void get() && = delete;
     void get() const&& = delete;
 private:
     friend WorkerPool;
-    struct State : WorkerPoolDetail::CompletionState {
+    struct State : worker_pool_detail::CompletionState {
         std::optional<ResultType> result;
     };
-    explicit WorkerPoolPromise(std::shared_ptr<State> state) : m_state(std::move(state)) {}
-    std::shared_ptr<State> m_state;
+    explicit WorkerPoolPromise(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    std::shared_ptr<State> state_;
 };
 
 class WorkerPool {
@@ -131,7 +131,7 @@ public:
     // A queue-only pool can execute accepted jobs synchronously in finish().
     WorkerPool(String name);
     [[nodiscard]] static std::expected<std::unique_ptr<WorkerPool>, StarException>
-    create(String name, unsigned thread_count);
+    create(String name, unsigned threadCount);
     ~WorkerPool();
 
     // Worker threads borrow this object's locks and queues: its address is fixed.
@@ -142,7 +142,7 @@ public:
 
     // Lifecycle operations reject reentry from this pool's execution, cancellation,
     // or capture cleanup, including work drained on the caller's thread.
-    [[nodiscard]] std::expected<void, StarException> start(unsigned thread_count);
+    [[nodiscard]] std::expected<void, StarException> start(unsigned threadCount);
     // Stop accepting work, fail queued jobs, and join running jobs.
     [[nodiscard]] std::expected<void, StarException> stop();
     // Drain accepted work and join workers. Do not call from this pool's jobs.
@@ -156,21 +156,21 @@ public:
     bool can_parallelize() const;
 private:
     struct WorkerThread final : Thread {
-        WorkerThread(WorkerPool& parent, std::stop_token stop_token);
+        WorkerThread(WorkerPool& parent, std::stop_token stopToken);
         [[nodiscard]] std::expected<void, StarException> run() override;
         WorkerPool& parent;
-        std::stop_token stop_token;
+        std::stop_token stopToken;
     };
 
     // Task failures belong to their completion state; only checked invocation of
     // the adapter itself can fail at the queue boundary.
     using QueuedWork = UniqueFunction<void(std::optional<StarException>)>;
-    void queue_work(QueuedWork work);
-    template <typename ResultType, std::derived_from<WorkerPoolDetail::CompletionState> State,
+    void queue_work_(QueuedWork work);
+    template <typename ResultType, std::derived_from<worker_pool_detail::CompletionState> State,
               worker_task_for<ResultType> Callable>
-    std::shared_ptr<State> submit(Callable&& callable);
+    std::shared_ptr<State> submit_(Callable&& callable);
     template <typename ResultType, worker_invocable_for<ResultType> Callable>
-    static std::expected<ResultType, StarException> invoke_task(Callable& callable) {
+    static std::expected<ResultType, StarException> invoke_task_(Callable& callable) {
         // A callable's arbitrary bool conversion is not an emptiness predicate.
         // UniqueFunction and other checked wrappers report their own empty state.
         if constexpr (std::is_pointer_v<Callable> || std::is_member_pointer_v<Callable>) {
@@ -179,28 +179,28 @@ private:
         }
         return std::invoke(callable);
     }
-    // Requires m_work_mutex and a nonempty queue. Only a completion-state
+    // Requires workMutex_ and a nonempty queue. Only a completion-state
     // owner moves; user callables never move or die in the queue lock.
-    QueuedWork take_work();
-    // Require m_lifecycle_mutex; never join while m_work_mutex is held.
-    [[nodiscard]] std::expected<void, StarException> stop_workers();
+    QueuedWork take_work_();
+    // Require lifecycleMutex_; never join while workMutex_ is held.
+    [[nodiscard]] std::expected<void, StarException> stop_workers_();
     [[nodiscard]] std::expected<void, StarException>
-    join_workers(std::optional<StarException> work_failure = {});
+    join_workers_(std::optional<StarException> workFailure = {});
 
-    String m_name;
-    std::mutex m_lifecycle_mutex;
+    String name_;
+    std::mutex lifecycleMutex_;
     // One cancellation domain per worker generation; replace only after joining.
-    std::stop_source m_worker_stop_source{std::nostopstate};
-    std::vector<std::unique_ptr<WorkerThread>> m_worker_threads;
-    mutable std::mutex m_work_mutex;
-    std::condition_variable m_work_condition;
-    std::deque<QueuedWork> m_pending_work;
-    bool m_accepting_work = true;
+    std::stop_source workerStopSource_{std::nostopstate};
+    std::vector<std::unique_ptr<WorkerThread>> workerThreads_;
+    mutable std::mutex workMutex_;
+    std::condition_variable workCondition_;
+    std::deque<QueuedWork> pendingWork_;
+    bool acceptingWork_ = true;
 };
 
-template <typename ResultType, std::derived_from<WorkerPoolDetail::CompletionState> State,
+template <typename ResultType, std::derived_from<worker_pool_detail::CompletionState> State,
           worker_task_for<ResultType> Callable>
-std::shared_ptr<State> WorkerPool::submit(Callable&& callable) {
+std::shared_ptr<State> WorkerPool::submit_(Callable&& callable) {
     // One allocation owns the result, synchronization, and concrete callable.
     // Only the shared owner moves in the queue, never user-defined objects.
     struct Submission : State {
@@ -209,11 +209,11 @@ std::shared_ptr<State> WorkerPool::submit(Callable&& callable) {
         std::optional<std::decay_t<Callable>> task;
     };
     auto state = std::make_shared<Submission>(std::forward<Callable>(callable));
-    queue_work([state](std::optional<StarException> cancelled) {
+    queue_work_([state](std::optional<StarException> cancelled) {
         auto outcome =
             cancelled
                 ? std::expected<ResultType, StarException>(std::unexpected(std::move(*cancelled)))
-                : invoke_task<ResultType>(*state->task);
+                : invoke_task_<ResultType>(*state->task);
         if (!outcome)
             state->error.emplace(std::move(outcome.error()));
         else if constexpr (!std::is_void_v<ResultType>)
@@ -229,13 +229,13 @@ std::shared_ptr<State> WorkerPool::submit(Callable&& callable) {
 template <worker_task_for<void> Callable>
 WorkerPoolHandle WorkerPool::add_work(Callable&& work) {
     return WorkerPoolHandle(
-        submit<void, WorkerPoolDetail::CompletionState>(std::forward<Callable>(work)));
+        submit_<void, worker_pool_detail::CompletionState>(std::forward<Callable>(work)));
 }
 
 template <worker_result ResultType, worker_task_for<ResultType> Callable>
 WorkerPoolPromise<ResultType> WorkerPool::add_producer(Callable&& producer) {
     using Promise = WorkerPoolPromise<ResultType>;
-    return Promise(submit<ResultType, typename Promise::State>(std::forward<Callable>(producer)));
+    return Promise(submit_<ResultType, typename Promise::State>(std::forward<Callable>(producer)));
 }
 
 }  // namespace Star

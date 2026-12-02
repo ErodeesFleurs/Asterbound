@@ -7,11 +7,11 @@ import star.net_element;
 namespace Star {
 
 std::uint64_t NetElementVersion::current() const {
-    return m_version;
+    return version_;
 }
 
 std::uint64_t NetElementVersion::increment() {
-    return ++m_version;
+    return ++version_;
 }
 
 std::expected<void, StarException> NetElement::enable_net_interpolation(float) {

@@ -354,7 +354,7 @@ std::optional<AssetPath> ImageMetadataDatabase::filter_processing(AssetPath cons
 
     // Earlier colors can feed a later replace. Retain all prefix operations,
     // including group boundaries (a group's bare prefix is not a '?directive').
-    AssetPath filtered{path.base_path, path.sub_path, {}};
+    AssetPath filtered{path.basePath, path.subPath, {}};
     for (std::size_t i = 0; i < group_count - (prefix_size != 0); ++i)
         filtered.directives.append(groups[i]);
     if (prefix_size) {
@@ -432,8 +432,8 @@ auto ImageMetadataDatabase::calculate_image_size(AssetPath const& path) const
             return std::unexpected(std::move(image.error()));
         return ImageLayout{(*image)->size(), (*image)->pixel_format()};
     };
-    if (!path.sub_path && path.directives.empty()) {
-        auto hint = (*assets)->image_size_hint(path.base_path);
+    if (!path.subPath && path.directives.empty()) {
+        auto hint = (*assets)->image_size_hint(path.basePath);
         if (!hint)
             return std::unexpected(std::move(hint.error()));
         if (*hint)
@@ -441,17 +441,17 @@ auto ImageMetadataDatabase::calculate_image_size(AssetPath const& path) const
         return fallback();
     }
 
-    auto base = cached_image_layout({path.base_path, {}, {}});
+    auto base = cached_image_layout({path.basePath, {}, {}});
     if (!base)
         return std::unexpected(std::move(base.error()));
     auto [size, format] = *base;
-    if (path.sub_path) {
-        auto frames = (*assets)->image_frames(path.base_path);
+    if (path.subPath) {
+        auto frames = (*assets)->image_frames(path.basePath);
         if (!frames)
             return std::unexpected(std::move(frames.error()));
         if (!*frames)
             return fallback();
-        auto rect = (*frames)->get_rect(*path.sub_path);
+        auto rect = (*frames)->get_rect(*path.subPath);
         if (!rect)
             return std::unexpected(std::move(rect.error()));
         if (!*rect)

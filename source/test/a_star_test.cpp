@@ -59,10 +59,10 @@ struct WrongCost {
 };
 
 template <typename EdgeType, typename NodeType>
-concept search_consumer = requires { typename AStar::Search<EdgeType, NodeType>; };
+concept search_consumer = requires { typename a_star::Search<EdgeType, NodeType>; };
 
-using Search = AStar::Search<Edge, Node>;
-using Path = AStar::Path<Edge>;
+using Search = a_star::Search<Edge, Node>;
+using Path = a_star::Path<Edge>;
 static_assert(search_consumer<Edge, Node>);
 static_assert(!std::default_initializable<Node>);
 static_assert(!std::totally_ordered<Node>);

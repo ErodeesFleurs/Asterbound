@@ -100,9 +100,9 @@ public:
     std::expected<FormattedJson, StarException> prepend(String const& key,
                                                         FormattedJson const& value) const;
     std::expected<FormattedJson, StarException>
-    insert_before(String const& key, FormattedJson const& value, String const& before_key) const;
+    insert_before(String const& key, FormattedJson const& value, String const& beforeKey) const;
     std::expected<FormattedJson, StarException>
-    insert_after(String const& key, FormattedJson const& value, String const& after_key) const;
+    insert_after(String const& key, FormattedJson const& value, String const& afterKey) const;
     std::expected<FormattedJson, StarException> append(String const& key,
                                                        FormattedJson const& value) const;
     std::expected<FormattedJson, StarException> set(String const& key,
@@ -142,20 +142,20 @@ private:
     friend class JsonStreamer<FormattedJson>;
 
     class Builder;
-    static std::expected<FormattedJson, StarException> object(ElementList elements);
+    static std::expected<FormattedJson, StarException> object_(ElementList elements);
     static std::expected<FormattedJson, StarException>
-    array(ElementList elements, std::optional<std::size_t> value_count = {});
+    array_(ElementList elements, std::optional<std::size_t> valueCount = {});
 
     std::expected<FormattedJson, StarException>
-    insert_object(String const& key, FormattedJson const& value, ElementLocation loc) const;
+    insert_object_(String const& key, FormattedJson const& value, ElementLocation loc) const;
 
     std::expected<std::reference_wrapper<FormattedJson const>, StarException>
-    get_formatted_json(ElementLocation loc) const;
+    get_formatted_json_(ElementLocation loc) const;
 
-    Json m_value;
-    ElementList m_elements;
+    Json value_;
+    ElementList elements_;
     // Used to preserve the formatting of numbers, i.e. -0 vs 0, 1.0 vs 1:
-    std::optional<String> m_formatting;
+    std::optional<String> formatting_;
 
     // Only this token lookup index uses the standard byte hash. Semantic object
     // enumeration and wire order continue to use JsonObject's original hash.
@@ -164,8 +164,8 @@ private:
             return std::hash<std::string_view>{}(key.utf8());
         }
     };
-    StringMap<std::pair<ElementLocation, ElementLocation>, ObjectKeyHash> m_object_entry_locations;
-    List<ElementLocation> m_array_element_locations;
+    StringMap<std::pair<ElementLocation, ElementLocation>, ObjectKeyHash> objectEntryLocations_;
+    List<ElementLocation> arrayElementLocations_;
 };
 
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,

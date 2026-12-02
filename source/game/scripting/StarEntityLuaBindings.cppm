@@ -10,6 +10,6 @@ class Entity;
 
 export module star.entity_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> makeEntityCallbacks(Entity const& entity);
 }

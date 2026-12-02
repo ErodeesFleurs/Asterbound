@@ -317,7 +317,7 @@ TEST(ImageDirectivePipelineTest, ExactTextAndStructuralBoundariesDefineIdentity)
     EXPECT_EQ(utf8.prefix().utf8(), "前缀");
     EXPECT_EQ(utf8.entry_string(utf8.entries()[1]).utf8(), "blendmult=/图像.png;1;2");
     EXPECT_EQ(utf8.entry_string(utf8.entries()[2]).utf8(), "flipy");
-    EXPECT_EQ(std::get<BlendImageOperation>(utf8.operations()[1]).blend_images[0], "/图像.png");
+    EXPECT_EQ(std::get<BlendImageOperation>(utf8.operations()[1]).blendImages[0], "/图像.png");
     EXPECT_EQ(Directives("?flipy").string(), "?flipy");
 
     DirectivesGroup split(String("?brightness=1"));
@@ -442,7 +442,7 @@ TEST(ImageDirectivePipelineTest, LongSharedOperationsPublishStableValuesAcrossTh
                     if (std::holds_alternative<BrightnessMultiplyImageOperation>(operations[i]))
                         matches &=
                             std::abs(std::get<BrightnessMultiplyImageOperation>(operations[i])
-                                         .brightness_multiply -
+                                         .brightnessMultiply -
                                      1.01f) < 1e-6f;
                 }
             }

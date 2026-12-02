@@ -179,53 +179,53 @@ public:
     void sort_by_value();
 private:
     template <typename KeyArg, typename... Args>
-    iterator emplace_unchecked(iterator pos, KeyArg&& key, Args&&... args) {
-        auto node = m_order.emplace(pos, std::piecewise_construct,
-                                    std::forward_as_tuple(std::forward<KeyArg>(key)),
-                                    std::forward_as_tuple(std::forward<Args>(args)...));
-        m_map.emplace(std::cref(node->first), node);
+    iterator emplace_unchecked_(iterator pos, KeyArg&& key, Args&&... args) {
+        auto node = order_.emplace(pos, std::piecewise_construct,
+                                   std::forward_as_tuple(std::forward<KeyArg>(key)),
+                                   std::forward_as_tuple(std::forward<Args>(args)...));
+        map_.emplace(std::cref(node->first), node);
         return node;
     }
 
     template <typename KeyArg, typename... Args>
-    std::pair<iterator, bool> try_emplace_at(iterator pos, KeyArg&& key, Args&&... args) {
-        auto position = m_map.find(key);
-        if (position != m_map.end())
+    std::pair<iterator, bool> try_emplace_at_(iterator pos, KeyArg&& key, Args&&... args) {
+        auto position = map_.find(key);
+        if (position != map_.end())
             return {position->second, false};
-        return {emplace_unchecked(pos, std::forward<KeyArg>(key), std::forward<Args>(args)...),
+        return {emplace_unchecked_(pos, std::forward<KeyArg>(key), std::forward<Args>(args)...),
                 true};
     }
 
     template <typename Self>
-    static auto get_impl(Self& self, key_type const& key) -> std::expected<
-        std::reference_wrapper<std::remove_reference_t<decltype((self.m_order.begin()->second))>>,
+    static auto get_impl_(Self& self, key_type const& key) -> std::expected<
+        std::reference_wrapper<std::remove_reference_t<decltype((self.order_.begin()->second))>>,
         StarException> {
-        auto position = self.m_map.find(key);
-        if (position == self.m_map.end())
+        auto position = self.map_.find(key);
+        if (position == self.map_.end())
             return std::unexpected(map_diagnostic_error("Key '{}' not found in OrderedMap::get()",
                                                         "OrderedMap::get: key not found while "
                                                         "rendering its diagnostic",
                                                         key));
         return std::reference_wrapper<
-            std::remove_reference_t<decltype((self.m_order.begin()->second))>>(
+            std::remove_reference_t<decltype((self.order_.begin()->second))>>(
             position->second->second);
     }
 
     template <typename Self>
-    static auto value_at_impl(Self& self, std::size_t index) -> std::expected<
-        std::reference_wrapper<std::remove_reference_t<decltype((self.m_order.begin()->second))>>,
+    static auto value_at_impl_(Self& self, std::size_t index) -> std::expected<
+        std::reference_wrapper<std::remove_reference_t<decltype((self.order_.begin()->second))>>,
         StarException> {
         if (index >= self.size())
             return std::unexpected(MapException(
                 Star::format("index {} out of range in OrderedMap::value_at()", index)));
-        auto position = self.m_order.begin();
+        auto position = self.order_.begin();
         std::advance(position, index);
         return std::reference_wrapper<
-            std::remove_reference_t<decltype((self.m_order.begin()->second))>>(position->second);
+            std::remove_reference_t<decltype((self.order_.begin()->second))>>(position->second);
     }
 
-    MapType m_map;
-    OrderType m_order;
+    MapType map_;
+    OrderType order_;
 };
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -314,21 +314,21 @@ auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::pairs() const
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 bool OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::contains(key_type const& k) const {
-    return m_map.find(k) != m_map.end();
+    return map_.find(k) != map_.end();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::get(key_type const& k)
     -> std::expected<std::reference_wrapper<mapped_type>, StarException> {
-    return get_impl(*this, k);
+    return get_impl_(*this, k);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::get(key_type const& k) const
     -> std::expected<std::reference_wrapper<mapped_type const>, StarException> {
-    return get_impl(*this, k);
+    return get_impl_(*this, k);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -336,8 +336,8 @@ template <template <typename...> class Map, typename Key, typename Value, typena
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::value(key_type const& k,
                                                                       mapped_type d) const
     -> mapped_type {
-    auto i = m_map.find(k);
-    if (i == m_map.end())
+    auto i = map_.find(k);
+    if (i == map_.end())
         return d;
     else
         return i->second->second;
@@ -423,14 +423,14 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::insert_front(value_type const& v)
     -> std::pair<iterator, bool> {
-    return try_emplace_at(m_order.begin(), v.first, v.second);
+    return try_emplace_at_(order_.begin(), v.first, v.second);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::insert_front(value_type&& v)
     -> std::pair<iterator, bool> {
-    return try_emplace_at(m_order.begin(), v.first, std::move(v.second));
+    return try_emplace_at_(order_.begin(), v.first, std::move(v.second));
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -438,7 +438,7 @@ template <template <typename...> class Map, typename Key, typename Value, typena
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::insert_front(key_type k,
                                                                              mapped_type v)
     -> std::pair<iterator, bool> {
-    return try_emplace_at(m_order.begin(), std::move(k), std::move(v));
+    return try_emplace_at_(order_.begin(), std::move(k), std::move(v));
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -447,7 +447,7 @@ template <typename... Args>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::try_emplace(key_type const& k,
                                                                             Args&&... args)
     -> std::pair<iterator, bool> {
-    return try_emplace_at(m_order.end(), k, std::forward<Args>(args)...);
+    return try_emplace_at_(order_.end(), k, std::forward<Args>(args)...);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -456,7 +456,7 @@ template <typename... Args>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::try_emplace(key_type&& k,
                                                                             Args&&... args)
     -> std::pair<iterator, bool> {
-    return try_emplace_at(m_order.end(), std::move(k), std::forward<Args>(args)...);
+    return try_emplace_at_(order_.end(), std::move(k), std::forward<Args>(args)...);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -492,12 +492,12 @@ bool OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::merge(OrderedMap
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 bool OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::remove(key_type const& k) {
-    auto i = m_map.find(k);
-    if (i != m_map.end()) {
+    auto i = map_.find(k);
+    if (i != map_.end()) {
         auto node = i->second;
-        m_map.erase(i);
+        map_.erase(i);
 
-        m_order.erase(node);
+        order_.erase(node);
         return true;
     } else {
         return false;
@@ -508,12 +508,12 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::extract_value(key_type const& k)
     -> std::expected<mapped_type, StarException> {
-    auto i = m_map.find(k);
-    if (i != m_map.end()) {
+    auto i = map_.find(k);
+    if (i != map_.end()) {
         auto node = i->second;
         std::expected<mapped_type, StarException> result(std::in_place, std::move(node->second));
-        m_map.erase(i);
-        m_order.erase(node);
+        map_.erase(i);
+        order_.erase(node);
         return result;
     } else {
         return std::unexpected(
@@ -528,12 +528,12 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::try_extract_value(key_type const& k)
     -> std::optional<value_type> {
-    auto position = m_map.find(k);
-    if (position != m_map.end()) {
+    auto position = map_.find(k);
+    if (position != map_.end()) {
         auto node = position->second;
         std::optional<value_type> result(std::in_place, std::move(*node));
-        m_map.erase(position);
-        m_order.erase(node);
+        map_.erase(position);
+        order_.erase(node);
         return result;
     }
 
@@ -543,64 +543,64 @@ auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::try_extract_valu
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::begin() const -> const_iterator {
-    return m_order.begin();
+    return order_.begin();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::end() const -> const_iterator {
-    return m_order.end();
+    return order_.end();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::begin() -> iterator {
-    return m_order.begin();
+    return order_.begin();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::end() -> iterator {
-    return m_order.end();
+    return order_.end();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::rbegin() const
     -> const_reverse_iterator {
-    return m_order.rbegin();
+    return order_.rbegin();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::rend() const
     -> const_reverse_iterator {
-    return m_order.rend();
+    return order_.rend();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::rbegin() -> reverse_iterator {
-    return m_order.rbegin();
+    return order_.rbegin();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::rend() -> reverse_iterator {
-    return m_order.rend();
+    return order_.rend();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::size() const -> std::size_t {
-    return m_map.size();
+    return map_.size();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::erase(iterator i) -> iterator {
-    m_map.erase(i->first);
-    return m_order.erase(i);
+    map_.erase(i->first);
+    return order_.erase(i);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -616,9 +616,9 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::find(key_type const& k)
     -> iterator {
-    auto i = m_map.find(k);
-    if (i == m_map.end())
-        return m_order.end();
+    auto i = map_.find(k);
+    if (i == map_.end())
+        return order_.end();
     else
         return i->second;
 }
@@ -627,9 +627,9 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::find(key_type const& k) const
     -> const_iterator {
-    auto i = m_map.find(k);
-    if (i == m_map.end())
-        return m_order.end();
+    auto i = map_.find(k);
+    if (i == map_.end())
+        return order_.end();
     else
         return i->second;
 }
@@ -638,8 +638,8 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::index_of(key_type const& k) const
     -> std::optional<std::size_t> {
-    typename MapType::const_iterator i = m_map.find(k);
-    if (i == m_map.end())
+    typename MapType::const_iterator i = map_.find(k);
+    if (i == map_.end())
         return {};
 
     return std::distance(begin(), const_iterator(i->second));
@@ -662,14 +662,14 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::value_at(std::size_t i) const
     -> std::expected<std::reference_wrapper<mapped_type const>, StarException> {
-    return value_at_impl(*this, i);
+    return value_at_impl_(*this, i);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::value_at(std::size_t i)
     -> std::expected<std::reference_wrapper<mapped_type>, StarException> {
-    return value_at_impl(*this, i);
+    return value_at_impl_(*this, i);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -680,7 +680,7 @@ auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::extract_front()
         return std::unexpected(
             MapException("OrderedMap::extract_front() called on empty OrderedMap"));
 
-    iterator i = m_order.begin();
+    iterator i = order_.begin();
     std::expected<value_type, StarException> result(std::in_place, std::move(*i));
     erase(i);
     return result;
@@ -703,7 +703,7 @@ auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::first() const
     -> std::expected<std::reference_wrapper<value_type const>, StarException> {
     if (empty())
         return std::unexpected(MapException("OrderedMap::first() called on empty OrderedMap"));
-    return std::reference_wrapper<value_type const>(*m_order.begin());
+    return std::reference_wrapper<value_type const>(*order_.begin());
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -731,12 +731,12 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::insert(iterator pos, value_type v)
     -> iterator {
-    auto i = m_map.find(v.first);
-    if (i == m_map.end()) {
-        return emplace_unchecked(pos, v.first, std::move(v.second));
+    auto i = map_.find(v.first);
+    if (i == map_.end()) {
+        return emplace_unchecked_(pos, v.first, std::move(v.second));
     } else {
         i->second->second = std::move(v.second);
-        m_order.splice(pos, m_order, i->second);
+        order_.splice(pos, order_, i->second);
         return i->second;
     }
 }
@@ -744,8 +744,8 @@ auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::insert(iterator 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 void OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::clear() {
-    m_map.clear();
-    m_order.clear();
+    map_.clear();
+    order_.clear();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
@@ -758,24 +758,24 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::move_to_back(iterator i)
     -> iterator {
-    m_order.splice(m_order.end(), m_order, i);
-    return std::prev(m_order.end());
+    order_.splice(order_.end(), order_, i);
+    return std::prev(order_.end());
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 auto OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::move_to_front(iterator i)
     -> iterator {
-    m_order.splice(m_order.begin(), m_order, i);
-    return m_order.begin();
+    order_.splice(order_.begin(), order_, i);
+    return order_.begin();
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,
           typename... MapArgs>
 std::expected<void, StarException>
 OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::move_to_back(key_type const& k) {
-    auto i = m_map.find(k);
-    if (i == m_map.end())
+    auto i = map_.find(k);
+    if (i == map_.end())
         return std::unexpected(
             map_diagnostic_error("Key not found in OrderedMap::move_to_back('{}')",
                                  "OrderedMap::move_to_back: key not found while rendering its "
@@ -789,8 +789,8 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 std::expected<void, StarException>
 OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::move_to_front(key_type const& k) {
-    auto i = m_map.find(k);
-    if (i == m_map.end())
+    auto i = map_.find(k);
+    if (i == map_.end())
         return std::unexpected(
             map_diagnostic_error("Key not found in OrderedMap::move_to_front('{}')",
                                  "OrderedMap::move_to_front: key not found while rendering its "
@@ -804,7 +804,7 @@ template <template <typename...> class Map, typename Key, typename Value, typena
           typename... MapArgs>
 template <typename Compare>
 void OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::sort(Compare comp) {
-    m_order.sort(comp);
+    order_.sort(comp);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,

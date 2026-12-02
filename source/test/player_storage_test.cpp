@@ -93,7 +93,7 @@ const GameTestRegistration mode_publication(
             if (!fixture.check(bool(lua), "create Lua mode fixture"))
                 return;
             auto context = (*lua)->create_context(StringList{});
-            auto callbacks = LuaBindings::make_player_callbacks(**root, **player);
+            auto callbacks = lua_bindings::make_player_callbacks(**root, **player);
             if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks),
                                "install real player bindings"))
                 return;
@@ -329,7 +329,7 @@ const GameTestRegistration
         if (!fixture.check(bool(lua), "create isolated Lua root"))
             return;
         auto context = (*lua)->create_context(StringList{});
-        auto callbacks = LuaBindings::make_player_callbacks(**root, **player);
+        auto callbacks = lua_bindings::make_player_callbacks(**root, **player);
         if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks),
                            "bind the legacy player API"))
             return;
@@ -433,7 +433,7 @@ const GameTestRegistration log_publication(
         if (!fixture.check(bool(lua), "initialize Lua root"))
             return;
         auto context = (*lua)->create_context(StringList{});
-        auto callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto callbacks = lua_bindings::make_player_callbacks(root, **player);
         if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks),
                            "bind player Lua API"))
             return;

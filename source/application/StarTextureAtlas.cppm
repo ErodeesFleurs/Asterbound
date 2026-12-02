@@ -405,13 +405,13 @@ void TextureAtlasSet<AtlasTextureHandle>::setAtlasRegionUsed(TextureAtlas& textu
             bool oldVal = val;
             val = used;
             if (oldVal && !val) {
-                if constexpr (Star::debug_enabled) {
+                if constexpr (Star::DEBUG_ENABLED) {
                     Star::star_assert_failed((textureAtlas.usedCellCount != 0));
                 }
                 textureAtlas.usedCellCount -= 1;
             } else if (!oldVal && used) {
                 textureAtlas.usedCellCount += 1;
-                if constexpr (Star::debug_enabled) {
+                if constexpr (Star::DEBUG_ENABLED) {
                     Star::star_assert_failed(
                         (textureAtlas.usedCellCount <= square(m_atlasNumCells)));
                 }

@@ -51,14 +51,14 @@ struct OutputProxy {
                  { std::invoke(printer, buffer) } -> std::same_as<void>;
                  PrintFunction(std::forward<Printer>(printer));
              }
-    OutputProxy(Printer&& printer) : print(std::forward<Printer>(printer)) {}
+    OutputProxy(Printer&& printer) : print_(std::forward<Printer>(printer)) {}
 private:
     friend void write_text(TextBuffer& buffer, OutputProxy const& proxy);
-    PrintFunction print;
+    PrintFunction print_;
 };
 
 inline void write_text(TextBuffer& buffer, OutputProxy const& proxy) {
-    proxy.print(buffer);
+    proxy.print_(buffer);
 }
 
 }  // namespace Star

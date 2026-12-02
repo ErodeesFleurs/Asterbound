@@ -249,14 +249,14 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
             if (!setScriptsResult229)
                 return std::unexpected(std::move(setScriptsResult229.error()));
         }
-        auto makeWidgetCallbacksResult230 = LuaBindings::makeWidgetCallbacks(context(), *this);
+        auto makeWidgetCallbacksResult230 = lua_bindings::makeWidgetCallbacks(context(), *this);
         if (!makeWidgetCallbacksResult230)
             return std::unexpected(std::move(makeWidgetCallbacksResult230.error()));
         auto addCallbacksResult231 =
             m_script->add_callbacks("widget", std::move(*makeWidgetCallbacksResult230));
         if (!addCallbacksResult231)
             return std::unexpected(std::move(addCallbacksResult231.error()));
-        auto makeConfigCallbacksResult233 = LuaBindings::makeConfigCallbacks(
+        auto makeConfigCallbacksResult233 = lua_bindings::makeConfigCallbacks(
             [guiConfig](String const& name, Json const& def) -> std::expected<Json, StarException> {
                 auto queryResult232 = guiConfig.query(name, def);
                 if (!queryResult232)
@@ -270,7 +270,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
         if (!addCallbacksResult234)
             return std::unexpected(std::move(addCallbacksResult234.error()));
         auto player_callbacks_result =
-            LuaBindings::make_player_callbacks(context().root(), *m_player);
+            lua_bindings::make_player_callbacks(context().root(), *m_player);
         if (!player_callbacks_result)
             return std::unexpected(std::move(player_callbacks_result.error()));
         auto addCallbacksResult236 =
@@ -278,7 +278,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
         if (!addCallbacksResult236)
             return std::unexpected(std::move(addCallbacksResult236.error()));
         auto status_callbacks_result =
-            LuaBindings::make_status_controller_callbacks(m_player->status_controller());
+            lua_bindings::make_status_controller_callbacks(m_player->status_controller());
         if (!status_callbacks_result)
             return std::unexpected(std::move(status_callbacks_result.error()));
         auto addCallbacksResult238 =

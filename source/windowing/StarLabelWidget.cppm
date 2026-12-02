@@ -58,7 +58,7 @@ public:
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<LabelWidget>, StarException>
-    create(GuiContext& context, String text = {}, Color const& color = Color::palette_white,
+    create(GuiContext& context, String text = {}, Color const& color = Color::PALETTE_WHITE,
            HorizontalAnchor const& hAnchor = HorizontalAnchor::LeftAnchor,
            VerticalAnchor const& vAnchor = VerticalAnchor::BottomAnchor,
            std::optional<unsigned> wrapWidth = {}, std::optional<float> lineSpacing = {});

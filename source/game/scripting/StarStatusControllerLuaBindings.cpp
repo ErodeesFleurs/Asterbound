@@ -46,7 +46,7 @@ import star.lua_game_converters;
 
 module star.status_controller_lua_bindings;
 
-namespace Star::LuaBindings::StatusControllerCallbacks {
+namespace Star::lua_bindings::StatusControllerCallbacks {
 Json status_property(StatusController& stat_controller, String const& arg1, Json const& arg2);
 void set_status_property(StatusController& stat_controller, String const& arg1, Json const& arg2);
 float stat(StatusController& stat_controller, String const& arg1);
@@ -108,12 +108,12 @@ history_tuple(StatusController::DamageHistory&& history) {
 }
 List<JsonArray> active_unique_status_effect_summary(StatusController& stat_controller);
 bool unique_status_effect_active(StatusController& stat_controller, String const& effect_name);
-}  // namespace Star::LuaBindings::StatusControllerCallbacks
+}  // namespace Star::lua_bindings::StatusControllerCallbacks
 
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_status_controller_callbacks(StatusController& stat_controller) {
+lua_bindings::make_status_controller_callbacks(StatusController& stat_controller) {
     LuaCallbacks callbacks;
 
     if (auto result = callbacks.register_callback_with_signature<
@@ -483,120 +483,121 @@ LuaBindings::make_status_controller_callbacks(StatusController& stat_controller)
     return callbacks;
 }
 
-Json LuaBindings::StatusControllerCallbacks::status_property(StatusController& stat_controller,
-                                                             String const& arg1, Json const& arg2) {
+Json lua_bindings::StatusControllerCallbacks::status_property(StatusController& stat_controller,
+                                                              String const& arg1,
+                                                              Json const& arg2) {
     return stat_controller.status_property(arg1, arg2);
 }
 
-void LuaBindings::StatusControllerCallbacks::set_status_property(StatusController& stat_controller,
-                                                                 String const& arg1,
-                                                                 Json const& arg2) {
+void lua_bindings::StatusControllerCallbacks::set_status_property(StatusController& stat_controller,
+                                                                  String const& arg1,
+                                                                  Json const& arg2) {
     stat_controller.set_status_property(arg1, arg2);
 }
 
-float LuaBindings::StatusControllerCallbacks::stat(StatusController& stat_controller,
-                                                   String const& arg1) {
+float lua_bindings::StatusControllerCallbacks::stat(StatusController& stat_controller,
+                                                    String const& arg1) {
     return stat_controller.stat(arg1);
 }
 
-bool LuaBindings::StatusControllerCallbacks::stat_positive(StatusController& stat_controller,
-                                                           String const& arg1) {
+bool lua_bindings::StatusControllerCallbacks::stat_positive(StatusController& stat_controller,
+                                                            String const& arg1) {
     return stat_controller.stat_positive(arg1);
 }
 
 StringList
-LuaBindings::StatusControllerCallbacks::resource_names(StatusController& stat_controller) {
+lua_bindings::StatusControllerCallbacks::resource_names(StatusController& stat_controller) {
     return stat_controller.resource_names();
 }
 
-bool LuaBindings::StatusControllerCallbacks::is_resource(StatusController& stat_controller,
-                                                         String const& arg1) {
+bool lua_bindings::StatusControllerCallbacks::is_resource(StatusController& stat_controller,
+                                                          String const& arg1) {
     return stat_controller.is_resource(arg1);
 }
 
-float LuaBindings::StatusControllerCallbacks::resource(StatusController& stat_controller,
-                                                       String const& arg1) {
+float lua_bindings::StatusControllerCallbacks::resource(StatusController& stat_controller,
+                                                        String const& arg1) {
     return stat_controller.resource(arg1);
 }
 
-bool LuaBindings::StatusControllerCallbacks::resource_positive(StatusController& stat_controller,
-                                                               String const& arg1) {
+bool lua_bindings::StatusControllerCallbacks::resource_positive(StatusController& stat_controller,
+                                                                String const& arg1) {
     return stat_controller.resource_positive(arg1);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::set_resource(StatusController& stat_controller,
-                                                     String const& arg1, float arg2) {
+lua_bindings::StatusControllerCallbacks::set_resource(StatusController& stat_controller,
+                                                      String const& arg1, float arg2) {
     return stat_controller.set_resource(arg1, arg2);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::modify_resource(StatusController& stat_controller,
-                                                        String const& arg1, float arg2) {
+lua_bindings::StatusControllerCallbacks::modify_resource(StatusController& stat_controller,
+                                                         String const& arg1, float arg2) {
     return stat_controller.modify_resource(arg1, arg2);
 }
 
-float LuaBindings::StatusControllerCallbacks::give_resource(StatusController& stat_controller,
-                                                            String const& resource_name,
-                                                            float amount) {
+float lua_bindings::StatusControllerCallbacks::give_resource(StatusController& stat_controller,
+                                                             String const& resource_name,
+                                                             float amount) {
     return stat_controller.give_resource(resource_name, amount);
 }
 
 std::expected<bool, StarException>
-LuaBindings::StatusControllerCallbacks::consume_resource(StatusController& stat_controller,
-                                                         String const& arg1, float arg2) {
+lua_bindings::StatusControllerCallbacks::consume_resource(StatusController& stat_controller,
+                                                          String const& arg1, float arg2) {
     return stat_controller.consume_resource(arg1, arg2);
 }
 
 std::expected<bool, StarException>
-LuaBindings::StatusControllerCallbacks::over_consume_resource(StatusController& stat_controller,
-                                                              String const& arg1, float arg2) {
+lua_bindings::StatusControllerCallbacks::over_consume_resource(StatusController& stat_controller,
+                                                               String const& arg1, float arg2) {
     return stat_controller.over_consume_resource(arg1, arg2);
 }
 
 std::expected<bool, StarException>
-LuaBindings::StatusControllerCallbacks::resource_locked(StatusController& stat_controller,
-                                                        String const& arg1) {
+lua_bindings::StatusControllerCallbacks::resource_locked(StatusController& stat_controller,
+                                                         String const& arg1) {
     return stat_controller.resource_locked(arg1);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::set_resource_locked(StatusController& stat_controller,
-                                                            String const& arg1, bool arg2) {
+lua_bindings::StatusControllerCallbacks::set_resource_locked(StatusController& stat_controller,
+                                                             String const& arg1, bool arg2) {
     return stat_controller.set_resource_locked(arg1, arg2);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::reset_resource(StatusController& stat_controller,
-                                                       String const& arg1) {
+lua_bindings::StatusControllerCallbacks::reset_resource(StatusController& stat_controller,
+                                                        String const& arg1) {
     return stat_controller.reset_resource(arg1);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::reset_all_resources(StatusController& stat_controller) {
+lua_bindings::StatusControllerCallbacks::reset_all_resources(StatusController& stat_controller) {
     return stat_controller.reset_all_resources();
 }
 
 std::expected<std::optional<float>, StarException>
-LuaBindings::StatusControllerCallbacks::resource_max(StatusController& stat_controller,
-                                                     String const& arg1) {
+lua_bindings::StatusControllerCallbacks::resource_max(StatusController& stat_controller,
+                                                      String const& arg1) {
     return stat_controller.resource_max(arg1);
 }
 
 std::expected<std::optional<float>, StarException>
-LuaBindings::StatusControllerCallbacks::resource_percentage(StatusController& stat_controller,
-                                                            String const& arg1) {
+lua_bindings::StatusControllerCallbacks::resource_percentage(StatusController& stat_controller,
+                                                             String const& arg1) {
     return stat_controller.resource_percentage(arg1);
 }
 
 std::expected<float, StarException>
-LuaBindings::StatusControllerCallbacks::set_resource_percentage(StatusController& stat_controller,
-                                                                String const& arg1, float arg2) {
+lua_bindings::StatusControllerCallbacks::set_resource_percentage(StatusController& stat_controller,
+                                                                 String const& arg1, float arg2) {
     return stat_controller.set_resource_percentage(arg1, arg2);
 }
 
 std::expected<float, StarException>
-LuaBindings::StatusControllerCallbacks::modify_resource_percentage(
+lua_bindings::StatusControllerCallbacks::modify_resource_percentage(
     StatusController& stat_controller, String const& arg1, float arg2) {
     return stat_controller.modify_resource_percentage(arg1, arg2);
 }
@@ -622,7 +623,7 @@ decode_status_effects(JsonArray const& input,
 
 }  // namespace
 
-std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_persistent_effect(
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::add_persistent_effect(
     StatusController& stat_controller, String const& category, Json const& json) {
     auto effect = json_to_persistent_status_effect(json);
     if (!effect)
@@ -630,7 +631,7 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_p
     return stat_controller.add_persistent_effect(category, *effect);
 }
 
-std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_persistent_effects(
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::add_persistent_effects(
     StatusController& stat_controller, String const& category, JsonArray const& input) {
     auto effects = decode_status_effects(input, json_to_persistent_status_effect);
     if (!effects)
@@ -638,7 +639,7 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_p
     return stat_controller.add_persistent_effects(category, *effects);
 }
 
-std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::set_persistent_effects(
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::set_persistent_effects(
     StatusController& stat_controller, String const& category, JsonArray const& input) {
     auto effects = decode_status_effects(input, json_to_persistent_status_effect);
     if (!effects)
@@ -647,18 +648,18 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::set_p
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::clear_persistent_effects(StatusController& stat_controller,
-                                                                 String const& arg1) {
+lua_bindings::StatusControllerCallbacks::clear_persistent_effects(StatusController& stat_controller,
+                                                                  String const& arg1) {
     return stat_controller.clear_persistent_effects(arg1);
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::clear_all_persistent_effects(
+lua_bindings::StatusControllerCallbacks::clear_all_persistent_effects(
     StatusController& stat_controller) {
     return stat_controller.clear_all_persistent_effects();
 }
 
-std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_ephemeral_effect(
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::add_ephemeral_effect(
     StatusController& stat_controller, String unique_effect, std::optional<float> duration,
     std::optional<EntityId> source_entity_id) {
     return stat_controller.add_ephemeral_effect(EphemeralStatusEffect{.unique_effect =
@@ -667,7 +668,7 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_e
                                                 source_entity_id);
 }
 
-std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_ephemeral_effects(
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::add_ephemeral_effects(
     StatusController& stat_controller, JsonArray const& input,
     std::optional<EntityId> source_entity_id) {
     auto effects = decode_status_effects(input, json_to_ephemeral_status_effect);
@@ -677,20 +678,20 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_e
 }
 
 std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::remove_ephemeral_effect(StatusController& stat_controller,
-                                                                String const& arg1) {
+lua_bindings::StatusControllerCallbacks::remove_ephemeral_effect(StatusController& stat_controller,
+                                                                 String const& arg1) {
     auto removed = stat_controller.remove_ephemeral_effect(UniqueStatusEffect{arg1});
     if (!removed)
         return std::unexpected(std::move(removed.error()));
     return {};
 }
 
-std::expected<void, StarException>
-LuaBindings::StatusControllerCallbacks::clear_ephemeral_effects(StatusController& stat_controller) {
+std::expected<void, StarException> lua_bindings::StatusControllerCallbacks::clear_ephemeral_effects(
+    StatusController& stat_controller) {
     return stat_controller.clear_ephemeral_effects();
 }
 
-List<JsonArray> LuaBindings::StatusControllerCallbacks::active_unique_status_effect_summary(
+List<JsonArray> lua_bindings::StatusControllerCallbacks::active_unique_status_effect_summary(
     StatusController& stat_controller) {
     auto summary = stat_controller.active_unique_status_effect_summary();
     return summary.transformed([](std::pair<UniqueStatusEffect, std::optional<float>> effect) {
@@ -701,7 +702,7 @@ List<JsonArray> LuaBindings::StatusControllerCallbacks::active_unique_status_eff
     });
 }
 
-bool LuaBindings::StatusControllerCallbacks::unique_status_effect_active(
+bool lua_bindings::StatusControllerCallbacks::unique_status_effect_active(
     StatusController& stat_controller, String const& effect_name) {
     return stat_controller.unique_status_effect_active(effect_name);
 }

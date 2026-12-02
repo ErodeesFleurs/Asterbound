@@ -113,9 +113,9 @@ requires(rank > 0 && stream_writable<ElementT>)
 operator<<(DataStream& ds, MultiArray<ElementT, rank> const& array) {
     auto const& size = array.extents();
     for (std::size_t i = 0; i < rank; ++i) {
-        auto dimension_written = ds.write_vlq_u(size[i]);
-        if (!dimension_written)
-            return std::unexpected(std::move(dimension_written.error()));
+        auto dimensionWritten = ds.write_vlq_u(size[i]);
+        if (!dimensionWritten)
+            return std::unexpected(std::move(dimensionWritten.error()));
     }
 
     std::size_t count = array.size();
@@ -316,17 +316,17 @@ operator>>(DataStream& ds, Polygon<DataT>& poly) {
     return ds.read_container(poly.vertices()).transform([&ds] { return std::ref(ds); });
 }
 
-template <typename DataT, std::size_t dimension_count>
+template <typename DataT, std::size_t dimensionCount>
 requires(stream_writable<DataT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, Box<DataT, dimension_count> const& box) {
+operator<<(DataStream& ds, Box<DataT, dimensionCount> const& box) {
     return ds << box.min() << box.max();
 }
 
-template <typename DataT, std::size_t dimension_count>
+template <typename DataT, std::size_t dimensionCount>
 requires(stream_readable<DataT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, Box<DataT, dimension_count>& box) {
+operator>>(DataStream& ds, Box<DataT, dimensionCount>& box) {
     return ds >> box.min() >> box.max();
 }
 
@@ -352,8 +352,8 @@ namespace detail {
 template <std::size_t index = 0, typename... Types>
 requires(index < sizeof...(Types) && (stream_readable<Types> && ...))
 [[nodiscard]] std::expected<void, StarException>
-read_variant_payload(DataStream& ds, std::variant<Types...>& value, std::uint8_t type_index) {
-    if (type_index == index) {
+read_variant_payload(DataStream& ds, std::variant<Types...>& value, std::uint8_t typeIndex) {
+    if (typeIndex == index) {
         using Type = std::variant_alternative_t<index, std::variant<Types...>>;
         if constexpr (std::is_same_v<Type, std::monostate>) {
             value.template emplace<index>();
@@ -365,7 +365,7 @@ read_variant_payload(DataStream& ds, std::variant<Types...>& value, std::uint8_t
         }
         return {};
     } else if constexpr (index + 1 < sizeof...(Types)) {
-        return read_variant_payload<index + 1>(ds, value, type_index);
+        return read_variant_payload<index + 1>(ds, value, typeIndex);
     } else {
         return std::unexpected(DataStreamException("Invalid variant type index"));
     }
@@ -408,19 +408,19 @@ operator>>(DataStream& ds, std::variant<Types...>& value) {
 template <typename T, typename WriteFunction>
 requires(stream_callback<WriteFunction, T const&>)
 [[nodiscard]] std::expected<void, StarException>
-write_optional(DataStream& ds, std::optional<T> const& maybe, WriteFunction&& write_function) {
+write_optional(DataStream& ds, std::optional<T> const& maybe, WriteFunction&& writeFunction) {
     auto tag = ds.write<bool>(maybe.has_value());
     if (!tag)
         return std::unexpected(std::move(tag.error()));
     if (maybe) {
         if constexpr (!std::is_function_v<std::remove_reference_t<WriteFunction>> && requires {
-                          { write_function == nullptr } -> std::convertible_to<bool>;
+                          { writeFunction == nullptr } -> std::convertible_to<bool>;
                       }) {
-            if (write_function == nullptr)
+            if (writeFunction == nullptr)
                 return std::unexpected(
                     DataStreamException("Cannot invoke an empty optional writer"));
         }
-        auto result = write_function(ds, *maybe);
+        auto result = writeFunction(ds, *maybe);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -432,20 +432,20 @@ requires(
     requires { ::new T; } && stream_callback<ReadFunction, T&> &&
     requires(std::optional<T>& value, T& payload) { value.emplace(std::move(payload)); })
 [[nodiscard]] std::expected<void, StarException>
-read_optional(DataStream& ds, std::optional<T>& maybe, ReadFunction&& read_function) {
+read_optional(DataStream& ds, std::optional<T>& maybe, ReadFunction&& readFunction) {
     auto present = ds.read<bool>();
     if (!present)
         return std::unexpected(std::move(present.error()));
     if (*present) {
         if constexpr (!std::is_function_v<std::remove_reference_t<ReadFunction>> && requires {
-                          { read_function == nullptr } -> std::convertible_to<bool>;
+                          { readFunction == nullptr } -> std::convertible_to<bool>;
                       }) {
-            if (read_function == nullptr)
+            if (readFunction == nullptr)
                 return std::unexpected(
                     DataStreamException("Cannot invoke an empty optional reader"));
         }
         T payload;
-        auto decoded = read_function(ds, payload);
+        auto decoded = readFunction(ds, payload);
         if (!decoded)
             return std::unexpected(std::move(decoded.error()));
         maybe.emplace(std::move(payload));
@@ -523,17 +523,17 @@ operator>>(DataStream& ds, Either<Left, Right>& either) {
     return std::ref(ds);
 }
 
-template <typename DataT, std::size_t dimension_count>
+template <typename DataT, std::size_t dimensionCount>
 requires(stream_writable<DataT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, Line<DataT, dimension_count> const& line) {
+operator<<(DataStream& ds, Line<DataT, dimensionCount> const& line) {
     return ds << line.min() << line.max();
 }
 
-template <typename DataT, std::size_t dimension_count>
+template <typename DataT, std::size_t dimensionCount>
 requires(stream_readable<DataT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, Line<DataT, dimension_count>& line) {
+operator>>(DataStream& ds, Line<DataT, dimensionCount>& line) {
     return ds >> line.min() >> line.max();
 }
 
@@ -545,11 +545,11 @@ operator>>(DataStream& ds, std::tuple<T...>& t) {
         [&ds] [[nodiscard]] (
             auto&... values) -> std::expected<std::reference_wrapper<DataStream>, StarException> {
             std::expected<std::reference_wrapper<DataStream>, StarException> status = std::ref(ds);
-            auto read_one = [&](auto& value) {
+            auto readOne = [&](auto& value) {
                 if (status)
                     status = ds >> value;
             };
-            (read_one(values), ...);
+            (readOne(values), ...);
             return status;
         },
         t);
@@ -563,11 +563,11 @@ operator<<(DataStream& ds, std::tuple<T...> const& t) {
         [&ds] [[nodiscard]] (auto const&... values)
             -> std::expected<std::reference_wrapper<DataStream>, StarException> {
             std::expected<std::reference_wrapper<DataStream>, StarException> status = std::ref(ds);
-            auto write_one = [&](auto const& value) {
+            auto writeOne = [&](auto const& value) {
                 if (status)
                     status = ds << value;
             };
-            (write_one(values), ...);
+            (writeOne(values), ...);
             return status;
         },
         t);

@@ -2,7 +2,7 @@
 import std;
 import star.format;
 
-namespace Star { namespace Time {
+namespace Star { namespace time {
 
 std::expected<std::tm, StarException> local_calendar_time(std::time_t time) {
     std::tm calendar;
@@ -12,4 +12,4 @@ std::expected<std::tm, StarException> local_calendar_time(std::time_t time) {
     return calendar;
 }
 
-}}  // namespace Star::Time
+}}  // namespace Star::time

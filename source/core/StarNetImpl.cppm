@@ -88,22 +88,22 @@ inline int native_address_family(NetworkMode mode) {
 }
 
 [[nodiscard]] inline std::expected<HostAddressWithPort, StarException>
-address_from_native(std::span<std::byte const> bytes, int expected_family) {
+address_from_native(std::span<std::byte const> bytes, int expectedFamily) {
     // sockaddr's family is not necessarily the first field (Darwin/FreeBSD).
     // Resolver records and byte views need not have sockaddr_in/in6 alignment.
     decltype(sockaddr::sa_family) family;
-    constexpr auto family_offset = offsetof(sockaddr, sa_family);
-    if (bytes.size() < family_offset + sizeof(family))
+    constexpr auto FAMILY_OFFSET = offsetof(sockaddr, sa_family);
+    if (bytes.size() < FAMILY_OFFSET + sizeof(family))
         return std::unexpected(NetworkException("Missing native address family"));
-    std::memcpy(&family, bytes.data() + family_offset, sizeof(family));
-    if (family != expected_family)
+    std::memcpy(&family, bytes.data() + FAMILY_OFFSET, sizeof(family));
+    if (family != expectedFamily)
         return std::unexpected(NetworkException("Native address family mismatch"));
 #if defined STAR_SYSTEM_MACOS || defined STAR_SYSTEM_FREEBSD
     if (std::to_integer<unsigned>(bytes[offsetof(sockaddr, sa_len)]) != bytes.size())
         return std::unexpected(NetworkException("Inconsistent native address length"));
 #endif
     auto octets = std::span{reinterpret_cast<std::uint8_t const*>(bytes.data()), bytes.size()};
-    auto port_at = [&](std::size_t offset) {
+    auto portAt = [&](std::size_t offset) {
         std::uint16_t port;
         std::memcpy(&port, bytes.data() + offset, sizeof(port));
         return ntohs(port);
@@ -114,24 +114,24 @@ address_from_native(std::span<std::byte const> bytes, int expected_family) {
                 return std::unexpected(NetworkException("Invalid IPv4 socket address length"));
             return HostAddressWithPort(HostAddress(octets.subspan<offsetof(sockaddr_in, sin_addr),
                                                                   sizeof(in_addr)>()),
-                                       port_at(offsetof(sockaddr_in, sin_port)));
+                                       portAt(offsetof(sockaddr_in, sin_port)));
         case AF_INET6:
             if (bytes.size() != sizeof(sockaddr_in6))
                 return std::unexpected(NetworkException("Invalid IPv6 socket address length"));
             return HostAddressWithPort(HostAddress(octets.subspan<offsetof(sockaddr_in6, sin6_addr),
                                                                   sizeof(in6_addr)>()),
-                                       port_at(offsetof(sockaddr_in6, sin6_port)));
+                                       portAt(offsetof(sockaddr_in6, sin6_port)));
         default:
             return std::unexpected(NetworkException("Unsupported native address family"));
     }
 }
 
 [[nodiscard]] inline std::expected<HostAddressWithPort, StarException>
-address_from_native(sockaddr_storage const& storage, socklen_t length, int expected_family) {
+address_from_native(sockaddr_storage const& storage, socklen_t length, int expectedFamily) {
     auto size = static_cast<std::size_t>(length);
     if (size > sizeof(storage))
         return std::unexpected(NetworkException("Native address exceeds socket buffer"));
-    return address_from_native(std::as_bytes(std::span{&storage, 1}).first(size), expected_family);
+    return address_from_native(std::as_bytes(std::span{&storage, 1}).first(size), expectedFamily);
 }
 
 [[nodiscard]] inline socklen_t native_from_address(HostAddressWithPort const& endpoint,
@@ -162,15 +162,15 @@ address_from_native(sockaddr_storage const& storage, socklen_t length, int expec
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
 using SocketDescriptor = SOCKET;
-inline constexpr SocketDescriptor invalid_descriptor = INVALID_SOCKET;
+inline constexpr SocketDescriptor INVALID_DESCRIPTOR = INVALID_SOCKET;
 #else
 using SocketDescriptor = int;
-inline constexpr SocketDescriptor invalid_descriptor = -1;
+inline constexpr SocketDescriptor INVALID_DESCRIPTOR = -1;
 #endif
 
 [[nodiscard]] inline bool invalid_socket_descriptor(SocketDescriptor descriptor) noexcept {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    return descriptor == invalid_descriptor;
+    return descriptor == INVALID_DESCRIPTOR;
 #else
     return descriptor < 0;
 #endif
@@ -188,28 +188,28 @@ inline void close_socket_descriptor(SocketDescriptor descriptor) noexcept {
 
 class SocketHandle {
 public:
-    explicit SocketHandle(SocketDescriptor descriptor = invalid_descriptor) noexcept
-        : descriptor(descriptor) {}
+    explicit SocketHandle(SocketDescriptor descriptor = INVALID_DESCRIPTOR) noexcept
+        : descriptor_(descriptor) {}
     SocketHandle(SocketHandle const&) = delete;
     SocketHandle& operator=(SocketHandle const&) = delete;
-    SocketHandle(SocketHandle&& other) noexcept : descriptor(other.release()) {}
+    SocketHandle(SocketHandle&& other) noexcept : descriptor_(other.release()) {}
     SocketHandle& operator=(SocketHandle&& other) noexcept {
         if (this != &other)
-            close_socket_descriptor(std::exchange(descriptor, other.release()));
+            close_socket_descriptor(std::exchange(descriptor_, other.release()));
         return *this;
     }
     ~SocketHandle() {
-        close_socket_descriptor(descriptor);
+        close_socket_descriptor(descriptor_);
     }
 
     [[nodiscard]] SocketDescriptor get() const noexcept {
-        return descriptor;
+        return descriptor_;
     }
     [[nodiscard]] SocketDescriptor release() noexcept {
-        return std::exchange(descriptor, invalid_descriptor);
+        return std::exchange(descriptor_, INVALID_DESCRIPTOR);
     }
 private:
-    SocketDescriptor descriptor;
+    SocketDescriptor descriptor_;
 };
 
 template <typename T>
@@ -226,19 +226,19 @@ struct SocketImpl {
     SocketImpl& operator=(SocketImpl const&) = delete;
 
     ~SocketImpl() {
-        close_socket_descriptor(socket_desc);
+        close_socket_descriptor(socketDesc);
     }
 
-    SocketDescriptor socket_desc = invalid_descriptor;
+    SocketDescriptor socketDesc = INVALID_DESCRIPTOR;
 
     template <native_socket_option T>
     [[nodiscard]] std::expected<void, StarException> set_option(int level, int name,
                                                                 T const& value) const {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-        auto result = ::setsockopt(socket_desc, level, name, reinterpret_cast<char const*>(&value),
+        auto result = ::setsockopt(socketDesc, level, name, reinterpret_cast<char const*>(&value),
                                    sizeof(value));
 #else
-        auto result = ::setsockopt(socket_desc, level, name, &value, sizeof(value));
+        auto result = ::setsockopt(socketDesc, level, name, &value, sizeof(value));
 #endif
         if (result != 0) {
             auto error = last_socket_error();
@@ -251,8 +251,8 @@ struct SocketImpl {
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
     [[nodiscard]] std::expected<SOCKET, StarException> prepare_wait() {
-        std::lock_guard lock(wait_mutex);
-        if (invalid_socket_descriptor(wake_reader.get())) {
+        std::lock_guard lock(waitMutex_);
+        if (invalid_socket_descriptor(wakeReader_.get())) {
             // select does not reliably wake when a retained data socket is shut down.
             // A persistent readable socket is a level-triggered wake for every waiter.
             SocketHandle reader(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
@@ -287,24 +287,24 @@ struct SocketImpl {
                 return std::unexpected(
                     NetworkException::format("Cannot configure socket readiness wake channel: {}",
                                              socket_error_message(last_socket_error())));
-            wake_reader = std::move(reader);
-            wake_writer = std::move(writer);
+            wakeReader_ = std::move(reader);
+            wakeWriter_ = std::move(writer);
         }
-        return wake_reader.get();
+        return wakeReader_.get();
     }
 
     void signal_waiters() {
-        std::lock_guard lock(wait_mutex);
-        if (!invalid_socket_descriptor(wake_writer.get())) {
+        std::lock_guard lock(waitMutex_);
+        if (!invalid_socket_descriptor(wakeWriter_.get())) {
             // Never drain the byte: shutdown is permanent, and all concurrent waits
             // must wake. A full send buffer already has a wake queued.
-            ::send(wake_writer.get(), "", 1, 0);
+            ::send(wakeWriter_.get(), "", 1, 0);
         }
     }
 private:
-    std::mutex wait_mutex;
-    SocketHandle wake_reader;
-    SocketHandle wake_writer;
+    std::mutex waitMutex_;
+    SocketHandle wakeReader_;
+    SocketHandle wakeWriter_;
 #endif
 };
 

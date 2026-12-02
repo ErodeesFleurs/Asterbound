@@ -45,12 +45,12 @@ std::expected<bool, StarException> matches_prefix(std::string_view bytes, std::s
             return std::unexpected(std::move(actual.error()));
         if (!String::char_equal(*actual, *expected, cs))
             return false;
-        auto source_moved = source.advance();
-        if (!source_moved)
-            return std::unexpected(std::move(source_moved.error()));
-        auto pattern_moved = pattern.advance();
-        if (!pattern_moved)
-            return std::unexpected(std::move(pattern_moved.error()));
+        auto sourceMoved = source.advance();
+        if (!sourceMoved)
+            return std::unexpected(std::move(sourceMoved.error()));
+        auto patternMoved = pattern.advance();
+        if (!patternMoved)
+            return std::unexpected(std::move(patternMoved.error()));
     }
     return pattern.at_end();
 }
@@ -157,32 +157,32 @@ std::expected<std::size_t, StarException> cursor_find_membership(std::string_vie
 }
 }  // namespace
 
-String::String(StringView s) : m_string(s.utf8()) {}
-String::String(std::string_view s) : m_string(s) {}
+String::String(StringView s) : string_(s.utf8()) {}
+String::String(std::string_view s) : string_(s) {}
 String& String::operator+=(StringView s) {
-    m_string += s.utf8();
+    string_ += s.utf8();
     return *this;
 }
 String& String::operator+=(std::string_view s) {
-    m_string += s;
+    string_ += s;
     return *this;
 }
-StringView::StringView(String const& s) : m_view(s.utf8()) {}
+StringView::StringView(String const& s) : view_(s.utf8()) {}
 std::size_t ValueHash<String>::operator()(StringView const& s) const {
     return (*this)(s.utf8());
 }
 
 ByteArray StringView::utf8_bytes() const {
-    return ByteArray(std::span<char const>(m_view));
+    return ByteArray(std::span<char const>(view_));
 }
 std::expected<StringView::const_iterator, StarException> StringView::begin() const {
-    return const_iterator::create(m_view.begin(), m_view.end());
+    return const_iterator::create(view_.begin(), view_.end());
 }
 StringView::const_iterator StringView::end() const {
-    return const_iterator::end(m_view.end());
+    return const_iterator::end(view_.end());
 }
 std::expected<std::size_t, StarException> StringView::size() const {
-    return utf8_length(m_view);
+    return utf8_length(view_);
 }
 std::expected<std::size_t, StarException> StringView::length() const {
     return size();
@@ -191,7 +191,7 @@ std::expected<StringView::Char, StarException> StringView::operator[](std::size_
     return at(index);
 }
 std::expected<StringView::Char, StarException> StringView::at(std::size_t index) const {
-    Utf8Cursor cursor(m_view);
+    Utf8Cursor cursor(view_);
     for (std::size_t i = 0; i != index; ++i) {
         if (cursor.at_end())
             return std::unexpected(OutOfRangeException("Out of range in StringView::at"));
@@ -205,8 +205,8 @@ std::expected<StringView::Char, StarException> StringView::at(std::size_t index)
 }
 std::expected<int, StarException> StringView::compare(StringView other, CaseSensitivity cs) const {
     if (cs == CaseSensitivity::CaseSensitive)
-        return m_view.compare(other.m_view);
-    Utf8Cursor a(m_view), b(other.m_view);
+        return view_.compare(other.view_);
+    Utf8Cursor a(view_), b(other.view_);
     while (!a.at_end() && !b.at_end()) {
         auto ac = a.read();
         if (!ac)
@@ -241,31 +241,31 @@ std::expected<bool, StarException> StringView::starts_with(StringView prefix,
     auto validated = prefix.size();
     if (!validated)
         return std::unexpected(std::move(validated.error()));
-    return matches_prefix(m_view, prefix.m_view, cs);
+    return matches_prefix(view_, prefix.view_, cs);
 }
 std::expected<bool, StarException> StringView::ends_with(StringView suffix,
                                                          CaseSensitivity cs) const {
-    auto suffix_length = suffix.size();
-    if (!suffix_length)
-        return std::unexpected(std::move(suffix_length.error()));
-    if (*suffix_length == 0)
+    auto suffixLength = suffix.size();
+    if (!suffixLength)
+        return std::unexpected(std::move(suffixLength.error()));
+    if (*suffixLength == 0)
         return true;
     auto length = size();
     if (!length)
         return std::unexpected(std::move(length.error()));
-    if (suffix.m_view.size() > m_view.size())
+    if (suffix.view_.size() > view_.size())
         return false;
     if (cs == CaseSensitivity::CaseSensitive)
-        return m_view.ends_with(suffix.m_view);
-    auto tail = m_view.substr(m_view.size() - suffix.m_view.size());
-    return std::ranges::equal(tail, suffix.m_view, [](unsigned char left, unsigned char right) {
+        return view_.ends_with(suffix.view_);
+    auto tail = view_.substr(view_.size() - suffix.view_.size());
+    return std::ranges::equal(tail, suffix.view_, [](unsigned char left, unsigned char right) {
         return String::char_equal(left, right, CaseSensitivity::CaseInsensitive);
     });
 }
 std::expected<bool, StarException> StringView::starts_with(Char point, CaseSensitivity cs) const {
     if (empty())
         return false;
-    Utf8Cursor cursor(m_view);
+    Utf8Cursor cursor(view_);
     auto first = cursor.read();
     if (!first)
         return std::unexpected(std::move(first.error()));
@@ -283,7 +283,7 @@ std::expected<bool, StarException> StringView::ends_with(Char point, CaseSensiti
 }
 std::expected<std::size_t, StarException> StringView::find(Char point, std::size_t pos,
                                                            CaseSensitivity cs) const {
-    Utf8Cursor cursor(m_view);
+    Utf8Cursor cursor(view_);
     auto skipped = cursor_skip(cursor, pos);
     if (!skipped)
         return std::unexpected(std::move(skipped.error()));
@@ -302,11 +302,11 @@ std::expected<std::size_t, StarException> StringView::find(Char point, std::size
 }
 std::expected<std::size_t, StarException> StringView::find(StringView needle, std::size_t pos,
                                                            CaseSensitivity cs) const {
-    return find_substring(m_view, needle.m_view, pos, cs, false);
+    return find_substring(view_, needle.view_, pos, cs, false);
 }
 std::expected<std::size_t, StarException> StringView::rfind(Char point, CaseSensitivity cs) const {
     std::size_t found = npos, position = 0;
-    auto scan = for_each_codepoint(m_view, [&](Utf32Type current, std::size_t, std::size_t) {
+    auto scan = for_each_codepoint(view_, [&](Utf32Type current, std::size_t, std::size_t) {
         if (String::char_equal(current, point, cs))
             found = position;
         ++position;
@@ -317,7 +317,7 @@ std::expected<std::size_t, StarException> StringView::rfind(Char point, CaseSens
 }
 std::expected<std::size_t, StarException> StringView::rfind(StringView needle,
                                                             CaseSensitivity cs) const {
-    return find_substring(m_view, needle.m_view, 0, cs, true);
+    return find_substring(view_, needle.view_, 0, cs, true);
 }
 std::expected<bool, StarException> StringView::contains(Char point) const {
     auto result = find(point, 0, CaseSensitivity::CaseSensitive);
@@ -332,11 +332,11 @@ std::expected<bool, StarException> StringView::has_char_or_whitespace(Char point
 }
 std::expected<std::size_t, StarException> StringView::find_first_of(StringView pattern,
                                                                     std::size_t pos) const {
-    return cursor_find_membership(m_view, pattern, pos, true);
+    return cursor_find_membership(view_, pattern, pos, true);
 }
 std::expected<std::size_t, StarException> StringView::find_first_not_of(StringView pattern,
                                                                         std::size_t pos) const {
-    return cursor_find_membership(m_view, pattern, pos, false);
+    return cursor_find_membership(view_, pattern, pos, false);
 }
 std::expected<std::size_t, StarException> StringView::find_next_boundary(std::size_t index,
                                                                          bool backwards) const {
@@ -395,7 +395,7 @@ std::expected<bool, StarException> StringView::contains(StringView needle,
 }
 std::expected<StringView, StarException> StringView::substr(std::size_t position,
                                                             std::size_t count) const {
-    Utf8Cursor cursor(m_view);
+    Utf8Cursor cursor(view_);
     for (std::size_t i = 0; i != position; ++i) {
         if (cursor.at_end())
             return std::unexpected(OutOfRangeException("Out of range in StringView::substr"));
@@ -409,25 +409,25 @@ std::expected<StringView, StarException> StringView::substr(std::size_t position
         if (!moved)
             return std::unexpected(std::move(moved.error()));
     }
-    return StringView(m_view.substr(start, cursor.offset() - start));
+    return StringView(view_.substr(start, cursor.offset() - start));
 }
 bool operator==(StringView a, std::string_view b) {
-    return a.m_view == b;
+    return a.view_ == b;
 }
 bool operator==(StringView a, std::string const& b) {
-    return a.m_view.compare(std::string_view(b)) == 0;
+    return a.view_.compare(std::string_view(b)) == 0;
 }
 bool operator==(StringView a, String const& b) {
-    return a.m_view.compare(std::string_view(b.utf8())) == 0;
+    return a.view_.compare(std::string_view(b.utf8())) == 0;
 }
 bool operator==(StringView a, StringView b) {
-    return a.m_view == b.m_view;
+    return a.view_ == b.view_;
 }
 bool operator!=(StringView a, StringView b) {
-    return a.m_view != b.m_view;
+    return a.view_ != b.view_;
 }
 bool operator<(StringView a, StringView b) {
-    return a.m_view < b.m_view;
+    return a.view_ < b.view_;
 }
 void write_text(TextBuffer& output, StringView const& text) {
     output.append(text.utf8());

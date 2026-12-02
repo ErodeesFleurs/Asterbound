@@ -44,14 +44,14 @@ TEST(ClockTest, CrossAssignmentAndRunningReset) {
 }
 
 TEST(ClockTest, FormatCarriesAcrossUnits) {
-    EXPECT_EQ(Time::print_duration(1.9996), String("2 seconds, 0 milliseconds"));
-    EXPECT_EQ(Time::print_duration(-3599.9999),
+    EXPECT_EQ(time::print_duration(1.9996), String("2 seconds, 0 milliseconds"));
+    EXPECT_EQ(time::print_duration(-3599.9999),
               String("-1 hour, 0 minutes, 0 seconds, 0 milliseconds"));
-    EXPECT_EQ(Time::print_duration(-0.0001), String("0 milliseconds"));
-    EXPECT_EQ(Time::print_duration(86400),
+    EXPECT_EQ(time::print_duration(-0.0001), String("0 milliseconds"));
+    EXPECT_EQ(time::print_duration(86400),
               String("24 hours, 0 minutes, 0 seconds, 0 milliseconds"));
     volatile std::uint64_t nan_bits = 0x7ff8000000000001ULL;
-    EXPECT_EQ(Time::print_duration(std::bit_cast<double>(std::uint64_t(nan_bits))),
+    EXPECT_EQ(time::print_duration(std::bit_cast<double>(std::uint64_t(nan_bits))),
               String("duration out of range"));
 }
 
@@ -123,11 +123,11 @@ TEST(ClockTest, StoppedCountdownPreservesClippingAndSignedRounding) {
 
 TEST(ClockTest, LocalCalendarPreservesSubsecondsAcrossSecondBoundary) {
     auto base = std::chrono::sys_days(std::chrono::year(2024) / 1 / 15) + std::chrono::hours(12);
-    auto whole = Time::local_time(base);
+    auto whole = time::local_time(base);
     ASSERT_TRUE(whole) << whole.error().what();
-    auto before = Time::local_time(base + std::chrono::milliseconds(999));
+    auto before = time::local_time(base + std::chrono::milliseconds(999));
     ASSERT_TRUE(before) << before.error().what();
-    auto after = Time::local_time(base + std::chrono::milliseconds(1001));
+    auto after = time::local_time(base + std::chrono::milliseconds(1001));
     ASSERT_TRUE(after) << after.error().what();
     EXPECT_EQ(*before - *whole, std::chrono::milliseconds(999));
     EXPECT_EQ(*after - *before, std::chrono::milliseconds(2));

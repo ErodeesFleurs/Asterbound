@@ -1370,7 +1370,7 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     auto allowed = client->canTeleport();
     ASSERT_TRUE(allowed) << allowed.error().what();
     ASSERT_TRUE(*allowed);
-    auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
     ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
     auto cinema = Cinematic::create(**context);
@@ -1507,7 +1507,7 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto cinema = Cinematic::create(**context);
     ASSERT_TRUE(painter && cinema);
     (*painter)->camera().setScreenSize(application.renderer()->screenSize());
-    auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
     ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
@@ -1764,7 +1764,7 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(player_id);
     auto warped = (*universe)->warpPlayer(ClientShipWorldId(*player_id));
     ASSERT_TRUE(warped) << warped.error().what();
-    auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
     ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
     auto cinema = Cinematic::create(**context);
@@ -2022,7 +2022,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     auto player = client->mainPlayer();
     player->log().set_intro_complete(true);
     auto player_id = player->uuid();
-    auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
     auto cinema = Cinematic::create(**context);
     if (!succeeded(player_id, "read the character ID") ||
         !succeeded((*universe)->warpPlayer(ClientShipWorldId(*player_id)),
@@ -3852,8 +3852,8 @@ const GameTestRegistration
                           ASSERT_TRUE(painter) << painter.error().what();
                           TextStyle style;
                           style.font = "hobo";
-                          style.font_size = 32;
-                          style.back_directives = String("?border=1;ff0000");
+                          style.fontSize = 32;
+                          style.backDirectives = String("?border=1;ff0000");
                           auto active = (*painter)->setTextStyle(style);
                           ASSERT_TRUE(active);
                           ASSERT_TRUE((*painter)->applyCommands("set"));
@@ -3890,18 +3890,18 @@ const GameTestRegistration text_directive_aliases(
         ASSERT_TRUE(painter) << painter.error().what();
         TextStyle style;
         style.directives = String("?border=1;ff0000");
-        style.back_directives = String("?outline=2;00ff00");
+        style.backDirectives = String("?outline=2;00ff00");
         TextStyle alias = style;
         auto const& front_entries = style.directives.entries();
-        auto const& back_entries = style.back_directives.entries();
+        auto const& back_entries = style.backDirectives.entries();
         ASSERT_FALSE(front_entries.empty());
         ASSERT_FALSE(back_entries.empty());
         auto const& front = style.directives.entry_operation(front_entries.back());
-        auto const& back = style.back_directives.entry_operation(back_entries.back());
+        auto const& back = style.backDirectives.entry_operation(back_entries.back());
         ASSERT_TRUE(std::holds_alternative<BorderImageOperation>(front));
         ASSERT_TRUE(std::holds_alternative<BorderImageOperation>(back));
-        EXPECT_FALSE(std::get<BorderImageOperation>(front).include_transparent);
-        EXPECT_FALSE(std::get<BorderImageOperation>(back).include_transparent);
+        EXPECT_FALSE(std::get<BorderImageOperation>(front).includeTransparent);
+        EXPECT_FALSE(std::get<BorderImageOperation>(back).includeTransparent);
         Image before = Image::filled({2, 2}, {200, 100, 50, 128});
         ASSERT_TRUE(process_image_operation(front, before));
 
@@ -3912,11 +3912,11 @@ const GameTestRegistration text_directive_aliases(
         for (auto const& candidate :
              {std::cref(style), std::cref(alias), std::cref(applied->get())}) {
             for (auto const& directives : {std::cref(candidate.get().directives),
-                                           std::cref(candidate.get().back_directives)}) {
+                                           std::cref(candidate.get().backDirectives)}) {
                 for (auto const& entry : directives.get().entries()) {
                     auto const& operation = directives.get().entry_operation(entry);
                     if (std::holds_alternative<BorderImageOperation>(operation))
-                        EXPECT_FALSE(std::get<BorderImageOperation>(operation).include_transparent);
+                        EXPECT_FALSE(std::get<BorderImageOperation>(operation).includeTransparent);
                 }
             }
         }
@@ -3929,15 +3929,15 @@ const GameTestRegistration text_directive_aliases(
         ASSERT_TRUE((*painter)->setProcessingDirectives("?border=3;0000ff"));
         ASSERT_TRUE((*painter)->setProcessingDirectives("?outline=4;ffffff", true));
         for (auto const& directives :
-             {std::cref(applied->get().directives), std::cref(applied->get().back_directives)}) {
+             {std::cref(applied->get().directives), std::cref(applied->get().backDirectives)}) {
             auto const& entry = directives.get().entries().back();
             auto const& operation = directives.get().entry_operation(entry);
             ASSERT_TRUE(std::holds_alternative<BorderImageOperation>(operation));
-            EXPECT_FALSE(std::get<BorderImageOperation>(operation).include_transparent);
+            EXPECT_FALSE(std::get<BorderImageOperation>(operation).includeTransparent);
         }
         EXPECT_TRUE(style.directives.equals(alias.directives));
-        EXPECT_FALSE(std::get<BorderImageOperation>(front).include_transparent);
-        EXPECT_FALSE(std::get<BorderImageOperation>(back).include_transparent);
+        EXPECT_FALSE(std::get<BorderImageOperation>(front).includeTransparent);
+        EXPECT_FALSE(std::get<BorderImageOperation>(back).includeTransparent);
     });
 
 TEST(PaneAnchorMath, OddDimensionsAndOversizedPanesKeepIntegerOrigins) {
@@ -4290,7 +4290,7 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     auto lua_root = LuaRoot::create(root);
     ASSERT_TRUE(lua_root);
     ASSERT_TRUE((*pane)->set_lua_root(*lua_root));
-    auto root_bindings = LuaBindings::makeRootCallbacks(root);
+    auto root_bindings = lua_bindings::makeRootCallbacks(root);
     ASSERT_TRUE(root_bindings);
     ASSERT_TRUE((*pane)->add_callbacks("root", std::move(*root_bindings)));
     auto metadata = PlayerStorage::create(root, File::relative_to(*directory, "player"));
@@ -4745,7 +4745,7 @@ const GameTestRegistration canvasSessionLifetime(
         ASSERT_TRUE(removed) << removed.error().what();
         EXPECT_TRUE(*removed);
         EXPECT_FALSE(retained[2].invoke<Vec2I>());
-        auto callbacks = LuaBindings::makeWidgetCallbacks(*context, *pane);
+        auto callbacks = lua_bindings::makeWidgetCallbacks(*context, *pane);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(pane->add_callbacks("widget", std::move(*callbacks)));
         ASSERT_TRUE(pane->evaluate(capture));
@@ -4776,7 +4776,7 @@ const GameTestRegistration canvasHostLifetime(
         auto surface = CanvasWidget::create(**context);
         ASSERT_TRUE(surface) << surface.error().what();
         ASSERT_TRUE(owner->addChild("surface", *surface));
-        auto callbacks = LuaBindings::makeWidgetCallbacks(**context, *owner);
+        auto callbacks = lua_bindings::makeWidgetCallbacks(**context, *owner);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(lua->set_callbacks("widget", *callbacks));
         auto retained = lua->eval<LuaFunction>("local canvas = widget.bindCanvas('surface'); "
@@ -5928,7 +5928,7 @@ const GameTestRegistration bookmarkEditor(
             return;
         auto model = (*player)->universe_map();
         model->set_server_uuid(Uuid::nil());
-        auto player_callbacks = LuaBindings::make_player_callbacks(fixture.root(), **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(fixture.root(), **player);
         if (!fixture.check(bool(player_callbacks), player_callbacks
                                                        ? "create production player callbacks"
                                                        : player_callbacks.error().what()))
@@ -6286,7 +6286,7 @@ const GameTestRegistration songbookPresentation(
         ASSERT_TRUE(pane->addChild("songs", songs));
         auto domain = Songbook::create(root, "human");
         ASSERT_TRUE(domain) << domain.error().what();
-        auto callbacks = LuaBindings::make_songbook_callbacks(**domain);
+        auto callbacks = lua_bindings::make_songbook_callbacks(**domain);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(pane->add_callbacks("songbook", *callbacks));
         PaneManager panes(**context);
@@ -6398,7 +6398,7 @@ const GameTestRegistration uiRetainedWindow(
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto script = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
         ASSERT_TRUE(script) << script.error().what();
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
         ASSERT_TRUE(script->set_callbacks("root", *rootCallbacks));
         PaneManager panes(**context);
@@ -6510,8 +6510,8 @@ const GameTestRegistration songbookCallbackScope(
         auto second = Songbook::create(fixture.root(), "human");
         ASSERT_TRUE(first) << first.error().what();
         ASSERT_TRUE(second) << second.error().what();
-        auto firstCallbacks = LuaBindings::make_songbook_callbacks(**first);
-        auto secondCallbacks = LuaBindings::make_songbook_callbacks(**second);
+        auto firstCallbacks = lua_bindings::make_songbook_callbacks(**first);
+        auto secondCallbacks = lua_bindings::make_songbook_callbacks(**second);
         ASSERT_TRUE(firstCallbacks) << firstCallbacks.error().what();
         ASSERT_TRUE(secondCallbacks) << secondCallbacks.error().what();
         (*luaRoot)->add_callbacks("inheritedSongbook", *firstCallbacks);
@@ -6818,7 +6818,7 @@ const GameTestRegistration uiGlobalActions(
         // A remapped opener need not also be GuiClose. Its local action must close
         // its own modal while unrelated modal barriers still block global opening.
         modalMenu = true;
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(script->set_callbacks("root", *rootCallbacks));
         ASSERT_TRUE(script->eval<LuaValue>(R"LUA(
@@ -6969,7 +6969,7 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
-        auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
         auto controller = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
         ASSERT_TRUE(controller) << controller.error().what();
@@ -7065,7 +7065,7 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(scroll->addChild("bookList", *list));
         ASSERT_TRUE(pane->addChild("scrollArea", scroll));
         PaneManager panes(**context);
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
         ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
         ASSERT_TRUE(controller->set_callbacks("root", *rootCallbacks));
         auto list_contracts = controller->eval<Json>(R"LUA(
@@ -7392,7 +7392,7 @@ const GameTestRegistration questTrackerPresentation(
         (*quest)->set_objective_list(objectives);
         (*quest)->set_progress(0.0f);
         (*quest)->set_compass_direction(0.0f);
-        auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
         auto probe = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(probe) << probe.error().what();
@@ -7578,7 +7578,7 @@ const GameTestRegistration questTrackerPresentation(
         // rebind, no-quest interval and script reload, as session overlays require.
         auto replacement = (*factory)->create();
         ASSERT_TRUE(replacement) << replacement.error().what();
-        auto replacement_callbacks = LuaBindings::make_player_callbacks(root, **replacement);
+        auto replacement_callbacks = lua_bindings::make_player_callbacks(root, **replacement);
         ASSERT_TRUE(replacement_callbacks) << replacement_callbacks.error().what();
         ASSERT_TRUE(pane->dismissed());
         ASSERT_TRUE(pane->remove_callbacks("player"));
@@ -7820,7 +7820,7 @@ const GameTestRegistration questLogPresentation(
         auto domain = (*player)->quest_manager();
         ASSERT_TRUE(
             domain->disk_load(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
-        auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
         auto probe = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(probe) << probe.error().what();
@@ -8127,7 +8127,7 @@ const GameTestRegistration questLogPresentation(
                                             return panes.displayPane(PaneLayer::Window, pane, {});
                                         }));
         ASSERT_TRUE(controller->set_callbacks("interface", interface));
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(controller->set_callbacks("root", *rootCallbacks));
         ASSERT_TRUE(controller->eval<LuaValue>(R"LUA(
@@ -8331,9 +8331,9 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(root.reload());
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot);
-        auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks);
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
         ASSERT_TRUE(rootCallbacks);
         auto cinematic = Cinematic::create(**context);
         ASSERT_TRUE(cinematic);
@@ -8783,10 +8783,10 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
-        auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks);
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(pane->add_callbacks("root", *rootCallbacks));
         auto cinematic = Cinematic::create(**context);
@@ -8857,7 +8857,7 @@ const GameTestRegistration planetTextPresentation(
             EXPECT_TRUE((*emptyWorld)->close());
         });
         auto bindWorld = [&](WorldServer& world) -> std::expected<void, StarException> {
-            auto callbacks = LuaBindings::makeWorldCallbacks(root, world);
+            auto callbacks = lua_bindings::makeWorldCallbacks(root, world);
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
             auto removed = pane->remove_callbacks("world");
@@ -8954,7 +8954,7 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(pane->stopScripts());
         auto replacement = (*factory)->create();
         ASSERT_TRUE(replacement);
-        auto replacement_callbacks = LuaBindings::make_player_callbacks(root, **replacement);
+        auto replacement_callbacks = lua_bindings::make_player_callbacks(root, **replacement);
         ASSERT_TRUE(replacement_callbacks);
         ASSERT_TRUE(pane->remove_callbacks("player"));
         ASSERT_TRUE(pane->add_callbacks("player", *replacement_callbacks));
@@ -9052,12 +9052,12 @@ const GameTestRegistration notificationPresentation(
         ASSERT_TRUE(created);
         auto pane = *created;
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
-        auto rootCallbacks = LuaBindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(pane->add_callbacks("root", *rootCallbacks));
         WorldCamera camera;
         camera.setScreenSize({800, 600});
-        auto cameraCallbacks = LuaBindings::makeCameraCallbacks(fixture.root(), camera);
+        auto cameraCallbacks = lua_bindings::makeCameraCallbacks(fixture.root(), camera);
         ASSERT_TRUE(cameraCallbacks);
         ASSERT_TRUE(pane->add_callbacks("camera", *cameraCallbacks));
         // Queue/storage behavior only: real Canvas commands, no renderer or drawing claims.
@@ -9146,7 +9146,7 @@ const GameTestRegistration mainbarGeometry(
         ASSERT_TRUE(luaRoot);
         auto script = (*luaRoot)->create_context("/interface/asterbound/mainbar/geometry.lua");
         ASSERT_TRUE(script);
-        auto callbacks = LuaBindings::makeRootCallbacks(fixture.root());
+        auto callbacks = lua_bindings::makeRootCallbacks(fixture.root());
         ASSERT_TRUE(callbacks);
         ASSERT_TRUE(script->set_callbacks("root", *callbacks));
         for (Vec2U screen : {Vec2U{800, 600}, Vec2U{801, 601}}) {

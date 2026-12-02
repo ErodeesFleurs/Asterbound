@@ -759,7 +759,7 @@ ObjectDatabase::parse_orientations_impl(Root& root, String const& path, Json con
         auto beam_angle = orientation_settings.get_float("beamAngle", 0.0f);
         if (!beam_angle)
             return std::unexpected(std::move(beam_angle.error()));
-        orientation->beam_angle = *beam_angle * Constants::degrees_to_radians;
+        orientation->beam_angle = *beam_angle * constants::DEGREES_TO_RADIANS;
         // Placement only needs the effective geometry. In particular, parsing an
         // animated emitter there would consume the gameplay random stream.
         if (load_emitters) {

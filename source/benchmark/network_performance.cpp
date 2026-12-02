@@ -387,7 +387,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
     fixture.clients.reserve(clientCount);
     for (unsigned i = 0; i < clientCount; ++i) {
         ConnectionId id = min_client_connection_id + i;
-        NetCompatibilityRules rules(i % 2 ? legacy_version : open_protocol_version);
+        NetCompatibilityRules rules(i % 2 ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION);
         auto added = fixture.world->addClient(id, SpawnTargetPosition(Vec2F(1024, 1024)), false,
                                               false, rules);
         if (!added)

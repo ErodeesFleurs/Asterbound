@@ -3143,7 +3143,7 @@ std::expected<void, StarException> UniverseServer::loadSettings() {
                 !logged)
                 return std::unexpected(std::move(logged.error()));
             if (auto renamed = File::rename(file, Star::format("{}.{}.fail", file,
-                                                               Time::milliseconds_since_epoch()));
+                                                               time::milliseconds_since_epoch()));
                 !renamed)
                 return std::unexpected(std::move(renamed.error()));
             if (auto result = defaults(); !result)
@@ -3364,7 +3364,7 @@ std::expected<void, StarException> UniverseServer::loadTempWorldIndex() {
                 return std::unexpected(std::move(logged.error()));
             if (auto renamed =
                     File::rename(storageFile, Star::format("{}.{}.fail", storageFile,
-                                                           Time::milliseconds_since_epoch()));
+                                                           time::milliseconds_since_epoch()));
                 !renamed)
                 return std::unexpected(std::move(renamed.error()));
         }
@@ -4058,7 +4058,7 @@ UniverseServer::acceptConnection(UniverseConnection connection,
         if (!socket)
             return std::unexpected(std::move(socket.error()));
         if (legacyClient)
-            socket->get().set_net_rules(legacy_version);
+            socket->get().set_net_rules(LEGACY_VERSION);
         auto response = std::make_shared<ProtocolResponsePacket>();
         response->set_compression_mode(PacketCompressionMode::Enabled);
         if (request->request_protocol_version != star_protocol_version) {
@@ -4097,8 +4097,8 @@ UniverseServer::acceptConnection(UniverseConnection connection,
             if (!modeName)
                 return std::unexpected(std::move(modeName.error()));
             response->info = JsonObject{{"compression", modeName->get()},
-                                        {"openProtocolVersion", open_protocol_version},
-                                        {status_effect_names_capability, true}};
+                                        {"openProtocolVersion", OPEN_PROTOCOL_VERSION},
+                                        {STATUS_EFFECT_NAMES_CAPABILITY, true}};
         }
         if (auto pushed = connection.pushSingle(response); !pushed)
             return std::unexpected(std::move(pushed.error()));
@@ -4157,18 +4157,18 @@ UniverseServer::acceptConnection(UniverseConnection connection,
         auto latest = settings->get_bool("requireLatestVersion", false);
         if (!latest)
             return std::unexpected(std::move(latest.error()));
-        VersionNumber peer_version = legacyClient ? legacy_version : 1;
+        VersionNumber peer_version = legacyClient ? LEGACY_VERSION : 1;
         if (!legacyClient && (*latest || connect->info)) {
-            auto version = read_open_protocol_version(connect->info, *latest ? legacy_version : 1);
+            auto version = read_open_protocol_version(connect->info, *latest ? LEGACY_VERSION : 1);
             if (!version)
                 return std::unexpected(std::move(version.error()));
             peer_version = *version;
         }
-        if (*latest && peer_version < open_protocol_version)
+        if (*latest && peer_version < OPEN_PROTOCOL_VERSION)
             return fail(Star::format("OpenStarbound protocol {} or later is required.\nAsterbound "
                                      "v{}, Source ID: {}...",
-                                     open_protocol_version, product_version,
-                                     source_identifier.substr(0, 8)));
+                                     OPEN_PROTOCOL_VERSION, PRODUCT_VERSION,
+                                     SOURCE_IDENTIFIER.substr(0, 8)));
         if (!m_speciesShips.contains(connect->ship_species))
             return fail("Unknown ship species");
         if (!remoteAddress) {
@@ -4280,11 +4280,11 @@ UniverseServer::acceptConnection(UniverseConnection connection,
             if (!legacy)
                 return std::unexpected(std::move(legacy.error()));
             if (*legacy)
-                peer_version = legacy_version;
+                peer_version = LEGACY_VERSION;
         }
         NetCompatibilityRules rules(peer_version, administrator);
         if (!legacyClient && !rules.is_legacy() && connect->info) {
-            auto capability = connect->info.get_bool(status_effect_names_capability, false);
+            auto capability = connect->info.get_bool(STATUS_EFFECT_NAMES_CAPABILITY, false);
             if (!capability)
                 return std::unexpected(std::move(capability.error()));
             rules = rules.with_status_effect_names(*capability);
@@ -4359,7 +4359,7 @@ UniverseServer::acceptConnection(UniverseConnection connection,
                     return std::unexpected(std::move(logged.error()));
                 if (auto renamed =
                         File::rename(path, Star::format("{}.{}.fail", path,
-                                                        Time::milliseconds_since_epoch()));
+                                                        time::milliseconds_since_epoch()));
                     !renamed)
                     return std::unexpected(std::move(renamed.error()));
             }
@@ -5091,7 +5091,7 @@ UniverseServer::shipWorldPromise(ClientShipWorldId const& id) {
                 if (auto set = ship->setProperty("ship.fuelEfficiency", upgrades.fuel_efficiency);
                     !set)
                     return std::unexpected(std::move(set.error()));
-                if (auto set = ship->setProperty("ship.epoch", Time::time_since_epoch()); !set)
+                if (auto set = ship->setProperty("ship.epoch", time::time_since_epoch()); !set)
                     return std::unexpected(std::move(set.error()));
             }
             auto clock = std::make_shared<Clock>();
@@ -5099,13 +5099,13 @@ UniverseServer::shipWorldPromise(ClientShipWorldId const& id) {
             if (!epoch)
                 return std::unexpected(std::move(epoch.error()));
             if (!epoch->can_convert(Json::Type::Float)) {
-                if (auto set = ship->setProperty("ship.epoch", Time::time_since_epoch()); !set)
+                if (auto set = ship->setProperty("ship.epoch", time::time_since_epoch()); !set)
                     return std::unexpected(std::move(set.error()));
             } else {
                 auto time = epoch->to_double();
                 if (!time)
                     return std::unexpected(std::move(time.error()));
-                clock->set_time(Time::time_since_epoch() - *time);
+                clock->set_time(time::time_since_epoch() - *time);
             }
             ship->setUniverseSettings(m_universeSettings);
             ship->setReferenceClock(clock);
@@ -5169,7 +5169,7 @@ UniverseServer::celestial_world_promise(CelestialWorldId const& id) {
                         return std::unexpected(std::move(logged.error()));
                     if (auto renamed =
                             File::rename(path, Star::format("{}.{}.fail", path,
-                                                            Time::milliseconds_since_epoch()));
+                                                            time::milliseconds_since_epoch()));
                         !renamed)
                         return std::unexpected(std::move(renamed.error()));
                 }
@@ -5363,7 +5363,7 @@ UniverseServer::instanceWorldPromise(InstanceWorldId const& id) {
                         return std::unexpected(std::move(logged.error()));
                     if (auto renamed =
                             File::rename(path, Star::format("{}.{}.fail", path,
-                                                            Time::milliseconds_since_epoch()));
+                                                            time::milliseconds_since_epoch()));
                         !renamed)
                         return std::unexpected(std::move(renamed.error()));
                 }
@@ -5615,14 +5615,14 @@ UniverseServer::client_custom_world_promise(
                     return std::unexpected(std::move(epoch.error()));
                 if (!epoch->can_convert(Json::Type::Float)) {
                     if (auto set =
-                            world->setProperty("customWorld.epoch", Time::time_since_epoch());
+                            world->setProperty("customWorld.epoch", time::time_since_epoch());
                         !set)
                         return std::unexpected(std::move(set.error()));
                 } else {
                     auto time = epoch->to_double();
                     if (!time)
                         return std::unexpected(std::move(time.error()));
-                    clock->set_time(Time::time_since_epoch() - *time);
+                    clock->set_time(time::time_since_epoch() - *time);
                 }
                 world->setUniverseSettings(settings);
                 world->setReferenceClock(clock);
@@ -5793,7 +5793,7 @@ UniverseServer::createSystemWorld(Vec3I const& location) {
                     return std::unexpected(std::move(logged.error()));
                 if (auto renamed =
                         File::rename(path, Star::format("{}.{}.fail", path,
-                                                        Time::milliseconds_since_epoch()));
+                                                        time::milliseconds_since_epoch()));
                     !renamed)
                     return std::unexpected(std::move(renamed.error()));
             }
@@ -5885,10 +5885,10 @@ std::expected<void, StarException> UniverseServer::startLuaScripts() {
         auto script = std::make_shared<ScriptComponent>(m_root);
         if (auto set = script->set_lua_root(m_luaRoot); !set)
             return std::unexpected(std::move(set.error()));
-        auto universe = LuaBindings::makeUniverseServerCallbacks(m_root, *this);
+        auto universe = lua_bindings::makeUniverseServerCallbacks(m_root, *this);
         if (!universe)
             return std::unexpected(std::move(universe.error()));
-        auto celestial = LuaBindings::make_celestial_callbacks(m_root, *this);
+        auto celestial = lua_bindings::make_celestial_callbacks(m_root, *this);
         if (!celestial)
             return std::unexpected(std::move(celestial.error()));
         if (auto added = script->add_callbacks("universe", *universe); !added)

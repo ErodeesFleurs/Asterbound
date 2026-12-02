@@ -182,7 +182,7 @@ import star.client_context;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
+lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
     LuaCallbacks callbacks;
     auto lifetime = mainInterface.callbackStopToken();
     if (auto r = callbacks.register_callback("hudVisible",
@@ -548,7 +548,7 @@ LuaBindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
 }
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient& client) {
+lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient& client) {
     LuaCallbacks callbacks;
     auto lifetime = main_interface.callbackStopToken();
     if (auto r = callbacks.register_callback("send",

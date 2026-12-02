@@ -564,7 +564,7 @@ std::expected<void, StarException> WorldPainter::renderBars(WorldRenderData& ren
             auto fullBar = RectF({}, {m_entityBarSize.x() * bar.percentage, m_entityBarSize.y()});
             auto emptyBar = RectF({m_entityBarSize.x() * bar.percentage, 0.0f}, m_entityBarSize);
             auto fullColor = bar.color;
-            auto emptyColor = Color::palette_black;
+            auto emptyColor = Color::PALETTE_BLACK;
 
             if (auto result =
                     draw_drawable(Drawable::make_poly(PolyF(emptyBar), emptyColor, position));

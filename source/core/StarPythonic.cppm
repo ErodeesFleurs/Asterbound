@@ -53,7 +53,7 @@ struct SlicePlan {
     return plan;
 }
 
-namespace PythonicDetail {
+namespace pythonic_detail {
 
 template <typename In>
 concept slice_input =
@@ -72,22 +72,21 @@ concept slice_value_constructible = !requires { typename Res::value_type; } ||
 template <typename Result, typename Input>
 using SliceOutput = std::conditional_t<std::same_as<Result, void>, Input, Result>;
 
-}  // namespace PythonicDetail
+}  // namespace pythonic_detail
 
 template <typename Res, typename In>
-concept slice_result =
-    PythonicDetail::slice_input<In> && std::is_default_constructible_v<Res> &&
-    std::is_constructible_v<Res, Res&&> &&
-    PythonicDetail::slice_value_constructible<Res,
-                                              decltype(std::declval<In const&>()[std::size_t{}])> &&
-    requires(Res& result, In const& input, std::size_t index) {
-        result.push_back(input[index]);
-        requires std::same_as<decltype(result.push_back(input[index])), void> ||
-                     std::same_as<decltype(result.push_back(input[index])),
-                                  std::expected<void, StarException>>;
-    };
+concept slice_result = pythonic_detail::slice_input<In> && std::is_default_constructible_v<Res> &&
+                       std::is_constructible_v<Res, Res&&> &&
+                       pythonic_detail::slice_value_constructible<
+                           Res, decltype(std::declval<In const&>()[std::size_t{}])> &&
+                       requires(Res& result, In const& input, std::size_t index) {
+                           result.push_back(input[index]);
+                           requires std::same_as<decltype(result.push_back(input[index])), void> ||
+                                        std::same_as<decltype(result.push_back(input[index])),
+                                                     std::expected<void, StarException>>;
+                       };
 
-namespace PythonicDetail {
+namespace pythonic_detail {
 
 template <typename Res, typename In>
 requires slice_result<Res, In>
@@ -125,15 +124,15 @@ requires slice_result<Res, In>
     return result;
 }
 
-}  // namespace PythonicDetail
+}  // namespace pythonic_detail
 
 template <typename Result = void, typename Input>
-requires slice_result<PythonicDetail::SliceOutput<Result, Input>, Input>
+requires slice_result<pythonic_detail::SliceOutput<Result, Input>, Input>
 [[nodiscard]] auto slice(Input const& input, std::optional<int> start = std::nullopt,
                          std::optional<int> stop = std::nullopt, int step = 1) {
-    return PythonicDetail::copy_slice<
-        PythonicDetail::SliceOutput<Result, Input>>(input, normalize_slice(input.size(), start,
-                                                                           stop, step));
+    return pythonic_detail::copy_slice<
+        pythonic_detail::SliceOutput<Result, Input>>(input, normalize_slice(input.size(), start,
+                                                                            stop, step));
 }
 }  // namespace Star
 

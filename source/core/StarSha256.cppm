@@ -21,8 +21,8 @@ public:
     void compute(std::span<char, 32> destination);
     ByteArray compute();
 private:
-    crypto_hash_sha256_state m_state{};
-    std::optional<std::array<char, crypto_hash_sha256_BYTES>> m_digest;
+    crypto_hash_sha256_state state_{};
+    std::optional<std::array<char, crypto_hash_sha256_BYTES>> digest_;
 };
 
 void sha256(std::span<char const> source, std::span<char, 32> destination);
@@ -37,17 +37,17 @@ namespace Star {
 static_assert(crypto_hash_sha256_BYTES == 32);
 
 Sha256Hasher::Sha256Hasher() noexcept {
-    if (!Detail::sodium_ready())
+    if (!detail::sodium_ready())
         std::terminate();
-    crypto_hash_sha256_init(&m_state);
+    crypto_hash_sha256_init(&state_);
 }
 
 void Sha256Hasher::push(std::span<char const> data) {
-    if (m_digest) {
-        crypto_hash_sha256_init(&m_state);
-        m_digest.reset();
+    if (digest_) {
+        crypto_hash_sha256_init(&state_);
+        digest_.reset();
     }
-    crypto_hash_sha256_update(&m_state, reinterpret_cast<unsigned char const*>(data.data()),
+    crypto_hash_sha256_update(&state_, reinterpret_cast<unsigned char const*>(data.data()),
                               data.size());
 }
 
@@ -67,14 +67,14 @@ ByteArray Sha256Hasher::compute() {
 }
 
 void Sha256Hasher::compute(std::span<char, 32> destination) {
-    if (!m_digest)
-        crypto_hash_sha256_final(&m_state,
-                                 reinterpret_cast<unsigned char*>(m_digest.emplace().data()));
-    std::ranges::copy(*m_digest, destination.begin());
+    if (!digest_)
+        crypto_hash_sha256_final(&state_,
+                                 reinterpret_cast<unsigned char*>(digest_.emplace().data()));
+    std::ranges::copy(*digest_, destination.begin());
 }
 
 void sha256(std::span<char const> source, std::span<char, 32> destination) {
-    if (!Detail::sodium_ready())
+    if (!detail::sodium_ready())
         std::terminate();
     crypto_hash_sha256(reinterpret_cast<unsigned char*>(destination.data()),
                        reinterpret_cast<unsigned char const*>(source.data()), source.size());

@@ -136,7 +136,7 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
         auto item = convert_ref<Item>(*this);
         if (!item)
             return std::unexpected(std::move(item.error()));
-        auto configCallbacks = LuaBindings::makeConfigCallbacks(
+        auto configCallbacks = lua_bindings::makeConfigCallbacks(
             [item = *item](String const& name,
                            Json const& defaultValue) -> std::expected<Json, StarException> {
                 return item.get().instance_value(name, defaultValue);
@@ -146,14 +146,14 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
         auto addedConfig = m_scriptComponent->add_callbacks("config", std::move(*configCallbacks));
         if (!addedConfig)
             return std::unexpected(std::move(addedConfig.error()));
-        auto fireableCallbacks = LuaBindings::makeFireableItemCallbacks(*this);
+        auto fireableCallbacks = lua_bindings::makeFireableItemCallbacks(*this);
         if (!fireableCallbacks)
             return std::unexpected(std::move(fireableCallbacks.error()));
         auto addedFireable =
             m_scriptComponent->add_callbacks("fireableItem", std::move(*fireableCallbacks));
         if (!addedFireable)
             return std::unexpected(std::move(addedFireable.error()));
-        auto item_callbacks = LuaBindings::make_item_callbacks(item->get());
+        auto item_callbacks = lua_bindings::make_item_callbacks(item->get());
         if (!item_callbacks)
             return std::unexpected(std::move(item_callbacks.error()));
         auto added_item = m_scriptComponent->add_callbacks("item", std::move(*item_callbacks));

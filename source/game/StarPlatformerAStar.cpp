@@ -147,7 +147,7 @@ std::expected<void, StarException> PathFinder::init_a_star() {
     if (!rounded_to)
         return std::unexpected(std::move(rounded_to.error()));
     m_astar.emplace(heuristic_cost_fn, neighbors_fn, goal_reached_fn, m_search_params.return_best,
-                    std::optional<AStar::Search<Edge, Node>::ValidateEndFunction>{validate_end_fn},
+                    std::optional<a_star::Search<Edge, Node>::ValidateEndFunction>{validate_end_fn},
                     m_search_params.max_f_score, m_search_params.max_nodes_to_search);
     return m_astar->start(Node{*rounded_from, {}}, Node{*rounded_to, {}});
 }
@@ -668,7 +668,7 @@ std::expected<void, StarException> PathFinder::simulate_arc(Node const& source, 
         }
     }
 
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((velocity[1] != 0.0f));
     }
     emit_arc(position, velocity);

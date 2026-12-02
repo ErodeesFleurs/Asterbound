@@ -70,7 +70,7 @@ std::expected<std::shared_ptr<FuelWidget>, StarException> FuelWidget::create(Gui
     auto fontSize = fontJson->to_int();
     if (!fontSize)
         return std::unexpected(std::move(fontSize.error()));
-    widget->m_textStyle.font_size = *fontSize;
+    widget->m_textStyle.fontSize = *fontSize;
     auto styleJson = (*assets)->json("/interface.config:textStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
@@ -164,10 +164,10 @@ std::expected<void, StarException> FuelWidget::renderImpl() {
     auto style = guiContext.setTextStyle(m_textStyle);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    Color color = Color::palette_white;
+    Color color = Color::PALETTE_WHITE;
     if (m_potential == 0 && m_fuelLevel == 0)
-        color = m_requested != 0 && m_requested == m_fuelLevel ? Color::palette_orange
-                                                               : Color::palette_red;
+        color = m_requested != 0 && m_requested == m_fuelLevel ? Color::PALETTE_ORANGE
+                                                               : Color::PALETTE_RED;
     auto font = guiContext.setFontColor(color.to_rgba());
     if (!font)
         return std::unexpected(std::move(font.error()));

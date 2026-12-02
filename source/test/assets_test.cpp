@@ -3098,7 +3098,7 @@ const GameTestRegistration effect_duplicate_kinds(
             auto const& summary = database.error().diagnostic_summary();
             GameTest::check(summary && summary->asset == duplicate_path.utf8() &&
                                 summary->operation == "Loading effect source" &&
-                                summary->asset_provider.contains(
+                                summary->assetProvider.contains(
                                     File::relative_to(*directory, "assets").utf8()) &&
                                 summary->reason.contains(
                                     Star::format("Duplicate effect source asset kind Name {}.",
@@ -3388,7 +3388,7 @@ const GameTestRegistration particle_catalog_duplicate_kinds(
             EXPECT_EQ(summary->asset, duplicate_path.utf8());
             EXPECT_EQ(summary->operation, "Loading particle");
             EXPECT_TRUE(
-                summary->asset_provider.contains(File::relative_to(*directory, "assets").utf8()));
+                summary->assetProvider.contains(File::relative_to(*directory, "assets").utf8()));
             EXPECT_TRUE(summary->reason.contains(
                 Star::format("Duplicate particle asset kind Name {}.", *duplicate_kind)));
         }

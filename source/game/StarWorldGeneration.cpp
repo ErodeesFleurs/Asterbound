@@ -1133,7 +1133,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::set_liquid(Vec2I const
     if (!tile_result)
         return std::unexpected(std::move(tile_result.error()));
     auto tile = std::move((*tile_result));
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((tile));
     }
     if (tile)
@@ -1679,7 +1679,7 @@ WorldGenerator::prepareTiles(WorldStorage& worldStorage,
         for (int y = sectorRegion.y_min(); y < sectorRegion.y_max(); ++y) {
             Vec2I pos(x, y);
             auto tile = tileArray->modify_tile(pos);
-            if constexpr (Star::debug_enabled) {
+            if constexpr (Star::DEBUG_ENABLED) {
                 Star::star_assert_failed((tile));
             }
             if (!tile)
@@ -1987,7 +1987,7 @@ WorldGenerator::generateCaveLiquid(WorldStorage& worldStorage,
         if (badNodes.contains(position))
             return {};
         auto tile = tileArray->tile(wrapCoords(position));
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((tile.foreground != null_material_id));
         }
         if (tile.foreground != empty_material_id) {
@@ -2040,7 +2040,7 @@ WorldGenerator::generateCaveLiquid(WorldStorage& worldStorage,
             return;
         visitedNodes.add(position);
         auto tile = tileArray->tile(wrapCoords(position));
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((tile.foreground != null_material_id));
         }
         if (tile.foreground != empty_material_id)
@@ -2061,7 +2061,7 @@ WorldGenerator::generateCaveLiquid(WorldStorage& worldStorage,
 
     auto solids = [&](Vec2I position) {
         auto tile = tileArray->tile(wrapCoords(position));
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((tile.foreground != null_material_id));
         }
         if (tile.foreground != empty_material_id)
@@ -2081,7 +2081,7 @@ WorldGenerator::generateCaveLiquid(WorldStorage& worldStorage,
     Map<Vec2I, float> drops = determineLiquidLevel(candidateNodes, solidSurroundings);
     for (auto iter = drops.begin(); iter != drops.end(); ++iter) {
         auto tile = tileArray->modify_tile(wrapCoords(iter->first));
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((tile));
         }
         if (!tile)
@@ -2112,12 +2112,12 @@ WorldGenerator::prepareSector(WorldStorage& worldStorage,
         for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
             Vec2I position(x, y);
             auto tile = tileArray->modify_tile(position);
-            if constexpr (Star::debug_enabled) {
+            if constexpr (Star::DEBUG_ENABLED) {
                 Star::star_assert_failed((tile));
             }
             if (!tile)
                 continue;
-            if constexpr (Star::debug_enabled) {
+            if constexpr (Star::DEBUG_ENABLED) {
                 Star::star_assert_failed((tile->get().foreground != null_material_id));
             }
 
@@ -2400,7 +2400,7 @@ WorldGenerator::reapply_biome(WorldStorage& world_storage,
             if (!tile_result)
                 return std::unexpected(std::move(tile_result.error()));
             auto tile = std::move((*tile_result));
-            if constexpr (Star::debug_enabled) {
+            if constexpr (Star::DEBUG_ENABLED) {
                 Star::star_assert_failed((tile));
             }
             if (!tile)

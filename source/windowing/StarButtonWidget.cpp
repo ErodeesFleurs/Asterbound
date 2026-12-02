@@ -71,8 +71,8 @@ ButtonWidget::ButtonWidget(GuiContext& context) : Widget(context) {
     m_sustain = false;
     m_invisible = false;
     m_hTextAnchor = HorizontalAnchor::HMidAnchor;
-    m_fontColor = Color::palette_white;
-    m_fontColorDisabled = Color::palette_gray;
+    m_fontColor = Color::PALETTE_WHITE;
+    m_fontColorDisabled = Color::PALETTE_GRAY;
 }
 
 std::expected<std::shared_ptr<ButtonWidget>, StarException>
@@ -233,7 +233,7 @@ static std::expected<void, StarException> playButtonSound(GuiContext& gui,
 std::expected<bool, StarException> ButtonWidget::sendEvent(InputEvent const& event) {
     if (m_visible && !m_disabled) {
         if (std::holds_alternative<MouseButtonDownEvent>(event) &&
-            std::get<MouseButtonDownEvent>(event).mouse_button == MouseButton::Left) {
+            std::get<MouseButtonDownEvent>(event).mouseButton == MouseButton::Left) {
             if (inMember(*context().mousePosition(event))) {
                 if (!isPressed()) {
                     if (auto played = playButtonSound(context(), m_clickSounds); !played)
@@ -494,7 +494,7 @@ void ButtonWidget::setText(String const& text) {
 }
 
 void ButtonWidget::setFontSize(int size) {
-    m_textStyle.font_size = size;
+    m_textStyle.fontSize = size;
 }
 
 void ButtonWidget::setFontDirectives(String directives) {

@@ -65,9 +65,9 @@ std::expected<HostAddress, StarException> HostAddress::lookup(String const& addr
         if ((entry->ai_family != AF_INET && entry->ai_family != AF_INET6) || !entry->ai_addr ||
             entry->ai_addrlen > sizeof(sockaddr_storage))
             continue;
-        auto native_bytes =
+        auto nativeBytes =
             std::span(reinterpret_cast<std::byte const*>(entry->ai_addr), entry->ai_addrlen);
-        if (auto endpoint = address_from_native(native_bytes, entry->ai_family))
+        if (auto endpoint = address_from_native(nativeBytes, entry->ai_family))
             return std::move(*endpoint).address();
     }
     return std::unexpected(NetworkException::format("No usable address for '{}'", address));
@@ -85,15 +85,15 @@ void write_text(TextBuffer& buffer, HostAddress const& address) {
         }
         buffer.append({text.data(), out});
     } else {
-        constexpr std::string_view hex = "0123456789abcdef";
+        constexpr std::string_view HEX = "0123456789abcdef";
         std::array<char, 39> text;
         auto out = text.begin();
         for (std::size_t i = 0; i < bytes.size(); i += 2) {
             if (i != 0)
                 *out++ = ':';
             for (auto byte : bytes.subspan(i, 2)) {
-                *out++ = hex[byte >> 4];
-                *out++ = hex[byte & 15];
+                *out++ = HEX[byte >> 4];
+                *out++ = HEX[byte & 15];
             }
         }
         buffer.append({text.data(), text.size()});

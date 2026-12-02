@@ -268,15 +268,15 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
             };
             if (auto result = bind("projectile", make_projectile_callbacks()); !result)
                 return result;
-            if (auto result = bind("config", LuaBindings::makeConfigCallbacks(
+            if (auto result = bind("config", lua_bindings::makeConfigCallbacks(
                                                  [this](String const& name, Json const& fallback) {
                                                      return config_value(name, fallback);
                                                  }));
                 !result)
                 return result;
-            if (auto result = bind("entity", LuaBindings::makeEntityCallbacks(*this)); !result)
+            if (auto result = bind("entity", lua_bindings::makeEntityCallbacks(*this)); !result)
                 return result;
-            if (auto result = bind("mcontroller", LuaBindings::make_movement_controller_callbacks(
+            if (auto result = bind("mcontroller", lua_bindings::make_movement_controller_callbacks(
                                                       *m_movement_controller));
                 !result)
                 return result;
@@ -668,7 +668,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(current_world.error()));
     if (current_world->get().isClient() && root().spatialLogger().observed()) {
         root().spatialLogger().log_poly("world", m_movement_controller->collision_body(),
-                                        Color::palette_red.to_rgba());
+                                        Color::PALETTE_RED.to_rgba());
     }
     return {};
 }
@@ -1916,11 +1916,11 @@ Projectile::process_action(Json const& action, ActionProgress& progress,
         // Assets validates the absolute path syntax. Only the filesystem base is
         // case-insensitive; JSON keys and embedded bytes are not.
         auto path = AssetPath::split(*file);
-        if (!AssetPath::is_embedded(path.base_path)) {
-            auto base = path.base_path.to_lower();
+        if (!AssetPath::is_embedded(path.basePath)) {
+            auto base = path.basePath.to_lower();
             if (!base)
                 return std::unexpected(std::move(base.error()));
-            path.base_path = std::move(*base);
+            path.basePath = std::move(*base);
         }
         auto loaded = (*assets)->json(AssetPath::join(path));
         if (!loaded)

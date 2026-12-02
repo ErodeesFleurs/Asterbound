@@ -134,7 +134,7 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> species_lua_root(Root& ro
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = LuaBindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::makeRootCallbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);

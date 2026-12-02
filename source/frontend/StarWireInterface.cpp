@@ -368,13 +368,13 @@ std::expected<void, StarException> WirePane::renderImpl() {
     auto entities = m_worldClient->query<WireEntity>(RectF(m_worldClient->clientWindow()));
     if (!entities)
         return std::unexpected(std::move(entities.error()));
-    auto badWire = Color::rgb_f(0.6f + static_cast<float>(std::sin(Time::monotonic_time() *
+    auto badWire = Color::rgb_f(0.6f + static_cast<float>(std::sin(time::monotonic_time() *
                                                                    std::numbers::pi * 2.0)) *
                                            0.4f,
                                 0.0f, 0.0f);
     float phase =
-        0.5f + 0.5f * std::sin(static_cast<double>(Time::monotonic_milliseconds()) / 100.0);
-    auto drawLineColor = Color::palette_red.mix(Color::palette_white, phase);
+        0.5f + 0.5f * std::sin(static_cast<double>(time::monotonic_milliseconds()) / 100.0);
+    auto drawLineColor = Color::PALETTE_RED.mix(Color::PALETTE_WHITE, phase);
     for (auto const& entity : *entities) {
         for (auto direction : {WireDirection::Input, WireDirection::Output}) {
             for (std::size_t i = 0; i < entity->node_count(direction); ++i) {
@@ -395,7 +395,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
                     context().drawQuad(*icon,
                                        camera.worldToScreen(center_of_tile(position) -
                                                             ((Vec2F(*size) / tile_pixels) / 2.0f)),
-                                       camera.pixelRatio(), Color::palette_white.to_rgba());
+                                       camera.pixelRatio(), Color::PALETTE_WHITE.to_rgba());
                 if (!drawn)
                     return std::unexpected(std::move(drawn.error()));
             }
@@ -419,17 +419,17 @@ std::expected<void, StarException> WirePane::renderImpl() {
                 Vec2I position = tile + *offset;
                 Color wire = *color;
                 if (direction == WireDirection::Input)
-                    wire = wire.mix(Color::palette_black, 0.8f);
+                    wire = wire.mix(Color::PALETTE_BLACK, 0.8f);
                 else {
                     auto state = entity->node_state(node);
                     if (!state)
                         return std::unexpected(std::move(state.error()));
                     if (!*state)
-                        wire = wire.mix(Color::palette_black, 0.8f);
+                        wire = wire.mix(Color::PALETTE_BLACK, 0.8f);
                 }
                 for (auto const& connection : *connections) {
                     if (direction == WireDirection::Input)
-                        wire = color->mix(Color::palette_black, 0.8f);
+                        wire = color->mix(Color::PALETTE_BLACK, 0.8f);
                     if (direction == WireDirection::Input)
                         visitedConnections.add(
                             {{.entity_location = tile, .node_index = i}, connection});
@@ -460,7 +460,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
                                     return std::unexpected(std::move(state.error()));
                                 wire = *otherColor;
                                 if (!*state)
-                                    wire = wire.mix(Color::palette_black, 0.8f);
+                                    wire = wire.mix(Color::PALETTE_BLACK, 0.8f);
                             }
                         } else
                             wire = badWire;
@@ -489,7 +489,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
             if (!color)
                 return std::unexpected(std::move(color.error()));
             sourcePosition += *offset;
-            drawLineColor = color->mix(Color::palette_white, phase);
+            drawLineColor = color->mix(Color::PALETTE_WHITE, phase);
         }
         return renderWire(center_of_tile(sourcePosition), aimPos, drawLineColor);
     }

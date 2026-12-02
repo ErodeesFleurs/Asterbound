@@ -3,10 +3,10 @@ import star.version;
 
 namespace Star {
 
-extern std::string_view const product_version = "@ASTERBOUND_VERSION@";
-extern std::string_view const bundled_assets_version = "@escaped_asset_version@";
-extern std::string_view const base_game_version = "@escaped_game_version@";
-extern std::string_view const source_identifier = "@escaped_source_identifier@";
-extern std::string_view const target_architecture = "@STAR_SYSTEM@ @STAR_ARCHITECTURE@";
+extern std::string_view const PRODUCT_VERSION = "@ASTERBOUND_VERSION@";
+extern std::string_view const BUNDLED_ASSETS_VERSION = "@escaped_asset_version@";
+extern std::string_view const BASE_GAME_VERSION = "@escaped_game_version@";
+extern std::string_view const SOURCE_IDENTIFIER = "@escaped_source_identifier@";
+extern std::string_view const TARGET_ARCHITECTURE = "@STAR_SYSTEM@ @STAR_ARCHITECTURE@";
 
 }

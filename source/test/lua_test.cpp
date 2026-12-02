@@ -126,7 +126,7 @@ TEST(LuaTest, ColorCodecRetainsByteArraysCoercionAndOptionalAlpha) {
     auto extra = context->eval<Color>("return {1, 2, 3, 64, 99}");
     ASSERT_TRUE(extra);
     EXPECT_EQ(extra->to_rgba(), Vec4B(1, 2, 3, 64));
-    EXPECT_EQ(context->eval<Color>("return 'RED\\0ignored'"), Color::palette_red);
+    EXPECT_EQ(context->eval<Color>("return 'RED\\0ignored'"), Color::PALETTE_RED);
 }
 
 TEST(LuaTest, ColorCodecDistinguishesMalformedColorAndUnicodeFailures) {
@@ -145,12 +145,12 @@ TEST(LuaTest, ColorCodecDistinguishesMalformedColorAndUnicodeFailures) {
 
 TEST(LuaTest, UtilityFormattingKeepsBinaryLiteralsAndValidatesWholeInput) {
     std::array<LuaValue, 1> args{LuaInt(42)};
-    auto text = LuaBindings::format_lua(String(std::string("a\0b", 3) + "%% %s:%s"), args);
+    auto text = lua_bindings::format_lua(String(std::string("a\0b", 3) + "%% %s:%s"), args);
     ASSERT_TRUE(text);
     EXPECT_EQ(text->utf8(), std::string("a\0b% 42:nil", 11));
-    EXPECT_FALSE(LuaBindings::format_lua("%", {}));
-    EXPECT_FALSE(LuaBindings::format_lua("%q", {}));
-    EXPECT_FALSE(LuaBindings::format_lua(String(std::string("literal\xff")), {}));
+    EXPECT_FALSE(lua_bindings::format_lua("%", {}));
+    EXPECT_FALSE(lua_bindings::format_lua("%q", {}));
+    EXPECT_FALSE(lua_bindings::format_lua(String(std::string("literal\xff")), {}));
 }
 
 TEST(LuaTest, RandomCallbacksPreserveNamesAndPropagateCheckedFailures) {
@@ -158,7 +158,7 @@ TEST(LuaTest, RandomCallbacksPreserveNamesAndPropagateCheckedFailures) {
     RandomSource untouched(31415926);
     Logger logger;
     LogMap logMap;
-    auto callbacks = LuaBindings::make_utility_callbacks(random, logger, logMap);
+    auto callbacks = lua_bindings::make_utility_callbacks(random, logger, logMap);
     ASSERT_TRUE(callbacks) << callbacks.error().what();
     auto engine = LuaEngine::create();
     ASSERT_TRUE(engine);
@@ -231,7 +231,7 @@ TEST(LuaTest, MatrixCodecRetainsRowsAndRejectsIncompleteTables) {
 
 TEST(LuaTest, CheckedTextPreservesDiagnosticSpellings) {
     for (auto const& [value, expected] :
-         List<std::pair<LuaValue, std::string_view>>{{LuaValue(lua_nil), "nil"},
+         List<std::pair<LuaValue, std::string_view>>{{LuaValue(LUA_NIL), "nil"},
                                                      {LuaValue(LuaBoolean(true)), "true"},
                                                      {LuaValue(LuaBoolean(false)), "false"},
                                                      {LuaValue(LuaInt(-42)), "-42"},
@@ -1093,7 +1093,7 @@ TEST(LuaTest, TypedPathReadsBorrowUntilAnOwnedResultIsRequested) {
     }
     auto owned = context->get_path<LuaFunction>("result.f");
     ASSERT_TRUE(owned);
-    ASSERT_TRUE(context->set_path("result", lua_nil));
+    ASSERT_TRUE(context->set_path("result", LUA_NIL));
     ASSERT_TRUE((*engine)->collect_garbage());
     EXPECT_EQ(owned->invoke<int>(), 37);
 }
@@ -2498,7 +2498,7 @@ TEST(LuaTest, GarbageCollection) {
         ASSERT_TRUE(context.set_path("ref", *userdata));
     }
     EXPECT_EQ(ptr.use_count(), 2);
-    ASSERT_TRUE((context.set_path("ref", lua_nil)));
+    ASSERT_TRUE((context.set_path("ref", LUA_NIL)));
     EXPECT_EQ(ptr.use_count(), 2);
     ASSERT_TRUE(engine->collect_garbage());
     EXPECT_EQ(ptr.use_count(), 1);
@@ -2735,27 +2735,27 @@ TEST(LuaTest, ProfilingCopiesRootsAndSharesChildren) {
     ASSERT_EQ(root.calls.size(), 1u);
     auto const& child = root.calls.begin()->second;
     EXPECT_EQ(root.source, "profile-sharing.lua");
-    EXPECT_EQ(root.source_line, 6u);
+    EXPECT_EQ(root.sourceLine, 6u);
     EXPECT_EQ(child->source, root.source);
-    EXPECT_EQ(child->source_line, 1u);
+    EXPECT_EQ(child->sourceLine, 1u);
     EXPECT_EQ(child->name, String("inner"));
-    EXPECT_EQ(child->name_scope, String("global"));
+    EXPECT_EQ(child->nameScope, String("global"));
     EXPECT_TRUE(child->calls.empty());
-    auto root_time = root.total_time;
-    auto child_time = child->total_time;
-    EXPECT_GT(root.self_time, 0);
+    auto root_time = root.totalTime;
+    auto child_time = child->totalTime;
+    EXPECT_GT(root.selfTime, 0);
     EXPECT_GT(child_time, 0);
-    EXPECT_EQ(root_time, root.self_time + child_time);
-    EXPECT_EQ(child_time, child->self_time);
+    EXPECT_EQ(root_time, root.selfTime + child_time);
+    EXPECT_EQ(child_time, child->selfTime);
 
     ASSERT_EQ(context->invoke_path<int>("outer"), 529);
     auto second = (*engine)->get_profile();
     ASSERT_EQ(second.size(), 1u);
     ASSERT_EQ(second[0].calls.size(), 1u);
     EXPECT_EQ(second[0].calls.begin()->second, child);
-    EXPECT_EQ(second[0].total_time, 2 * root_time);
-    EXPECT_EQ(root.total_time, root_time);
-    EXPECT_EQ(child->total_time, 2 * child_time);
+    EXPECT_EQ(second[0].totalTime, 2 * root_time);
+    EXPECT_EQ(root.totalTime, root_time);
+    EXPECT_EQ(child->totalTime, 2 * child_time);
 
     (*engine)->set_profiling_enabled(false);
     EXPECT_TRUE((*engine)->get_profile().empty());
@@ -2765,8 +2765,8 @@ TEST(LuaTest, ProfilingCopiesRootsAndSharesChildren) {
     ASSERT_EQ(fresh.size(), 1u);
     ASSERT_EQ(fresh[0].calls.size(), 1u);
     EXPECT_NE(fresh[0].calls.begin()->second, child);
-    EXPECT_EQ(fresh[0].total_time, root_time);
-    EXPECT_EQ(child->total_time, 2 * child_time);
+    EXPECT_EQ(fresh[0].totalTime, root_time);
+    EXPECT_EQ(child->totalTime, 2 * child_time);
 }
 
 TEST(LuaTest, PromiseUserdataObservesSharedOutcome) {

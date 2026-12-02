@@ -79,7 +79,7 @@ VoiceSettingsMenu::create(GuiContext& guiContext, Json const& config) {
     auto voice = menu->context().voice();
     if (!voice)
         return std::unexpected(std::move(voice.error()));
-    auto callbacks = LuaBindings::makeVoiceCallbacks(voice->get());
+    auto callbacks = lua_bindings::makeVoiceCallbacks(voice->get());
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     if (auto added = menu->m_script.add_callbacks("voice", std::move(*callbacks)); !added)

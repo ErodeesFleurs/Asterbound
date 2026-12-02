@@ -134,7 +134,7 @@ import star.root;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_client_character_callbacks(UniverseClient& universe, std::stop_token lifetime) {
+lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::stop_token lifetime) {
     LuaCallbacks callbacks;
     if (auto registered =
             callbacks.register_callback("characters",
@@ -224,7 +224,7 @@ LuaBindings::make_client_character_callbacks(UniverseClient& universe, std::stop
 
                                            auto hex = uuid.utf8();
                                            // The legacy UUID decoder does not validate every hex digit.
-                                           if (hex.size() != uuid_size * 2 ||
+                                           if (hex.size() != UUID_SIZE * 2 ||
                                                !std::ranges::all_of(hex, [](char digit) {
                                                    return (digit >= '0' && digit <= '9') ||
                                                           (digit >= 'a' && digit <= 'f') ||
@@ -250,7 +250,7 @@ LuaBindings::make_client_character_callbacks(UniverseClient& universe, std::stop
 }
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& universe) {
+lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& universe) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -437,7 +437,7 @@ LuaBindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& unive
 }
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) {
+lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) {
     auto createdCallbacks = makeUniverseClientThreadCallbacks(root, universe);
     if (!createdCallbacks)
         return std::unexpected(std::move(createdCallbacks.error()));

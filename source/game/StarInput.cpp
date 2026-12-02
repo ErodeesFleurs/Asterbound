@@ -104,7 +104,7 @@ Json key_mods_to_json(KeyMod mod) {
         if (*named) {
             bit = **named;
         } else {
-            auto legacy = enum_value<key_mod_names>(*text);
+            auto legacy = enum_value<KEY_MOD_NAMES>(*text);
             if (!legacy)
                 return std::unexpected(std::move(legacy.error()));
             bit = *legacy;
@@ -136,47 +136,47 @@ std::expected<Json, StarException> Input::input_event_to_json(InputEvent const& 
     if (std::holds_alternative<KeyDownEvent>(input)) {
         auto const& key_down = std::get<KeyDownEvent>(input);
         type = "KeyDown";
-        auto name = enum_name<key_names>(key_down.key);
+        auto name = enum_name<KEY_NAMES>(key_down.key);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"key", String(*name)}, {"mods", key_mods_to_json(key_down.mods)}};
     } else if (std::holds_alternative<KeyUpEvent>(input)) {
         auto const& key_up = std::get<KeyUpEvent>(input);
         type = "KeyUp";
-        auto name = enum_name<key_names>(key_up.key);
+        auto name = enum_name<KEY_NAMES>(key_up.key);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"key", String(*name)}};
     } else if (std::holds_alternative<MouseButtonDownEvent>(input)) {
         auto const& mouse_down = std::get<MouseButtonDownEvent>(input);
         type = "MouseButtonDown";
-        auto name = enum_name<mouse_button_names>(mouse_down.mouse_button);
+        auto name = enum_name<MOUSE_BUTTON_NAMES>(mouse_down.mouseButton);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"mouseButton", String(*name)},
-                          {"mousePosition", json_from_vec2f(mouse_down.mouse_position)}};
+                          {"mousePosition", json_from_vec2f(mouse_down.mousePosition)}};
     } else if (std::holds_alternative<MouseButtonUpEvent>(input)) {
         auto const& mouse_up = std::get<MouseButtonUpEvent>(input);
         type = "MouseButtonUp";
-        auto name = enum_name<mouse_button_names>(mouse_up.mouse_button);
+        auto name = enum_name<MOUSE_BUTTON_NAMES>(mouse_up.mouseButton);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"mouseButton", String(*name)},
-                          {"mousePosition", json_from_vec2f(mouse_up.mouse_position)}};
+                          {"mousePosition", json_from_vec2f(mouse_up.mousePosition)}};
     } else if (std::holds_alternative<MouseWheelEvent>(input)) {
         auto const& mouse_wheel = std::get<MouseWheelEvent>(input);
         type = "MouseWheel";
-        data = JsonObject{{"mouseWheel", mouse_wheel.mouse_wheel == MouseWheel::Up ? 1 : -1},
-                          {"mousePosition", json_from_vec2f(mouse_wheel.mouse_position)}};
+        data = JsonObject{{"mouseWheel", mouse_wheel.mouseWheel == MouseWheel::Up ? 1 : -1},
+                          {"mousePosition", json_from_vec2f(mouse_wheel.mousePosition)}};
     } else if (std::holds_alternative<MouseMoveEvent>(input)) {
         auto const& mouse_move = std::get<MouseMoveEvent>(input);
         type = "MouseMove";
-        data = JsonObject{{"mouseMove", json_from_vec2f(mouse_move.mouse_move)},
-                          {"mousePosition", json_from_vec2f(mouse_move.mouse_position)}};
+        data = JsonObject{{"mouseMove", json_from_vec2f(mouse_move.mouseMove)},
+                          {"mousePosition", json_from_vec2f(mouse_move.mousePosition)}};
     } else if (std::holds_alternative<ControllerButtonDownEvent>(input)) {
         auto const& controller_down = std::get<ControllerButtonDownEvent>(input);
         type = "ControllerButtonDown";
-        auto name = enum_name<controller_button_names>(controller_down.controller_button);
+        auto name = enum_name<CONTROLLER_BUTTON_NAMES>(controller_down.controllerButton);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"controllerButton", String(*name)},
@@ -184,7 +184,7 @@ std::expected<Json, StarException> Input::input_event_to_json(InputEvent const& 
     } else if (std::holds_alternative<ControllerButtonUpEvent>(input)) {
         auto const& controller_up = std::get<ControllerButtonUpEvent>(input);
         type = "ControllerButtonUp";
-        auto name = enum_name<controller_button_names>(controller_up.controller_button);
+        auto name = enum_name<CONTROLLER_BUTTON_NAMES>(controller_up.controllerButton);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"controllerButton", String(*name)},
@@ -192,11 +192,11 @@ std::expected<Json, StarException> Input::input_event_to_json(InputEvent const& 
     } else if (std::holds_alternative<ControllerAxisEvent>(input)) {
         auto const& controller_axis = std::get<ControllerAxisEvent>(input);
         type = "ControllerAxis";
-        auto name = enum_name<controller_axis_names>(controller_axis.controller_axis);
+        auto name = enum_name<CONTROLLER_AXIS_NAMES>(controller_axis.controllerAxis);
         if (!name)
             return std::unexpected(std::move(name.error()));
         data = JsonObject{{"controllerAxis", String(*name)},
-                          {"controllerAxisValue", controller_axis.controller_axis_value},
+                          {"controllerAxisValue", controller_axis.controllerAxisValue},
                           {"controller", controller_axis.controller}};
     }
 
@@ -229,7 +229,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
 
     if (type == "key") {
         KeyBind key_bind;
-        auto key = maybe_enum_value<key_names>(*text);
+        auto key = maybe_enum_value<KEY_NAMES>(*text);
         if (!key)
             return std::unexpected(std::move(key.error()));
         if (!*key)
@@ -246,7 +246,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
         bind = std::move(key_bind);
     } else if (type == "mouse") {
         MouseBind mouse_bind;
-        auto button = maybe_enum_value<mouse_button_names>(*text);
+        auto button = maybe_enum_value<MOUSE_BUTTON_NAMES>(*text);
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (!*button)
@@ -263,7 +263,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
         bind = std::move(mouse_bind);
     } else if (type == "controller") {
         ControllerBind controller_bind;
-        auto button = maybe_enum_value<controller_button_names>(*text);
+        auto button = maybe_enum_value<CONTROLLER_BUTTON_NAMES>(*text);
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (!*button)
@@ -284,7 +284,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
 std::expected<Json, StarException> Input::bind_to_json(Bind const& bind) {
     if (std::holds_alternative<KeyBind>(bind)) {
         auto const& key_bind = std::get<KeyBind>(bind);
-        auto name = enum_name<key_names>(key_bind.key);
+        auto name = enum_name<KEY_NAMES>(key_bind.key);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto obj =
@@ -295,7 +295,7 @@ std::expected<Json, StarException> Input::bind_to_json(Bind const& bind) {
         return obj;
     } else if (std::holds_alternative<MouseBind>(bind)) {
         auto const& mouse_bind = std::get<MouseBind>(bind);
-        auto name = enum_name<mouse_button_names>(mouse_bind.button);
+        auto name = enum_name<MOUSE_BUTTON_NAMES>(mouse_bind.button);
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto obj = JsonObject{{"type", "mouse"}, {"value", String(*name)}};
@@ -304,7 +304,7 @@ std::expected<Json, StarException> Input::bind_to_json(Bind const& bind) {
         return obj;
     } else if (std::holds_alternative<ControllerBind>(bind)) {
         auto const& controller_bind = std::get<ControllerBind>(bind);
-        auto name = enum_name<controller_button_names>(controller_bind.button);
+        auto name = enum_name<CONTROLLER_BUTTON_NAMES>(controller_bind.button);
         if (!name)
             return std::unexpected(std::move(name.error()));
         return JsonObject{{"type", "controller"},
@@ -596,32 +596,32 @@ void Input::handle_input(InputEvent const& input, bool game_processed) {
         }
     } else if (std::holds_alternative<MouseButtonDownEvent>(input)) {
         auto const& event = std::get<MouseButtonDownEvent>(input);
-        m_mouse_position = event.mouse_position;
+        m_mouse_position = event.mousePosition;
         if (!game_processed) {
-            auto& state = m_mouse_states[event.mouse_button];
-            state.press_positions.emplace_back(event.mouse_position);
+            auto& state = m_mouse_states[event.mouseButton];
+            state.press_positions.emplace_back(event.mousePosition);
             state.held = true;
-            press_source(event.mouse_button, m_pressed_mods);
+            press_source(event.mouseButton, m_pressed_mods);
         }
     } else if (std::holds_alternative<MouseButtonUpEvent>(input)) {
         auto const& event = std::get<MouseButtonUpEvent>(input);
-        m_mouse_position = event.mouse_position;
-        if (auto state = m_mouse_states.find_ref(event.mouse_button);
+        m_mouse_position = event.mousePosition;
+        if (auto state = m_mouse_states.find_ref(event.mouseButton);
             state && std::exchange(state->get().held, false)) {
-            state->get().release_positions.emplace_back(event.mouse_position);
-            release_source(event.mouse_button);
+            state->get().release_positions.emplace_back(event.mousePosition);
+            release_source(event.mouseButton);
         }
     } else if (std::holds_alternative<MouseMoveEvent>(input)) {
-        m_mouse_position = std::get<MouseMoveEvent>(input).mouse_position;
+        m_mouse_position = std::get<MouseMoveEvent>(input).mousePosition;
     } else if (std::holds_alternative<ControllerButtonDownEvent>(input)) {
         if (!game_processed) {
             auto const& event = std::get<ControllerButtonDownEvent>(input);
-            press_source(ControllerSource{event.controller, event.controller_button},
+            press_source(ControllerSource{event.controller, event.controllerButton},
                          m_pressed_mods);
         }
     } else if (std::holds_alternative<ControllerButtonUpEvent>(input)) {
         auto const& event = std::get<ControllerButtonUpEvent>(input);
-        release_source(ControllerSource{event.controller, event.controller_button});
+        release_source(ControllerSource{event.controller, event.controllerButton});
     }
 }
 

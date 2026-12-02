@@ -21,7 +21,7 @@ namespace Star {
 
 class JsonEditor : public QMainWindow {
 public:
-    explicit JsonEditor(std::shared_ptr<JsonPath::Path> const& path, Options const& options,
+    explicit JsonEditor(std::shared_ptr<json_path::Path> const& path, Options const& options,
                         List<String> const& files);
 private:
     void next();
@@ -45,7 +45,7 @@ private:
     std::unique_ptr<QPushButton> m_backButton;
     std::unique_ptr<QPushButton> m_nextButton;
 
-    std::shared_ptr<JsonPath::Path> m_path;
+    std::shared_ptr<json_path::Path> m_path;
     std::shared_ptr<JsonInputFormat> m_editFormat;
     Options m_options;
     List<String> m_files;
@@ -54,7 +54,7 @@ private:
 };
 
 [[nodiscard]] std::expected<int, StarException> edit(Logger& logger, int argc, char* argv[],
-                                                     std::shared_ptr<JsonPath::Path> const& path,
+                                                     std::shared_ptr<json_path::Path> const& path,
                                                      Options const& options,
                                                      List<Input> const& inputs);
 

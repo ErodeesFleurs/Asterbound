@@ -12,44 +12,44 @@ class ObserverStream {
     using Entry = std::pair<std::uint64_t, T>;
 public:
     // History is measured in steps, not event count. A zero window retains nothing.
-    explicit ObserverStream(std::uint64_t history_limit = 0) : m_history_limit(history_limit) {}
+    explicit ObserverStream(std::uint64_t historyLimit = 0) : historyLimit_(historyLimit) {}
 
     std::uint64_t history_limit() const {
-        return m_history_limit;
+        return historyLimit_;
     }
 
-    void set_history_limit(std::uint64_t history_limit = 0) {
-        m_history_limit = history_limit;
-        prune();
+    void set_history_limit(std::uint64_t historyLimit = 0) {
+        historyLimit_ = historyLimit;
+        prune_();
     }
 
     void push_back(T const& value)
     requires std::constructible_from<T, T const&>
     {
-        append(value);
+        append_(value);
     }
 
     void push_back(T&& value)
     requires std::constructible_from<T, T&&>
     {
-        append(std::move(value));
+        append_(std::move(value));
     }
 
     void tick(std::uint64_t delta = 1) {
-        m_next_step = advanced_step(delta);
-        prune();
+        nextStep_ = advanced_step_(delta);
+        prune_();
     }
 
     // Return an independent snapshot together with the cursor for the next query.
     [[nodiscard]] std::pair<List<T>, std::uint64_t> query(std::uint64_t since = 0) const
     requires std::constructible_from<T, T const&>
     {
-        auto entries = entries_since(since);
+        auto entries = entries_since_(since);
         List<T> result;
         result.reserve(entries.size());
         for (auto const& entry : entries)
             result.emplace_back(entry.second);
-        return {std::move(result), m_next_step};
+        return {std::move(result), nextStep_};
     }
 
     // Synchronously borrow each event. The callback must not mutate this stream
@@ -61,7 +61,7 @@ public:
             }
     [[nodiscard]] std::expected<std::pair<List<U>, std::uint64_t>, StarException>
     transform_since(std::uint64_t since, Transform&& transform) const {
-        auto entries = entries_since(since);
+        auto entries = entries_since_(since);
         List<U> result;
         result.reserve(entries.size());
         for (auto const& entry : entries) {
@@ -75,53 +75,53 @@ public:
         }
         return std::expected<std::pair<List<U>, std::uint64_t>, StarException>(std::in_place,
                                                                                std::move(result),
-                                                                               m_next_step);
+                                                                               nextStep_);
     }
 
     void reset() {
-        m_next_step = 0;
-        m_values.clear();
+        nextStep_ = 0;
+        values_.clear();
     }
 private:
-    std::uint64_t advanced_step(std::uint64_t delta) const {
-        if (delta > std::numeric_limits<std::uint64_t>::max() - m_next_step)
+    std::uint64_t advanced_step_(std::uint64_t delta) const {
+        if (delta > std::numeric_limits<std::uint64_t>::max() - nextStep_)
             Star::fatal_error("ObserverStream cursor exhausted", false);
-        return m_next_step + delta;
+        return nextStep_ + delta;
     }
 
     template <typename Value>
     requires std::constructible_from<T, Value&&>
-    void append(Value&& value) {
-        auto next_step = advanced_step(1);
-        if (m_history_limit == 0) {
-            m_next_step = next_step;
+    void append_(Value&& value) {
+        auto nextStep = advanced_step_(1);
+        if (historyLimit_ == 0) {
+            nextStep_ = nextStep;
             return;
         }
-        m_values.emplace_back(m_next_step, std::forward<Value>(value));
-        m_next_step = next_step;
-        prune();
+        values_.emplace_back(nextStep_, std::forward<Value>(value));
+        nextStep_ = nextStep;
+        prune_();
     }
 
-    void prune() {
-        auto oldest = m_next_step - std::min(m_next_step, m_history_limit);
-        while (!m_values.empty() && m_values.front().first < oldest)
-            m_values.pop_front();
+    void prune_() {
+        auto oldest = nextStep_ - std::min(nextStep_, historyLimit_);
+        while (!values_.empty() && values_.front().first < oldest)
+            values_.pop_front();
     }
 
-    auto entries_since(std::uint64_t since) const {
-        auto end = m_values.end();
+    auto entries_since_(std::uint64_t since) const {
+        auto end = values_.end();
         auto first = end;
-        if (since < m_next_step && !m_values.empty()) {
-            first = since <= m_values.front().first
-                        ? m_values.begin()
-                        : std::ranges::lower_bound(m_values, since, {}, &Entry::first);
+        if (since < nextStep_ && !values_.empty()) {
+            first = since <= values_.front().first
+                        ? values_.begin()
+                        : std::ranges::lower_bound(values_, since, {}, &Entry::first);
         }
         return std::ranges::subrange(first, end);
     }
 
-    std::uint64_t m_history_limit;
-    std::uint64_t m_next_step = 0;
-    Deque<Entry> m_values;
+    std::uint64_t historyLimit_;
+    std::uint64_t nextStep_ = 0;
+    Deque<Entry> values_;
 };
 
 }  // namespace Star

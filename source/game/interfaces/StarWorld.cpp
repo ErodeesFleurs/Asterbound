@@ -226,7 +226,7 @@ World::line_collision(Line2F const& line, CollisionSet const& collision_set) con
                                              Line2F(start, start + delta));
                                          if (hit && (!closest || hit->along < *closest)) {
                                              closest = hit->along;
-                                             normal = hit->intersected_side.transform(
+                                             normal = hit->intersectedSide.transform(
                                                  [&](std::size_t side) {
                                                      return block.poly.normal(side);
                                                  });

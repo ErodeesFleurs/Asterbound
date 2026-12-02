@@ -782,10 +782,10 @@ std::expected<void, StarException> ClientApplication::processInput(InputEvent co
         auto const& keyUp = std::get<KeyUpEvent>(event);
         m_heldKeyEvents.filter([&](auto const& keyEvent) { return keyEvent.key != keyUp.key; });
 
-        auto keyName = enum_name<key_names>(keyUp.key);
+        auto keyName = enum_name<KEY_NAMES>(keyUp.key);
         if (!keyName)
             return std::unexpected(std::move(keyName.error()));
-        auto modKey = maybe_enum_value<key_mod_names>(*keyName);
+        auto modKey = maybe_enum_value<KEY_MOD_NAMES>(*keyName);
         if (!modKey)
             return std::unexpected(std::move(modKey.error()));
         if (*modKey)
@@ -794,14 +794,14 @@ std::expected<void, StarException> ClientApplication::processInput(InputEvent co
             });
     } else if (std::holds_alternative<ControllerAxisEvent>(event)) {
         auto const& cAxis = std::get<ControllerAxisEvent>(event);
-        if (cAxis.controller_axis == ControllerAxis::LeftX)
-            m_controllerLeftStick[0] = cAxis.controller_axis_value;
-        else if (cAxis.controller_axis == ControllerAxis::LeftY)
-            m_controllerLeftStick[1] = cAxis.controller_axis_value;
-        else if (cAxis.controller_axis == ControllerAxis::RightX)
-            m_controllerRightStick[0] = cAxis.controller_axis_value;
-        else if (cAxis.controller_axis == ControllerAxis::RightY)
-            m_controllerRightStick[1] = cAxis.controller_axis_value;
+        if (cAxis.controllerAxis == ControllerAxis::LeftX)
+            m_controllerLeftStick[0] = cAxis.controllerAxisValue;
+        else if (cAxis.controllerAxis == ControllerAxis::LeftY)
+            m_controllerLeftStick[1] = cAxis.controllerAxisValue;
+        else if (cAxis.controllerAxis == ControllerAxis::RightX)
+            m_controllerRightStick[0] = cAxis.controllerAxisValue;
+        else if (cAxis.controllerAxis == ControllerAxis::RightY)
+            m_controllerRightStick[1] = cAxis.controllerAxisValue;
     }
 
     bool processed = false;
@@ -1609,24 +1609,24 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
     http_session = std::make_shared<LuaHttpSession>(*m_root);
     if (auto installed =
             installLuaCallbacks("universe",
-                                LuaBindings::makeUniverseClientCallbacks(*m_root,
-                                                                         *m_universeClient));
+                                lua_bindings::makeUniverseClientCallbacks(*m_root,
+                                                                          *m_universeClient));
         !installed)
         return installed;
-    if (auto installed = installLuaCallbacks("input", LuaBindings::make_input_callbacks(*m_input));
+    if (auto installed = installLuaCallbacks("input", lua_bindings::make_input_callbacks(*m_input));
         !installed)
         return installed;
-    if (auto installed = installLuaCallbacks("voice", LuaBindings::makeVoiceCallbacks(*m_voice));
+    if (auto installed = installLuaCallbacks("voice", lua_bindings::makeVoiceCallbacks(*m_voice));
         !installed)
         return installed;
     if (auto installed =
             installLuaCallbacks("camera",
-                                LuaBindings::makeCameraCallbacks(*m_root,
-                                                                 m_worldPainter->camera()));
+                                lua_bindings::makeCameraCallbacks(*m_root,
+                                                                  m_worldPainter->camera()));
         !installed)
         return installed;
     if (auto installed =
-            installLuaCallbacks("renderer", LuaBindings::makeRenderingCallbacks(*this));
+            installLuaCallbacks("renderer", lua_bindings::makeRenderingCallbacks(*this));
         !installed)
         return installed;
     auto config = m_root->configuration();
@@ -1644,9 +1644,9 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
     }
     if (auto installed =
             installLuaCallbacks("clipboard",
-                                LuaBindings::makeClipboardCallbacks(*m_input, *m_root,
-                                                                    m_root->logger(), app,
-                                                                    allowClipboard));
+                                lua_bindings::makeClipboardCallbacks(*m_input, *m_root,
+                                                                     m_root->logger(), app,
+                                                                     allowClipboard));
         !installed)
         return installed;
     auto http_enabled = (*config)->get_path("safe.luaHttp.enabled").and_then([](Json const& value) {
@@ -1656,8 +1656,8 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
         return std::unexpected(std::move(http_enabled.error()));
     if (auto installed =
             installLuaCallbacks("http",
-                                LuaBindings::make_http_callbacks(http_session,
-                                                                 http_enabled->value_or(false)));
+                                lua_bindings::make_http_callbacks(http_session,
+                                                                  http_enabled->value_or(false)));
         !installed)
         return installed;
     installPlayerReloadCallbacks();
@@ -1840,7 +1840,7 @@ std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
     m_player = std::move(active_player);
     m_player->set_input(optional_ref(m_input));
     m_cinematicOverlay->setPlayer(m_player);
-    m_timeSinceJoin = static_cast<std::int64_t>(Time::milliseconds_since_epoch()) / 1000;
+    m_timeSinceJoin = static_cast<std::int64_t>(time::milliseconds_since_epoch()) / 1000;
     return true;
 }
 
@@ -1958,28 +1958,28 @@ std::expected<void, StarException> ClientApplication::prepareSessionInterface() 
     if (!createdInterface)
         return std::unexpected(std::move(createdInterface.error()));
     m_mainInterface = std::move(*createdInterface);
-    if (auto installed =
-            installLuaCallbacks("interface", LuaBindings::makeInterfaceCallbacks(*m_mainInterface));
+    if (auto installed = installLuaCallbacks("interface", lua_bindings::makeInterfaceCallbacks(
+                                                              *m_mainInterface));
         !installed)
         return installed;
     if (auto installed =
-            installLuaCallbacks("chat", LuaBindings::make_chat_callbacks(*m_mainInterface,
-                                                                         *m_universeClient));
+            installLuaCallbacks("chat", lua_bindings::make_chat_callbacks(*m_mainInterface,
+                                                                          *m_universeClient));
         !installed)
         return installed;
     if (auto installed =
             installLuaCallbacks("celestial",
-                                LuaBindings::make_celestial_callbacks(*m_root, *m_universeClient));
+                                lua_bindings::make_celestial_callbacks(*m_root, *m_universeClient));
         !installed)
         return installed;
-    if (auto installed = installLuaCallbacks("team", LuaBindings::makeTeamClientCallbacks(
+    if (auto installed = installLuaCallbacks("team", lua_bindings::makeTeamClientCallbacks(
                                                          *m_universeClient->teamClient()));
         !installed)
         return installed;
     if (auto installed =
             installLuaCallbacks("world",
-                                LuaBindings::makeWorldCallbacks(*m_root,
-                                                                *m_universeClient->worldClient()));
+                                lua_bindings::makeWorldCallbacks(*m_root,
+                                                                 *m_universeClient->worldClient()));
         !installed)
         return installed;
     if (auto available = http_session->set_approval_available(true); !available)
@@ -2411,7 +2411,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
         auto getActivityDetail = [&](String const& tag) -> std::expected<String, StarException> {
             if (tag == "playerName")
                 return m_player->name().transform(
-                    [](String name) { return Text::strip_escape_codes(name); });
+                    [](String name) { return text::strip_escape_codes(name); });
             if (tag == "playerHealth")
                 return Star::to_string(m_player->health());
             if (tag == "playerMaxHealth")
@@ -2442,7 +2442,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                 auto worldName = worldTemplate->worldName();
                 if (worldName.empty())
                     return "In World";
-                return Text::strip_escape_codes(worldName);
+                return text::strip_escape_codes(worldName);
             }
             return "";
         };

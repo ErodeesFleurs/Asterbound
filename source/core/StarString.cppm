@@ -62,13 +62,13 @@ using StringException = StarError<StringExceptionTag, StarException>;
 class CompiledRegex {
 public:
     [[nodiscard]] static std::expected<CompiledRegex, StarException> compile(String const& pattern,
-                                                                             bool case_sensitive);
+                                                                             bool caseSensitive);
     CompiledRegex(CompiledRegex&&) noexcept;
     ~CompiledRegex();
     [[nodiscard]] bool matches(String const& text, bool full) const;
 private:
     explicit CompiledRegex(std::unique_ptr<re2::RE2> program);
-    std::unique_ptr<re2::RE2> m_program;
+    std::unique_ptr<re2::RE2> program_;
 };
 
 // A Unicode string class, which is a basic UTF-8 aware wrapper around
@@ -126,7 +126,7 @@ public:
 
     // These assume utf8 input
     template <std::size_t extent>
-    String(char const (&s)[extent]) : m_string(bounded_array_text(s)) {}
+    String(char const (&s)[extent]) : string_(bounded_array_text(s)) {}
     String(std::string const& s);
     String(std::string&& s) noexcept;
 
@@ -179,14 +179,14 @@ public:
     [[nodiscard]] std::expected<String, StarException> reverse() const;
     [[nodiscard]] std::expected<String, StarException> rot13() const;
 
+    [[nodiscard]] std::expected<StringList, StarException> split(Char c,
+                                                                 std::size_t maxSplit = npos) const;
+    [[nodiscard]] std::expected<StringList, StarException> split(String const& pattern,
+                                                                 std::size_t maxSplit = npos) const;
     [[nodiscard]] std::expected<StringList, StarException>
-    split(Char c, std::size_t max_split = npos) const;
+    rsplit(Char c, std::size_t maxSplit = npos) const;
     [[nodiscard]] std::expected<StringList, StarException>
-    split(String const& pattern, std::size_t max_split = npos) const;
-    [[nodiscard]] std::expected<StringList, StarException>
-    rsplit(Char c, std::size_t max_split = npos) const;
-    [[nodiscard]] std::expected<StringList, StarException>
-    rsplit(String const& pattern, std::size_t max_split = npos) const;
+    rsplit(String const& pattern, std::size_t maxSplit = npos) const;
 
     // Splits on any number of contiguous instances of any of the given
     // characters.  Behaves differently than regular split in that leading and
@@ -194,14 +194,14 @@ public:
     // empty strings will be in the resulting split list.  If chars is empty,
     // then splits on any whitespace.
     [[nodiscard]] std::expected<StringList, StarException>
-    split_any(String const& chars = "", std::size_t max_split = npos) const;
+    split_any(String const& chars = "", std::size_t maxSplit = npos) const;
     [[nodiscard]] std::expected<StringList, StarException>
-    rsplit_any(String const& chars = "", std::size_t max_split = npos) const;
+    rsplit_any(String const& chars = "", std::size_t maxSplit = npos) const;
 
     [[nodiscard]] std::expected<StringList, StarException>
-    split_lines(std::size_t max_split = npos) const;
+    split_lines(std::size_t maxSplit = npos) const;
     [[nodiscard]] std::expected<StringList, StarException>
-    split_whitespace(std::size_t max_split = npos) const;
+    split_whitespace(std::size_t maxSplit = npos) const;
 
     // Splits a string once based on the given characters (defaulting to
     // whitespace), and returns the first part.  This string is set to the
@@ -274,7 +274,7 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     contains(String const& s, CaseSensitivity cs = CaseSensitive) const;
     [[nodiscard]] std::expected<bool, StarException>
-    regex_match(String const& regex, bool full = true, bool case_sensitive = true) const;
+    regex_match(String const& regex, bool full = true, bool caseSensitive = true) const;
 
     [[nodiscard]] std::expected<int, StarException>
     compare(String const& s, CaseSensitivity cs = CaseSensitive) const;
@@ -306,12 +306,12 @@ public:
     [[nodiscard]] auto lookup_tags_view(Lookup&& lookup) const;
 
     // Replace angle bracket tags in the string with values given by the tags
-    // map.  If replace_with_default is true, then values that are not found in the
-    // tags map are replace with the default string.  If replace_with_default is
+    // map. If replaceWithDefault is true, tags not found in the map are
+    // replaced with the default string. If replaceWithDefault is
     // false, tags that are not found are not replaced at all.
     template <string_tag_map MapType>
-    String replace_tags(MapType const& tags, bool replace_with_default = false,
-                        String default_value = "") const;
+    String replace_tags(MapType const& tags, bool replaceWithDefault = false,
+                        String defaultValue = "") const;
 
     String& operator=(String const& s);
     String& operator=(String&& s) noexcept;
@@ -330,7 +330,7 @@ public:
     friend bool operator==(String const& s1, String const& s2);
     friend bool operator==(String const& s1, std::string const& s2);
     friend bool operator==(String const& s1, std::string_view s2) {
-        return s1.m_string == s2;
+        return s1.string_ == s2;
     }
     friend std::expected<bool, StarException> operator==(String const& s1, std::u32string_view s2);
     friend bool operator==(std::string const& s1, String const& s2);
@@ -374,15 +374,15 @@ public:
 
     template <std::size_t extent>
     friend bool operator==(String const& s, char const (&text)[extent]) {
-        return s.m_string == bounded_array_text(text);
+        return s.string_ == bounded_array_text(text);
     }
     template <std::size_t extent>
     friend std::strong_ordering operator<=>(String const& s, char const (&text)[extent]) {
-        return s.m_string <=> bounded_array_text(text);
+        return s.string_ <=> bounded_array_text(text);
     }
     template <std::size_t extent>
     friend std::strong_ordering operator<=>(char const (&text)[extent], String const& s) {
-        return bounded_array_text(text) <=> s.m_string;
+        return bounded_array_text(text) <=> s.string_;
     }
     template <std::size_t extent>
     friend String operator+(String s, char const (&text)[extent]) {
@@ -397,9 +397,9 @@ public:
     }
 private:
     [[nodiscard]] static std::expected<void, StarException>
-    append_joined(String& accumulator, String const& join, String const& right);
+    append_joined_(String& accumulator, String const& join, String const& right);
 
-    std::string m_string;
+    std::string string_;
 };
 
 [[nodiscard]] std::expected<bool, StarException> operator==(String const& s1,
@@ -518,10 +518,10 @@ public:
     [[nodiscard]] static std::expected<CaseInsensitiveStringView, StarException>
     create(Owner&&) = delete;
     std::string_view utf8() const {
-        return m_bytes;
+        return bytes_;
     }
     std::size_t hash() const {
-        return m_hash;
+        return hash_;
     }
     friend void write_text(TextBuffer& output, CaseInsensitiveStringView const& key) {
         output.append(key.utf8());
@@ -529,10 +529,10 @@ public:
 private:
     friend class CaseInsensitiveString;
     CaseInsensitiveStringView(std::string_view bytes, std::size_t hash)
-        : m_bytes(bytes),
-          m_hash(hash) {}
-    std::string_view m_bytes;
-    std::size_t m_hash;
+        : bytes_(bytes),
+          hash_(hash) {}
+    std::string_view bytes_;
+    std::size_t hash_;
 };
 
 // Standard hash/equality callbacks cannot carry input errors. This owning key
@@ -543,32 +543,32 @@ public:
     CaseInsensitiveString(CaseInsensitiveString const&) = default;
     CaseInsensitiveString& operator=(CaseInsensitiveString const&) = default;
     CaseInsensitiveString(CaseInsensitiveString&& other) noexcept
-        : m_string(std::move(other.m_string)),
-          m_hash(std::exchange(other.m_hash, PLHasher().hash())) {
-        other.m_string.clear();
+        : string_(std::move(other.string_)),
+          hash_(std::exchange(other.hash_, PLHasher().hash())) {
+        other.string_.clear();
     }
     CaseInsensitiveString& operator=(CaseInsensitiveString&& other) noexcept {
         if (this != &other) {
-            m_string = std::move(other.m_string);
-            m_hash = std::exchange(other.m_hash, PLHasher().hash());
-            other.m_string.clear();
+            string_ = std::move(other.string_);
+            hash_ = std::exchange(other.hash_, PLHasher().hash());
+            other.string_.clear();
         }
         return *this;
     }
     [[nodiscard]] static std::expected<CaseInsensitiveString, StarException> create(String string);
     String const& string() const& {
-        return m_string;
+        return string_;
     }
     String const& string() const&& = delete;
     [[nodiscard]] String take_string() && {
-        m_hash = PLHasher().hash();
-        return std::exchange(m_string, String{});
+        hash_ = PLHasher().hash();
+        return std::exchange(string_, String{});
     }
     std::size_t hash() const {
-        return m_hash;
+        return hash_;
     }
     CaseInsensitiveStringView view() const& {
-        return CaseInsensitiveStringView(m_string.utf8(), m_hash);
+        return CaseInsensitiveStringView(string_.utf8(), hash_);
     }
     CaseInsensitiveStringView view() const&& = delete;
     friend void write_text(TextBuffer& output, CaseInsensitiveString const& key) {
@@ -577,10 +577,10 @@ public:
     friend bool operator==(CaseInsensitiveString const& lhs, CaseInsensitiveString const& rhs);
 private:
     CaseInsensitiveString(String&& string, std::size_t hash)
-        : m_string(std::move(string)),
-          m_hash(hash) {}
-    String m_string;
-    std::size_t m_hash;
+        : string_(std::move(string)),
+          hash_(hash) {}
+    String string_;
+    std::size_t hash_;
 };
 
 struct CaseInsensitiveStringHash {
@@ -641,7 +641,7 @@ String::join_with(String const& join, String const& first, String const& second,
     requires std::convertible_to<Text const&, String>
     {
         if (status)
-            status = append_joined(result, join, next);
+            status = append_joined_(result, join, next);
     };
     append(second);
     append(third);
@@ -654,16 +654,16 @@ String::join_with(String const& join, String const& first, String const& second,
 template <string_tag_lookup Lookup>
 [[nodiscard]] auto String::lookup_tags(Lookup&& lookup) const {
     using Replacement = std::remove_cvref_t<std::invoke_result_t<Lookup&, String const&>>;
-    constexpr bool fallible = std::same_as<Replacement, std::expected<String, StarException>>;
-    using Result = std::conditional_t<fallible, std::expected<String, StarException>, String>;
+    constexpr bool FALLIBLE = std::same_as<Replacement, std::expected<String, StarException>>;
+    using Result = std::conditional_t<FALLIBLE, std::expected<String, StarException>, String>;
     // Tag delimiters and offsets are bytes, not codepoints.
 
-    std::string final_string;
+    std::string finalString;
 
     std::size_t start = 0;
-    std::size_t size = m_string.size();
+    std::size_t size = string_.size();
 
-    final_string.reserve(size);
+    finalString.reserve(size);
 
     String key;
 
@@ -671,38 +671,38 @@ template <string_tag_lookup Lookup>
         if (start >= size)
             break;
 
-        std::size_t begin_tag = m_string.find("<", start);
-        std::size_t end_tag = m_string.find(">", begin_tag);
-        if (begin_tag != npos && end_tag != npos) {
-            key.m_string.append(m_string, begin_tag + 1, end_tag - begin_tag - 1);
-            final_string.append(m_string, start, begin_tag - start);
+        std::size_t beginTag = string_.find("<", start);
+        std::size_t endTag = string_.find(">", beginTag);
+        if (beginTag != npos && endTag != npos) {
+            key.string_.append(string_, beginTag + 1, endTag - beginTag - 1);
+            finalString.append(string_, start, beginTag - start);
             decltype(auto) replacement = std::invoke(lookup, key);
-            if constexpr (fallible) {
+            if constexpr (FALLIBLE) {
                 if (!replacement)
                     return Result(std::unexpected(std::move(replacement.error())));
-                final_string += replacement->m_string;
+                finalString += replacement->string_;
             } else {
-                final_string += replacement.m_string;
+                finalString += replacement.string_;
             }
-            key.m_string.clear();
-            start = end_tag + 1;
+            key.string_.clear();
+            start = endTag + 1;
 
         } else {
-            final_string.append(m_string, start, std::string::npos);
+            finalString.append(string_, start, std::string::npos);
             break;
         }
     }
 
-    return Result(String(std::move(final_string)));
+    return Result(String(std::move(finalString)));
 }
 
 template <string_view_tag_lookup Lookup>
 [[nodiscard]] auto String::maybe_lookup_tags_view(Lookup&& lookup) const {
     using Replacement = std::remove_cvref_t<std::invoke_result_t<Lookup&, std::string_view>>;
-    constexpr bool fallible = std::same_as<Replacement, std::expected<String, StarException>>;
-    using Result = std::conditional_t<fallible, std::expected<std::optional<String>, StarException>,
+    constexpr bool FALLIBLE = std::same_as<Replacement, std::expected<String, StarException>>;
+    using Result = std::conditional_t<FALLIBLE, std::expected<std::optional<String>, StarException>,
                                       std::optional<String>>;
-    std::string final_string;
+    std::string finalString;
     std::string_view view(utf8());
 
     std::size_t start = 0;
@@ -710,40 +710,40 @@ template <string_view_tag_lookup Lookup>
         if (start >= view.size())
             break;
 
-        std::size_t begin_tag = view.find_first_of('<', start);
-        if (begin_tag == npos && !start)
+        std::size_t beginTag = view.find_first_of('<', start);
+        if (beginTag == npos && !start)
             return Result(std::optional<String>());
 
-        std::size_t end_tag = view.find_first_of('>', begin_tag);
-        if (begin_tag != npos && end_tag != npos) {
+        std::size_t endTag = view.find_first_of('>', beginTag);
+        if (beginTag != npos && endTag != npos) {
             if (!start)
-                final_string.reserve(view.size());
-            final_string.append(view.substr(start, begin_tag - start));
+                finalString.reserve(view.size());
+            finalString.append(view.substr(start, beginTag - start));
             decltype(auto) replacement =
-                std::invoke(lookup, view.substr(begin_tag + 1, end_tag - begin_tag - 1));
-            if constexpr (fallible) {
+                std::invoke(lookup, view.substr(beginTag + 1, endTag - beginTag - 1));
+            if constexpr (FALLIBLE) {
                 if (!replacement)
                     return Result(std::unexpected(std::move(replacement.error())));
-                final_string.append(replacement->utf8());
+                finalString.append(replacement->utf8());
             } else {
-                final_string.append(replacement.utf8());
+                finalString.append(replacement.utf8());
             }
-            start = end_tag + 1;
+            start = endTag + 1;
         } else {
-            final_string.append(view.substr(start));
+            finalString.append(view.substr(start));
             break;
         }
     }
 
-    return Result(std::optional<String>(String(std::move(final_string))));
+    return Result(std::optional<String>(String(std::move(finalString))));
 }
 
 template <string_view_tag_lookup Lookup>
 [[nodiscard]] auto String::lookup_tags_view(Lookup&& lookup) const {
     using Replacement = std::remove_cvref_t<std::invoke_result_t<Lookup&, std::string_view>>;
-    constexpr bool fallible = std::same_as<Replacement, std::expected<String, StarException>>;
+    constexpr bool FALLIBLE = std::same_as<Replacement, std::expected<String, StarException>>;
     auto result = maybe_lookup_tags_view(lookup);
-    if constexpr (fallible) {
+    if constexpr (FALLIBLE) {
         if (!result)
             return std::expected<String, StarException>(std::unexpected(std::move(result.error())));
         return std::expected<String, StarException>(*result ? std::move(**result) : String());
@@ -753,13 +753,13 @@ template <string_view_tag_lookup Lookup>
 }
 
 template <string_tag_map MapType>
-String String::replace_tags(MapType const& tags, bool replace_with_default,
-                            String default_value) const {
+String String::replace_tags(MapType const& tags, bool replaceWithDefault,
+                            String defaultValue) const {
     return lookup_tags([&](String const& key) -> String {
         auto i = tags.find(key);
         if (i == tags.end()) {
-            if (replace_with_default)
-                return default_value;
+            if (replaceWithDefault)
+                return defaultValue;
             else
                 return "<" + key + ">";
         } else {

@@ -597,14 +597,14 @@ std::expected<std::shared_ptr<Tile const>, StarException> Tileset::get_tile(std:
     return values[id];
 }
 std::size_t Tileset::size() const {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((tiles_back_.size() == tiles_front_.size()));
     return tiles_back_.size();
 }
 List<std::shared_ptr<Tile const>> const& Tileset::tiles(TileLayer layer) const {
     if (layer == TileLayer::Background)
         return tiles_back_;
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((layer == TileLayer::Foreground));
     return tiles_front_;
 }

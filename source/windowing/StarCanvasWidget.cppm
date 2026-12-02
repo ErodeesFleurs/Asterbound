@@ -110,7 +110,7 @@ public:
 
     void drawText(String s, TextPositioning position, unsigned fontSize,
                   Vec4B const& color = Vec4B(255, 255, 255, 255), FontMode mode = FontMode::Normal,
-                  float lineSpacing = Star::default_line_spacing, String font = "",
+                  float lineSpacing = Star::DEFAULT_LINE_SPACING, String font = "",
                   String processingDirectives = "");
     void drawText(String s, TextPositioning position, TextStyle style);
     // Returns layout bounds in Canvas-local units without queuing a draw operation.

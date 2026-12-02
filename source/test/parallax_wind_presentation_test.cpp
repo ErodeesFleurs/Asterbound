@@ -144,7 +144,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         auto universe =
             UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
-        auto input_callbacks = LuaBindings::make_input_callbacks(**input);
+        auto input_callbacks = lua_bindings::make_input_callbacks(**input);
         ASSERT_TRUE(input_callbacks) << input_callbacks.error().what();
         auto installed = (*universe)->setLuaCallbacks("input", *input_callbacks);
         ASSERT_TRUE(installed) << installed.error().what();

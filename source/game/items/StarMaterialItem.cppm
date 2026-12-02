@@ -553,7 +553,7 @@ std::expected<void, StarException> MaterialItem::render(RenderCallback& render_c
                                             .count()));
         float pulseA = 0.85 - pulse * 0.15f;
         float pulseB = 0.85 + pulse * 0.15f;
-        Color color = itemOwner->get().favorite_color().mix(Color::palette_white);
+        Color color = itemOwner->get().favorite_color().mix(Color::PALETTE_WHITE);
         float alpha = color.alpha_f();
         color.set_alpha_f(alpha * pulseA * 0.95f);
         auto addIndicator = [&](String const& path) -> std::expected<void, StarException> {

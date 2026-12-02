@@ -15,7 +15,7 @@ public:
     void push(std::span<char const> data);
     std::uint32_t digest();
 private:
-    XXH32_state_s state;
+    XXH32_state_s state_;
 };
 
 class XXHash64 {
@@ -25,7 +25,7 @@ public:
     void push(std::span<char const> data);
     std::uint64_t digest();
 private:
-    XXH64_state_s state;
+    XXH64_state_s state_;
 };
 
 class XXHash3 {
@@ -35,7 +35,7 @@ public:
     void push(std::span<char const> data);
     std::uint64_t digest();
 private:
-    XXH3_state_s state;
+    XXH3_state_s state_;
 };
 
 std::uint32_t xx_hash32(std::span<char const> source, std::uint32_t seed = 0);
@@ -171,39 +171,39 @@ template <typename Hasher, typename Value>
 concept hash_appendable = requires(Hasher& hash, Value const& value) { hash_append(hash, value); };
 
 inline XXHash32::XXHash32(std::uint32_t seed) {
-    XXH32_reset(&state, seed);
+    XXH32_reset(&state_, seed);
 }
 
 inline void XXHash32::push(std::span<char const> data) {
-    XXH32_update(&state, data.data(), data.size());
+    XXH32_update(&state_, data.data(), data.size());
 }
 
 inline std::uint32_t XXHash32::digest() {
-    return XXH32_digest(&state);
+    return XXH32_digest(&state_);
 }
 
 inline XXHash64::XXHash64(std::uint64_t seed) {
-    XXH64_reset(&state, seed);
+    XXH64_reset(&state_, seed);
 }
 
 inline void XXHash64::push(std::span<char const> data) {
-    XXH64_update(&state, data.data(), data.size());
+    XXH64_update(&state_, data.data(), data.size());
 }
 
 inline std::uint64_t XXHash64::digest() {
-    return XXH64_digest(&state);
+    return XXH64_digest(&state_);
 }
 
 inline XXHash3::XXHash3() {
-    XXH3_64bits_reset(&state);
+    XXH3_64bits_reset(&state_);
 }
 
 inline void XXHash3::push(std::span<char const> data) {
-    XXH3_64bits_update(&state, data.data(), data.size());
+    XXH3_64bits_update(&state_, data.data(), data.size());
 }
 
 inline std::uint64_t XXHash3::digest() {
-    return XXH3_64bits_digest(&state);
+    return XXH3_64bits_digest(&state_);
 }
 
 inline std::uint32_t xx_hash32(std::span<char const> source, std::uint32_t seed) {

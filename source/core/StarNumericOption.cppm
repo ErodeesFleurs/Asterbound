@@ -19,10 +19,10 @@ concept numeric_option_target = requires(std::string_view text, T fallback) {
 template <numeric_option_target T>
 [[nodiscard]] std::expected<T, StarException> numeric_option(OptionParser::Options const& options,
                                                              std::string_view name, T fallback,
-                                                             EmptyParameterList empty_policy) {
+                                                             EmptyParameterList emptyPolicy) {
     auto values = options.parameters.find(name);
     if (values == options.parameters.end() ||
-        (empty_policy == EmptyParameterList::UseFallback && values->second.empty()))
+        (emptyPolicy == EmptyParameterList::UseFallback && values->second.empty()))
         return std::expected<T, StarException>(std::in_place, std::move(fallback));
     auto text = values->second.first();
     if (!text)

@@ -156,10 +156,10 @@ std::expected<void, StarException> DamageManager::update_entity(Entity& causing_
 
         if (std::holds_alternative<PolyF>(source.damage_area))
             world.root().spatialLogger().log_poly("world", std::get<PolyF>(source.damage_area),
-                                                  Color::palette_orange.to_rgba());
+                                                  Color::PALETTE_ORANGE.to_rgba());
         else if (std::holds_alternative<Line2F>(source.damage_area))
             world.root().spatialLogger().log_line("world", std::get<Line2F>(source.damage_area),
-                                                  Color::palette_orange.to_rgba());
+                                                  Color::PALETTE_ORANGE.to_rgba());
 
         auto hits = query_hit(source, causing_id);
         if (!hits)
@@ -225,7 +225,7 @@ DamageManager::push_remote_hit_request(RemoteHitRequest const& request) {
     if (request.destination_connection() != m_connection_id)
         return std::unexpected(StarException("RemoteHitRequest routed to wrong DamageManager"));
     if (auto entity = m_world.get().entity(request.causing_entity_id)) {
-        if constexpr (Star::debug_enabled)
+        if constexpr (Star::DEBUG_ENABLED)
             Star::star_assert_failed(entity->isMaster());
         return entity->hit_other(request.target_entity_id, request.damage_request);
     }
@@ -243,7 +243,7 @@ DamageManager::push_remote_damage_request(RemoteDamageRequest const& request) {
 
 std::expected<void, StarException> DamageManager::apply_damage(Entity& target_entity,
                                                                DamageRequest const& request) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(target_entity.isMaster());
     auto notifications = target_entity.apply_damage(request);
     if (!notifications)
@@ -425,7 +425,7 @@ std::expected<void, StarException> DamageManager::dispatch_hit(Entity& causing_e
 
     bool const hit_only = request.damage_type == NoDamage;
     if (*hit_owner == m_connection_id) {
-        if constexpr (Star::debug_enabled)
+        if constexpr (Star::DEBUG_ENABLED)
             Star::star_assert_failed(causing_entity.isMaster());
         auto result = causing_entity.hit_other(target_id, request);
         if (!result)

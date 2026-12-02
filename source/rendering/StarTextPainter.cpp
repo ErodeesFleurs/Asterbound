@@ -226,7 +226,7 @@ std::expected<int, StarException> TextPainter::glyphWidth(String::Char c) {
     auto ready = refresh_fonts();
     if (!ready)
         return std::unexpected(std::move(ready.error()));
-    auto width = m_fontTextureGroup.glyph_width(c, m_renderSettings.font_size);
+    auto width = m_fontTextureGroup.glyph_width(c, m_renderSettings.fontSize);
     if (!width)
         return std::unexpected(std::move(width.error()));
     return static_cast<int>(*width);
@@ -257,7 +257,7 @@ std::expected<int, StarException> TextPainter::string_width(StringView s, unsign
             if (!character)
                 return std::unexpected(std::move(character.error()));
             auto character_width = m_fontTextureGroup.glyph_width(fonts.current, *character,
-                                                                  m_renderSettings.font_size);
+                                                                  m_renderSettings.fontSize);
             if (!character_width)
                 return std::unexpected(std::move(character_width.error()));
             width += *character_width;
@@ -269,7 +269,7 @@ std::expected<int, StarException> TextPainter::string_width(StringView s, unsign
         }
         return true;
     };
-    auto processed = Text::process_text(s, text_callback, commands_callback);
+    auto processed = text::process_text(s, text_callback, commands_callback);
     if (!processed)
         return std::unexpected(std::move(processed.error()));
     return width;
@@ -308,7 +308,7 @@ TextPainter::processWrapText(StringView text,
         if (!noMoreCommands && (character == '^' || character == '\x1b')) {
             std::size_t index = iterator;
             if (commandStart == npos) {
-                auto range = Text::find_next_command(text.utf8(), index, true);
+                auto range = text::find_next_command(text.utf8(), index, true);
                 commandStart = range ? range->begin : index;
                 commandEnd = range ? range->end - 1 : npos;
             }
@@ -340,8 +340,8 @@ TextPainter::processWrapText(StringView text,
             linePixelWidth = 0;
             splitIterator = end;
         } else {
-            auto measured = m_fontTextureGroup.glyph_width(fonts.current, character,
-                                                           m_renderSettings.font_size);
+            auto measured =
+                m_fontTextureGroup.glyph_width(fonts.current, character, m_renderSettings.fontSize);
             if (!measured)
                 return std::unexpected(std::move(measured.error()));
             int characterWidth = *measured;
@@ -439,15 +439,15 @@ std::expected<StringList, StarException> TextPainter::wrapText(StringView s,
 };
 
 unsigned TextPainter::fontSize() const {
-    return m_renderSettings.font_size;
+    return m_renderSettings.fontSize;
 }
 
 void TextPainter::setFontSize(unsigned size) {
-    m_renderSettings.font_size = size;
+    m_renderSettings.fontSize = size;
 }
 
 void TextPainter::setLineSpacing(float lineSpacing) {
-    m_renderSettings.line_spacing = lineSpacing;
+    m_renderSettings.lineSpacing = lineSpacing;
 }
 
 void TextPainter::setMode(FontMode mode) {
@@ -460,7 +460,7 @@ void TextPainter::setFontColor(Vec4B color) {
 
 std::expected<void, StarException> TextPainter::setProcessingDirectives(StringView directives,
                                                                         bool back) {
-    Directives& target = back ? m_renderSettings.back_directives : m_renderSettings.directives;
+    Directives& target = back ? m_renderSettings.backDirectives : m_renderSettings.directives;
     target = String(directives);
     return {};
 }
@@ -566,7 +566,7 @@ std::expected<void, StarException> TextPainter::applyCommands(StringView unsplit
                 m_savedRenderSettings = m_renderSettings;
             } else if (command.starts_with("shadow")) {
                 if (command.size() == 6) {
-                    m_renderSettings.shadow = Color::palette_black.to_rgba();
+                    m_renderSettings.shadow = Color::PALETTE_BLACK.to_rgba();
                 } else if (command[6] == '=') {
                     auto color = Color::create(StringView(command.substr(7)));
                     if (!color)
@@ -574,7 +574,7 @@ std::expected<void, StarException> TextPainter::applyCommands(StringView unsplit
                     m_renderSettings.shadow = color->to_rgba();
                 }
             } else if (command == "noshadow") {
-                m_renderSettings.shadow = Color::palette_clear.to_rgba();
+                m_renderSettings.shadow = Color::PALETTE_CLEAR.to_rgba();
             } else if (command.starts_with("font=")) {
                 return setFont(String(command.substr(5)));
             } else if (command.starts_with("directives=")) {
@@ -614,12 +614,12 @@ TextPainter::doRenderText(StringView s, TextPositioning const& position, bool re
         return std::unexpected(std::move(wrapped.error()));
     auto& lines = *wrapped;
 
-    int height = (lines.size() - 1) * m_renderSettings.line_spacing * m_renderSettings.font_size +
-                 m_renderSettings.font_size;
+    int height = (lines.size() - 1) * m_renderSettings.lineSpacing * m_renderSettings.fontSize +
+                 m_renderSettings.fontSize;
     if (position.vAnchor == VerticalAnchor::BottomAnchor)
-        pos[1] += (height - m_renderSettings.font_size);
+        pos[1] += (height - m_renderSettings.fontSize);
     else if (position.vAnchor == VerticalAnchor::VMidAnchor)
-        pos[1] += (height - m_renderSettings.font_size) / 2;
+        pos[1] += (height - m_renderSettings.fontSize) / 2;
 
     auto layout = [&](MeasureOnly measure) -> std::expected<RectF, StarException> {
         RectF bounds = RectF::with_size(pos, Vec2F());
@@ -629,7 +629,7 @@ TextPainter::doRenderText(StringView s, TextPositioning const& position, bool re
             if (!result)
                 return std::unexpected(std::move(result.error()));
             bounds.combine(*result);
-            pos[1] -= m_renderSettings.font_size * m_renderSettings.line_spacing;
+            pos[1] -= m_renderSettings.fontSize * m_renderSettings.lineSpacing;
             if (charLimit && charLimit->get() == 0)
                 break;
         }
@@ -710,7 +710,7 @@ TextPainter::doRenderLine(StringView text, TextPositioning const& position, Meas
         return true;
     };
 
-    auto processed = Text::process_text(text, text_callback, commands_callback);
+    auto processed = text::process_text(text, text_callback, commands_callback);
     if (!processed)
         return std::unexpected(std::move(processed.error()));
 
@@ -727,7 +727,7 @@ TextPainter::doRenderGlyph(String::Char c, TextPositioning const& position, bool
     if (!resolved)
         return std::unexpected(std::move(resolved.error()));
     auto const& font = resolved->get();
-    auto measured = font->width(c, m_renderSettings.font_size);
+    auto measured = font->width(c, m_renderSettings.fontSize);
     if (!measured)
         return std::unexpected(std::move(measured.error()));
     int width = *measured;
@@ -740,14 +740,14 @@ TextPainter::doRenderGlyph(String::Char c, TextPositioning const& position, bool
 
     float vOffset = 0;
     if (position.vAnchor == VerticalAnchor::VMidAnchor)
-        vOffset = -std::floor(static_cast<float>(m_renderSettings.font_size) / 2);
+        vOffset = -std::floor(static_cast<float>(m_renderSettings.fontSize) / 2);
     else if (position.vAnchor == VerticalAnchor::TopAnchor)
-        vOffset = -static_cast<float>(m_renderSettings.font_size);
+        vOffset = -static_cast<float>(m_renderSettings.fontSize);
 
     Vec2F pos = position.pos + Vec2F(hOffset, vOffset);
-    if (really_render && m_renderSettings.font_size) {
+    if (really_render && m_renderSettings.fontSize) {
         auto lookup = [&](Directives const& directives) {
-            return m_fontTextureGroup.glyph_texture(font, c, m_renderSettings.font_size,
+            return m_fontTextureGroup.glyph_texture(font, c, m_renderSettings.fontSize,
                                                     std::cref(directives),
                                                     GlyphDirectivePolicy::Text);
         };
@@ -759,9 +759,9 @@ TextPainter::doRenderGlyph(String::Char c, TextPositioning const& position, bool
                              Vec2F::round(point + glyph.offset), 1.0f, color, 0.0f);
         };
         bool has_shadow = m_renderSettings.shadow[3] > 0;
-        bool has_back = m_renderSettings.back_directives;
+        bool has_back = m_renderSettings.backDirectives;
         auto glyph =
-            lookup(has_back ? m_renderSettings.back_directives : m_renderSettings.directives);
+            lookup(has_back ? m_renderSettings.backDirectives : m_renderSettings.directives);
         if (!glyph)
             return std::unexpected(std::move(glyph.error()));
         if (has_shadow) {
@@ -777,7 +777,7 @@ TextPainter::doRenderGlyph(String::Char c, TextPositioning const& position, bool
             // Finish using the borrowed back entry before a distinct front lookup:
             // an insertion can relocate the cache.
             if (font != m_fontTextureGroup.m_emoji_font &&
-                !m_renderSettings.directives.equals(m_renderSettings.back_directives)) {
+                !m_renderSettings.directives.equals(m_renderSettings.backDirectives)) {
                 glyph = lookup(m_renderSettings.directives);
                 if (!glyph)
                     return std::unexpected(std::move(glyph.error()));
@@ -789,7 +789,7 @@ TextPainter::doRenderGlyph(String::Char c, TextPositioning const& position, bool
     }
 
     return RectF::with_size(pos, {static_cast<float>(width),
-                                  static_cast<int>(m_renderSettings.font_size)});
+                                  static_cast<int>(m_renderSettings.fontSize)});
 }
 
 void TextPainter::renderPrimitives() {

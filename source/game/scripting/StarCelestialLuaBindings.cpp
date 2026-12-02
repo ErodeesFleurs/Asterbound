@@ -144,8 +144,8 @@ import star.sky;
 
 namespace Star {
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_celestial_callbacks(Root& root,
-                                      std::shared_ptr<CelestialDatabase> celestial_database) {
+lua_bindings::make_celestial_callbacks(Root& root,
+                                       std::shared_ptr<CelestialDatabase> celestial_database) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -441,7 +441,7 @@ LuaBindings::make_celestial_callbacks(Root& root,
 }
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_celestial_callbacks(Root& root, Universe& universe) {
+lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
     auto created_callbacks = make_celestial_callbacks(root, universe.celestial_database());
     if (!created_callbacks)
         return std::unexpected(std::move(created_callbacks.error()));

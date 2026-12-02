@@ -39,7 +39,7 @@ template <typename Storage>
 struct SetStorageTypes {
     using key_compare = void;
     using value_compare = void;
-    using hasher = typename Storage::hasher;
+    using Hasher = typename Storage::hasher;
     using key_equal = typename Storage::key_equal;
 };
 
@@ -51,7 +51,7 @@ requires requires {
 struct SetStorageTypes<Storage> {
     using key_compare = typename Storage::key_compare;
     using value_compare = typename Storage::value_compare;
-    using hasher = void;
+    using Hasher = void;
     using key_equal = void;
 };
 
@@ -69,7 +69,8 @@ public:
     using allocator_type = typename Storage::allocator_type;
     using key_compare = typename SetStorageTypes<Storage>::key_compare;
     using value_compare = typename SetStorageTypes<Storage>::value_compare;
-    using hasher = typename SetStorageTypes<Storage>::hasher;
+    // NOLINTNEXTLINE(readability-identifier-naming): Unordered container alias.
+    using hasher = typename SetStorageTypes<Storage>::Hasher;
     using key_equal = typename SetStorageTypes<Storage>::key_equal;
 
     BasicSet() = default;
@@ -83,48 +84,48 @@ public:
     BasicSet& operator=(BasicSet&&) = default;
     template <typename... Args>
     requires(sizeof...(Args) > 0 && std::constructible_from<Storage, Args...>)
-    explicit BasicSet(Args&&... args) : m_storage(std::forward<Args>(args)...) {}
+    explicit BasicSet(Args&&... args) : storage_(std::forward<Args>(args)...) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel = Iterator,
               typename... Args>
     requires(std::is_constructible_v<value_type, std::iter_reference_t<Iterator>> &&
              std::constructible_from<Storage, Iterator, Sentinel, Args...>)
     BasicSet(Iterator first, Sentinel last, Args&&... args)
-        : m_storage(std::move(first), std::move(last), std::forward<Args>(args)...) {}
+        : storage_(std::move(first), std::move(last), std::forward<Args>(args)...) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel = Iterator,
               typename... Args>
     requires(std::is_constructible_v<value_type, std::iter_reference_t<Iterator>> &&
              !std::constructible_from<Storage, Iterator, Sentinel, Args...> &&
              std::constructible_from<Storage, Args...>)
     BasicSet(Iterator first, Sentinel last, Args&&... args)
-        : m_storage(std::forward<Args>(args)...) {
+        : storage_(std::forward<Args>(args)...) {
         insert_range(std::ranges::subrange(std::move(first), std::move(last)));
     }
     BasicSet(std::initializer_list<value_type> values)
     requires set_copyable_value<value_type>
-        : m_storage(values) {}
+        : storage_(values) {}
     template <typename... Args>
     requires(sizeof...(Args) > 0 && set_copyable_value<value_type> &&
              std::constructible_from<Storage, std::initializer_list<value_type>, Args...>)
     BasicSet(std::initializer_list<value_type> values, Args&&... args)
-        : m_storage(values, std::forward<Args>(args)...) {}
+        : storage_(values, std::forward<Args>(args)...) {}
     BasicSet(std::initializer_list<value_type> values, allocator_type const& allocator)
     requires(set_copyable_value<value_type> &&
              !std::constructible_from<Storage, std::initializer_list<value_type>,
                                       allocator_type const&> &&
              std::constructible_from<Storage, std::initializer_list<value_type>, size_type,
                                      allocator_type const&>)
-        : m_storage(values, size_type(0), allocator) {}
+        : storage_(values, size_type(0), allocator) {}
     BasicSet(BasicSet const& other, allocator_type const& allocator)
     requires(set_copyable_value<value_type> &&
              std::constructible_from<Storage, Storage const&, allocator_type const&>)
-        : m_storage(other.m_storage, allocator) {}
+        : storage_(other.storage_, allocator) {}
     BasicSet(BasicSet&& other, allocator_type const& allocator)
     requires std::constructible_from<Storage, Storage&&, allocator_type const&>
-        : m_storage(std::move(other.m_storage), allocator) {}
+        : storage_(std::move(other.storage_), allocator) {}
     BasicSet& operator=(std::initializer_list<value_type> values)
     requires set_copyable_value<value_type>
     {
-        m_storage = values;
+        storage_ = values;
         return *this;
     }
     template <typename Range>
@@ -133,35 +134,35 @@ public:
         return BasicSet(std::ranges::begin(range), std::ranges::end(range));
     }
 
-    iterator begin() noexcept(noexcept(m_storage.begin())) {
-        return m_storage.begin();
+    iterator begin() noexcept(noexcept(storage_.begin())) {
+        return storage_.begin();
     }
-    const_iterator begin() const noexcept(noexcept(m_storage.begin())) {
-        return m_storage.begin();
+    const_iterator begin() const noexcept(noexcept(storage_.begin())) {
+        return storage_.begin();
     }
-    const_iterator cbegin() const noexcept(noexcept(m_storage.cbegin())) {
-        return m_storage.cbegin();
+    const_iterator cbegin() const noexcept(noexcept(storage_.cbegin())) {
+        return storage_.cbegin();
     }
-    iterator end() noexcept(noexcept(m_storage.end())) {
-        return m_storage.end();
+    iterator end() noexcept(noexcept(storage_.end())) {
+        return storage_.end();
     }
-    const_iterator end() const noexcept(noexcept(m_storage.end())) {
-        return m_storage.end();
+    const_iterator end() const noexcept(noexcept(storage_.end())) {
+        return storage_.end();
     }
-    const_iterator cend() const noexcept(noexcept(m_storage.cend())) {
-        return m_storage.cend();
+    const_iterator cend() const noexcept(noexcept(storage_.cend())) {
+        return storage_.cend();
     }
-    bool empty() const noexcept(noexcept(m_storage.empty())) {
-        return m_storage.empty();
+    bool empty() const noexcept(noexcept(storage_.empty())) {
+        return storage_.empty();
     }
-    size_type size() const noexcept(noexcept(m_storage.size())) {
-        return m_storage.size();
+    size_type size() const noexcept(noexcept(storage_.size())) {
+        return storage_.size();
     }
-    void clear() noexcept(noexcept(m_storage.clear())) {
-        m_storage.clear();
+    void clear() noexcept(noexcept(storage_.clear())) {
+        storage_.clear();
     }
     void swap(BasicSet& other) noexcept(std::is_nothrow_swappable_v<Storage>) {
-        std::swap(m_storage, other.m_storage);
+        std::swap(storage_, other.storage_);
     }
 
     // Snapshots own their elements. Views borrow an lvalue owner and follow the
@@ -182,12 +183,12 @@ public:
     template <typename Key = key_type>
     requires set_lookup<Storage, Key>
     iterator find(Key const& key) & {
-        return m_storage.find(key);
+        return storage_.find(key);
     }
     template <typename Key = key_type>
     requires set_lookup<Storage const, Key>
     const_iterator find(Key const& key) const& {
-        return m_storage.find(key);
+        return storage_.find(key);
     }
     template <typename Key = key_type>
     iterator find(Key const&) && = delete;
@@ -207,22 +208,22 @@ public:
     std::pair<iterator, bool> insert(value_type const& value)
     requires set_copyable_value<value_type>
     {
-        return m_storage.insert(value);
+        return storage_.insert(value);
     }
     std::pair<iterator, bool> insert(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return m_storage.insert(std::move(value));
+        return storage_.insert(std::move(value));
     }
     iterator insert(const_iterator hint, value_type const& value)
     requires set_copyable_value<value_type>
     {
-        return m_storage.insert(hint, value);
+        return storage_.insert(hint, value);
     }
     iterator insert(const_iterator hint, value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return m_storage.insert(hint, std::move(value));
+        return storage_.insert(hint, std::move(value));
     }
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel = Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
@@ -237,27 +238,27 @@ public:
     template <typename... Args>
     requires std::constructible_from<value_type, Args...>
     auto emplace(Args&&... args) {
-        return m_storage.emplace(std::forward<Args>(args)...);
+        return storage_.emplace(std::forward<Args>(args)...);
     }
     template <typename... Args>
     requires std::constructible_from<value_type, Args...>
     iterator emplace_hint(const_iterator hint, Args&&... args) {
-        return m_storage.emplace_hint(hint, std::forward<Args>(args)...);
+        return storage_.emplace_hint(hint, std::forward<Args>(args)...);
     }
     iterator erase(const_iterator position) {
-        return m_storage.erase(position);
+        return storage_.erase(position);
     }
     iterator erase(const_iterator first, const_iterator last) {
-        return m_storage.erase(first, last);
+        return storage_.erase(first, last);
     }
     size_type erase(key_type const& key) {
-        return m_storage.erase(key);
+        return storage_.erase(key);
     }
     auto equal_range(key_type const& key) {
-        return m_storage.equal_range(key);
+        return storage_.equal_range(key);
     }
     auto equal_range(key_type const& key) const {
-        return m_storage.equal_range(key);
+        return storage_.equal_range(key);
     }
     bool add(value_type const& value)
     requires set_copyable_value<value_type>
@@ -284,15 +285,15 @@ public:
     template <typename Range>
     requires set_source<Range, value_type>
     void insert_range(Range&& range) {
-        if (aliases(range))
+        if (aliases_(range))
             return;
-        if constexpr (requires { m_storage.insert_range(std::forward<Range>(range)); }) {
-            m_storage.insert_range(std::forward<Range>(range));
+        if constexpr (requires { storage_.insert_range(std::forward<Range>(range)); }) {
+            storage_.insert_range(std::forward<Range>(range));
         } else if constexpr (std::ranges::common_range<Range>) {
-            m_storage.insert(std::ranges::begin(range), std::ranges::end(range));
+            storage_.insert(std::ranges::begin(range), std::ranges::end(range));
         } else {
             for (auto&& value : range)
-                m_storage.emplace(std::forward<decltype(value)>(value));
+                storage_.emplace(std::forward<decltype(value)>(value));
         }
     }
     template <typename Range>
@@ -307,8 +308,8 @@ public:
         if constexpr (std::ranges::common_range<Range> &&
                       (std::same_as<std::ranges::iterator_t<Range>, iterator> ||
                        std::same_as<std::ranges::iterator_t<Range>, const_iterator>)) {
-            if (aliases(range)) {
-                m_storage.erase(std::ranges::begin(range), std::ranges::end(range));
+            if (aliases_(range)) {
+                storage_.erase(std::ranges::begin(range), std::ranges::end(range));
                 return;
             }
         }
@@ -335,42 +336,42 @@ public:
     {
         if (empty())
             return std::unexpected(SetException("last called on empty set"));
-        return std::expected<value_type, StarException>(std::in_place, *last_position());
+        return std::expected<value_type, StarException>(std::in_place, *last_position_());
     }
     std::optional<value_type> maybe_last() const
     requires set_copyable_value<value_type>
     {
         if (empty())
             return {};
-        return std::optional<value_type>(std::in_place, *last_position());
+        return std::optional<value_type>(std::in_place, *last_position_());
     }
     [[nodiscard]] std::expected<value_type, StarException> take_first()
     requires std::is_constructible_v<value_type, value_type&&>
     {
         if (empty())
             return std::unexpected(SetException("take_first called on empty set"));
-        return take_at(begin());
+        return take_at_(begin());
     }
     std::optional<value_type> maybe_take_first()
     requires std::is_constructible_v<value_type, value_type&&>
     {
         if (empty())
             return {};
-        return std::optional<value_type>(std::in_place, extract_at(begin()));
+        return std::optional<value_type>(std::in_place, extract_at_(begin()));
     }
     [[nodiscard]] std::expected<value_type, StarException> take_last()
     requires std::is_constructible_v<value_type, value_type&&>
     {
         if (empty())
             return std::unexpected(SetException("take_last called on empty set"));
-        return take_at(last_position());
+        return take_at_(last_position_());
     }
     std::optional<value_type> maybe_take_last()
     requires std::is_constructible_v<value_type, value_type&&>
     {
         if (empty())
             return {};
-        return std::optional<value_type>(std::in_place, extract_at(last_position()));
+        return std::optional<value_type>(std::in_place, extract_at_(last_position_()));
     }
     bool has_intersection(BasicSet const& other) const {
         return std::ranges::any_of(other,
@@ -380,15 +381,15 @@ public:
     requires set_copyable_value<value_type>
     {
         if constexpr (!std::is_void_v<key_compare>) {
-            if (compatible_order(other))
-                return intersection(other, m_storage.key_comp());
+            if (compatible_order_(other))
+                return intersection(other, storage_.key_comp());
             // Normalize only an incompatible ordering; the usual standard comparator
             // path keeps its linear merge and does not allocate a second input tree.
-            BasicSet normalized(other.begin(), other.end(), m_storage.key_comp(),
-                                m_storage.get_allocator());
-            return intersection(normalized, m_storage.key_comp());
+            BasicSet normalized(other.begin(), other.end(), storage_.key_comp(),
+                                storage_.get_allocator());
+            return intersection(normalized, storage_.key_comp());
         } else {
-            auto result = empty_like();
+            auto result = empty_like_();
             for (auto const& value : other)
                 if (contains(value))
                     result.add(value);
@@ -399,13 +400,13 @@ public:
     requires set_copyable_value<value_type>
     {
         if constexpr (!std::is_void_v<key_compare>) {
-            if (compatible_order(other))
-                return difference(other, m_storage.key_comp());
-            BasicSet normalized(other.begin(), other.end(), m_storage.key_comp(),
-                                m_storage.get_allocator());
-            return difference(normalized, m_storage.key_comp());
+            if (compatible_order_(other))
+                return difference(other, storage_.key_comp());
+            BasicSet normalized(other.begin(), other.end(), storage_.key_comp(),
+                                storage_.get_allocator());
+            return difference(normalized, storage_.key_comp());
         } else {
-            auto result = empty_like();
+            auto result = empty_like_();
             for (auto const& value : *this)
                 if (!other.contains(value))
                     result.add(value);
@@ -418,7 +419,7 @@ public:
     requires(!std::is_void_v<key_compare> && set_copyable_value<value_type> &&
              std::predicate<Compare&, value_type const&, value_type const&>)
     BasicSet intersection(BasicSet const& other, Compare compare) const {
-        auto result = empty_like();
+        auto result = empty_like_();
         std::ranges::set_intersection(*this, other, std::inserter(result, result.end()),
                                       std::move(compare));
         return result;
@@ -427,7 +428,7 @@ public:
     requires(!std::is_void_v<key_compare> && set_copyable_value<value_type> &&
              std::predicate<Compare&, value_type const&, value_type const&>)
     BasicSet difference(BasicSet const& other, Compare compare) const {
-        auto result = empty_like();
+        auto result = empty_like_();
         std::ranges::set_difference(*this, other, std::inserter(result, result.end()),
                                     std::move(compare));
         return result;
@@ -435,115 +436,115 @@ public:
     BasicSet combination(BasicSet const& other) const
     requires set_copyable_value<value_type>
     {
-        BasicSet result(*this, m_storage.get_allocator());
+        BasicSet result(*this, storage_.get_allocator());
         result.insert_range(other);
         return result;
     }
     bool operator==(BasicSet const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
 
     auto lower_bound(key_type const& key)
     requires requires(Storage& storage) { storage.lower_bound(key); }
     {
-        return m_storage.lower_bound(key);
+        return storage_.lower_bound(key);
     }
     auto lower_bound(key_type const& key) const
     requires requires(Storage const& storage) { storage.lower_bound(key); }
     {
-        return m_storage.lower_bound(key);
+        return storage_.lower_bound(key);
     }
     auto upper_bound(key_type const& key)
     requires requires(Storage& storage) { storage.upper_bound(key); }
     {
-        return m_storage.upper_bound(key);
+        return storage_.upper_bound(key);
     }
     auto upper_bound(key_type const& key) const
     requires requires(Storage const& storage) { storage.upper_bound(key); }
     {
-        return m_storage.upper_bound(key);
+        return storage_.upper_bound(key);
     }
     auto key_comp() const
     requires requires(Storage const& storage) { storage.key_comp(); }
     {
-        return m_storage.key_comp();
+        return storage_.key_comp();
     }
     auto value_comp() const
     requires requires(Storage const& storage) { storage.value_comp(); }
     {
-        return m_storage.value_comp();
+        return storage_.value_comp();
     }
     auto rbegin()
     requires requires(Storage& storage) { storage.rbegin(); }
     {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     auto rbegin() const
     requires requires(Storage const& storage) { storage.rbegin(); }
     {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     auto rend()
     requires requires(Storage& storage) { storage.rend(); }
     {
-        return m_storage.rend();
+        return storage_.rend();
     }
     auto rend() const
     requires requires(Storage const& storage) { storage.rend(); }
     {
-        return m_storage.rend();
+        return storage_.rend();
     }
     void reserve(size_type capacity)
     requires requires(Storage& storage) { storage.reserve(capacity); }
     {
-        m_storage.reserve(capacity);
+        storage_.reserve(capacity);
     }
     void rehash(size_type buckets)
     requires requires(Storage& storage) { storage.rehash(buckets); }
     {
-        m_storage.rehash(buckets);
+        storage_.rehash(buckets);
     }
     auto hash_function() const
     requires requires(Storage const& storage) { storage.hash_function(); }
     {
-        return m_storage.hash_function();
+        return storage_.hash_function();
     }
     auto key_eq() const
     requires requires(Storage const& storage) { storage.key_eq(); }
     {
-        return m_storage.key_eq();
+        return storage_.key_eq();
     }
     auto get_allocator() const {
-        return m_storage.get_allocator();
+        return storage_.get_allocator();
     }
     auto max_size() const
     requires requires(Storage const& storage) { storage.max_size(); }
     {
-        return m_storage.max_size();
+        return storage_.max_size();
     }
     auto bucket_count() const
     requires requires(Storage const& storage) { storage.bucket_count(); }
     {
-        return m_storage.bucket_count();
+        return storage_.bucket_count();
     }
     auto load_factor() const
     requires requires(Storage const& storage) { storage.load_factor(); }
     {
-        return m_storage.load_factor();
+        return storage_.load_factor();
     }
     auto max_load_factor() const
     requires requires(Storage const& storage) { storage.max_load_factor(); }
     {
-        return m_storage.max_load_factor();
+        return storage_.max_load_factor();
     }
     void max_load_factor(float factor)
     requires requires(Storage& storage) { storage.max_load_factor(factor); }
     {
-        m_storage.max_load_factor(factor);
+        storage_.max_load_factor(factor);
     }
 private:
     template <std::ranges::input_range Range>
-    bool aliases(Range& range) const {
+    bool aliases_(Range& range) const {
         if constexpr (std::same_as<std::remove_cvref_t<Range>, BasicSet>)
             if (std::addressof(range) == this)
                 return true;
@@ -559,7 +560,7 @@ private:
         }
         return false;
     }
-    auto last_position() {
+    auto last_position_() {
         if constexpr (std::bidirectional_iterator<iterator>)
             return std::prev(end());
         else {
@@ -569,7 +570,7 @@ private:
             return last;
         }
     }
-    auto last_position() const {
+    auto last_position_() const {
         if constexpr (std::bidirectional_iterator<const_iterator>)
             return std::prev(end());
         else {
@@ -579,36 +580,34 @@ private:
             return last;
         }
     }
-    value_type extract_at(iterator position) {
-        if constexpr (requires { m_storage.extract_value(position); }) {
-            return m_storage.extract_value(position);
+    value_type extract_at_(iterator position) {
+        if constexpr (requires { storage_.extract_value(position); }) {
+            return storage_.extract_value(position);
         } else {
-            auto node = m_storage.extract(position);
+            auto node = storage_.extract(position);
             return std::move(node.value());
         }
     }
-    std::expected<value_type, StarException> take_at(iterator position) {
-        if constexpr (requires { m_storage.extract(position); }) {
-            auto node = m_storage.extract(position);
+    std::expected<value_type, StarException> take_at_(iterator position) {
+        if constexpr (requires { storage_.extract(position); }) {
+            auto node = storage_.extract(position);
             return std::expected<value_type, StarException>(std::in_place, std::move(node.value()));
         } else {
-            return extract_at(position);
+            return extract_at_(position);
         }
     }
-    BasicSet empty_like() const {
+    BasicSet empty_like_() const {
         if constexpr (!std::is_void_v<key_compare>)
-            return BasicSet(m_storage.key_comp(), m_storage.get_allocator());
+            return BasicSet(storage_.key_comp(), storage_.get_allocator());
         else {
-            BasicSet result(size_type(0), m_storage.hash_function(), m_storage.key_eq(),
-                            m_storage.get_allocator());
-            if constexpr (requires {
-                              result.m_storage.max_load_factor(m_storage.max_load_factor());
-                          })
-                result.m_storage.max_load_factor(m_storage.max_load_factor());
+            BasicSet result(size_type(0), storage_.hash_function(), storage_.key_eq(),
+                            storage_.get_allocator());
+            if constexpr (requires { result.storage_.max_load_factor(storage_.max_load_factor()); })
+                result.storage_.max_load_factor(storage_.max_load_factor());
             return result;
         }
     }
-    bool compatible_order(BasicSet const& other) const
+    bool compatible_order_(BasicSet const& other) const
     requires(!std::is_void_v<key_compare>)
     {
         if constexpr (std::same_as<key_compare, std::less<key_type>> ||
@@ -618,12 +617,12 @@ private:
             return true;
         else {
             if constexpr (std::equality_comparable<key_compare>)
-                if (m_storage.key_comp() == other.m_storage.key_comp())
+                if (storage_.key_comp() == other.storage_.key_comp())
                     return true;
-            return std::ranges::is_sorted(other, m_storage.key_comp());
+            return std::ranges::is_sorted(other, storage_.key_comp());
         }
     }
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <typename Value, typename Compare = std::less<Value>,
@@ -637,20 +636,20 @@ template <typename Value, typename Hash = ValueHash<Value>, typename Equals = st
 using StableHashSet = BasicSet<std::unordered_set<Value, Hash, Equals, Allocator>>;
 
 template <typename Container>
-using set_output_result = optional_diagnostic_result<typename Container::value_type>;
+using SetOutputResult = OptionalDiagnosticResult<typename Container::value_type>;
 
 template <set_container Container>
 void write_text(TextBuffer& output, Container const& set)
-requires std::same_as<set_output_result<Container>, void>;
+requires std::same_as<SetOutputResult<Container>, void>;
 
 template <set_container Container>
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,
                                                             Container const& set)
-requires std::same_as<set_output_result<Container>, std::expected<void, StarException>>;
+requires std::same_as<SetOutputResult<Container>, std::expected<void, StarException>>;
 
 template <set_container Container>
 void write_text(TextBuffer& output, Container const& set)
-requires std::same_as<set_output_result<Container>, void>
+requires std::same_as<SetOutputResult<Container>, void>
 {
     output.push_back('(');
     for (auto i = set.begin(); i != set.end(); ++i) {
@@ -664,7 +663,7 @@ requires std::same_as<set_output_result<Container>, void>
 template <set_container Container>
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,
                                                             Container const& set)
-requires std::same_as<set_output_result<Container>, std::expected<void, StarException>>
+requires std::same_as<SetOutputResult<Container>, std::expected<void, StarException>>
 {
     output.push_back('(');
     for (auto i = set.begin(); i != set.end(); ++i) {

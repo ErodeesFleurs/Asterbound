@@ -206,7 +206,7 @@ requires std::invocable<KindFor&, Vec2I const&, typename Tiles::Tile const&> &&
                                     -> std::expected<bool, StarException> {
                                     if (std::invoke(kind_for, pos, tile) == CollisionKind::Null)
                                         return predicate(CollisionBlock::null_block(pos));
-                                    if constexpr (Star::debug_enabled)
+                                    if constexpr (Star::DEBUG_ENABLED)
                                         Star::star_assert_failed(!tile.collision_cache_dirty);
                                     for (auto const& block : tile.collision_cache) {
                                         auto matched = predicate(block);

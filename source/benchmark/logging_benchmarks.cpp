@@ -24,9 +24,9 @@ constexpr std::size_t capture_capacity = batch_size * caller_count;
 constexpr std::string_view space = "logging-benchmark-space";
 constexpr Star::Vec4B color{17, 43, 127, 255};
 
-static_assert(batch_size <= Star::SpatialLogger::max_lines &&
-              batch_size <= Star::SpatialLogger::max_points &&
-              batch_size <= Star::SpatialLogger::max_text);
+static_assert(batch_size <= Star::SpatialLogger::MAX_LINES &&
+              batch_size <= Star::SpatialLogger::MAX_POINTS &&
+              batch_size <= Star::SpatialLogger::MAX_TEXT);
 
 std::array<std::string, batch_size> fixture() {
     std::array<std::string, batch_size> messages;
@@ -384,7 +384,7 @@ void spatial_append_drain(benchmark::State& state, bool observed) {
 void spatial_capacity(benchmark::State& state) {
     Star::SpatialLogger logger;
     logger.set_observed(true);
-    for (std::size_t i = 0; i != Star::SpatialLogger::max_points; ++i)
+    for (std::size_t i = 0; i != Star::SpatialLogger::MAX_POINTS; ++i)
         logger.log_point(space, Star::Vec2F{static_cast<float>(i), -1.0f}, color);
     std::uint64_t batches = 0;
     for (auto _ : state) {
@@ -394,10 +394,10 @@ void spatial_capacity(benchmark::State& state) {
         ++batches;
     }
     auto points = logger.get_points(space, true);
-    bool valid = points.size() == Star::SpatialLogger::max_points;
+    bool valid = points.size() == Star::SpatialLogger::MAX_POINTS;
     auto appended = batches * batch_size;
     auto initial_remaining =
-        appended < Star::SpatialLogger::max_points ? Star::SpatialLogger::max_points - appended : 0;
+        appended < Star::SpatialLogger::MAX_POINTS ? Star::SpatialLogger::MAX_POINTS - appended : 0;
     if (valid) {
         for (std::size_t i = 0; i != points.size(); ++i) {
             auto expected =

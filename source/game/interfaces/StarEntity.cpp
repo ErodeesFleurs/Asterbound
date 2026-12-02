@@ -200,12 +200,12 @@ EntityDamageTeam Entity::getTeam() const {
 
 bool Entity::inWorld() const {
     if (m_world) {
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((m_world && m_entityId != null_entity_id && m_entityMode));
         }
         return true;
     } else {
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((!m_world && m_entityId == null_entity_id && !m_entityMode));
         }
         return false;

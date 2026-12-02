@@ -54,17 +54,17 @@ public:
     // then seeks and calls read/write partial, then restores the file position,
     // and is not thread safe.
     [[nodiscard]] virtual std::expected<std::size_t, StarException>
-    read_absolute(StreamOffset read_position, std::span<char> data);
+    read_absolute(StreamOffset readPosition, std::span<char> data);
     [[nodiscard]] virtual std::expected<std::size_t, StarException>
-    write_absolute(StreamOffset write_position, std::span<char const> data);
+    write_absolute(StreamOffset writePosition, std::span<char const> data);
 
     // Full operations report short transfers, including a distinct EOF error.
     [[nodiscard]] virtual std::expected<void, StarException> read_full(std::span<char> data);
     [[nodiscard]] virtual std::expected<void, StarException> write_full(std::span<char const> data);
     [[nodiscard]] virtual std::expected<void, StarException>
-    read_full_absolute(StreamOffset read_position, std::span<char> data);
+    read_full_absolute(StreamOffset readPosition, std::span<char> data);
     [[nodiscard]] virtual std::expected<void, StarException>
-    write_full_absolute(StreamOffset write_position, std::span<char const> data);
+    write_full_absolute(StreamOffset writePosition, std::span<char const> data);
 
     // Default implementation only accepts the current mode.
     [[nodiscard]] virtual std::expected<void, StarException> open(IOMode mode);
@@ -100,14 +100,14 @@ public:
     [[nodiscard]] std::expected<void, StarException> write_bytes(ByteArray const& p);
 
     [[nodiscard]] std::expected<ByteArray, StarException>
-    read_bytes_absolute(StreamOffset read_position, std::size_t size);
+    read_bytes_absolute(StreamOffset readPosition, std::size_t size);
 protected:
     void set_mode(IOMode mode);
 
     IODevice(IODevice const&);
     IODevice& operator=(IODevice const&);
 private:
-    std::atomic<IOMode> m_mode;
+    std::atomic<IOMode> mode_;
 };
 
 inline IOMode operator|(IOMode a, IOMode b) {
@@ -119,19 +119,19 @@ inline bool operator&(IOMode a, IOMode b) {
 }
 
 inline IOMode IODevice::mode() const {
-    return m_mode;
+    return mode_;
 }
 
 inline bool IODevice::is_open() const {
-    return m_mode != IOMode::Closed;
+    return mode_ != IOMode::Closed;
 }
 
 inline bool IODevice::is_readable() const {
-    return m_mode & IOMode::Read;
+    return mode_ & IOMode::Read;
 }
 
 inline bool IODevice::is_writable() const {
-    return m_mode & IOMode::Write;
+    return mode_ & IOMode::Write;
 }
 }  // namespace Star
 

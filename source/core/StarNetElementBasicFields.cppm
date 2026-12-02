@@ -44,9 +44,9 @@ public:
                               std::nullopt) override;
 
     // Values are never interpolated, but they will be delayed for the given
-    // interpolation_time.
+    // interpolationTime passed to read_net_delta().
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -56,10 +56,10 @@ public:
                                                               NetCompatibilityRules rules) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 protected:
     [[nodiscard]] virtual std::expected<void, StarException> read_data(DataStream& ds,
@@ -69,19 +69,19 @@ protected:
 
     virtual void updated();
     bool has_updated() const {
-        return m_updated;
+        return updated_;
     }
     // Publish the newest queued value without notifying consumers.
     bool flush_interpolated_value();
 private:
-    T const& wire_value() const&;
-    void mark_local_update();
+    T const& wire_value_() const&;
+    void mark_local_update_();
 
-    std::optional<std::reference_wrapper<NetElementVersion const>> m_net_version = std::nullopt;
-    std::uint64_t m_latest_update_version = 0;
-    T m_value = T();
-    bool m_updated = false;
-    std::optional<Deque<std::pair<float, T>>> m_pending_interpolated_values;
+    std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
+    std::uint64_t latestUpdateVersion_ = 0;
+    T value_ = T();
+    bool updated_ = false;
+    std::optional<Deque<std::pair<float, T>>> pendingInterpolatedValues_;
 };
 
 template <typename T>
@@ -138,7 +138,7 @@ public:
 
     // Ignore all the existing ocurrences
     void ignore_occurrences();
-    void set_ignore_occurrences_on_net_load(bool ignore_occurrences_on_net_load);
+    void set_ignore_occurrences_on_net_load(bool ignoreOccurrencesOnNetLoad);
 
     [[nodiscard]] std::expected<void, StarException> net_load(DataStream& ds,
                                                               NetCompatibilityRules rules) override;
@@ -150,8 +150,8 @@ private:
     using NetElementUInt::push;
     using NetElementUInt::update;
 
-    std::uint64_t m_pulled_occurrences = 0;
-    bool m_ignore_occurrences_on_net_load = false;
+    std::uint64_t pulledOccurrences_ = 0;
+    bool ignoreOccurrencesOnNetLoad_ = false;
 };
 
 template <typename T>
@@ -182,24 +182,24 @@ public:
     NetElementCustomData(
         std::function<std::expected<void, StarException>(DataStream&, T&)> reader,
         std::function<std::expected<void, StarException>(DataStream&, T const&)> writer)
-        : m_reader(std::move(reader)),
-          m_writer(std::move(writer)) {}
+        : reader_(std::move(reader)),
+          writer_(std::move(writer)) {}
 protected:
     [[nodiscard]] std::expected<void, StarException> read_data(DataStream& ds,
                                                                T& v) const override {
-        if (!m_reader)
+        if (!reader_)
             return std::unexpected(StarException("Missing NetElementData reader"));
-        return m_reader(ds, v);
+        return reader_(ds, v);
     }
     [[nodiscard]] std::expected<void, StarException> write_data(DataStream& ds,
                                                                 T const& v) const override {
-        if (!m_writer)
+        if (!writer_)
             return std::unexpected(StarException("Missing NetElementData writer"));
-        return m_writer(ds, v);
+        return writer_(ds, v);
     }
 private:
-    std::function<std::expected<void, StarException>(DataStream&, T&)> m_reader;
-    std::function<std::expected<void, StarException>(DataStream&, T const&)> m_writer;
+    std::function<std::expected<void, StarException>(DataStream&, T&)> reader_;
+    std::function<std::expected<void, StarException>(DataStream&, T const&)> writer_;
 };
 
 using NetElementString = NetElementData<String>;
@@ -207,61 +207,61 @@ using NetElementBytes = NetElementData<ByteArray>;
 
 template <typename T>
 T const& NetElementBasicField<T>::get() const {
-    return m_value;
+    return value_;
 }
 
 template <typename T>
-T const& NetElementBasicField<T>::wire_value() const& {
-    return m_pending_interpolated_values && !m_pending_interpolated_values->empty()
-               ? m_pending_interpolated_values->back().second
-               : m_value;
+T const& NetElementBasicField<T>::wire_value_() const& {
+    return pendingInterpolatedValues_ && !pendingInterpolatedValues_->empty()
+               ? pendingInterpolatedValues_->back().second
+               : value_;
 }
 
 template <typename T>
 void NetElementBasicField<T>::set(T const& value) {
-    if (!(m_value == value))
+    if (!(value_ == value))
         push(value);
 }
 
 template <typename T>
 void NetElementBasicField<T>::push(T value) {
-    m_value = std::move(value);
-    mark_local_update();
+    value_ = std::move(value);
+    mark_local_update_();
 }
 
 template <typename T>
-void NetElementBasicField<T>::mark_local_update() {
+void NetElementBasicField<T>::mark_local_update_() {
     updated();
-    m_latest_update_version = m_net_version ? m_net_version->get().current() : 0;
-    if (m_pending_interpolated_values)
-        m_pending_interpolated_values->clear();
+    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    if (pendingInterpolatedValues_)
+        pendingInterpolatedValues_->clear();
 }
 
 template <typename T>
 bool NetElementBasicField<T>::pull_updated() {
-    return std::exchange(m_updated, false);
+    return std::exchange(updated_, false);
 }
 
 template <typename T>
 template <typename Mutator>
 requires net_field_mutator<Mutator, T>
 void NetElementBasicField<T>::update(Mutator&& mutator) {
-    if (mutator(m_value))
-        mark_local_update();
+    if (mutator(value_))
+        mark_local_update_();
 }
 
 template <typename T>
 void NetElementBasicField<T>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
-    m_net_version = version;
-    m_latest_update_version = 0;
+    netVersion_ = version;
+    latestUpdateVersion_ = 0;
 }
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException>
 NetElementBasicField<T>::enable_net_interpolation(float) {
-    if (!m_pending_interpolated_values)
-        m_pending_interpolated_values.emplace();
+    if (!pendingInterpolatedValues_)
+        pendingInterpolatedValues_.emplace();
     return {};
 }
 
@@ -274,25 +274,25 @@ NetElementBasicField<T>::disable_net_interpolation() {
 
 template <typename T>
 bool NetElementBasicField<T>::flush_interpolated_value() {
-    if (!m_pending_interpolated_values)
+    if (!pendingInterpolatedValues_)
         return false;
-    bool had_value = !m_pending_interpolated_values->empty();
-    if (had_value)
-        m_value = std::move(m_pending_interpolated_values->back().second);
-    m_pending_interpolated_values.reset();
-    return had_value;
+    bool hadValue = !pendingInterpolatedValues_->empty();
+    if (hadValue)
+        value_ = std::move(pendingInterpolatedValues_->back().second);
+    pendingInterpolatedValues_.reset();
+    return hadValue;
 }
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException>
 NetElementBasicField<T>::tick_net_interpolation(float dt) {
-    if (m_pending_interpolated_values) {
-        for (auto& p : *m_pending_interpolated_values)
+    if (pendingInterpolatedValues_) {
+        for (auto& p : *pendingInterpolatedValues_)
             p.first -= dt;
-        while (!m_pending_interpolated_values->empty() &&
-               m_pending_interpolated_values->front().first <= 0.0f) {
-            m_value = std::move(m_pending_interpolated_values->front().second);
-            m_pending_interpolated_values->pop_front();
+        while (!pendingInterpolatedValues_->empty() &&
+               pendingInterpolatedValues_->front().first <= 0.0f) {
+            value_ = std::move(pendingInterpolatedValues_->front().second);
+            pendingInterpolatedValues_->pop_front();
             updated();
         }
     }
@@ -304,7 +304,7 @@ template <typename T>
 NetElementBasicField<T>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return {};
-    return write_data(ds, wire_value());
+    return write_data(ds, wire_value_());
 }
 
 template <typename T>
@@ -313,27 +313,27 @@ NetElementBasicField<T>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     {
-        auto result = read_data(ds, m_value);
+        auto result = read_data(ds, value_);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    m_latest_update_version = m_net_version ? m_net_version->get().current() : 0;
+    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
     updated();
-    if (m_pending_interpolated_values)
-        m_pending_interpolated_values->clear();
+    if (pendingInterpolatedValues_)
+        pendingInterpolatedValues_->clear();
     return {};
 }
 
 template <typename T>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementBasicField<T>::write_net_delta(DataStream& ds, std::uint64_t from_version,
+NetElementBasicField<T>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                                          NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return false;
-    if (m_latest_update_version < from_version)
+    if (latestUpdateVersion_ < fromVersion)
         return false;
 
-    auto result = write_data(ds, wire_value());
+    auto result = write_data(ds, wire_value_());
     if (!result)
         return std::unexpected(std::move(result.error()));
 
@@ -342,7 +342,7 @@ NetElementBasicField<T>::write_net_delta(DataStream& ds, std::uint64_t from_vers
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::read_net_delta(DataStream& ds, float interpolation_time,
+NetElementBasicField<T>::read_net_delta(DataStream& ds, float interpolationTime,
                                         NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
@@ -352,24 +352,24 @@ NetElementBasicField<T>::read_net_delta(DataStream& ds, float interpolation_time
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    m_latest_update_version = m_net_version ? m_net_version->get().current() : 0;
+    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
     // A non-forward step replaces the visible value and cancels queued steps.
-    if (m_pending_interpolated_values && interpolation_time > 0.0f &&
-        (m_pending_interpolated_values->empty() ||
-         interpolation_time >= m_pending_interpolated_values->back().first)) {
-        m_pending_interpolated_values->emplace_back(interpolation_time, std::move(t));
+    if (pendingInterpolatedValues_ && interpolationTime > 0.0f &&
+        (pendingInterpolatedValues_->empty() ||
+         interpolationTime >= pendingInterpolatedValues_->back().first)) {
+        pendingInterpolatedValues_->emplace_back(interpolationTime, std::move(t));
         return {};
     }
-    m_value = std::move(t);
-    if (m_pending_interpolated_values)
-        m_pending_interpolated_values->clear();
+    value_ = std::move(t);
+    if (pendingInterpolatedValues_)
+        pendingInterpolatedValues_->clear();
     updated();
     return {};
 }
 
 template <typename T>
 void NetElementBasicField<T>::updated() {
-    m_updated = true;
+    updated_ = true;
 }
 
 template <typename T>

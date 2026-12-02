@@ -160,16 +160,16 @@ std::expected<void, StarException> Stagehand::init_script(World& world) {
     };
     if (auto result = add("stagehand", make_stagehand_callbacks()); !result)
         return result;
-    if (auto result = add("config", LuaBindings::makeConfigCallbacks(
+    if (auto result = add("config", lua_bindings::makeConfigCallbacks(
                                         [this](String const& name, Json const& default_value) {
                                             return m_config.query(name, default_value);
                                         }));
         !result)
         return result;
-    if (auto result = add("entity", LuaBindings::makeEntityCallbacks(*this)); !result)
+    if (auto result = add("entity", lua_bindings::makeEntityCallbacks(*this)); !result)
         return result;
     if (auto result =
-            add("behavior", LuaBindings::make_behavior_callbacks(root(), script.behaviors));
+            add("behavior", lua_bindings::make_behavior_callbacks(root(), script.behaviors));
         !result)
         return result;
     return run_script([&] { return script.init(world); });

@@ -9,13 +9,13 @@ namespace Star {
 template <typename T>
 struct AlgorithmResultInfo {
     using value_type = T;
-    static constexpr bool is_fallible = false;
+    static constexpr bool IS_FALLIBLE = false;
 };
 
 template <typename T>
 struct AlgorithmResultInfo<std::expected<T, StarException>> {
     using value_type = T;
-    static constexpr bool is_fallible = true;
+    static constexpr bool IS_FALLIBLE = true;
 };
 
 template <typename Function, typename... Args>
@@ -25,13 +25,13 @@ template <typename Function, typename... Args>
 concept algorithm_predicate =
     algorithm_invocable<Function, Args...> &&
     ((!AlgorithmResultInfo<
-          std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::is_fallible &&
+          std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::IS_FALLIBLE &&
       requires(Function&& function, Args&&... args) {
           static_cast<bool>(
               std::invoke(std::forward<Function>(function), std::forward<Args>(args)...));
       }) ||
      (AlgorithmResultInfo<
-          std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::is_fallible &&
+          std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::IS_FALLIBLE &&
       requires(Function&& function, Args&&... args) {
           static_cast<bool>(
               *std::invoke(std::forward<Function>(function), std::forward<Args>(args)...));
@@ -63,13 +63,13 @@ concept algorithm_merge_target =
 template <typename Target, typename Source>
 requires algorithm_merge_target<Target, Source>
 [[nodiscard]] auto map_merge(Target& target, Source const& source, bool overwrite = false) {
-    using insertion = std::remove_cvref_t<decltype(target.insert(*std::ranges::begin(source)))>;
-    constexpr bool fallible = AlgorithmResultInfo<insertion>::is_fallible;
-    using result_type = std::conditional_t<fallible, std::expected<bool, StarException>, bool>;
+    using Insertion = std::remove_cvref_t<decltype(target.insert(*std::ranges::begin(source)))>;
+    constexpr bool FALLIBLE = AlgorithmResultInfo<Insertion>::IS_FALLIBLE;
+    using result_type = std::conditional_t<FALLIBLE, std::expected<bool, StarException>, bool>;
     bool disjoint = true;
     for (auto const& entry : source) {
         auto inserted = target.insert(entry);
-        if constexpr (fallible) {
+        if constexpr (FALLIBLE) {
             if (!inserted)
                 return result_type(std::unexpected(std::move(inserted.error())));
             if (!static_cast<bool>(inserted->second)) {
@@ -122,27 +122,27 @@ concept algorithm_erase_target =
         { container.erase(position) } -> std::same_as<std::ranges::iterator_t<Container>>;
     };
 
-namespace AlgorithmDetail {
+namespace algorithm_detail {
 
 // Immediate erase is intentional: callbacks can observe each destruction and
 // size change, and a checked failure leaves exactly the processed prefix.
 template <bool keep, typename Container, typename Predicate>
 requires algorithm_erase_target<Container, Predicate>
 [[nodiscard]] auto erase_matching(Container& container, Predicate&& predicate) {
-    using invocation = std::remove_cvref_t<
+    using Invocation = std::remove_cvref_t<
         std::invoke_result_t<Predicate&, std::ranges::range_reference_t<Container>>>;
-    constexpr bool fallible = AlgorithmResultInfo<invocation>::is_fallible;
-    using result_type = std::conditional_t<fallible, std::expected<void, StarException>, void>;
+    constexpr bool FALLIBLE = AlgorithmResultInfo<Invocation>::IS_FALLIBLE;
+    using result_type = std::conditional_t<FALLIBLE, std::expected<void, StarException>, void>;
     auto position = std::ranges::begin(container);
     while (position != std::ranges::end(container)) {
-        if constexpr (fallible && requires { predicate == nullptr; }) {
+        if constexpr (FALLIBLE && requires { predicate == nullptr; }) {
             if (predicate == nullptr)
                 return result_type(
                     std::unexpected(StarException("Cannot invoke an empty erase predicate")));
         }
         auto decision = std::invoke(predicate, *position);
         bool accepted;
-        if constexpr (fallible) {
+        if constexpr (FALLIBLE) {
             if (!decision)
                 return result_type(std::unexpected(std::move(decision.error())));
             accepted = static_cast<bool>(*decision);
@@ -154,22 +154,22 @@ requires algorithm_erase_target<Container, Predicate>
         else
             ++position;
     }
-    if constexpr (fallible)
+    if constexpr (FALLIBLE)
         return result_type();
 }
 
-}  // namespace AlgorithmDetail
+}  // namespace algorithm_detail
 
 template <typename Container, typename Predicate>
 requires algorithm_erase_target<Container, Predicate>
 [[nodiscard]] auto filter(Container& container, Predicate&& predicate) {
-    return AlgorithmDetail::erase_matching<true>(container, std::forward<Predicate>(predicate));
+    return algorithm_detail::erase_matching<true>(container, std::forward<Predicate>(predicate));
 }
 
 template <typename Container, typename Predicate>
 requires algorithm_erase_target<Container, Predicate>
 [[nodiscard]] auto erase_if(Container& container, Predicate&& predicate) {
-    return AlgorithmDetail::erase_matching<false>(container, std::forward<Predicate>(predicate));
+    return algorithm_detail::erase_matching<false>(container, std::forward<Predicate>(predicate));
 }
 
 template <typename Container, typename Getter>
@@ -178,7 +178,7 @@ concept algorithm_key_source = requires(Container& container, std::size_t index)
     container[index];
 } && algorithm_invocable<Getter&, decltype(std::declval<Container&>()[std::size_t{}])>;
 
-namespace AlgorithmDetail {
+namespace algorithm_detail {
 
 // Indexed proxies must become logical values before sorting the key cache.
 // Keep range metadata lazy: indexed-only containers need no iterators.
@@ -197,11 +197,11 @@ struct SortKeyValue<Container, Key> {
     using value_type = std::ranges::range_value_t<Container>;
 };
 
-}  // namespace AlgorithmDetail
+}  // namespace algorithm_detail
 
 template <typename Container, typename Getter>
 requires algorithm_key_source<Container, Getter>
-using algorithm_sort_key = typename AlgorithmDetail::SortKeyValue<
+using AlgorithmSortKey = typename algorithm_detail::SortKeyValue<
     Container,
     typename AlgorithmResultInfo<std::remove_cvref_t<std::invoke_result_t<
         Getter&, decltype(std::declval<Container&>()[std::size_t{}])>>>::value_type>::value_type;
@@ -209,42 +209,42 @@ using algorithm_sort_key = typename AlgorithmDetail::SortKeyValue<
 template <typename Container, typename Getter>
 concept algorithm_key_sortable =
     algorithm_key_source<Container, Getter> &&
-    std::is_object_v<algorithm_sort_key<Container, Getter>> &&
-    std::is_move_constructible_v<algorithm_sort_key<Container, Getter>> &&
-    std::is_move_assignable_v<algorithm_sort_key<Container, Getter>> &&
+    std::is_object_v<AlgorithmSortKey<Container, Getter>> &&
+    std::is_move_constructible_v<AlgorithmSortKey<Container, Getter>> &&
+    std::is_move_assignable_v<AlgorithmSortKey<Container, Getter>> &&
     requires(Container& container, std::size_t index,
-             algorithm_sort_key<Container, Getter> const& left,
-             algorithm_sort_key<Container, Getter> const& right) {
+             AlgorithmSortKey<Container, Getter> const& left,
+             AlgorithmSortKey<Container, Getter> const& right) {
         static_cast<bool>(left < right);
         std::ranges::swap(container[index], container[index]);
     } &&
     (!AlgorithmResultInfo<std::remove_cvref_t<
-         decltype(std::declval<algorithm_sort_key<Container, Getter> const&>() <
-                  std::declval<algorithm_sort_key<Container, Getter> const&>())>>::is_fallible);
+         decltype(std::declval<AlgorithmSortKey<Container, Getter> const&>() <
+                  std::declval<AlgorithmSortKey<Container, Getter> const&>())>>::IS_FALLIBLE);
 
-namespace AlgorithmDetail {
+namespace algorithm_detail {
 
 // Snapshot every key once, before reordering any values. Keys remain owned even
 // when getters return references; later getter calls can mutate their sources.
 template <bool stable, typename Container, typename Getter>
 requires algorithm_key_sortable<Container, Getter>
 [[nodiscard]] auto sort_by_key(Container& container, Getter&& getter) {
-    using invocation =
+    using Invocation =
         std::remove_cvref_t<std::invoke_result_t<Getter&, decltype(container[std::size_t{}])>>;
-    constexpr bool fallible = AlgorithmResultInfo<invocation>::is_fallible;
-    using result_type = std::conditional_t<fallible, std::expected<void, StarException>, void>;
-    using entry_type = std::pair<algorithm_sort_key<Container, Getter>, std::size_t>;
+    constexpr bool FALLIBLE = AlgorithmResultInfo<Invocation>::IS_FALLIBLE;
+    using result_type = std::conditional_t<FALLIBLE, std::expected<void, StarException>, void>;
+    using EntryType = std::pair<AlgorithmSortKey<Container, Getter>, std::size_t>;
     std::size_t count = container.size();
     if (count <= 1) {
-        if constexpr (fallible)
+        if constexpr (FALLIBLE)
             return result_type();
         else
             return;
     }
-    std::vector<entry_type> work;
+    std::vector<EntryType> work;
     work.reserve(count);
     for (std::size_t index = 0; index < count; ++index) {
-        if constexpr (fallible) {
+        if constexpr (FALLIBLE) {
             if constexpr (requires { getter == nullptr; }) {
                 if (getter == nullptr)
                     return result_type(
@@ -258,7 +258,7 @@ requires algorithm_key_sortable<Container, Getter>
             work.emplace_back(std::invoke(getter, container[index]), index);
         }
     }
-    auto compare = [](entry_type const& left, entry_type const& right) {
+    auto compare = [](EntryType const& left, EntryType const& right) {
         return static_cast<bool>(left.first < right.first);
     };
     if constexpr (stable)
@@ -279,32 +279,32 @@ requires algorithm_key_sortable<Container, Getter>
         }
         work[current].second = current;
     }
-    if constexpr (fallible)
+    if constexpr (FALLIBLE)
         return result_type();
 }
 
-}  // namespace AlgorithmDetail
+}  // namespace algorithm_detail
 
 template <typename Container, typename Getter>
 requires algorithm_key_sortable<Container, Getter>
 [[nodiscard]] auto sort_by_key(Container& container, Getter&& getter) {
-    return AlgorithmDetail::sort_by_key<false>(container, std::forward<Getter>(getter));
+    return algorithm_detail::sort_by_key<false>(container, std::forward<Getter>(getter));
 }
 
 template <typename Container, typename Getter>
 requires algorithm_key_sortable<Container, Getter>
 [[nodiscard]] auto stable_sort_by_key(Container& container, Getter&& getter) {
-    return AlgorithmDetail::sort_by_key<true>(container, std::forward<Getter>(getter));
+    return algorithm_detail::sort_by_key<true>(container, std::forward<Getter>(getter));
 }
 
 template <typename Range>
 requires std::ranges::input_range<Range>
-using algorithm_source_reference =
+using AlgorithmSourceReference =
     decltype(std::forward_like<Range>(*std::ranges::begin(std::declval<Range&>())));
 
 template <typename Invocation>
-using algorithm_insert_value =
-    std::conditional_t<AlgorithmResultInfo<std::remove_cvref_t<Invocation>>::is_fallible,
+using AlgorithmInsertValue =
+    std::conditional_t<AlgorithmResultInfo<std::remove_cvref_t<Invocation>>::IS_FALLIBLE,
                        std::add_rvalue_reference_t<typename AlgorithmResultInfo<
                            std::remove_cvref_t<Invocation>>::value_type>,
                        Invocation>;
@@ -316,35 +316,35 @@ concept algorithm_insert_target =
 template <typename OutContainer, typename InContainer, typename Function>
 concept algorithm_transform_target =
     std::ranges::input_range<InContainer> &&
-    algorithm_invocable<Function&, algorithm_source_reference<InContainer>> &&
-    algorithm_insert_target<OutContainer, algorithm_insert_value<std::invoke_result_t<
-                                              Function&, algorithm_source_reference<InContainer>>>>;
+    algorithm_invocable<Function&, AlgorithmSourceReference<InContainer>> &&
+    algorithm_insert_target<OutContainer, AlgorithmInsertValue<std::invoke_result_t<
+                                              Function&, AlgorithmSourceReference<InContainer>>>>;
 
 // Source and destination must not alias. On failure, retain the inserted prefix
 // and any source mutations/moves already performed by the callback.
 template <typename OutContainer, typename InContainer, typename Function>
 requires algorithm_transform_target<OutContainer, InContainer, Function>
 [[nodiscard]] auto transform_into(OutContainer& output, InContainer&& input, Function&& function) {
-    using invocation = std::invoke_result_t<Function&, algorithm_source_reference<InContainer>>;
-    using insertion =
-        decltype(output.insert(output.end(), std::declval<algorithm_insert_value<invocation>>()));
-    constexpr bool callback_fallible =
-        AlgorithmResultInfo<std::remove_cvref_t<invocation>>::is_fallible;
-    constexpr bool insert_fallible =
-        AlgorithmResultInfo<std::remove_cvref_t<insertion>>::is_fallible;
-    constexpr bool fallible = callback_fallible || insert_fallible;
-    using result_type = std::conditional_t<fallible, std::expected<void, StarException>, void>;
+    using Invocation = std::invoke_result_t<Function&, AlgorithmSourceReference<InContainer>>;
+    using Insertion =
+        decltype(output.insert(output.end(), std::declval<AlgorithmInsertValue<Invocation>>()));
+    constexpr bool CALLBACK_FALLIBLE =
+        AlgorithmResultInfo<std::remove_cvref_t<Invocation>>::IS_FALLIBLE;
+    constexpr bool INSERT_FALLIBLE =
+        AlgorithmResultInfo<std::remove_cvref_t<Insertion>>::IS_FALLIBLE;
+    constexpr bool FALLIBLE = CALLBACK_FALLIBLE || INSERT_FALLIBLE;
+    using result_type = std::conditional_t<FALLIBLE, std::expected<void, StarException>, void>;
     for (auto&& element : input) {
-        if constexpr (fallible && requires { function == nullptr; }) {
+        if constexpr (FALLIBLE && requires { function == nullptr; }) {
             if (function == nullptr)
                 return result_type(
                     std::unexpected(StarException("Cannot invoke an empty transform callback")));
         }
-        if constexpr (callback_fallible) {
+        if constexpr (CALLBACK_FALLIBLE) {
             auto value = std::invoke(function, std::forward_like<InContainer>(element));
             if (!value)
                 return result_type(std::unexpected(std::move(value.error())));
-            if constexpr (insert_fallible) {
+            if constexpr (INSERT_FALLIBLE) {
                 auto inserted = output.insert(output.end(), std::move(*value));
                 if (!inserted)
                     return result_type(std::unexpected(std::move(inserted.error())));
@@ -352,7 +352,7 @@ requires algorithm_transform_target<OutContainer, InContainer, Function>
                 output.insert(output.end(), std::move(*value));
             }
         } else {
-            if constexpr (insert_fallible) {
+            if constexpr (INSERT_FALLIBLE) {
                 auto inserted =
                     output.insert(output.end(),
                                   std::invoke(function, std::forward_like<InContainer>(element)));
@@ -364,7 +364,7 @@ requires algorithm_transform_target<OutContainer, InContainer, Function>
             }
         }
     }
-    if constexpr (fallible)
+    if constexpr (FALLIBLE)
         return result_type();
 }
 
@@ -379,9 +379,9 @@ requires algorithm_transform_target<OutContainer, InContainer, Function> &&
                       })
             output.reserve(std::ranges::size(input));
     }
-    using status = decltype(Star::transform_into(output, std::forward<InContainer>(input),
+    using Status = decltype(Star::transform_into(output, std::forward<InContainer>(input),
                                                  std::forward<Function>(function)));
-    if constexpr (std::is_void_v<status>) {
+    if constexpr (std::is_void_v<Status>) {
         Star::transform_into(output, std::forward<InContainer>(input),
                              std::forward<Function>(function));
         return output;
@@ -418,7 +418,7 @@ public:
     requires std::is_constructible_v<Function, Callback&&>
     explicit ScopeExit(Callback&& callback) noexcept(
         std::is_nothrow_constructible_v<Function, Callback&&>)
-        : m_callback(std::forward<Callback>(callback)) {}
+        : callback_(std::forward<Callback>(callback)) {}
 
     ScopeExit(ScopeExit const&) = delete;
     ScopeExit& operator=(ScopeExit const&) = delete;
@@ -426,20 +426,20 @@ public:
 
     ScopeExit(ScopeExit&& other) noexcept(std::is_nothrow_constructible_v<Function, Function&&>)
     requires std::is_constructible_v<Function, Function&&>
-        : m_callback(std::move(other.m_callback)),
-          m_active(std::exchange(other.m_active, false)) {}
+        : callback_(std::move(other.callback_)),
+          active_(std::exchange(other.active_, false)) {}
 
     ~ScopeExit() noexcept {
-        if (m_active)
-            std::invoke(m_callback);
+        if (active_)
+            std::invoke(callback_);
     }
 
     void release() noexcept {
-        m_active = false;
+        active_ = false;
     }
 private:
-    Function m_callback;
-    bool m_active = true;
+    Function callback_;
+    bool active_ = true;
 };
 
 template <typename Function>
@@ -450,7 +450,7 @@ requires requires(Function&& function) {
     return ScopeExit<std::decay_t<Function>>(std::forward<Function>(function));
 }
 
-namespace AlgorithmDetail {
+namespace algorithm_detail {
 
 template <typename T>
 struct FunctionTraits {};
@@ -462,101 +462,100 @@ struct FunctionTraits<T> : FunctionTraits<decltype(&T::operator())> {};
 template <typename Return, typename... Args>
 struct FunctionSignature {
     using result_type = Return;
-    using argument_types = std::tuple<Args...>;
-    static constexpr std::size_t arity = sizeof...(Args);
+    using ArgumentTypes = std::tuple<Args...>;
+    static constexpr std::size_t ARITY = sizeof...(Args);
 
     template <std::size_t index>
-    requires(index < arity)
-    using argument_type = std::tuple_element_t<index, argument_types>;
+    requires(index < ARITY)
+    using argument_type = std::tuple_element_t<index, ArgumentTypes>;
 };
 
-template <typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return(Args...) noexcept(is_noexcept)> : FunctionSignature<Return, Args...> {
-};
+template <typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return(Args...) noexcept(isNoexcept)> : FunctionSignature<Return, Args...> {};
 
-template <typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (*)(Args...) noexcept(is_noexcept)>
+template <typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (*)(Args...) noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {};
 
 template <typename Return, typename... Args>
 struct FunctionTraits<std::function<Return(Args...)>> : FunctionSignature<Return, Args...> {};
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner&;
+    using OwnerType = Owner&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const&;
+    using OwnerType = Owner const&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) volatile noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) volatile noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner volatile&;
+    using OwnerType = Owner volatile&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const volatile noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const volatile noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const volatile&;
+    using OwnerType = Owner const volatile&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) & noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) & noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner&;
+    using OwnerType = Owner&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const & noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const & noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const&;
+    using OwnerType = Owner const&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) volatile & noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) volatile & noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner volatile&;
+    using OwnerType = Owner volatile&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const volatile & noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const volatile & noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const volatile&;
+    using OwnerType = Owner const volatile&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) && noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) && noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner&&;
+    using OwnerType = Owner&&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const && noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const && noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const&&;
+    using OwnerType = Owner const&&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) volatile && noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) volatile && noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner volatile&&;
+    using OwnerType = Owner volatile&&;
 };
 
-template <typename Owner, typename Return, typename... Args, bool is_noexcept>
-struct FunctionTraits<Return (Owner::*)(Args...) const volatile && noexcept(is_noexcept)>
+template <typename Owner, typename Return, typename... Args, bool isNoexcept>
+struct FunctionTraits<Return (Owner::*)(Args...) const volatile && noexcept(isNoexcept)>
     : FunctionSignature<Return, Args...> {
-    using owner_type = Owner const volatile&&;
+    using OwnerType = Owner const volatile&&;
 };
 
-}  // namespace AlgorithmDetail
+}  // namespace algorithm_detail
 
 template <typename Function>
-struct FunctionTraits : AlgorithmDetail::FunctionTraits<std::remove_cvref_t<Function>> {};
+struct FunctionTraits : algorithm_detail::FunctionTraits<std::remove_cvref_t<Function>> {};
 
 }  // namespace Star
 

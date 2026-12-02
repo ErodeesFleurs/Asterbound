@@ -28,7 +28,7 @@ std::string summary_bytes(Star::ExceptionSummary const& summary) {
     std::string output = std::format("{};", static_cast<int>(summary.kind));
     for (auto const* field :
          {&summary.category, &summary.reason, &summary.operation, &summary.asset,
-          &summary.asset_provider, &summary.patch, &summary.patch_provider})
+          &summary.assetProvider, &summary.patch, &summary.patchProvider})
         append_field(output, *field);
     output += std::format("{};", summary.locations.size());
     for (auto const& location : summary.locations) {
@@ -51,9 +51,9 @@ Star::ExceptionSummary replacement_summary() {
     summary.kind = Star::ExceptionSummaryKind::Resource;
     summary.operation = "load";
     summary.asset = "/fixture.asset";
-    summary.asset_provider = "base";
+    summary.assetProvider = "base";
     summary.patch = "/fixture.patch";
-    summary.patch_provider = "mod";
+    summary.patchProvider = "mod";
     summary.locations.push_back({"/fixture.lua", 17, "scripts"});
     summary.locations.push_back({"/caller.lua", 29, "scripts"});
     return summary;

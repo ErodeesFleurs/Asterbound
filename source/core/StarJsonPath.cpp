@@ -7,7 +7,7 @@ import star.json_extra;
 import star.lexical_cast;
 import star.json_path;
 
-namespace Star::JsonPath {
+namespace Star::json_path {
 
 std::expected<TypeHint, StarException> parse_pointer(String& buffer, String const& path,
                                                      Utf8Cursor& cursor) {
@@ -130,4 +130,4 @@ std::expected<TypeHint, StarException> parse_query_path(String& buffer, String c
     }
     return hint;
 }
-}  // namespace Star::JsonPath
+}  // namespace Star::json_path

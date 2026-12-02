@@ -811,7 +811,7 @@ const GameTestRegistration stored_function_duplicate(
         auto duplicate_text = std::string_view(duplicate.error().what());
         fixture.check(duplicate_summary.asset == second.utf8(),
                       "duplicate identifies the second declaration's asset");
-        fixture.check(duplicate_summary.asset_provider.contains("stored-function-test-provider"),
+        fixture.check(duplicate_summary.assetProvider.contains("stored-function-test-provider"),
                       "duplicate identifies its provider");
         fixture.check(duplicate_text.contains("'sample' defined twice"), duplicate_text);
         fixture.check(!duplicate_text.contains("Each point must be a list of size 2"),
@@ -833,7 +833,7 @@ const GameTestRegistration stored_function_duplicate(
         auto invalid_text = std::string_view(invalid.error().what());
         fixture.check(invalid_summary.asset == second.utf8(),
                       "descriptor error identifies the defining asset");
-        fixture.check(invalid_summary.asset_provider.contains("stored-function-test-provider"),
+        fixture.check(invalid_summary.assetProvider.contains("stored-function-test-provider"),
                       "descriptor error identifies its provider");
         fixture.check(invalid_text.contains("'invalid'"), invalid_text);
         fixture.check(invalid_text.contains("Each point must be a list of size 2"),
@@ -1382,13 +1382,13 @@ isolationLua(Root& root, bool utilities = false) {
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = LuaBindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::makeRootCallbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);
     if (utilities) {
         auto utilityCallbacks =
-            LuaBindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
+            lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
         if (!utilityCallbacks)
             return std::unexpected(std::move(utilityCallbacks.error()));
         (*lua)->add_callbacks("sb", *utilityCallbacks);
@@ -1605,7 +1605,7 @@ const GameTestRegistration
         auto const public_key = root.identity().public_key();
         std::string_view message("identity\0regression", sizeof("identity\0regression") - 1);
         auto signature = root.identity().sign(std::span<char const>(message));
-        EXPECT_TRUE(Curve25519::verify(signature, public_key, std::span<char const>(message)));
+        EXPECT_TRUE(curve25519::verify(signature, public_key, std::span<char const>(message)));
         ASSERT_TRUE(root.reload());
         EXPECT_EQ(root.identity().public_key(), public_key);
         EXPECT_EQ(root.identity().sign(std::span<char const>(message)), signature);
@@ -2351,22 +2351,22 @@ const GameTestRegistration signed_broadcast_lifecycle(
             constexpr std::string_view prefix("\0Broadcast\0", sizeof("\0Broadcast\0") - 1);
             if (!wire.starts_with(prefix))
                 continue;
-            ASSERT_EQ(wire.size(), prefix.size() + Curve25519::signature_size + outbound.size());
-            EXPECT_EQ(wire.substr(prefix.size() + Curve25519::signature_size), outbound);
-            auto verifier = Curve25519::Verifier::create(key);
+            ASSERT_EQ(wire.size(), prefix.size() + curve25519::SIGNATURE_SIZE + outbound.size());
+            EXPECT_EQ(wire.substr(prefix.size() + curve25519::SIGNATURE_SIZE), outbound);
+            auto verifier = curve25519::Verifier::create(key);
             ASSERT_TRUE(verifier);
             EXPECT_TRUE(
                 verifier->verify(std::span<char const>(
-                                     wire.substr(prefix.size(), Curve25519::signature_size)),
+                                     wire.substr(prefix.size(), curve25519::SIGNATURE_SIZE)),
                                  std::span<char const>(outbound)));
             ++outbound_count;
         }
         EXPECT_EQ(outbound_count, 1u);
-        Curve25519::SecretKey replacement_seed{};
+        curve25519::SecretKey replacement_seed{};
         replacement_seed[0] = 71;
-        auto replacement = Curve25519::KeySet::from_seed(replacement_seed);
+        auto replacement = curve25519::KeySet::from_seed(replacement_seed);
         ASSERT_TRUE(replacement) << replacement.error().what();
-        auto make_packet = [&](Curve25519::KeySet const& signer, bool legacy) {
+        auto make_packet = [&](curve25519::KeySet const& signer, bool legacy) {
             std::string_view payload("signed\0payload", sizeof("signed\0payload") - 1);
             auto signature = signer.sign(std::span<char const>(payload));
             std::string wire = legacy ? std::string("data\0voice\0", sizeof("data\0voice\0") - 1)
@@ -2684,7 +2684,7 @@ const GameTestRegistration
         ASSERT_TRUE(configuration) << configuration.error().what();
         ASSERT_TRUE((*configuration)->set_path("safe.luaHttp.trustedSites", JsonArray{}));
         auto session = std::make_shared<LuaHttpSession>(**root);
-        auto callbacks = LuaBindings::make_http_callbacks(session, true);
+        auto callbacks = lua_bindings::make_http_callbacks(session, true);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         auto engine = LuaEngine::create();
         ASSERT_TRUE(engine) << engine.error().what();
@@ -2820,9 +2820,9 @@ const GameTestRegistration
         ASSERT_FALSE(*unexpected_connection);
 
         session = std::make_shared<LuaHttpSession>(**root);
-        auto live_callbacks = LuaBindings::make_http_callbacks(session, true);
+        auto live_callbacks = lua_bindings::make_http_callbacks(session, true);
         ASSERT_TRUE(live_callbacks) << live_callbacks.error().what();
-        ASSERT_TRUE(context->set_path("http", lua_nil));
+        ASSERT_TRUE(context->set_path("http", LUA_NIL));
         ASSERT_TRUE(context->set_callbacks("http", *live_callbacks));
         ASSERT_TRUE(session->set_approval_available(true));
         ASSERT_TRUE(
@@ -4256,9 +4256,9 @@ const GameTestRegistration statistics_catalog_lazy_errors(
                 return;
             }
             auto summary = result.error().diagnostic_summary();
-            if (summary->asset != path || !summary->asset_provider.contains(old_source.utf8()) ||
-                !summary->asset_provider.contains("CatalogOriginalProvider") ||
-                summary->asset_provider.contains("CatalogReplacementProvider"))
+            if (summary->asset != path || !summary->assetProvider.contains(old_source.utf8()) ||
+                !summary->assetProvider.contains("CatalogOriginalProvider") ||
+                summary->assetProvider.contains("CatalogReplacementProvider"))
                 fixture.check(false,
                               Star::format("'{}' should report the original asset and provider: {}",
                                            path, result.error().what()));
@@ -4634,8 +4634,8 @@ void check_status_catalog_error(GameTest& fixture, StarException const& error,
                                 String const& overlay, std::string_view path,
                                 std::string_view reason) {
     auto const& summary = *error.diagnostic_summary();
-    fixture.check(summary.asset == path && summary.asset_provider.contains(overlay.utf8()) &&
-                      summary.asset_provider.contains("StatusCatalogFixture"),
+    fixture.check(summary.asset == path && summary.assetProvider.contains(overlay.utf8()) &&
+                      summary.assetProvider.contains("StatusCatalogFixture"),
                   error.what());
     fixture.check(error.what().contains(reason),
                   Star::format("Expected {} in diagnostic: {}", reason, error.what()));
@@ -4954,7 +4954,7 @@ const GameTestRegistration status_lua_codec(
         if (!check_status_catalog_result(engine, "create Lua engine"))
             return;
         auto context = (*engine)->create_context();
-        auto callbacks = LuaBindings::make_status_controller_callbacks(status);
+        auto callbacks = lua_bindings::make_status_controller_callbacks(status);
         if (!check_status_catalog_result(context, "create status Lua context") ||
             !check_status_catalog_result(callbacks, "make status Lua callbacks") ||
             !check_status_catalog_result(context->set_callbacks("status", *callbacks),
@@ -5415,12 +5415,12 @@ const GameTestRegistration status_metadata_wire(
         Json config = JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
                                  {"appliesEnvironmentStatusEffects", false},
                                  {"appliesWeatherStatusEffects", false}};
-        auto const existing = NetCompatibilityRules(open_protocol_version);
+        auto const existing = NetCompatibilityRules(OPEN_PROTOCOL_VERSION);
         auto const negotiated = existing.with_status_effect_names(true);
         fixture.check(negotiated != existing && negotiated.version() == existing.version(),
                       "same-version transport rules distinguish recipients which negotiated names");
         for (auto rules : {negotiated, existing, NetCompatibilityRules(21u),
-                           NetCompatibilityRules(legacy_version).with_status_effect_names(true)}) {
+                           NetCompatibilityRules(LEGACY_VERSION).with_status_effect_names(true)}) {
             bool named = rules == negotiated;
             NetElementVersion clock;
             auto sender = StatusController::create(**root, config);
@@ -7471,7 +7471,7 @@ const GameTestRegistration
             auto const& drawable = portrait->front();
             ASSERT_TRUE(drawable.is_image());
             auto const& path = drawable.image_part().image;
-            EXPECT_EQ(path.base_path, "/appearance-probe.png");
+            EXPECT_EQ(path.basePath, "/appearance-probe.png");
             EXPECT_EQ(path.directives.empty(), colors == source_pixels);
             auto bounds = drawable.bound_box(**metadata, false);
             ASSERT_TRUE(bounds) << bounds.error().what();
@@ -7806,15 +7806,15 @@ const GameTestRegistration
                 auto animator = std::move(*created);
                 auto callbacks =
                     scripted
-                        ? LuaBindings::make_scripted_animator_callbacks(*animator,
-                                                                        [](String const&,
-                                                                           Json const& fallback)
-                                                                            -> std::expected<
-                                                                                Json,
-                                                                                StarException> {
-                                                                            return fallback;
-                                                                        })
-                        : LuaBindings::make_networked_animator_callbacks(*animator);
+                        ? lua_bindings::make_scripted_animator_callbacks(*animator,
+                                                                         [](String const&,
+                                                                            Json const& fallback)
+                                                                             -> std::expected<
+                                                                                 Json,
+                                                                                 StarException> {
+                                                                             return fallback;
+                                                                         })
+                        : lua_bindings::make_networked_animator_callbacks(*animator);
                 ASSERT_TRUE(callbacks) << callbacks.error().what();
                 auto engine = LuaEngine::create();
                 ASSERT_TRUE(engine) << engine.error().what();
@@ -8794,7 +8794,7 @@ const GameTestRegistration hudWorldViews(
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto context = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = LuaBindings::makeWorldCallbacks(root, **world);
+        auto callbacks = lua_bindings::makeWorldCallbacks(root, **world);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("world", *callbacks));
         ASSERT_TRUE(context->set("firstId", (*first)->entityId()));

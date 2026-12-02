@@ -15,34 +15,34 @@ namespace Star {
 // through entry-point teardown without a dynamically initialized global owner.
 struct DbgHelpLock {
     void lock() {
-        AcquireSRWLockExclusive(&native_lock);
+        AcquireSRWLockExclusive(&nativeLock);
     }
 
     bool try_lock() noexcept {
-        return TryAcquireSRWLockExclusive(&native_lock);
+        return TryAcquireSRWLockExclusive(&nativeLock);
     }
 
     void unlock() {
-        ReleaseSRWLockExclusive(&native_lock);
+        ReleaseSRWLockExclusive(&nativeLock);
     }
 
-    SRWLOCK native_lock = SRWLOCK_INIT;
+    SRWLOCK nativeLock = SRWLOCK_INIT;
 };
 static_assert(std::is_trivially_destructible_v<DbgHelpLock>);
-static constinit DbgHelpLock dbg_help_lock;
-// Protected by dbg_help_lock; overlapping explicit owners share one session.
-static constinit std::size_t diagnostics_owners = 0;
+static constinit DbgHelpLock gDbgHelpLock;
+// Protected by gDbgHelpLock; overlapping explicit owners share one session.
+static constinit std::size_t gDiagnosticsOwners = 0;
 
-bool try_write_minidump(DWORD thread_id, EXCEPTION_POINTERS& exception) noexcept {
+bool try_write_minidump(DWORD threadId, EXCEPTION_POINTERS& exception) noexcept {
     // The interrupted thread could itself hold this lock. Never wait on it.
-    std::unique_lock lock(dbg_help_lock, std::try_to_lock);
+    std::unique_lock lock(gDbgHelpLock, std::try_to_lock);
     if (!lock)
         return false;
     auto file = CreateFileW(L"starbound.dmp", GENERIC_WRITE, FILE_SHARE_READ, nullptr,
                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return false;
-    MINIDUMP_EXCEPTION_INFORMATION info{thread_id, &exception, FALSE};
+    MINIDUMP_EXCEPTION_INFORMATION info{threadId, &exception, FALSE};
     auto written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
                                      MiniDumpNormal, &info, nullptr, nullptr);
     return CloseHandle(file) && written;
@@ -50,39 +50,39 @@ bool try_write_minidump(DWORD thread_id, EXCEPTION_POINTERS& exception) noexcept
 
 std::expected<NativeRuntime, StarException> NativeRuntime::create(StandardStreams streams) {
     if (streams == StandardStreams::Optional) {
-        auto prepared = prepare_standard_streams();
+        auto prepared = prepare_standard_streams_();
         if (!prepared)
             return std::unexpected(std::move(prepared.error()));
     }
-    WSADATA wsa_data;
-    auto status = WSAStartup(MAKEWORD(2, 2), &wsa_data);
+    WSADATA wsaData;
+    auto status = WSAStartup(MAKEWORD(2, 2), &wsaData);
     if (status != 0)
         return std::unexpected(StarException(Star::format("WSAStartup failed: {}", status), false));
 
-    std::optional<DWORD> symbol_error;
+    std::optional<DWORD> symbolError;
     {
-        std::lock_guard lock(dbg_help_lock);
-        if (diagnostics_owners == 0) {
+        std::lock_guard lock(gDbgHelpLock);
+        if (gDiagnosticsOwners == 0) {
             DWORD options = SymGetOptions();
             SymSetOptions(options | SYMOPT_LOAD_LINES);
             if (!SymInitialize(GetCurrentProcess(), nullptr, TRUE))
-                symbol_error = GetLastError();
+                symbolError = GetLastError();
         }
-        if (!symbol_error)
-            ++diagnostics_owners;
+        if (!symbolError)
+            ++gDiagnosticsOwners;
     }
-    if (symbol_error) {
+    if (symbolError) {
         WSACleanup();
         return std::unexpected(
-            StarException(Star::format("SymInitialize failed: {}", *symbol_error), false));
+            StarException(Star::format("SymInitialize failed: {}", *symbolError), false));
     }
     return std::expected<NativeRuntime, StarException>(std::in_place, ConstructionKey{});
 }
 
 NativeRuntime::~NativeRuntime() {
     {
-        std::lock_guard lock(dbg_help_lock);
-        if (--diagnostics_owners == 0)
+        std::lock_guard lock(gDbgHelpLock);
+        if (--gDiagnosticsOwners == 0)
             SymCleanup(GetCurrentProcess());
     }
     WSACleanup();
@@ -106,7 +106,7 @@ static ModuleReference reference_module(std::uintptr_t address) {
     return module;
 }
 
-NativeStack::Module NativeStack::describe_module(std::uintptr_t base) {
+NativeStack::Module NativeStack::describe_module_(std::uintptr_t base) {
     auto const& dos = *reinterpret_cast<IMAGE_DOS_HEADER const*>(base);
     auto const& headers = *reinterpret_cast<IMAGE_NT_HEADERS const*>(base + dos.e_lfanew);
     std::array<wchar_t, 32768> path;
@@ -137,25 +137,25 @@ static std::string module_path_utf8(std::wstring const& path) {
 }
 
 NativeStack NativeStack::capture() {
-    std::array<void*, stack_limit> addresses;
+    std::array<void*, STACK_LIMIT> addresses;
     auto count =
         CaptureStackBackTrace(1, static_cast<DWORD>(addresses.size()), addresses.data(), nullptr);
     NativeStack stack;
-    stack.m_frames.reserve(count);
+    stack.frames_.reserve(count);
     for (USHORT i = 0; i < count; ++i) {
         auto address = reinterpret_cast<std::uintptr_t>(addresses[i]);
         auto index = std::numeric_limits<std::size_t>::max();
         if (auto reference = reference_module(address)) {
             auto base = reinterpret_cast<std::uintptr_t>(reference.get());
-            auto found = std::ranges::find(stack.m_modules, base, &Module::base);
-            if (found == stack.m_modules.end()) {
-                index = stack.m_modules.size();
-                stack.m_modules.push_back(describe_module(base));
+            auto found = std::ranges::find(stack.modules_, base, &Module::base);
+            if (found == stack.modules_.end()) {
+                index = stack.modules_.size();
+                stack.modules_.push_back(describe_module_(base));
             } else {
-                index = static_cast<std::size_t>(found - stack.m_modules.begin());
+                index = static_cast<std::size_t>(found - stack.modules_.begin());
             }
         }
-        stack.m_frames.push_back({address, index});
+        stack.frames_.push_back({address, index});
     }
     return stack;
 }
@@ -167,43 +167,43 @@ void NativeStack::append_to(TextBuffer& output) const {
         bool matches;
     };
     std::vector<CurrentModule> current;
-    current.reserve(m_modules.size());
-    for (auto const& captured : m_modules) {
+    current.reserve(modules_.size());
+    for (auto const& captured : modules_) {
         auto reference = reference_module(captured.base);
         auto matches = reference && !captured.path.empty() &&
                        reinterpret_cast<std::uintptr_t>(reference.get()) == captured.base &&
-                       captured == describe_module(captured.base);
+                       captured == describe_module_(captured.base);
         current.emplace_back(std::move(reference), module_path_utf8(captured.path), matches);
     }
     HANDLE process = GetCurrentProcess();
     // A last module reference can run DLL teardown. Declare the DbgHelp guard
     // after current so the guard is gone when those references are released.
-    std::lock_guard lock(dbg_help_lock);
-    for (std::size_t i = 0; i < m_modules.size(); ++i) {
-        if (!current[i].matches || diagnostics_owners == 0) {
+    std::lock_guard lock(gDbgHelpLock);
+    for (std::size_t i = 0; i < modules_.size(); ++i) {
+        if (!current[i].matches || gDiagnosticsOwners == 0) {
             current[i].matches = false;
             continue;
         }
-        auto const& captured = m_modules[i];
-        IMAGEHLP_MODULE64 symbol_module{};
-        symbol_module.SizeOfStruct = sizeof(symbol_module);
-        current[i].matches = SymGetModuleInfo64(process, captured.base, &symbol_module) &&
-                             symbol_module.BaseOfImage == captured.base &&
-                             symbol_module.ImageSize == captured.image_size &&
-                             symbol_module.TimeDateStamp == captured.timestamp;
+        auto const& captured = modules_[i];
+        IMAGEHLP_MODULE64 symbolModule{};
+        symbolModule.SizeOfStruct = sizeof(symbolModule);
+        current[i].matches = SymGetModuleInfo64(process, captured.base, &symbolModule) &&
+                             symbolModule.BaseOfImage == captured.base &&
+                             symbolModule.ImageSize == captured.imageSize &&
+                             symbolModule.TimeDateStamp == captured.timestamp;
     }
-    for (std::size_t i = 0; i < m_frames.size(); ++i) {
-        auto const& frame = m_frames[i];
+    for (std::size_t i = 0; i < frames_.size(); ++i) {
+        auto const& frame = frames_[i];
         if (i)
             output.push_back('\n');
         std::format_to(std::back_inserter(output), "[{}] {:#x}", i, frame.address);
         if (frame.module == std::numeric_limits<std::size_t>::max())
             continue;
-        auto const& captured = m_modules[frame.module];
+        auto const& captured = modules_[frame.module];
         std::format_to(std::back_inserter(output),
                        " {} +0x{:x} (image size 0x{:x}, timestamp 0x{:x})",
                        current[frame.module].path, frame.address - captured.base,
-                       captured.image_size, captured.timestamp);
+                       captured.imageSize, captured.timestamp);
         if (!current[frame.module].matches)
             continue;
         IMAGEHLP_LINE64 line{};
@@ -224,7 +224,7 @@ void NativeStack::append_to(TextBuffer& output) const {
             std::format_to(std::back_inserter(output), " {}",
                            std::string_view(symbol.si.Name, symbol.si.NameLen));
     }
-    if (m_frames.size() == stack_limit)
+    if (frames_.size() == STACK_LIMIT)
         output.append("\n[Stack Output Limit Reached]");
 }
 

@@ -131,11 +131,11 @@ TEST(DataStreamTest, TruncatedColorLeavesDestinationUnchanged) {
     DataStreamBuffer stream(
         ByteArray({"\x3f\x80\x00\x00\x3f\x00\x00\x00\x00\x00\x00\x00\x3e\x80\x00", 15}));
     stream.set_byte_order(ByteOrder::BigEndian);
-    Color color = Color::palette_blue;
+    Color color = Color::PALETTE_BLUE;
     auto decoded = stream >> color;
     ASSERT_FALSE(decoded);
     EXPECT_TRUE(decoded.error().is<EofException>());
-    EXPECT_EQ(color, Color::palette_blue);
+    EXPECT_EQ(color, Color::PALETTE_BLUE);
 }
 
 TEST(DataStreamTest, MatrixTruncationKeepsCompletedRowPrefixAndReportsFailure) {

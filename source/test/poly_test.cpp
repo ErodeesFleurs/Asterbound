@@ -86,7 +86,7 @@ TEST(PolyTest, EmptyAndLowerDimensionalPenetration) {
     EXPECT_FALSE(box.directional_sat_intersection(point, Vec2F(), false).intersects);
     auto hit = box.line_intersection(Line2F({0, 0}, {2, 0}));
     ASSERT_TRUE(hit);
-    EXPECT_FALSE(hit->intersected_side);
+    EXPECT_FALSE(hit->intersectedSide);
     EXPECT_DOUBLE_EQ(PolyI(Vec2I(3, 4)).distance(Vec2I()), 5.0);
     auto touching = PolyF{{1, -1}, {3, -1}, {3, 1}, {1, 1}};
     EXPECT_FALSE(box.intersects(touching));

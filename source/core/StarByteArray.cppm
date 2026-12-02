@@ -38,15 +38,15 @@ public:
     ByteArray& operator=(ByteArray&& b) noexcept;
 
     std::span<char const> span() const& noexcept {
-        return m_storage.span().first(m_size);
+        return storage_.span().first(size_);
     }
     std::span<char> span() & noexcept {
-        return m_storage.span().first(m_size);
+        return storage_.span().first(size_);
     }
     std::span<char const> span() const&& = delete;
     // Unpublished storage for codecs: initialize bytes before exposing them with resize().
     std::span<char> spare_capacity() & noexcept {
-        return m_storage.span().subspan(m_size);
+        return storage_.span().subspan(size_);
     }
 
     std::size_t size() const;
@@ -126,14 +126,14 @@ public:
     bool operator==(ByteArray const& b) const;
     bool operator!=(ByteArray const& b) const;
 private:
-    static std::size_t checked_size_sum(std::size_t pos, std::size_t count) {
+    static std::size_t checked_size_sum_(std::size_t pos, std::size_t count) {
         if (pos > max_size() || count > max_size() - pos)
             Star::fatal_error("ByteArray size exceeds max_size", false);
         return pos + count;
     }
 
-    MemoryAllocation m_storage;
-    std::size_t m_size = 0;
+    MemoryAllocation storage_;
+    std::size_t size_ = 0;
 };
 
 template <>
@@ -150,7 +150,7 @@ inline void ByteArray::clear() {
 inline void ByteArray::resize(std::size_t size) {
     if (size > capacity())
         reserve(size);
-    m_size = size;
+    size_ = size;
 }
 
 inline void ByteArray::append(ByteArray const& b) {
@@ -158,29 +158,29 @@ inline void ByteArray::append(ByteArray const& b) {
 }
 
 inline void ByteArray::append(std::span<char const> data) {
-    write_from(data, m_size);
+    write_from(data, size_);
 }
 
 inline void ByteArray::push_back(char byte) {
-    if (m_size == capacity())
-        reserve(checked_size_sum(m_size, 1));
-    m_storage.span()[m_size++] = byte;
+    if (size_ == capacity())
+        reserve(checked_size_sum_(size_, 1));
+    storage_.span()[size_++] = byte;
 }
 
 inline bool ByteArray::empty() const {
-    return m_size == 0;
+    return size_ == 0;
 }
 
 inline std::size_t ByteArray::size() const {
-    return m_size;
+    return size_;
 }
 
 inline std::size_t ByteArray::capacity() const {
-    return m_storage.size();
+    return storage_.size();
 }
 
 inline void ByteArray::copy_to(std::span<char> data) const {
-    auto len = std::min(m_size, data.size());
+    auto len = std::min(size_, data.size());
     if (len == 0)
         return;
 
@@ -189,10 +189,10 @@ inline void ByteArray::copy_to(std::span<char> data) const {
 
 inline void ByteArray::copy_to(std::span<char> data, std::size_t pos) const {
     auto len = data.size();
-    if (len == 0 || pos >= m_size)
+    if (len == 0 || pos >= size_)
         return;
 
-    len = std::min(m_size - pos, len);
+    len = std::min(size_ - pos, len);
     std::memmove(data.data(), span().subspan(pos).data(), len);
 }
 
@@ -200,19 +200,19 @@ inline void ByteArray::write_from(std::span<char const> data, std::size_t pos) {
     auto count = data.size();
     if (count == 0)
         return;
-    auto stop = checked_size_sum(pos, count);
+    auto stop = checked_size_sum_(pos, count);
     if (stop > capacity()) {
         // Address arithmetic avoids subtracting pointers from unrelated objects.
         // Sources may also refer to initialized bytes in our reserved tail.
         auto address = reinterpret_cast<std::uintptr_t>(data.data());
-        auto base = reinterpret_cast<std::uintptr_t>(m_storage.span().data());
+        auto base = reinterpret_cast<std::uintptr_t>(storage_.span().data());
         auto offset = address - base;
         bool internal = address >= base && offset < capacity();
         resize(stop);
         if (internal)
-            data = m_storage.span().subspan(offset, count);
-    } else if (stop > m_size) {
-        m_size = stop;
+            data = storage_.span().subspan(offset, count);
+    } else if (stop > size_) {
+        size_ = stop;
     }
     std::memmove(span().subspan(pos).data(), data.data(), count);
 }
@@ -250,26 +250,26 @@ inline ByteArray::const_iterator ByteArray::end() const& noexcept {
 }
 
 inline char& ByteArray::operator[](std::size_t i) & {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((i < m_size));
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed((i < size_));
     }
-    return m_storage.span()[i];
+    return storage_.span()[i];
 }
 
 inline char ByteArray::operator[](std::size_t i) const& {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((i < m_size));
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed((i < size_));
     }
-    return m_storage.span()[i];
+    return storage_.span()[i];
 }
 
 [[nodiscard]] inline std::expected<std::reference_wrapper<char const>, StarException>
 ByteArray::at(std::size_t i) const& {
-    if (i >= m_size)
+    if (i >= size_)
         return std::unexpected(
             OutOfRangeException(Star::format("Out of range in ByteArray::at({})", i)));
 
-    return std::cref(m_storage.span()[i]);
+    return std::cref(storage_.span()[i]);
 }
 
 inline std::size_t ValueHash<ByteArray>::operator()(ByteArray const& b) const {

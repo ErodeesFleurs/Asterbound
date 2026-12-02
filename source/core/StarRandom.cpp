@@ -16,14 +16,14 @@ void RandomSource::seed(RandomSource& source) {
 }
 
 void RandomSource::seed(std::uint64_t value) {
-    m_carry = value % 809430660;
-    m_data[0] = value;
-    m_data[1] = value >> 32;
-    for (std::size_t i = 2; i < m_data.size(); ++i)
-        m_data[i] = 69069 * m_data[i - 2] + 362437;
-    m_index = 255;
+    carry_ = value % 809430660;
+    data_[0] = value;
+    data_[1] = value >> 32;
+    for (std::size_t i = 2; i < data_.size(); ++i)
+        data_[i] = 69069 * data_[i - 2] + 362437;
+    index_ = 255;
     for (unsigned i = 0; i < 32; ++i)
-        generate_u32();
+        generate_u32_();
 }
 
 void RandomSource::mix_seed(RandomSource& source) {
@@ -32,11 +32,11 @@ void RandomSource::mix_seed(RandomSource& source) {
 
 void RandomSource::mix_seed(std::uint64_t value) {
     value ^= next_u64();
-    m_carry = (m_carry ^ value) % 809430660;
-    m_data[0] ^= value;
-    m_data[1] ^= (value >> 32) ^ value;
-    for (std::size_t i = 2; i < m_data.size(); ++i)
-        m_data[i] ^= 69069 * m_data[i - 2] + 362437;
+    carry_ = (carry_ ^ value) % 809430660;
+    data_[0] ^= value;
+    data_[1] ^= (value >> 32) ^ value;
+    for (std::size_t i = 2; i < data_.size(); ++i)
+        data_[i] ^= 69069 * data_[i - 2] + 362437;
 }
 
 std::int32_t RandomSource::next_i32() {
@@ -47,12 +47,12 @@ std::int64_t RandomSource::next_i64() {
 }
 
 bool RandomSource::next_bool() {
-    return (std::popcount(generate_u32()) & 1) != 0;
+    return (std::popcount(generate_u32_()) & 1) != 0;
 }
 
 void RandomSource::fill_bytes(std::span<char> bytes) {
     while (bytes.size() >= 4) {
-        auto word = generate_u32();
+        auto word = generate_u32_();
         bytes[0] = static_cast<char>(word);
         bytes[1] = static_cast<char>(word >> 8);
         bytes[2] = static_cast<char>(word >> 16);
@@ -60,7 +60,7 @@ void RandomSource::fill_bytes(std::span<char> bytes) {
         bytes = bytes.subspan(4);
     }
     if (!bytes.empty()) {
-        auto word = generate_u32();
+        auto word = generate_u32_();
         for (auto& byte : bytes) {
             byte = static_cast<char>(word);
             word >>= 8;
@@ -108,7 +108,7 @@ std::expected<std::unique_ptr<RandomService>, StarException> RandomService::crea
         return std::unexpected(std::move(value.error()));
     return std::make_unique<RandomService>(*value);
 }
-RandomService::RandomService(std::uint64_t value) : m_source(value) {}
+RandomService::RandomService(std::uint64_t value) : source_(value) {}
 
 std::expected<void, StarException> RandomService::seed() {
     auto value = produce_random_seed();
@@ -119,8 +119,8 @@ std::expected<void, StarException> RandomService::seed() {
 }
 
 void RandomService::seed(std::uint64_t value) {
-    std::lock_guard lock(m_mutex);
-    m_source.seed(value);
+    std::lock_guard lock(mutex_);
+    source_.seed(value);
 }
 
 std::expected<void, StarException> RandomService::mix_seed() {
@@ -132,14 +132,14 @@ std::expected<void, StarException> RandomService::mix_seed() {
 }
 
 void RandomService::mix_seed(std::uint64_t value) {
-    std::lock_guard lock(m_mutex);
-    m_source.mix_seed(value);
+    std::lock_guard lock(mutex_);
+    source_.mix_seed(value);
 }
 
 #define STAR_RANDOM_METHOD(Type, Name, Parameters, Arguments)                                      \
     Type RandomService::Name Parameters {                                                          \
-        std::lock_guard lock(m_mutex);                                                             \
-        return m_source.Name Arguments;                                                            \
+        std::lock_guard lock(mutex_);                                                              \
+        return source_.Name Arguments;                                                             \
     }
 
 STAR_RANDOM_METHOD(std::uint32_t, next_u32, (), ())
@@ -157,38 +157,38 @@ STAR_RANDOM_METHOD(void, fill_uniform, (std::span<float> values), (values))
 #undef STAR_RANDOM_METHOD
 
 std::expected<std::int64_t, StarException> RandomService::uniform_int(std::int64_t max) {
-    std::lock_guard lock(m_mutex);
-    return m_source.uniform_int(max);
+    std::lock_guard lock(mutex_);
+    return source_.uniform_int(max);
 }
 std::expected<std::int64_t, StarException> RandomService::uniform_int(std::int64_t min,
                                                                       std::int64_t max) {
-    std::lock_guard lock(m_mutex);
-    return m_source.uniform_int(min, max);
+    std::lock_guard lock(mutex_);
+    return source_.uniform_int(min, max);
 }
 std::expected<std::uint64_t, StarException> RandomService::uniform_uint(std::uint64_t min,
                                                                         std::uint64_t max) {
-    std::lock_guard lock(m_mutex);
-    return m_source.uniform_uint(min, max);
+    std::lock_guard lock(mutex_);
+    return source_.uniform_uint(min, max);
 }
 std::expected<float, StarException> RandomService::uniform_float(float min, float max) {
-    std::lock_guard lock(m_mutex);
-    return m_source.uniform_float(min, max);
+    std::lock_guard lock(mutex_);
+    return source_.uniform_float(min, max);
 }
 std::expected<double, StarException> RandomService::uniform_double(double min, double max) {
-    std::lock_guard lock(m_mutex);
-    return m_source.uniform_double(min, max);
+    std::lock_guard lock(mutex_);
+    return source_.uniform_double(min, max);
 }
 std::expected<float, StarException> RandomService::normal_float(float stddev, float mean) {
-    std::lock_guard lock(m_mutex);
-    return m_source.normal_float(stddev, mean);
+    std::lock_guard lock(mutex_);
+    return source_.normal_float(stddev, mean);
 }
 std::expected<double, StarException> RandomService::normal_double(double stddev, double mean) {
-    std::lock_guard lock(m_mutex);
-    return m_source.normal_double(stddev, mean);
+    std::lock_guard lock(mutex_);
+    return source_.normal_double(stddev, mean);
 }
 std::expected<std::int64_t, StarException> RandomService::stochastic_round(double value) {
-    std::lock_guard lock(m_mutex);
-    return m_source.stochastic_round(value);
+    std::lock_guard lock(mutex_);
+    return source_.stochastic_round(value);
 }
 
 }  // namespace Star

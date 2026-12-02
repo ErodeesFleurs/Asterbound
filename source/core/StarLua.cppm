@@ -168,18 +168,18 @@ class LuaCallbacks;
 class LuaStackValue;
 class LuaStack {
 public:
-    LuaStack(LuaEngine& engine, lua_State& state) : m_engine(engine), m_state(state) {}
+    LuaStack(LuaEngine& engine, lua_State& state) : engine_(engine), state_(state) {}
     LuaEngine& engine() const {
-        return m_engine;
+        return engine_;
     }
     lua_State& state() const {
-        return m_state;
+        return state_;
     }
     int top() const {
-        return lua_gettop(&m_state);
+        return lua_gettop(&state_);
     }
     void pop(int count = 1) const {
-        lua_pop(&m_state, count);
+        lua_pop(&state_, count);
     }
     LuaStackValue value(int index) const;
     template <typename T>
@@ -205,20 +205,20 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     load(LuaStackValue environment, std::span<char const> contents, String const& name = {}) const;
 private:
-    LuaEngine& m_engine;
-    lua_State& m_state;
+    LuaEngine& engine_;
+    lua_State& state_;
 };
 
 class LuaStackValue {
 public:
     LuaStackValue(LuaStack stack, int index)
-        : m_stack(stack),
-          m_index(lua_absindex(&stack.state(), index)) {}
+        : stack_(stack),
+          index_(lua_absindex(&stack.state(), index)) {}
     LuaStack stack() const {
-        return m_stack;
+        return stack_;
     }
     int index() const {
-        return m_index;
+        return index_;
     }
     template <typename T>
     bool is() const;
@@ -258,37 +258,37 @@ public:
     [[nodiscard]] std::expected<void, StarException> validate() const;
 private:
     template <typename K>
-    [[nodiscard]] std::expected<void, StarException> push_field(K const& key, bool raw) const;
+    [[nodiscard]] std::expected<void, StarException> push_field_(K const& key, bool raw) const;
     template <typename K, typename V>
-    [[nodiscard]] std::expected<void, StarException> set_field(K const& key, V&& value,
-                                                               bool raw) const;
-    LuaStack m_stack;
-    int m_index;
+    [[nodiscard]] std::expected<void, StarException> set_field_(K const& key, V&& value,
+                                                                bool raw) const;
+    LuaStack stack_;
+    int index_;
 };
 
-namespace LuaDetail {
+namespace lua_detail {
 // Only signature-deducing entrypoints require metadata; generic and overloaded
 // callables can use the explicit-signature APIs without probing their bodies.
 template <typename Function>
 concept signature_deducible = requires {
     typename FunctionTraits<Function>::result_type;
-    typename FunctionTraits<Function>::argument_types;
+    typename FunctionTraits<Function>::ArgumentTypes;
 };
 
 [[nodiscard]] std::expected<void, StarException>
 insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
 struct LuaRegistryReference {
-    LuaRegistryReference(LuaEnginePtr engine, int handle_index);
+    LuaRegistryReference(LuaEnginePtr engine, int handleIndex);
     LuaRegistryReference(LuaRegistryReference const&) = delete;
     LuaRegistryReference& operator=(LuaRegistryReference const&) = delete;
     ~LuaRegistryReference();
 
     LuaEnginePtr engine;
-    int handle_index;
+    int handleIndex;
 };
 
 struct LuaHandle {
-    LuaHandle(LuaEnginePtr engine, int handle_index);
+    LuaHandle(LuaEnginePtr engine, int handleIndex);
     ~LuaHandle() = default;
 
     LuaHandle(LuaHandle const&) = default;
@@ -301,7 +301,7 @@ struct LuaHandle {
 
 // Wrapped callbacks decode borrowed arguments and append their results.
 using LuaWrappedFunction = std::function<std::expected<int, StarException>(LuaStack)>;
-}  // namespace LuaDetail
+}  // namespace lua_detail
 
 // Rendering may inspect tables and therefore reports recoverable Lua errors.
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,
@@ -313,7 +313,7 @@ using LuaWrappedFunction = std::function<std::expected<int, StarException>(LuaSt
 // until all LuaReferences referencing it are destroyed.
 class LuaReference {
 public:
-    LuaReference(LuaDetail::LuaHandle handle);
+    LuaReference(lua_detail::LuaHandle handle);
 
     LuaReference(LuaReference&&) = default;
     LuaReference& operator=(LuaReference&&) = default;
@@ -326,7 +326,7 @@ public:
     LuaEngine& engine() const;
     int handle_index() const;
 private:
-    LuaDetail::LuaHandle m_handle;
+    lua_detail::LuaHandle handle_;
 };
 
 class LuaString : public LuaReference {
@@ -372,12 +372,12 @@ public:
     template <typename T>
     [[nodiscard]] std::expected<void, StarException> set(std::string_view key, T&& t) const;
 
-    // Shorthand for get(path) != lua_nil
+    // Shorthand for get(key) != LUA_NIL
     template <typename K>
     [[nodiscard]] std::expected<bool, StarException> contains(K const& key) const;
     [[nodiscard]] std::expected<bool, StarException> contains(std::string_view key) const;
 
-    // Shorthand for setting to lua_nil
+    // Shorthand for setting to LUA_NIL
     template <typename K>
     [[nodiscard]] std::expected<void, StarException> remove(K const& key) const;
     [[nodiscard]] std::expected<void, StarException> remove(std::string_view key) const;
@@ -386,7 +386,7 @@ public:
     [[nodiscard]] std::expected<LuaInt, StarException> length() const;
 
     // If iteration function returns bool, returning false signals stopping.
-    template <LuaDetail::signature_deducible Function>
+    template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<void, StarException> iterate(Function&& iterator) const;
 
     template <typename Return, typename... Args, typename Function>
@@ -444,14 +444,13 @@ public:
     [[nodiscard]] std::expected<std::reference_wrapper<T>, StarException> get() const;
 };
 
-inline const LuaValue lua_nil = LuaValue();
+inline const LuaValue LUA_NIL = LuaValue();
 
 class LuaCallbacks {
 public:
-    [[nodiscard]] std::expected<void, StarException> copy_callback(String src_name,
-                                                                   String dst_name);
+    [[nodiscard]] std::expected<void, StarException> copy_callback(String srcName, String dstName);
 
-    template <LuaDetail::signature_deducible Function>
+    template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<void, StarException> register_callback(String name,
                                                                        Function&& func);
 
@@ -467,24 +466,24 @@ public:
     // Retired scopes reject even saved Lua function values before dereferencing.
     LuaCallbacks with_lifetime(std::stop_token lifetime) const;
 
-    StringMap<LuaDetail::LuaWrappedFunction> const& callbacks() const;
+    StringMap<lua_detail::LuaWrappedFunction> const& callbacks() const;
 private:
-    StringMap<LuaDetail::LuaWrappedFunction> m_callbacks;
+    StringMap<lua_detail::LuaWrappedFunction> callbacks_;
 };
 
 template <typename T>
 class LuaMethods {
 public:
-    template <LuaDetail::signature_deducible Function>
+    template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<void, StarException> register_method(String name, Function&& func);
 
     template <typename Return, typename... Args, typename Function>
     [[nodiscard]] std::expected<void, StarException>
     register_method_with_signature(String name, Function&& func);
 
-    StringMap<LuaDetail::LuaWrappedFunction> const& methods() const;
+    StringMap<lua_detail::LuaWrappedFunction> const& methods() const;
 private:
-    StringMap<LuaDetail::LuaWrappedFunction> m_methods;
+    StringMap<lua_detail::LuaWrappedFunction> methods_;
 };
 
 // Types that want to participate in automatic lua conversion should specialize
@@ -498,7 +497,7 @@ private:
 template <typename T>
 struct LuaConverter;
 
-namespace LuaDetail {
+namespace lua_detail {
 template <typename T>
 concept lua_pushable = requires(LuaStack const& stack, T&& value) {
     {
@@ -522,7 +521,7 @@ template <typename T>
 concept lua_call_result = !std::is_reference_v<T> && requires(LuaStack stack) {
     { LuaReturn<T>::read(stack, 1, 1) } -> std::same_as<std::expected<T, StarException>>;
 };
-}  // namespace LuaDetail
+}  // namespace lua_detail
 
 // A single execution context from a LuaEngine that manages a (mostly) distinct
 // lua environment.  Each LuaContext's global environment is separate and one
@@ -543,10 +542,10 @@ public:
 
     // Dot-separated byte keys (including empty keys). Reading through a
     // non-table yields nil; writing through nil creates the missing table.
-    template <LuaDetail::lua_readable T = LuaValue>
+    template <lua_detail::lua_readable T = LuaValue>
     [[nodiscard]] std::expected<T, StarException> get_path(std::string_view path) const;
     [[nodiscard]] std::expected<bool, StarException> contains_path(std::string_view path) const;
-    template <LuaDetail::lua_pushable T>
+    template <lua_detail::lua_pushable T>
     [[nodiscard]] std::expected<void, StarException> set_path(std::string_view path, T&& value);
 
     // Load the given code (either source or bytecode) into this context as a new
@@ -571,17 +570,17 @@ public:
     // Override require with a synchronous callback borrowing its environment and
     // module name from the calling Lua stack.
     [[nodiscard]] std::expected<void, StarException>
-    set_require_function(RequireFunction require_function);
+    set_require_function(RequireFunction requireFunction);
 
     [[nodiscard]] std::expected<void, StarException>
-    set_callbacks(String const& table_name, LuaCallbacks const& callbacks) const;
+    set_callbacks(String const& tableName, LuaCallbacks const& callbacks) const;
 
     // Resolve at every call, without promoting the function to a registry root.
 
-    template <LuaDetail::lua_call_result Ret = LuaValue, LuaDetail::lua_call_argument... Args>
+    template <lua_detail::lua_call_result Ret = LuaValue, lua_detail::lua_call_argument... Args>
     [[nodiscard]] std::expected<Ret, StarException> invoke_path(std::string_view path,
                                                                 Args const&... args) const;
-    template <LuaDetail::lua_call_result Ret = LuaValue, LuaDetail::lua_call_argument... Args>
+    template <lua_detail::lua_call_result Ret = LuaValue, lua_detail::lua_call_argument... Args>
     requires(!std::is_void_v<Ret>)
     [[nodiscard]] std::expected<std::optional<Ret>, StarException>
     invoke_path_if_present(std::string_view path, Args const&... args) const;
@@ -620,7 +619,7 @@ public:
     template <typename Container>
     [[nodiscard]] std::expected<LuaTable, StarException> create_array_table(Container const& array);
 
-    template <LuaDetail::signature_deducible Function>
+    template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<LuaFunction, StarException> create_function(Function&& func);
 
     template <typename Return, typename... Args, typename Function>
@@ -650,15 +649,15 @@ struct LuaProfileEntry {
     // Source name of the chunk the function was defined in
     String source;
     // Line number in the chunk of the beginning of the function definition
-    unsigned source_line;
+    unsigned sourceLine;
     // Name of the function, if it can be determined
     std::optional<String> name;
     // Scope of the function, if it can be determined
-    std::optional<String> name_scope;
+    std::optional<String> nameScope;
     // Time taken within this function itself
-    std::int64_t self_time;
+    std::int64_t selfTime;
     // Total time taken within this function or sub functions
-    std::int64_t total_time;
+    std::int64_t totalTime;
     // Calls from this function
     HashMap<std::tuple<String, unsigned>, std::shared_ptr<LuaProfileEntry>> calls;
 };
@@ -685,22 +684,22 @@ public:
     using ImageResolver =
         std::function<std::expected<std::shared_ptr<Image const>, StarException>(String const&)>;
     void set_image_resolver(ImageResolver resolver) {
-        m_image_resolver = std::move(resolver);
+        imageResolver_ = std::move(resolver);
     }
     ImageResolver const& image_resolver() const {
-        return m_image_resolver;
+        return imageResolver_;
     }
     void set_execution_host(std::unique_ptr<LuaExecutionHost> host) {
-        m_execution_host = std::move(host);
+        executionHost_ = std::move(host);
     }
     std::optional<std::reference_wrapper<LuaExecutionHost>> execution_host() const {
-        return optional_ref(m_execution_host);
+        return optional_ref(executionHost_);
     }
     std::stop_token const& promise_lifetime() const {
-        return m_promise_lifetime;
+        return promiseLifetime_;
     }
     std::stop_token set_promise_lifetime(std::stop_token lifetime) {
-        return std::exchange(m_promise_lifetime, std::move(lifetime));
+        return std::exchange(promiseLifetime_, std::move(lifetime));
     }
 
     // Set the instruction limit for computation sequences in the engine.  During
@@ -710,13 +709,13 @@ public:
     // count is only reset when the initial entry into LuaEngine is returned,
     // recursive entries into LuaEngine accumulate the same instruction counter.
     // 0 disables the instruction limit.
-    void set_instruction_limit(std::uint64_t instruction_limit = 0);
+    void set_instruction_limit(std::uint64_t instructionLimit = 0);
     std::uint64_t instruction_limit() const;
 
-    // If profiling is enabled, then every 'measure_interval' instructions, the
+    // If profiling is enabled, then every measureInterval instructions, the
     // function call stack will be recorded, and a summary of function timing can
     // be printed using get_profile
-    void set_profiling_enabled(bool profiling_enabled);
+    void set_profiling_enabled(bool profilingEnabled);
     bool profiling_enabled() const;
 
     // Print a summary of the profiling data gathered since profiling was last
@@ -726,13 +725,13 @@ public:
     // If an instruction limit is set or profiling is neabled, this field
     // describes the resolution of instruction count measurement, and affects the
     // accuracy of profiling and the instruction count limit.  Defaults to 1000
-    void set_instruction_measure_interval(unsigned measure_interval = 1000);
+    void set_instruction_measure_interval(unsigned measureInterval = 1000);
     unsigned instruction_measure_interval() const;
 
     // Sets the LuaEngine recursion limit, limiting the number of times a
     // LuaEngine call may directly or inderectly trigger a call back into the
     // LuaEngine, preventing a C++ stack overflow.  0 disables the limit.
-    void set_recursion_limit(unsigned recursion_limit = 0);
+    void set_recursion_limit(unsigned recursionLimit = 0);
     unsigned recursion_limit() const;
 
     // Compile a given script into bytecode.  If name is given, then it will be
@@ -804,7 +803,7 @@ public:
     // FunctionTraits. As a convenience, the given function may optionally take
     // a LuaEngine& parameter as the first parameter, and if it does, when called
     // the function will get a reference to the calling LuaEngine.
-    template <LuaDetail::signature_deducible Function>
+    template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<LuaFunction, StarException> create_function(Function&& func);
 
     // If the signature is not deducible using FunctionTraits (for example, a
@@ -815,7 +814,7 @@ public:
     create_function_with_signature(Function&& func);
 
     [[nodiscard]] std::expected<LuaFunction, StarException>
-    create_wrapped_function(LuaDetail::LuaWrappedFunction function);
+    create_wrapped_function(lua_detail::LuaWrappedFunction function);
 
     [[nodiscard]] std::expected<LuaFunction, StarException> create_raw_function(lua_CFunction func);
 
@@ -848,7 +847,7 @@ public:
     void set_auto_garbage_collection(bool enabled);
 
     // Tune the pause and step values of the lua garbage collector
-    void tune_auto_garbage_collection(float pause, float step_multiplier);
+    void tune_auto_garbage_collection(float pause, float stepMultiplier);
 
     // Bytes in use by lua
     std::size_t memory_usage() const;
@@ -859,7 +858,7 @@ private:
     friend class LuaStackValue;
     template <typename T>
     friend struct LuaConverter;
-    friend struct LuaDetail::LuaRegistryReference;
+    friend struct lua_detail::LuaRegistryReference;
     friend class LuaReference;
     friend class LuaString;
     friend class LuaTable;
@@ -868,179 +867,180 @@ private:
     friend class LuaUserData;
     friend class LuaContext;
     friend std::expected<void, StarException>
-    LuaDetail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
+    lua_detail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
 
     LuaEngine() = default;
 
     // Recover the required engine capability from Lua's native extraspace.
-    static LuaEngine& lua_engine(lua_State& state);
-    static int context_loadstring(lua_State* state);
+    static LuaEngine& lua_engine_(lua_State& state);
+    static int context_loadstring_(lua_State* state);
     template <typename T>
-    static auto conversion_error() {
+    static auto conversion_error_() {
         return LuaConversionException::format("Error converting LuaValue to type '{}'",
                                               type_name<T>());
     }
     // Counts instructions when instruction limiting is enabled.
-    static void count_hook(lua_State* state, lua_Debug* ar);
+    static void count_hook_(lua_State* state, lua_Debug* ar);
 
     // Pops a protected Lua error and preserves its diagnostic category.
-    [[nodiscard]] std::expected<void, StarException> handle_error(lua_State& state, int res);
-    [[nodiscard]] std::expected<void, StarException> handle_source_error(lua_State& state, int res,
-                                                                         String const& source);
-    void push_callback_error(lua_State& state, StarException const& error);
+    [[nodiscard]] std::expected<void, StarException> handle_error_(lua_State& state, int res);
+    [[nodiscard]] std::expected<void, StarException> handle_source_error_(lua_State& state, int res,
+                                                                          String const& source);
+    void push_callback_error_(lua_State& state, StarException const& error);
     struct DiagnosticTransport;
     using DiagnosticKey = std::variant<std::string_view, std::uintptr_t>;
-    static std::optional<DiagnosticKey> diagnostic_key(lua_State& state, int index);
+    static std::optional<DiagnosticKey> diagnostic_key_(lua_State& state, int index);
     std::optional<std::reference_wrapper<DiagnosticTransport const>>
-    find_diagnostic_entry(lua_State& state, int index) const;
-    std::shared_ptr<ExceptionSummary const> find_diagnostic(lua_State& state, int index) const;
-    void remember_diagnostic(lua_State& state, int index,
-                             std::shared_ptr<ExceptionSummary const> summary,
-                             std::optional<StarException> non_recoverable_error);
-    ExceptionSummary capture_diagnostic(lua_State& from, lua_State& state, int index,
-                                        ExceptionSummaryKind kind) const;
-    void begin_diagnostic_scope();
-    void end_diagnostic_scope();
+    find_diagnostic_entry_(lua_State& state, int index) const;
+    std::shared_ptr<ExceptionSummary const> find_diagnostic_(lua_State& state, int index) const;
+    void remember_diagnostic_(lua_State& state, int index,
+                              std::shared_ptr<ExceptionSummary const> summary,
+                              std::optional<StarException> nonRecoverableError);
+    ExceptionSummary capture_diagnostic_(lua_State& from, lua_State& state, int index,
+                                         ExceptionSummaryKind kind) const;
+    void begin_diagnostic_scope_();
+    void end_diagnostic_scope_();
 
     // lua_pcall with a better message handler that includes a traceback.
-    int pcall_with_traceback(lua_State& state, int nargs, int nresults);
-    String source_diagnostic(String const& source) const noexcept;
-    void append_source_diagnostics(lua_State& from, lua_State& to,
-                                   ExceptionSummary const& summary) const noexcept;
+    int pcall_with_traceback_(lua_State& state, int nargs, int nresults);
+    String source_diagnostic_(String const& source) const noexcept;
+    void append_source_diagnostics_(lua_State& from, lua_State& to,
+                                    ExceptionSummary const& summary) const noexcept;
 
     // override for lua coroutine resume with traceback
-    static int coresume_with_traceback(lua_State* state);
+    static int coresume_with_traceback_(lua_State* state);
     // propagates errors from one state to another, i.e. past thread boundaries
     // pops error off the top of the from stack and pushes onto the to stack
-    static void propagate_error_with_traceback(lua_State& from, lua_State& to);
+    static void propagate_error_with_traceback_(lua_State& from, lua_State& to);
 
-    std::size_t string_length(int handle_index);
-    String string(int handle_index);
-    StringView string_view(int handle_index);
+    std::size_t string_length_(int handleIndex);
+    String string_(int handleIndex);
+    StringView string_view_(int handleIndex);
 
     [[nodiscard]] std::expected<std::optional<LuaTable>, StarException>
-    table_get_metatable(int handle_index);
-    [[nodiscard]] std::expected<void, StarException> table_set_metatable(int handle_index,
-                                                                         LuaTable const& table);
+    table_get_metatable_(int handleIndex);
+    [[nodiscard]] std::expected<void, StarException> table_set_metatable_(int handleIndex,
+                                                                          LuaTable const& table);
 
     template <typename Ret, typename... Args>
-    [[nodiscard]] std::expected<Ret, StarException> call_function(int handle_index,
-                                                                  Args const&... args);
+    [[nodiscard]] std::expected<Ret, StarException> call_function_(int handleIndex,
+                                                                   Args const&... args);
     template <typename Ret>
-    [[nodiscard]] std::expected<Ret, StarException> call_stack(lua_State& state, int nargs);
+    [[nodiscard]] std::expected<Ret, StarException> call_stack_(lua_State& state, int nargs);
     template <typename Ret, typename... Args>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException>
-    resume_thread(int handle_index, Args const&... args);
-    [[nodiscard]] std::expected<void, StarException> thread_push_function(int thread_index,
-                                                                          int function_index);
-    LuaThread::Status thread_status(int handle_index);
+    resume_thread_(int handleIndex, Args const&... args);
+    [[nodiscard]] std::expected<void, StarException> thread_push_function_(int threadIndex,
+                                                                           int functionIndex);
+    LuaThread::Status thread_status_(int handleIndex);
 
     template <typename T>
-    [[nodiscard]] std::expected<void, StarException> register_userdata_type(LuaStack stack);
+    [[nodiscard]] std::expected<void, StarException> register_userdata_type_(LuaStack stack);
 
     template <typename T>
-    [[nodiscard]] std::expected<bool, StarException> userdata_is_type(int handle_index);
+    [[nodiscard]] std::expected<bool, StarException> userdata_is_type_(int handleIndex);
 
     template <typename T>
     [[nodiscard]] std::expected<std::reference_wrapper<T>, StarException>
-    get_userdata(int handle_index);
+    get_userdata_(int handleIndex);
 
     [[nodiscard]] std::expected<void, StarException>
-    set_context_require(int handle_index, LuaContext::RequireFunction require_function);
+    set_context_require_(int handleIndex, LuaContext::RequireFunction requireFunction);
 
-    [[nodiscard]] std::expected<int, StarException> context_eval(int handle_index,
-                                                                 String const& lua, int nresults);
-    [[nodiscard]] std::expected<void, StarException> push_context_path(int handle_index,
-                                                                       std::string_view path);
+    [[nodiscard]] std::expected<int, StarException> context_eval_(int handleIndex,
+                                                                  String const& lua, int nresults);
+    [[nodiscard]] std::expected<void, StarException> push_context_path_(int handleIndex,
+                                                                        std::string_view path);
     // Assign the validated value on top of the stack.
-    [[nodiscard]] std::expected<void, StarException> set_context_path(int handle_index,
-                                                                      std::string_view path);
+    [[nodiscard]] std::expected<void, StarException> set_context_path_(int handleIndex,
+                                                                       std::string_view path);
 
-    [[nodiscard]] std::expected<int, StarException> pop_handle(lua_State& state);
-    void push_handle(lua_State& state, int handle_index);
+    [[nodiscard]] std::expected<int, StarException> pop_handle_(lua_State& state);
+    void push_handle_(lua_State& state, int handleIndex);
     // Unref is allocation-free after the registry freelist has been initialized.
-    void release_handles(lua_State& state);
-    void destroy_handle(int handle_index);
+    void release_handles_(lua_State& state);
+    void destroy_handle_(int handleIndex);
 
-    [[nodiscard]] std::expected<void, StarException> push_lua_value(lua_State& state,
-                                                                    LuaValue const& lua_value);
-    [[nodiscard]] std::expected<LuaValue, StarException> pop_lua_value(lua_State& state);
+    [[nodiscard]] std::expected<void, StarException> push_lua_value_(lua_State& state,
+                                                                     LuaValue const& luaValue);
+    [[nodiscard]] std::expected<LuaValue, StarException> pop_lua_value_(lua_State& state);
     using JsonTable = std::variant<std::monostate, JsonArray, JsonObject>;
-    [[nodiscard]] std::expected<JsonTable, StarException> read_json_table(lua_State& state,
-                                                                          int index);
+    [[nodiscard]] std::expected<JsonTable, StarException> read_json_table_(lua_State& state,
+                                                                           int index);
     template <typename T>
-    [[nodiscard]] std::expected<std::optional<T>, StarException> stack_to_json(LuaStackValue value);
+    [[nodiscard]] std::expected<std::optional<T>, StarException>
+    stack_to_json_(LuaStackValue value);
     // Allocates under a protected Lua call, leaving uninitialized storage on top.
     [[nodiscard]] std::expected<std::span<std::byte>, StarException>
-    allocate_userdata(lua_State& state, std::size_t size);
+    allocate_userdata_(lua_State& state, std::size_t size);
 
     template <typename T>
-    [[nodiscard]] std::expected<std::size_t, StarException> push_argument(lua_State& state,
-                                                                          T const& arg);
+    [[nodiscard]] std::expected<std::size_t, StarException> push_argument_(lua_State& state,
+                                                                           T const& arg);
 
     template <typename T>
     [[nodiscard]] std::expected<std::size_t, StarException>
-    push_argument(lua_State& state, LuaVariadic<T> const& args);
+    push_argument_(lua_State& state, LuaVariadic<T> const& args);
 
-    [[nodiscard]] std::expected<std::size_t, StarException> do_push_arguments(lua_State&);
+    [[nodiscard]] std::expected<std::size_t, StarException> do_push_arguments_(lua_State&);
     template <typename First, typename... Rest>
     [[nodiscard]] std::expected<std::size_t, StarException>
-    do_push_arguments(lua_State& state, First const& first, Rest const&... rest);
+    do_push_arguments_(lua_State& state, First const& first, Rest const&... rest);
 
     template <typename... Args>
-    [[nodiscard]] std::expected<std::size_t, StarException> push_arguments(lua_State& state,
-                                                                           Args const&... args);
+    [[nodiscard]] std::expected<std::size_t, StarException> push_arguments_(lua_State& state,
+                                                                            Args const&... args);
 
-    [[nodiscard]] std::expected<void, StarException> increment_recursion_level();
-    void decrement_recursion_level();
+    [[nodiscard]] std::expected<void, StarException> increment_recursion_level_();
+    void decrement_recursion_level_();
 
-    void update_count_hook();
+    void update_count_hook_();
 
     // The following fields exist to use their addresses as unique lightuserdata,
     // as is recommended by the lua docs.
-    static int s_lua_instruction_limit_exception_key;
-    static int s_lua_recursion_limit_exception_key;
+    static int gLuaInstructionLimitExceptionKey;
+    static int gLuaRecursionLimitExceptionKey;
 
     struct StateCloser {
         void operator()(lua_State* state) const noexcept {
             lua_close(state);
         }
     };
-    std::unique_ptr<lua_State, StateCloser> m_state;
-    ImageResolver m_image_resolver;
-    std::unique_ptr<LuaExecutionHost> m_execution_host;
-    SourceResolver m_source_resolver;
-    std::stop_token m_promise_lifetime;
+    std::unique_ptr<lua_State, StateCloser> state_;
+    ImageResolver imageResolver_;
+    std::unique_ptr<LuaExecutionHost> executionHost_;
+    SourceResolver sourceResolver_;
+    std::stop_token promiseLifetime_;
     // Bounded, registry-pinned error-string identities; no Lua reference owns the engine.
     struct DiagnosticTransport {
         // The registry pins string storage. A lightuserdata key is an opaque Lua
         // identity token only; it never grants access to an underlying object.
         DiagnosticKey key;
         std::shared_ptr<ExceptionSummary const> summary;
-        std::optional<StarException> non_recoverable_error;
+        std::optional<StarException> nonRecoverableError;
     };
-    std::array<DiagnosticTransport, 64> m_diagnostic_transport;
-    std::size_t m_diagnostic_count = 0;
-    std::size_t m_next_diagnostic = 0;
-    unsigned m_diagnostic_depth = 0;
-    int m_diagnostic_strings_registry_id = LUA_NOREF;
-    int m_pcall_traceback_message_handler_registry_id;
-    int m_script_default_env_registry_id;
-    int m_wrapped_function_metatable_registry_id;
-    int m_require_function_metatable_registry_id;
-    HashMap<TypeKey, int, TypeKey::Hash> m_registered_user_data_types;
+    std::array<DiagnosticTransport, 64> diagnosticTransport_;
+    std::size_t diagnosticCount_ = 0;
+    std::size_t nextDiagnostic_ = 0;
+    unsigned diagnosticDepth_ = 0;
+    int diagnosticStringsRegistryId_ = LUA_NOREF;
+    int pcallTracebackMessageHandlerRegistryId_;
+    int scriptDefaultEnvRegistryId_;
+    int wrappedFunctionMetatableRegistryId_;
+    int requireFunctionMetatableRegistryId_;
+    HashMap<TypeKey, int, TypeKey::Hash> registeredUserDataTypes_;
 
-    List<int> m_handle_free;
+    List<int> handleFree_;
 
-    std::uint64_t m_instruction_limit;
-    bool m_profiling_enabled;
-    unsigned m_instruction_measure_interval;
-    std::uint64_t m_instruction_count;
-    unsigned m_recursion_level;
-    unsigned m_recursion_limit;
-    std::string m_warning_message;
-    HashMap<std::tuple<String, unsigned>, std::shared_ptr<LuaProfileEntry>> m_profile_entries;
-    lua_Debug m_debug_info;
+    std::uint64_t instructionLimit_;
+    bool profilingEnabled_;
+    unsigned instructionMeasureInterval_;
+    std::uint64_t instructionCount_;
+    unsigned recursionLevel_;
+    unsigned recursionLimit_;
+    std::string warningMessage_;
+    HashMap<std::tuple<String, unsigned>, std::shared_ptr<LuaProfileEntry>> profileEntries_;
+    lua_Debug debugInfo_;
 };
 
 // Built in conversions
@@ -1063,7 +1063,7 @@ struct LuaIntConverter {
         return {};
     }
     [[nodiscard]] static std::expected<std::optional<T>, StarException> to(LuaStackValue v) {
-        auto from_float = [](LuaFloat value) -> std::optional<T> {
+        auto fromFloat = [](LuaFloat value) -> std::optional<T> {
             if (!std::isfinite(value))
                 return std::nullopt;
             auto truncated = std::trunc(value);
@@ -1076,14 +1076,14 @@ struct LuaIntConverter {
         if (v.is<LuaInt>())
             return static_cast<T>(v.as<LuaInt>());
         if (v.is<LuaFloat>())
-            return from_float(v.as<LuaFloat>());
+            return fromFloat(v.as<LuaFloat>());
         if (v.is<LuaString>()) {
             auto text = v.string_view().utf8();
             text = text.substr(0, text.find('\0'));
             if (auto n = maybe_lexical_cast<LuaInt>(text))
                 return static_cast<T>(*n);
             if (auto n = maybe_lexical_cast<LuaFloat>(text))
-                return from_float(*n);
+                return fromFloat(*n);
         }
         return std::nullopt;
     }
@@ -1244,9 +1244,9 @@ template <>
 struct LuaConverter<LuaFunction> : LuaValueConverter<LuaFunction> {};
 
 template <>
-struct LuaConverter<LuaDetail::LuaWrappedFunction> {
+struct LuaConverter<lua_detail::LuaWrappedFunction> {
     [[nodiscard]] static std::expected<void, StarException>
-    from(LuaStack stack, LuaDetail::LuaWrappedFunction function);
+    from(LuaStack stack, lua_detail::LuaWrappedFunction function);
 };
 template <>
 struct LuaConverter<LuaThread> : LuaValueConverter<LuaThread> {};
@@ -1257,7 +1257,7 @@ template <>
 struct LuaConverter<LuaValue> {
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
                                                                  LuaValue const& v) {
-        return stack.engine().push_lua_value(stack.state(), v);
+        return stack.engine().push_lua_value_(stack.state(), v);
     }
     [[nodiscard]] static std::expected<LuaValue, StarException> to(LuaStackValue v) {
         return v.own();
@@ -1284,16 +1284,16 @@ template <typename T>
 struct LuaConverter<std::optional<T>> {
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
                                                                  std::optional<T> const& v)
-    requires LuaDetail::lua_pushable<T const&>
+    requires lua_detail::lua_pushable<T const&>
     {
-        return v ? stack.push(*v) : stack.push(lua_nil);
+        return v ? stack.push(*v) : stack.push(LUA_NIL);
     }
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
                                                                  std::optional<T>&& v)
-    requires(std::is_convertible_v<T &&, T> && LuaDetail::lua_pushable<T>)
+    requires(std::is_convertible_v<T &&, T> && lua_detail::lua_pushable<T>)
     {
         if (!v)
-            return stack.push(lua_nil);
+            return stack.push(LUA_NIL);
         T value = std::move(*v);
         v.reset();
         return stack.push(std::move(value));
@@ -1326,17 +1326,17 @@ struct LuaMapConverter {
         bool mismatch = false;
         auto iterated = v.iterate(
             [&](LuaStackValue key, LuaStackValue value) -> std::expected<bool, StarException> {
-                auto cont_key = key.maybe_to<typename T::key_type>();
-                if (!cont_key)
-                    return std::unexpected(std::move(cont_key.error()));
-                auto cont_value = value.maybe_to<typename T::mapped_type>();
-                if (!cont_value)
-                    return std::unexpected(std::move(cont_value.error()));
-                if (!*cont_key || !*cont_value) {
+                auto contKey = key.maybe_to<typename T::key_type>();
+                if (!contKey)
+                    return std::unexpected(std::move(contKey.error()));
+                auto contValue = value.maybe_to<typename T::mapped_type>();
+                if (!contValue)
+                    return std::unexpected(std::move(contValue.error()));
+                if (!*contKey || !*contValue) {
                     mismatch = true;
                     return false;
                 }
-                result.set(std::move(**cont_key), std::move(**cont_value));
+                result.set(std::move(**contKey), std::move(**contValue));
                 return true;
             });
         if (!iterated)
@@ -1392,12 +1392,12 @@ struct LuaContainerConverter {
 template <typename T, typename Allocator>
 struct LuaConverter<List<T, Allocator>> : LuaContainerConverter<List<T, Allocator>> {};
 
-template <typename T, std::size_t max_size>
-struct LuaConverter<StaticList<T, max_size>> : LuaContainerConverter<StaticList<T, max_size>> {};
+template <typename T, std::size_t maxSize>
+struct LuaConverter<StaticList<T, maxSize>> : LuaContainerConverter<StaticList<T, maxSize>> {};
 
-template <typename T, std::size_t max_stack_size>
-struct LuaConverter<SmallList<T, max_stack_size>>
-    : LuaContainerConverter<SmallList<T, max_stack_size>> {};
+template <typename T, std::size_t maxStackSize>
+struct LuaConverter<SmallList<T, maxStackSize>>
+    : LuaContainerConverter<SmallList<T, maxStackSize>> {};
 
 template <>
 struct LuaConverter<StringList> : LuaContainerConverter<StringList> {};
@@ -1434,18 +1434,18 @@ struct LuaConverter<JsonArray> {
     [[nodiscard]] static std::expected<std::optional<JsonArray>, StarException> to(LuaStackValue v);
 };
 
-namespace LuaDetail {
-inline LuaRegistryReference::LuaRegistryReference(LuaEnginePtr engine, int handle_index)
+namespace lua_detail {
+inline LuaRegistryReference::LuaRegistryReference(LuaEnginePtr engine, int handleIndex)
     : engine(std::move(engine)),
-      handle_index(handle_index) {}
+      handleIndex(handleIndex) {}
 
 inline LuaRegistryReference::~LuaRegistryReference() {
     if (engine)
-        engine->destroy_handle(handle_index);
+        engine->destroy_handle_(handleIndex);
 }
 
-inline LuaHandle::LuaHandle(LuaEnginePtr engine, int handle_index)
-    : reference(std::make_shared<LuaRegistryReference>(std::move(engine), handle_index)) {}
+inline LuaHandle::LuaHandle(LuaEnginePtr engine, int handleIndex)
+    : reference(std::make_shared<LuaRegistryReference>(std::move(engine), handleIndex)) {}
 
 // Continuations retain converted handles and stop at the first error.
 template <typename... Types>
@@ -1479,7 +1479,7 @@ struct ConvertedPack<First, Rest...> {
 
 template <typename T>
 struct LuaReturn {
-    static constexpr int count = 1;
+    static constexpr int COUNT = 1;
     [[nodiscard]] static std::expected<T, StarException> read(LuaStack stack, int first, int)
     requires lua_readable<T>
     {
@@ -1496,14 +1496,14 @@ struct LuaReturn {
 };
 template <>
 struct LuaReturn<void> {
-    static constexpr int count = 0;
+    static constexpr int COUNT = 0;
     [[nodiscard]] static std::expected<void, StarException> read(LuaStack, int, int) {
         return {};
     }
 };
 template <typename T>
 struct LuaReturn<LuaVariadic<T>> {
-    static constexpr int count = LUA_MULTRET;
+    static constexpr int COUNT = LUA_MULTRET;
     [[nodiscard]] static std::expected<LuaVariadic<T>, StarException> read(LuaStack stack,
                                                                            int first, int count)
     requires lua_readable<T>
@@ -1539,7 +1539,7 @@ struct LuaReturn<LuaVariadic<T>> {
 };
 template <typename... Types>
 struct LuaReturn<LuaTupleReturn<Types...>> {
-    static constexpr int count = sizeof...(Types);
+    static constexpr int COUNT = sizeof...(Types);
     [[nodiscard]] static std::expected<LuaTupleReturn<Types...>, StarException>
     read(LuaStack stack, int first, int count)
     requires(lua_readable<Types> && ...)
@@ -1573,7 +1573,7 @@ struct LuaReturn<LuaTupleReturn<Types...>> {
         }(std::index_sequence_for<Types...>{});
         if (!status)
             return std::unexpected(std::move(status.error()));
-        return count;
+        return COUNT;
     }
 };
 
@@ -1604,19 +1604,19 @@ requires std::invocable<Function, Args...>
     if constexpr (std::is_void_v<ActualReturn>) {
         static_assert(std::is_void_v<DeclaredReturn>);
         std::invoke(std::forward<Function>(function), std::forward<Args>(args)...);
-        return LuaReturn<LuaValue>::push(stack, lua_nil);
+        return LuaReturn<LuaValue>::push(stack, LUA_NIL);
     } else {
         auto&& result = std::invoke(std::forward<Function>(function), std::forward<Args>(args)...);
-        if constexpr (ActualResultInfo::is_fallible) {
+        if constexpr (ActualResultInfo::IS_FALLIBLE) {
             if (!result)
                 return std::unexpected(std::forward<decltype(result)>(result).error());
             if constexpr (std::is_void_v<DeclaredReturn>)
-                return LuaReturn<LuaValue>::push(stack, lua_nil);
+                return LuaReturn<LuaValue>::push(stack, LUA_NIL);
             else
                 return to_wrapped_return<DeclaredReturn>(stack,
                                                          *std::forward<decltype(result)>(result));
         } else if constexpr (std::is_void_v<DeclaredReturn>) {
-            return LuaReturn<LuaValue>::push(stack, lua_nil);
+            return LuaReturn<LuaValue>::push(stack, LUA_NIL);
         } else {
             return to_wrapped_return<DeclaredReturn>(stack, std::forward<decltype(result)>(result));
         }
@@ -1681,7 +1681,7 @@ LuaWrappedFunction wrap_function(Function&& function) {
     return wrap_function_args<
         typename FunctionTraits<Function>::result_type>(std::forward<Function>(function),
                                                         std::type_identity<typename FunctionTraits<
-                                                            Function>::argument_types>{});
+                                                            Function>::ArgumentTypes>{});
 }
 
 template <typename Return, typename T, typename... Args>
@@ -1738,7 +1738,7 @@ LuaWrappedFunction wrap_method(Function&& function) {
     return wrap_method_args<
         typename FunctionTraits<Function>::result_type>(std::forward<Function>(function),
                                                         std::type_identity<typename FunctionTraits<
-                                                            Function>::argument_types>{});
+                                                            Function>::ArgumentTypes>{});
 }
 
 template <typename Function, typename... Args>
@@ -1748,7 +1748,7 @@ template <typename Function, typename... Args>
     if constexpr (std::is_void_v<Return>) {
         std::invoke(function, std::forward<Args>(args)...);
         return true;
-    } else if constexpr (AlgorithmResultInfo<Return>::is_fallible) {
+    } else if constexpr (AlgorithmResultInfo<Return>::IS_FALLIBLE) {
         auto result = std::invoke(function, std::forward<Args>(args)...);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -1769,14 +1769,13 @@ struct TableIteratorWrapper<Ret, Key, Value> {
         return [function = std::forward<Function>(
                     function)](LuaStackValue key,
                                LuaStackValue value) mutable -> std::expected<bool, StarException> {
-            auto converted_key = key.template to<Key>();
-            if (!converted_key)
-                return std::unexpected(std::move(converted_key.error()));
-            auto converted_value = value.template to<Value>();
-            if (!converted_value)
-                return std::unexpected(std::move(converted_value.error()));
-            return invoke_iterator(function, std::move(*converted_key),
-                                   std::move(*converted_value));
+            auto convertedKey = key.template to<Key>();
+            if (!convertedKey)
+                return std::unexpected(std::move(convertedKey.error()));
+            auto convertedValue = value.template to<Value>();
+            if (!convertedValue)
+                return std::unexpected(std::move(convertedValue.error()));
+            return invoke_iterator(function, std::move(*convertedKey), std::move(*convertedValue));
         };
     }
 };
@@ -1796,14 +1795,14 @@ struct TableIteratorWrapper<Ret, LuaEngine, Key, Value> {
         return [&engine, function = std::forward<Function>(function)](LuaStackValue key,
                                                                       LuaStackValue value) mutable
                    -> std::expected<bool, StarException> {
-            auto converted_key = key.template to<Key>();
-            if (!converted_key)
-                return std::unexpected(std::move(converted_key.error()));
-            auto converted_value = value.template to<Value>();
-            if (!converted_value)
-                return std::unexpected(std::move(converted_value.error()));
-            return invoke_iterator(function, engine, std::move(*converted_key),
-                                   std::move(*converted_value));
+            auto convertedKey = key.template to<Key>();
+            if (!convertedKey)
+                return std::unexpected(std::move(convertedKey.error()));
+            auto convertedValue = value.template to<Value>();
+            if (!convertedValue)
+                return std::unexpected(std::move(convertedValue.error()));
+            return invoke_iterator(function, engine, std::move(*convertedKey),
+                                   std::move(*convertedValue));
         };
     }
 };
@@ -1823,7 +1822,7 @@ auto wrap_table_iterator(LuaEngine& engine, Function&& function) {
     return wrap_table_iterator_args<
         typename FunctionTraits<Function>::result_type>(engine, std::forward<Function>(function),
                                                         std::type_identity<typename FunctionTraits<
-                                                            Function>::argument_types>{});
+                                                            Function>::ArgumentTypes>{});
 }
 
 // Like lua_setfield but raw; used inside protected Lua calls.
@@ -1831,7 +1830,7 @@ void raw_set_field(lua_State& state, int index, std::string_view key);
 
 // Shallow copies a lua table at the given index into the table at the target
 // index.
-void shallow_copy(lua_State& state, int source_index, int target_index);
+void shallow_copy(lua_State& state, int sourceIndex, int targetIndex);
 
 // Creates a custom lua table from a JsonArray or JsonObject that has
 // slightly different behavior than a standard lua table.  The table
@@ -1879,7 +1878,7 @@ Json jobject_create();
 // Accepts integer values and exactly representable integral float values,
 // but does not coerce strings.
 std::optional<LuaInt> as_integer(LuaValue const& v);
-}  // namespace LuaDetail
+}  // namespace lua_detail
 
 template <typename Container>
 LuaVariadic<typename std::decay_t<Container>::value_type> lua_unpack(Container&& c) {
@@ -1951,7 +1950,7 @@ LuaTupleReturn<std::decay_t<Types>...> lua_tuple_return(Types&&... args) {
     return LuaTupleReturn<std::decay_t<Types>...>(std::forward<Types>(args)...);
 }
 
-namespace LuaDetail {
+namespace lua_detail {
 struct LuaStackRestore {
     lua_State& state;
     int top;
@@ -1965,7 +1964,7 @@ struct LuaStackRestore {
 };
 
 template <typename T>
-inline constexpr bool lua_value_alternative =
+inline constexpr bool LUA_VALUE_ALTERNATIVE =
     []<typename... Types>(std::type_identity<std::variant<Types...>>) {
         return (std::is_same_v<std::remove_cvref_t<T>, Types> || ...);
     }(std::type_identity<LuaValue>{});
@@ -1987,7 +1986,7 @@ template <typename T, typename Result>
     }
 }
 
-}  // namespace LuaDetail
+}  // namespace lua_detail
 
 inline LuaStackValue LuaStack::value(int index) const {
     return LuaStackValue(*this, index);
@@ -1995,8 +1994,8 @@ inline LuaStackValue LuaStack::value(int index) const {
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException> LuaStack::push(T&& value) const {
-    LuaDetail::LuaStackRestore restore(m_state);
-    if (!lua_checkstack(&m_state, 4))
+    lua_detail::LuaStackRestore restore(state_);
+    if (!lua_checkstack(&state_, 4))
         return std::unexpected(LuaException("Exhausted the Lua stack while pushing a value"));
     std::expected<void, StarException> pushed =
         LuaConverter<std::remove_cvref_t<T>>::from(*this, std::forward<T>(value));
@@ -2016,44 +2015,44 @@ template <typename T>
 
 template <typename T>
 bool LuaStackValue::is() const {
-    auto& state = m_stack.state();
+    auto& state = stack_.state();
     if constexpr (std::is_same_v<T, LuaNilType>)
-        return lua_isnoneornil(&state, m_index);
+        return lua_isnoneornil(&state, index_);
     else if constexpr (std::is_same_v<T, LuaBoolean>)
-        return lua_type(&state, m_index) == LUA_TBOOLEAN;
+        return lua_type(&state, index_) == LUA_TBOOLEAN;
     else if constexpr (std::is_same_v<T, LuaInt>)
-        return lua_isinteger(&state, m_index);
+        return lua_isinteger(&state, index_);
     else if constexpr (std::is_same_v<T, LuaFloat>)
-        return lua_type(&state, m_index) == LUA_TNUMBER && !lua_isinteger(&state, m_index);
+        return lua_type(&state, index_) == LUA_TNUMBER && !lua_isinteger(&state, index_);
     else if constexpr (std::is_same_v<T, LuaString>)
-        return lua_type(&state, m_index) == LUA_TSTRING;
+        return lua_type(&state, index_) == LUA_TSTRING;
     else if constexpr (std::is_same_v<T, LuaTable>)
-        return lua_type(&state, m_index) == LUA_TTABLE;
+        return lua_type(&state, index_) == LUA_TTABLE;
     else if constexpr (std::is_same_v<T, LuaFunction>)
-        return lua_type(&state, m_index) == LUA_TFUNCTION;
+        return lua_type(&state, index_) == LUA_TFUNCTION;
     else if constexpr (std::is_same_v<T, LuaThread>)
-        return lua_type(&state, m_index) == LUA_TTHREAD;
+        return lua_type(&state, index_) == LUA_TTHREAD;
     else {
         static_assert(std::is_same_v<T, LuaUserData>);
-        return lua_type(&state, m_index) == LUA_TUSERDATA;
+        return lua_type(&state, index_) == LUA_TUSERDATA;
     }
 }
 template <typename T>
 T LuaStackValue::as() const {
     if constexpr (std::is_same_v<T, LuaBoolean>)
-        return lua_toboolean(&m_stack.state(), m_index) != 0;
+        return lua_toboolean(&stack_.state(), index_) != 0;
     else if constexpr (std::is_same_v<T, LuaInt>)
-        return lua_tointeger(&m_stack.state(), m_index);
+        return lua_tointeger(&stack_.state(), index_);
     else {
         static_assert(std::is_same_v<T, LuaFloat>);
-        return lua_tonumber(&m_stack.state(), m_index);
+        return lua_tonumber(&stack_.state(), index_);
     }
 }
 template <typename T>
 [[nodiscard]] std::expected<std::optional<T>, StarException> LuaStackValue::maybe_to() const {
     if (auto valid = validate(); !valid)
         return std::unexpected(std::move(valid.error()));
-    return LuaDetail::normalize_maybe_to<T>(LuaConverter<T>::to(*this));
+    return lua_detail::normalize_maybe_to<T>(LuaConverter<T>::to(*this));
 }
 template <typename T>
 [[nodiscard]] std::expected<T, StarException> LuaStackValue::to() const {
@@ -2061,102 +2060,102 @@ template <typename T>
     if (!converted)
         return std::unexpected(std::move(converted.error()));
     if (!*converted)
-        return std::unexpected(LuaEngine::conversion_error<T>());
+        return std::unexpected(LuaEngine::conversion_error_<T>());
     return std::move(**converted);
 }
 
 template <typename K>
-[[nodiscard]] std::expected<void, StarException> LuaStackValue::push_field(K const& key,
-                                                                           bool raw) const {
-    auto& state = m_stack.state();
+[[nodiscard]] std::expected<void, StarException> LuaStackValue::push_field_(K const& key,
+                                                                            bool raw) const {
+    auto& state = stack_.state();
     if (!lua_checkstack(&state, 5))
         return std::unexpected(LuaException("Exhausted the Lua stack while reading a table"));
-    lua_pushvalue(&state, m_index);
-    if (auto pushed = m_stack.push(key); !pushed)
+    lua_pushvalue(&state, index_);
+    if (auto pushed = stack_.push(key); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return m_stack.call(raw ? +[](lua_State* s) { lua_rawget(s, 1); return 1; }
+    return stack_.call(raw ? +[](lua_State* s) { lua_rawget(s, 1); return 1; }
                          : +[](lua_State* s) { lua_gettable(s, 1); return 1; }, 2, 1);
 }
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaStackValue::get(K const& key) const {
-    LuaDetail::LuaStackRestore restore(m_stack.state());
-    if (auto pushed = push_field(key, false); !pushed)
+    lua_detail::LuaStackRestore restore(stack_.state());
+    if (auto pushed = push_field_(key, false); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return m_stack.read<T>(-1);
+    return stack_.read<T>(-1);
 }
 template <typename T, typename K>
 [[nodiscard]] std::expected<std::optional<T>, StarException>
 LuaStackValue::maybe_get(K const& key) const {
-    LuaDetail::LuaStackRestore restore(m_stack.state());
-    if (auto pushed = push_field(key, false); !pushed)
+    lua_detail::LuaStackRestore restore(stack_.state());
+    if (auto pushed = push_field_(key, false); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return m_stack.maybe_read<T>(-1);
+    return stack_.maybe_read<T>(-1);
 }
 template <typename K>
 [[nodiscard]] std::expected<bool, StarException> LuaStackValue::contains(K const& key) const {
-    LuaDetail::LuaStackRestore restore(m_stack.state());
-    if (auto pushed = push_field(key, false); !pushed)
+    lua_detail::LuaStackRestore restore(stack_.state());
+    if (auto pushed = push_field_(key, false); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    if (auto valid = m_stack.value(-1).validate(); !valid)
+    if (auto valid = stack_.value(-1).validate(); !valid)
         return std::unexpected(std::move(valid.error()));
-    return !m_stack.value(-1).is<LuaNilType>();
+    return !stack_.value(-1).is<LuaNilType>();
 }
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaStackValue::raw_get(K const& key) const {
-    LuaDetail::LuaStackRestore restore(m_stack.state());
-    if (auto pushed = push_field(key, true); !pushed)
+    lua_detail::LuaStackRestore restore(stack_.state());
+    if (auto pushed = push_field_(key, true); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return m_stack.read<T>(-1);
+    return stack_.read<T>(-1);
 }
 template <typename K, typename V>
-[[nodiscard]] std::expected<void, StarException> LuaStackValue::set_field(K const& key, V&& value,
-                                                                          bool raw) const {
-    auto& state = m_stack.state();
-    LuaDetail::LuaStackRestore restore(state);
+[[nodiscard]] std::expected<void, StarException> LuaStackValue::set_field_(K const& key, V&& value,
+                                                                           bool raw) const {
+    auto& state = stack_.state();
+    lua_detail::LuaStackRestore restore(state);
     if (!lua_checkstack(&state, 6))
         return std::unexpected(LuaException("Exhausted the Lua stack while writing a table"));
-    lua_pushvalue(&state, m_index);
-    if (auto pushed = m_stack.push(key); !pushed)
+    lua_pushvalue(&state, index_);
+    if (auto pushed = stack_.push(key); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    if (auto pushed = m_stack.push(std::forward<V>(value)); !pushed)
+    if (auto pushed = stack_.push(std::forward<V>(value)); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return m_stack.call(raw ? +[](lua_State* s) { lua_rawset(s, 1); return 0; }
+    return stack_.call(raw ? +[](lua_State* s) { lua_rawset(s, 1); return 0; }
                          : +[](lua_State* s) { lua_settable(s, 1); return 0; }, 3, 0);
 }
 template <typename K, typename V>
 [[nodiscard]] std::expected<void, StarException> LuaStackValue::set(K const& key, V&& value) const {
-    return set_field(key, std::forward<V>(value), false);
+    return set_field_(key, std::forward<V>(value), false);
 }
 template <typename K, typename V>
 [[nodiscard]] std::expected<void, StarException> LuaStackValue::raw_set(K const& key,
                                                                         V&& value) const {
-    return set_field(key, std::forward<V>(value), true);
+    return set_field_(key, std::forward<V>(value), true);
 }
 template <typename Function>
 [[nodiscard]] std::expected<void, StarException> LuaStackValue::iterate(Function&& function) const {
-    auto& state = m_stack.state();
-    LuaDetail::LuaStackRestore restore(state);
+    auto& state = stack_.state();
+    lua_detail::LuaStackRestore restore(state);
     if (!lua_checkstack(&state, 6))
         return std::unexpected(LuaException("Exhausted the Lua stack while iterating a table"));
     lua_pushnil(&state);
     int cursor = lua_gettop(&state);
     while (true) {
-        lua_pushvalue(&state, m_index);
+        lua_pushvalue(&state, index_);
         lua_pushvalue(&state, cursor);
         auto next =
-            m_stack.call(+[](lua_State* s) { return lua_next(s, 1) ? 2 : 0; }, 2, LUA_MULTRET);
+            stack_.call(+[](lua_State* s) { return lua_next(s, 1) ? 2 : 0; }, 2, LUA_MULTRET);
         if (!next)
             return std::unexpected(std::move(next.error()));
         lua_remove(&state, cursor);
         if (lua_gettop(&state) < cursor)
             return {};
-        auto key = m_stack.value(cursor);
-        auto value = m_stack.value(cursor + 1);
+        auto key = stack_.value(cursor);
+        auto value = stack_.value(cursor + 1);
         if (auto valid = key.validate(); !valid)
             return std::unexpected(std::move(valid.error()));
         if (auto valid = value.validate(); !valid)
             return std::unexpected(std::move(valid.error()));
-        auto cont = LuaDetail::invoke_iterator(function, key, value);
+        auto cont = lua_detail::invoke_iterator(function, key, value);
         if (!cont)
             return std::unexpected(std::move(cont.error()));
         if (!*cont)
@@ -2196,32 +2195,32 @@ template <typename Container>
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException> LuaStack::push_userdata(T value) const {
-    if (auto registered = m_engine.register_userdata_type<T>(*this); !registered)
+    if (auto registered = engine_.register_userdata_type_<T>(*this); !registered)
         return std::unexpected(std::move(registered.error()));
-    if (!lua_checkstack(&m_state, 2))
+    if (!lua_checkstack(&state_, 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while creating userdata"));
-    auto storage = m_engine.allocate_userdata(m_state, sizeof(T));
+    auto storage = engine_.allocate_userdata_(state_, sizeof(T));
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     new (storage->data()) T(std::move(value));
-    lua_rawgeti(&m_state, LUA_REGISTRYINDEX,
-                m_engine.m_registered_user_data_types.value(type_key<T>(), LUA_NOREF));
-    lua_setmetatable(&m_state, -2);
+    lua_rawgeti(&state_, LUA_REGISTRYINDEX,
+                engine_.registeredUserDataTypes_.value(type_key<T>(), LUA_NOREF));
+    lua_setmetatable(&state_, -2);
     return {};
 }
 template <typename T>
 [[nodiscard]] std::expected<bool, StarException> LuaStackValue::is_userdata() const {
     if (!is<LuaUserData>())
         return false;
-    auto& engine = m_stack.engine();
-    int reference = engine.m_registered_user_data_types.value(type_key<T>(), LUA_NOREF);
+    auto& engine = stack_.engine();
+    int reference = engine.registeredUserDataTypes_.value(type_key<T>(), LUA_NOREF);
     if (reference == LUA_NOREF)
         return false;
-    auto& state = m_stack.state();
-    LuaDetail::LuaStackRestore restore(state);
+    auto& state = stack_.state();
+    lua_detail::LuaStackRestore restore(state);
     if (!lua_checkstack(&state, 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while checking userdata"));
-    if (!lua_getmetatable(&state, m_index))
+    if (!lua_getmetatable(&state, index_))
         return std::unexpected(LuaException("Userdata missing metatable in userDataIsType"));
     lua_rawgeti(&state, LUA_REGISTRYINDEX, reference);
     return lua_rawequal(&state, -1, -2) != 0;
@@ -2236,35 +2235,35 @@ LuaStackValue::userdata() const {
         return std::unexpected(
             LuaConversionException::format("Improper conversion from userdata to type {}",
                                            type_name<T>()));
-    return std::ref(*static_cast<T*>(lua_touserdata(&m_stack.state(), m_index)));
+    return std::ref(*static_cast<T*>(lua_touserdata(&stack_.state(), index_)));
 }
-inline LuaReference::LuaReference(LuaDetail::LuaHandle handle) : m_handle(std::move(handle)) {}
+inline LuaReference::LuaReference(lua_detail::LuaHandle handle) : handle_(std::move(handle)) {}
 
 inline bool LuaReference::operator==(LuaReference const& rhs) const {
-    if (!m_handle.reference || !rhs.m_handle.reference)
-        return m_handle.reference == rhs.m_handle.reference;
-    return std::tie(m_handle.reference->engine, m_handle.reference->handle_index) ==
-           std::tie(rhs.m_handle.reference->engine, rhs.m_handle.reference->handle_index);
+    if (!handle_.reference || !rhs.handle_.reference)
+        return handle_.reference == rhs.handle_.reference;
+    return std::tie(handle_.reference->engine, handle_.reference->handleIndex) ==
+           std::tie(rhs.handle_.reference->engine, rhs.handle_.reference->handleIndex);
 }
 
 inline LuaEngine& LuaReference::engine() const {
-    return *m_handle.reference->engine;
+    return *handle_.reference->engine;
 }
 
 inline int LuaReference::handle_index() const {
-    return m_handle.reference ? m_handle.reference->handle_index : 0;
+    return handle_.reference ? handle_.reference->handleIndex : 0;
 }
 
 inline std::size_t LuaString::length() const {
-    return engine().string_length(handle_index());
+    return engine().string_length_(handle_index());
 }
 
 inline String LuaString::to_string() const {
-    return engine().string(handle_index());
+    return engine().string_(handle_index());
 }
 
 inline StringView LuaString::view() const {
-    return engine().string_view(handle_index());
+    return engine().string_view_(handle_index());
 }
 
 inline bool operator==(LuaString const& s1, LuaString const& s2) {
@@ -2298,11 +2297,11 @@ inline bool operator==(String const& s1, LuaString const& s2) {
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaTable::get(K const& key) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state).value(-1).template get<T>(key);
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_).value(-1).template get<T>(key);
 }
 template <typename T>
 [[nodiscard]] std::expected<T, StarException> LuaTable::get(std::string_view key) const {
@@ -2311,11 +2310,11 @@ template <typename T>
 template <typename T, typename K>
 [[nodiscard]] std::expected<void, StarException> LuaTable::set(K const& key, T&& value) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state).value(-1).set(key, std::forward<T>(value));
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_).value(-1).set(key, std::forward<T>(value));
 }
 template <typename T>
 [[nodiscard]] std::expected<void, StarException> LuaTable::set(std::string_view key,
@@ -2325,50 +2324,50 @@ template <typename T>
 template <typename K>
 [[nodiscard]] std::expected<bool, StarException> LuaTable::contains(K const& key) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state).value(-1).contains(key);
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_).value(-1).contains(key);
 }
 template <typename K>
 [[nodiscard]] std::expected<void, StarException> LuaTable::remove(K const& key) const {
-    return set(key, lua_nil);
+    return set(key, LUA_NIL);
 }
-template <LuaDetail::signature_deducible Function>
+template <lua_detail::signature_deducible Function>
 [[nodiscard]] std::expected<void, StarException> LuaTable::iterate(Function&& function) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state)
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_)
         .value(-1)
-        .iterate(LuaDetail::wrap_table_iterator(eng, std::forward<Function>(function)));
+        .iterate(lua_detail::wrap_table_iterator(eng, std::forward<Function>(function)));
 }
 template <typename Return, typename... Args, typename Function>
 [[nodiscard]] std::expected<void, StarException>
 LuaTable::iterate_with_signature(Function&& function) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state)
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_)
         .value(-1)
         .iterate(
-            LuaDetail::wrap_table_iterator_with_signature<Return, Args...>(eng,
-                                                                           std::forward<Function>(
-                                                                               function)));
+            lua_detail::wrap_table_iterator_with_signature<Return, Args...>(eng,
+                                                                            std::forward<Function>(
+                                                                                function)));
 }
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaTable::raw_get(K const& key) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state).value(-1).template raw_get<T>(key);
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_).value(-1).template raw_get<T>(key);
 }
 template <typename T>
 [[nodiscard]] std::expected<T, StarException> LuaTable::raw_get(std::string_view key) const {
@@ -2377,11 +2376,11 @@ template <typename T>
 template <typename T, typename K>
 [[nodiscard]] std::expected<void, StarException> LuaTable::raw_set(K const& key, T&& value) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (!lua_checkstack(eng.m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (!lua_checkstack(eng.state_.get(), 1))
         return std::unexpected(LuaException("Exhausted the Lua stack while accessing a table"));
-    eng.push_handle(*eng.m_state, handle_index());
-    return LuaStack(eng, *eng.m_state).value(-1).raw_set(key, std::forward<T>(value));
+    eng.push_handle_(*eng.state_, handle_index());
+    return LuaStack(eng, *eng.state_).value(-1).raw_set(key, std::forward<T>(value));
 }
 template <typename T>
 [[nodiscard]] std::expected<void, StarException> LuaTable::raw_set(std::string_view key,
@@ -2391,40 +2390,40 @@ template <typename T>
 
 template <typename Ret, typename... Args>
 [[nodiscard]] std::expected<Ret, StarException> LuaFunction::invoke(Args const&... args) const {
-    return engine().template call_function<Ret>(handle_index(), args...);
+    return engine().template call_function_<Ret>(handle_index(), args...);
 }
 
 template <typename Ret, typename... Args>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaThread::resume(Args const&... args) const {
-    return engine().template resume_thread<Ret>(handle_index(), args...);
+    return engine().template resume_thread_<Ret>(handle_index(), args...);
 }
 
 [[nodiscard]] inline std::expected<void, StarException>
 LuaThread::push_function(LuaFunction const& func) const {
     if (&engine() != &func.engine())
         return std::unexpected(LuaException("Cannot push a function from another Lua engine"));
-    return engine().thread_push_function(handle_index(), func.handle_index());
+    return engine().thread_push_function_(handle_index(), func.handle_index());
 }
 
 inline LuaThread::Status LuaThread::status() const {
-    return engine().thread_status(handle_index());
+    return engine().thread_status_(handle_index());
 }
 
 template <typename T>
 [[nodiscard]] std::expected<bool, StarException> LuaUserData::is() const {
-    return engine().userdata_is_type<T>(handle_index());
+    return engine().userdata_is_type_<T>(handle_index());
 }
 
 template <typename T>
 [[nodiscard]] std::expected<std::reference_wrapper<T>, StarException> LuaUserData::get() const {
-    return engine().get_userdata<T>(handle_index());
+    return engine().get_userdata_<T>(handle_index());
 }
 
-template <LuaDetail::signature_deducible Function>
+template <lua_detail::signature_deducible Function>
 [[nodiscard]] std::expected<void, StarException> LuaCallbacks::register_callback(String name,
                                                                                  Function&& func) {
-    if (!m_callbacks.insert(name, LuaDetail::wrap_function(std::forward<Function>(func))).second)
+    if (!callbacks_.insert(name, lua_detail::wrap_function(std::forward<Function>(func))).second)
         return std::unexpected(
             LuaException::format("Lua callback '{}' was registered twice", name));
     return {};
@@ -2433,8 +2432,8 @@ template <LuaDetail::signature_deducible Function>
 template <typename Return, typename... Args, typename Function>
 [[nodiscard]] std::expected<void, StarException>
 LuaCallbacks::register_callback_with_signature(String name, Function&& func) {
-    if (!m_callbacks
-             .insert(name, LuaDetail::wrap_function_with_signature<Return, Args...>(
+    if (!callbacks_
+             .insert(name, lua_detail::wrap_function_with_signature<Return, Args...>(
                                std::forward<Function>(func)))
              .second)
         return std::unexpected(
@@ -2443,10 +2442,10 @@ LuaCallbacks::register_callback_with_signature(String name, Function&& func) {
 }
 
 template <typename T>
-template <LuaDetail::signature_deducible Function>
+template <lua_detail::signature_deducible Function>
 [[nodiscard]] std::expected<void, StarException> LuaMethods<T>::register_method(String name,
                                                                                 Function&& func) {
-    if (!m_methods.insert(name, LuaDetail::wrap_method(std::forward<Function>(func))).second)
+    if (!methods_.insert(name, lua_detail::wrap_method(std::forward<Function>(func))).second)
         return std::unexpected(LuaException::format("Lua method '{}' was registered twice", name));
     return {};
 }
@@ -2455,8 +2454,8 @@ template <typename T>
 template <typename Return, typename... Args, typename Function>
 [[nodiscard]] std::expected<void, StarException>
 LuaMethods<T>::register_method_with_signature(String name, Function&& func) {
-    if (!m_methods
-             .insert(name, LuaDetail::wrap_method_with_signature<Return, Args...>(
+    if (!methods_
+             .insert(name, lua_detail::wrap_method_with_signature<Return, Args...>(
                                std::forward<Function>(func)))
              .second)
         return std::unexpected(LuaException::format("Lua method '{}' was registered twice", name));
@@ -2464,75 +2463,75 @@ LuaMethods<T>::register_method_with_signature(String name, Function&& func) {
 }
 
 template <typename T>
-StringMap<LuaDetail::LuaWrappedFunction> const& LuaMethods<T>::methods() const {
-    return m_methods;
+StringMap<lua_detail::LuaWrappedFunction> const& LuaMethods<T>::methods() const {
+    return methods_;
 }
 
-template <LuaDetail::lua_readable T>
+template <lua_detail::lua_readable T>
 [[nodiscard]] std::expected<T, StarException> LuaContext::get_path(std::string_view path) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (auto pushed = eng.push_context_path(handle_index(), path); !pushed)
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    return LuaStack(eng, *eng.m_state).read<T>(-1);
+    return LuaStack(eng, *eng.state_).read<T>(-1);
 }
 
-template <LuaDetail::lua_pushable T>
+template <lua_detail::lua_pushable T>
 [[nodiscard]] std::expected<void, StarException> LuaContext::set_path(std::string_view path,
                                                                       T&& value) {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    LuaStack stack(eng, *eng.m_state);
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    LuaStack stack(eng, *eng.state_);
     if (auto pushed = stack.push(std::forward<T>(value)); !pushed)
         return std::unexpected(std::move(pushed.error()));
     if (auto valid = stack.value(-1).validate(); !valid)
         return std::unexpected(std::move(valid.error()));
-    return eng.set_context_path(handle_index(), path);
+    return eng.set_context_path_(handle_index(), path);
 }
 
 template <typename Ret>
 [[nodiscard]] std::expected<Ret, StarException> LuaContext::eval(String const& lua) {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    auto result = eng.context_eval(handle_index(), lua, LuaDetail::LuaReturn<Ret>::count);
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    auto result = eng.context_eval_(handle_index(), lua, lua_detail::LuaReturn<Ret>::COUNT);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return LuaDetail::LuaReturn<Ret>::read(LuaStack(eng, *eng.m_state), restore.top + 1, *result);
+    return lua_detail::LuaReturn<Ret>::read(LuaStack(eng, *eng.state_), restore.top + 1, *result);
 }
 
-template <LuaDetail::lua_call_result Ret, LuaDetail::lua_call_argument... Args>
+template <lua_detail::lua_call_result Ret, lua_detail::lua_call_argument... Args>
 [[nodiscard]] std::expected<Ret, StarException> LuaContext::invoke_path(std::string_view path,
                                                                         Args const&... args) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (auto pushed = eng.push_context_path(handle_index(), path); !pushed)
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    if (!lua_isfunction(eng.m_state.get(), -1))
+    if (!lua_isfunction(eng.state_.get(), -1))
         return std::unexpected(LuaException::format("Lua path '{}' is not a function", path));
-    auto count = eng.push_arguments(*eng.m_state, args...);
+    auto count = eng.push_arguments_(*eng.state_, args...);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    return eng.template call_stack<Ret>(*eng.m_state, static_cast<int>(*count));
+    return eng.template call_stack_<Ret>(*eng.state_, static_cast<int>(*count));
 }
 
-template <LuaDetail::lua_call_result Ret, LuaDetail::lua_call_argument... Args>
+template <lua_detail::lua_call_result Ret, lua_detail::lua_call_argument... Args>
 requires(!std::is_void_v<Ret>)
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaContext::invoke_path_if_present(std::string_view path, Args const&... args) const {
     auto& eng = engine();
-    LuaDetail::LuaStackRestore restore(*eng.m_state);
-    if (auto pushed = eng.push_context_path(handle_index(), path); !pushed)
+    lua_detail::LuaStackRestore restore(*eng.state_);
+    if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
-    if (!lua_isfunction(eng.m_state.get(), -1)) {
-        if (lua_isnil(eng.m_state.get(), -1))
+    if (!lua_isfunction(eng.state_.get(), -1)) {
+        if (lua_isnil(eng.state_.get(), -1))
             return std::optional<Ret>{};
         return std::unexpected(
             LuaConversionException::format("Lua path '{}' is not a function", path));
     }
-    auto count = eng.push_arguments(*eng.m_state, args...);
+    auto count = eng.push_arguments_(*eng.state_, args...);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    auto result = eng.template call_stack<Ret>(*eng.m_state, static_cast<int>(*count));
+    auto result = eng.template call_stack_<Ret>(*eng.state_, static_cast<int>(*count));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::optional<Ret>(std::in_place, std::move(*result));
@@ -2582,7 +2581,7 @@ LuaContext::create_array_table(Container const& array) {
     return engine().create_array_table(array);
 }
 
-template <LuaDetail::signature_deducible Function>
+template <lua_detail::signature_deducible Function>
 [[nodiscard]] std::expected<LuaFunction, StarException>
 LuaContext::create_function(Function&& func) {
     return engine().create_function(std::forward<Function>(func));
@@ -2627,27 +2626,27 @@ LuaUserDataConverter<T>::to(LuaStackValue v) {
 template <typename T>
 [[nodiscard]] std::expected<LuaValue, StarException> LuaEngine::lua_from(T&& t) {
     if constexpr (std::is_same_v<std::remove_cvref_t<T>, LuaValue> ||
-                  LuaDetail::lua_value_alternative<T>) {
+                  lua_detail::LUA_VALUE_ALTERNATIVE<T>) {
         return LuaValue(std::forward<T>(t));
     } else {
-        LuaDetail::LuaStackRestore restore(*m_state);
-        auto pushed = LuaStack(*this, *m_state).push(std::forward<T>(t));
+        lua_detail::LuaStackRestore restore(*state_);
+        auto pushed = LuaStack(*this, *state_).push(std::forward<T>(t));
         if (!pushed)
             return std::unexpected(std::move(pushed.error()));
-        return pop_lua_value(*m_state);
+        return pop_lua_value_(*state_);
     }
 }
 
 template <typename T>
 [[nodiscard]] std::expected<LuaValue, StarException> LuaEngine::lua_from(T const& t) {
-    if constexpr (std::is_same_v<T, LuaValue> || LuaDetail::lua_value_alternative<T>) {
+    if constexpr (std::is_same_v<T, LuaValue> || lua_detail::LUA_VALUE_ALTERNATIVE<T>) {
         return LuaValue(t);
     } else {
-        LuaDetail::LuaStackRestore restore(*m_state);
-        auto pushed = LuaStack(*this, *m_state).push(t);
+        lua_detail::LuaStackRestore restore(*state_);
+        auto pushed = LuaStack(*this, *state_).push(t);
         if (!pushed)
             return std::unexpected(std::move(pushed.error()));
-        return pop_lua_value(*m_state);
+        return pop_lua_value_(*state_);
     }
 }
 
@@ -2656,7 +2655,7 @@ template <typename T>
     if constexpr (std::is_same_v<T, LuaValue>) {
         return std::optional<T>(std::in_place, std::move(v));
     } else {
-        if constexpr (LuaDetail::lua_value_alternative<T>) {
+        if constexpr (lua_detail::LUA_VALUE_ALTERNATIVE<T>) {
             if (std::holds_alternative<T>(v))
                 return std::optional<T>(std::in_place, std::get<T>(std::move(v)));
         }
@@ -2670,14 +2669,14 @@ LuaEngine::lua_maybe_to(LuaValue const& v) {
     if constexpr (std::is_same_v<T, LuaValue>) {
         return std::optional<T>(std::in_place, v);
     } else {
-        if constexpr (LuaDetail::lua_value_alternative<T>) {
+        if constexpr (lua_detail::LUA_VALUE_ALTERNATIVE<T>) {
             if (std::holds_alternative<T>(v))
                 return std::optional<T>(std::in_place, std::get<T>(v));
         }
-        LuaDetail::LuaStackRestore restore(*m_state);
-        if (auto pushed = push_lua_value(*m_state, v); !pushed)
+        lua_detail::LuaStackRestore restore(*state_);
+        if (auto pushed = push_lua_value_(*state_, v); !pushed)
             return std::unexpected(std::move(pushed.error()));
-        return LuaStack(*this, *m_state).maybe_read<T>(-1);
+        return LuaStack(*this, *state_).maybe_read<T>(-1);
     }
 }
 
@@ -2687,7 +2686,7 @@ template <typename T>
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!*result)
-        return std::unexpected(conversion_error<T>());
+        return std::unexpected(conversion_error_<T>());
     return std::move(**result);
 }
 
@@ -2697,14 +2696,14 @@ template <typename T>
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!*result)
-        return std::unexpected(conversion_error<T>());
+        return std::unexpected(conversion_error_<T>());
     return std::move(**result);
 }
 
 template <typename Container>
 [[nodiscard]] std::expected<LuaTable, StarException> LuaEngine::create_table(Container const& map) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    LuaStack stack(*this, *m_state);
+    lua_detail::LuaStackRestore restore(*state_);
+    LuaStack stack(*this, *state_);
     if (auto pushed = stack.push_map(map); !pushed)
         return std::unexpected(std::move(pushed.error()));
     return stack.read<LuaTable>(-1);
@@ -2713,104 +2712,106 @@ template <typename Container>
 template <typename Container>
 [[nodiscard]] std::expected<LuaTable, StarException>
 LuaEngine::create_array_table(Container const& array) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    LuaStack stack(*this, *m_state);
+    lua_detail::LuaStackRestore restore(*state_);
+    LuaStack stack(*this, *state_);
     if (auto pushed = stack.push_array(array); !pushed)
         return std::unexpected(std::move(pushed.error()));
     return stack.read<LuaTable>(-1);
 }
 
-template <LuaDetail::signature_deducible Function>
+template <lua_detail::signature_deducible Function>
 [[nodiscard]] std::expected<LuaFunction, StarException>
 LuaEngine::create_function(Function&& func) {
-    return create_wrapped_function(LuaDetail::wrap_function(std::forward<Function>(func)));
+    return create_wrapped_function(lua_detail::wrap_function(std::forward<Function>(func)));
 }
 
 template <typename Return, typename... Args, typename Function>
 [[nodiscard]] std::expected<LuaFunction, StarException>
 LuaEngine::create_function_with_signature(Function&& func) {
     return create_wrapped_function(
-        LuaDetail::wrap_function_with_signature<Return, Args...>(std::forward<Function>(func)));
+        lua_detail::wrap_function_with_signature<Return, Args...>(std::forward<Function>(func)));
 }
 
 template <typename Ret, typename... Args>
-[[nodiscard]] std::expected<Ret, StarException> LuaEngine::call_function(int handle_index,
-                                                                         Args const&... args) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 1))
+[[nodiscard]] std::expected<Ret, StarException> LuaEngine::call_function_(int handleIndex,
+                                                                          Args const&... args) {
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 1))
         return std::unexpected(LuaException("Lua stack overflow while calling function"));
-    push_handle(*m_state, handle_index);
-    auto count = push_arguments(*m_state, args...);
+    push_handle_(*state_, handleIndex);
+    auto count = push_arguments_(*state_, args...);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    return call_stack<Ret>(*m_state, static_cast<int>(*count));
+    return call_stack_<Ret>(*state_, static_cast<int>(*count));
 }
 
 template <typename Ret>
-[[nodiscard]] std::expected<Ret, StarException> LuaEngine::call_stack(lua_State& state, int nargs) {
+[[nodiscard]] std::expected<Ret, StarException> LuaEngine::call_stack_(lua_State& state,
+                                                                       int nargs) {
     int first = lua_gettop(&state) - nargs;
-    constexpr int count = LuaDetail::LuaReturn<Ret>::count;
-    if (!lua_checkstack(&state, count == LUA_MULTRET ? 1 : count + 1))
+    constexpr int COUNT = lua_detail::LuaReturn<Ret>::COUNT;
+    if (!lua_checkstack(&state, COUNT == LUA_MULTRET ? 1 : COUNT + 1))
         return std::unexpected(
             LuaException("Exhausted the Lua stack while reserving return values"));
-    if (auto entered = increment_recursion_level(); !entered)
+    if (auto entered = increment_recursion_level_(); !entered)
         return std::unexpected(std::move(entered.error()));
-    int result = pcall_with_traceback(state, nargs, LuaDetail::LuaReturn<Ret>::count);
-    decrement_recursion_level();
-    if (auto called = handle_error(state, result); !called)
+    int result = pcall_with_traceback_(state, nargs, lua_detail::LuaReturn<Ret>::COUNT);
+    decrement_recursion_level_();
+    if (auto called = handle_error_(state, result); !called)
         return std::unexpected(std::move(called.error()));
-    return LuaDetail::LuaReturn<Ret>::read(LuaStack(*this, state), first,
-                                           lua_gettop(&state) - first + 1);
+    return lua_detail::LuaReturn<Ret>::read(LuaStack(*this, state), first,
+                                            lua_gettop(&state) - first + 1);
 }
 
 template <typename Ret, typename... Args>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
-LuaEngine::resume_thread(int handle_index, Args const&... args) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 4))
+LuaEngine::resume_thread_(int handleIndex, Args const&... args) {
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 4))
         return std::unexpected(LuaException("Lua stack overflow while resuming thread"));
-    push_handle(*m_state, handle_index);
-    lua_State& state = *lua_tothread(m_state.get(), -1);
-    lua_pop(m_state.get(), 1);
-    LuaDetail::LuaStackRestore restore_thread(state);
+    push_handle_(*state_, handleIndex);
+    lua_State& state = *lua_tothread(state_.get(), -1);
+    lua_pop(state_.get(), 1);
+    lua_detail::LuaStackRestore restoreThread(state);
     if (lua_status(&state) != LUA_YIELD && lua_gettop(&state) == 0)
         return std::unexpected(LuaException("cannot resume a dead or errored thread"));
-    auto count = push_arguments(state, args...);
+    auto count = push_arguments_(state, args...);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    if (auto entered = increment_recursion_level(); !entered)
+    if (auto entered = increment_recursion_level_(); !entered)
         return std::unexpected(std::move(entered.error()));
-    release_handles(state);
-    begin_diagnostic_scope();
+    release_handles_(state);
+    begin_diagnostic_scope_();
     int results = 0;
-    int result = lua_resume(&state, m_state.get(), static_cast<int>(*count), &results);
-    release_handles(state);
-    decrement_recursion_level();
-    restore_thread.top = 0;
+    int result = lua_resume(&state, state_.get(), static_cast<int>(*count), &results);
+    release_handles_(state);
+    decrement_recursion_level_();
+    restoreThread.top = 0;
     if (result != LUA_OK && result != LUA_YIELD)
-        propagate_error_with_traceback(state, *m_state);
-    end_diagnostic_scope();
+        propagate_error_with_traceback_(state, *state_);
+    end_diagnostic_scope_();
     if (result != LUA_OK && result != LUA_YIELD) {
-        if (auto called = handle_error(*m_state, result); !called)
+        if (auto called = handle_error_(*state_, result); !called)
             return std::unexpected(std::move(called.error()));
     }
     int first = lua_gettop(&state) - results + 1;
-    restore_thread.top = first - 1;
-    auto value = LuaDetail::LuaReturn<Ret>::read(LuaStack(*this, state), first, results);
+    restoreThread.top = first - 1;
+    auto value = lua_detail::LuaReturn<Ret>::read(LuaStack(*this, state), first, results);
     if (!value)
         return std::unexpected(std::move(value.error()));
     return std::optional<Ret>(std::in_place, std::move(*value));
 }
 
 template <typename T>
-[[nodiscard]] std::expected<void, StarException> LuaEngine::register_userdata_type(LuaStack stack) {
-    if (m_registered_user_data_types.contains(type_key<T>()))
+[[nodiscard]] std::expected<void, StarException>
+LuaEngine::register_userdata_type_(LuaStack stack) {
+    if (registeredUserDataTypes_.contains(type_key<T>()))
         return {};
     auto methods = LuaUserDataMethods<T>::make();
     if (!methods)
         return std::unexpected(std::move(methods.error()));
 
-    LuaDetail::LuaStackRestore restore(stack.state());
+    lua_detail::LuaStackRestore restore(stack.state());
     auto table = stack.create_table();
     if (!table)
         return std::unexpected(std::move(table.error()));
@@ -2833,12 +2834,12 @@ template <typename T>
             return installed;
     }
 
-    auto reference = pop_handle(stack.state());
+    auto reference = pop_handle_(stack.state());
     if (!reference)
         return std::unexpected(std::move(reference.error()));
-    auto added = m_registered_user_data_types.add(type_key<T>(), *reference);
+    auto added = registeredUserDataTypes_.add(type_key<T>(), *reference);
     if (!added) {
-        destroy_handle(*reference);
+        destroy_handle_(*reference);
         return std::unexpected(std::move(added.error()));
     }
     return {};
@@ -2846,23 +2847,23 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::expected<LuaUserData, StarException> LuaEngine::create_userdata(T t) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    auto pushed = LuaStack(*this, *m_state).push_userdata(std::move(t));
+    lua_detail::LuaStackRestore restore(*state_);
+    auto pushed = LuaStack(*this, *state_).push_userdata(std::move(t));
     if (!pushed)
         return std::unexpected(std::move(pushed.error()));
-    auto reference = pop_handle(*m_state);
+    auto reference = pop_handle_(*state_);
     if (!reference)
         return std::unexpected(std::move(reference.error()));
-    return LuaUserData(LuaDetail::LuaHandle(LuaEnginePtr(*this), *reference));
+    return LuaUserData(lua_detail::LuaHandle(LuaEnginePtr(*this), *reference));
 }
 
 template <typename T, typename K>
 [[nodiscard]] std::expected<T, StarException> LuaEngine::get_global(K const& key) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 1))
         return std::unexpected(LuaException("Lua stack overflow while reading global"));
-    push_handle(*m_state, m_script_default_env_registry_id);
-    return LuaStack(*this, *m_state).value(-1).template raw_get<T>(key);
+    push_handle_(*state_, scriptDefaultEnvRegistryId_);
+    return LuaStack(*this, *state_).value(-1).template raw_get<T>(key);
 }
 
 template <typename T>
@@ -2872,11 +2873,11 @@ template <typename T>
 
 template <typename T, typename K>
 [[nodiscard]] std::expected<void, StarException> LuaEngine::set_global(K const& key, T&& value) {
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 1))
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 1))
         return std::unexpected(LuaException("Lua stack overflow while writing global"));
-    push_handle(*m_state, m_script_default_env_registry_id);
-    return LuaStack(*this, *m_state).value(-1).raw_set(key, std::forward<T>(value));
+    push_handle_(*state_, scriptDefaultEnvRegistryId_);
+    return LuaStack(*this, *state_).value(-1).raw_set(key, std::forward<T>(value));
 }
 
 template <typename T>
@@ -2886,51 +2887,51 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] std::expected<bool, StarException> LuaEngine::userdata_is_type(int handle_index) {
-    int type_ref = m_registered_user_data_types.value(type_key<T>(), LUA_NOREF);
-    if (type_ref == LUA_NOREF)
+[[nodiscard]] std::expected<bool, StarException> LuaEngine::userdata_is_type_(int handleIndex) {
+    int typeRef = registeredUserDataTypes_.value(type_key<T>(), LUA_NOREF);
+    if (typeRef == LUA_NOREF)
         return false;
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 3))
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 3))
         return std::unexpected(LuaException("Lua stack overflow while checking userdata"));
-    push_handle(*m_state, handle_index);
-    if (lua_getmetatable(m_state.get(), -1) == 0)
+    push_handle_(*state_, handleIndex);
+    if (lua_getmetatable(state_.get(), -1) == 0)
         return std::unexpected(LuaException("Userdata missing metatable in userDataIsType"));
-    lua_rawgeti(m_state.get(), LUA_REGISTRYINDEX, type_ref);
-    return lua_rawequal(m_state.get(), -1, -2) != 0;
+    lua_rawgeti(state_.get(), LUA_REGISTRYINDEX, typeRef);
+    return lua_rawequal(state_.get(), -1, -2) != 0;
 }
 
 template <typename T>
 [[nodiscard]] std::expected<std::reference_wrapper<T>, StarException>
-LuaEngine::get_userdata(int handle_index) {
-    int type_ref = m_registered_user_data_types.value(type_key<T>(), LUA_NOREF);
-    if (type_ref == LUA_NOREF)
+LuaEngine::get_userdata_(int handleIndex) {
+    int typeRef = registeredUserDataTypes_.value(type_key<T>(), LUA_NOREF);
+    if (typeRef == LUA_NOREF)
         return std::unexpected(
             LuaException::format("Cannot convert userdata type of {}, not registered",
                                  type_name<T>()));
-    LuaDetail::LuaStackRestore restore(*m_state);
-    if (!lua_checkstack(m_state.get(), 3))
+    lua_detail::LuaStackRestore restore(*state_);
+    if (!lua_checkstack(state_.get(), 3))
         return std::unexpected(LuaException("Lua stack overflow while accessing userdata"));
-    push_handle(*m_state, handle_index);
-    void* userdata = lua_touserdata(m_state.get(), -1);
-    if (lua_getmetatable(m_state.get(), -1) == 0)
+    push_handle_(*state_, handleIndex);
+    void* userdata = lua_touserdata(state_.get(), -1);
+    if (lua_getmetatable(state_.get(), -1) == 0)
         return std::unexpected(
             LuaException("Cannot get userdata from lua type, no metatable found"));
-    lua_rawgeti(m_state.get(), LUA_REGISTRYINDEX, type_ref);
-    if (!lua_rawequal(m_state.get(), -1, -2) || !userdata)
+    lua_rawgeti(state_.get(), LUA_REGISTRYINDEX, typeRef);
+    if (!lua_rawequal(state_.get(), -1, -2) || !userdata)
         return std::unexpected(
             LuaException::format("Improper conversion from userdata to type {}", type_name<T>()));
     return std::reference_wrapper<T>(*static_cast<T*>(userdata));
 }
 
-inline void LuaEngine::destroy_handle(int handle_index) {
+inline void LuaEngine::destroy_handle_(int handleIndex) {
     // Registry references are released later by the engine's handle cleanup.
-    m_handle_free.push_back(handle_index);
+    handleFree_.push_back(handleIndex);
 }
 
 template <typename T>
-[[nodiscard]] std::expected<std::size_t, StarException> LuaEngine::push_argument(lua_State& state,
-                                                                                 T const& arg) {
+[[nodiscard]] std::expected<std::size_t, StarException> LuaEngine::push_argument_(lua_State& state,
+                                                                                  T const& arg) {
     if (auto pushed = LuaStack(*this, state).push(arg); !pushed)
         return std::unexpected(std::move(pushed.error()));
     return 1;
@@ -2938,10 +2939,10 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::expected<std::size_t, StarException>
-LuaEngine::push_argument(lua_State& state, LuaVariadic<T> const& args) {
+LuaEngine::push_argument_(lua_State& state, LuaVariadic<T> const& args) {
     if (args.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return std::unexpected(LuaException("Too many Lua arguments"));
-    LuaDetail::LuaStackRestore restore(state);
+    lua_detail::LuaStackRestore restore(state);
     LuaStack stack(*this, state);
     for (auto const& arg : args) {
         if (auto pushed = stack.push(arg); !pushed)
@@ -2952,33 +2953,33 @@ LuaEngine::push_argument(lua_State& state, LuaVariadic<T> const& args) {
 }
 
 [[nodiscard]] inline std::expected<std::size_t, StarException>
-LuaEngine::do_push_arguments(lua_State&) {
+LuaEngine::do_push_arguments_(lua_State&) {
     return 0;
 }
 
 template <typename First, typename... Rest>
 [[nodiscard]] std::expected<std::size_t, StarException>
-LuaEngine::do_push_arguments(lua_State& state, First const& first, Rest const&... rest) {
-    auto first_size = push_argument(state, first);
-    if (!first_size)
-        return std::unexpected(std::move(first_size.error()));
-    auto rest_size = do_push_arguments(state, rest...);
-    if (!rest_size)
-        return std::unexpected(std::move(rest_size.error()));
-    if (*rest_size > static_cast<std::size_t>(std::numeric_limits<int>::max()) - *first_size)
+LuaEngine::do_push_arguments_(lua_State& state, First const& first, Rest const&... rest) {
+    auto firstSize = push_argument_(state, first);
+    if (!firstSize)
+        return std::unexpected(std::move(firstSize.error()));
+    auto restSize = do_push_arguments_(state, rest...);
+    if (!restSize)
+        return std::unexpected(std::move(restSize.error()));
+    if (*restSize > static_cast<std::size_t>(std::numeric_limits<int>::max()) - *firstSize)
         return std::unexpected(LuaException("Too many Lua arguments"));
-    return *first_size + *rest_size;
+    return *firstSize + *restSize;
 }
 
 template <typename... Args>
 [[nodiscard]] std::expected<std::size_t, StarException>
-LuaEngine::push_arguments(lua_State& state, Args const&... args) {
+LuaEngine::push_arguments_(lua_State& state, Args const&... args) {
     if (sizeof...(args) > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return std::unexpected(LuaException("Too many Lua arguments"));
     if (!lua_checkstack(&state, static_cast<int>(sizeof...(args))))
         return std::unexpected(LuaException("Lua stack overflow while pushing arguments"));
-    LuaDetail::LuaStackRestore restore(state);
-    auto count = do_push_arguments(state, args...);
+    lua_detail::LuaStackRestore restore(state);
+    auto count = do_push_arguments_(state, args...);
     if (!count)
         return std::unexpected(std::move(count.error()));
     restore.top = lua_gettop(&state);
@@ -3055,7 +3056,7 @@ template <>
 struct LuaConverter<LuaFunction>;
 
 template <>
-struct LuaConverter<LuaDetail::LuaWrappedFunction>;
+struct LuaConverter<lua_detail::LuaWrappedFunction>;
 
 template <>
 struct LuaConverter<LuaThread>;
@@ -3072,11 +3073,11 @@ struct LuaConverter<std::optional<T>>;
 template <typename T, typename Allocator>
 struct LuaConverter<List<T, Allocator>>;
 
-template <typename T, std::size_t max_size>
-struct LuaConverter<StaticList<T, max_size>>;
+template <typename T, std::size_t maxSize>
+struct LuaConverter<StaticList<T, maxSize>>;
 
-template <typename T, std::size_t max_stack_size>
-struct LuaConverter<SmallList<T, max_stack_size>>;
+template <typename T, std::size_t maxStackSize>
+struct LuaConverter<SmallList<T, maxStackSize>>;
 
 template <>
 struct LuaConverter<StringList>;
@@ -3118,7 +3119,7 @@ using ::Star::LuaInstructionLimitReached;
 using ::Star::LuaInstructionLimitReachedTag;
 using ::Star::LuaInt;
 using ::Star::LuaMethods;
-using ::Star::lua_nil;
+using ::Star::LUA_NIL;
 using ::Star::LuaNilType;
 using ::Star::LuaRecursionLimitReached;
 using ::Star::LuaRecursionLimitReachedTag;
@@ -3150,36 +3151,36 @@ using ::Star::LuaMapConverter;
 using ::Star::LuaContainerConverter;
 using ::Star::operator<<;
 using ::Star::operator==;
-namespace LuaDetail {
-using ::Star::LuaDetail::ArgGet;
-using ::Star::LuaDetail::as_integer;
-using ::Star::LuaDetail::FunctionWrapper;
-using ::Star::LuaDetail::insert_json_metatable;
-using ::Star::LuaDetail::jarray;
-using ::Star::LuaDetail::jarray_create;
-using ::Star::LuaDetail::jcont_remove;
-using ::Star::LuaDetail::jcont_resize;
-using ::Star::LuaDetail::jcont_size;
-using ::Star::LuaDetail::jobject;
-using ::Star::LuaDetail::jobject_create;
-using ::Star::LuaDetail::json_container_to_table;
-using ::Star::LuaDetail::LuaHandle;
-using ::Star::LuaDetail::LuaReturn;
-using ::Star::LuaDetail::LuaStackRestore;
-using ::Star::LuaDetail::LuaWrappedFunction;
-using ::Star::LuaDetail::MethodWrapper;
-using ::Star::LuaDetail::raw_set_field;
-using ::Star::LuaDetail::shallow_copy;
-using ::Star::LuaDetail::TableIteratorWrapper;
-using ::Star::LuaDetail::to_wrapped_return;
-using ::Star::LuaDetail::wrap_function;
-using ::Star::LuaDetail::wrap_function_args;
-using ::Star::LuaDetail::wrap_function_with_signature;
-using ::Star::LuaDetail::wrap_method;
-using ::Star::LuaDetail::wrap_method_args;
-using ::Star::LuaDetail::wrap_method_with_signature;
-using ::Star::LuaDetail::wrap_table_iterator;
-using ::Star::LuaDetail::wrap_table_iterator_args;
-using ::Star::LuaDetail::wrap_table_iterator_with_signature;
-}  // namespace LuaDetail
+namespace lua_detail {
+using ::Star::lua_detail::ArgGet;
+using ::Star::lua_detail::as_integer;
+using ::Star::lua_detail::FunctionWrapper;
+using ::Star::lua_detail::insert_json_metatable;
+using ::Star::lua_detail::jarray;
+using ::Star::lua_detail::jarray_create;
+using ::Star::lua_detail::jcont_remove;
+using ::Star::lua_detail::jcont_resize;
+using ::Star::lua_detail::jcont_size;
+using ::Star::lua_detail::jobject;
+using ::Star::lua_detail::jobject_create;
+using ::Star::lua_detail::json_container_to_table;
+using ::Star::lua_detail::LuaHandle;
+using ::Star::lua_detail::LuaReturn;
+using ::Star::lua_detail::LuaStackRestore;
+using ::Star::lua_detail::LuaWrappedFunction;
+using ::Star::lua_detail::MethodWrapper;
+using ::Star::lua_detail::raw_set_field;
+using ::Star::lua_detail::shallow_copy;
+using ::Star::lua_detail::TableIteratorWrapper;
+using ::Star::lua_detail::to_wrapped_return;
+using ::Star::lua_detail::wrap_function;
+using ::Star::lua_detail::wrap_function_args;
+using ::Star::lua_detail::wrap_function_with_signature;
+using ::Star::lua_detail::wrap_method;
+using ::Star::lua_detail::wrap_method_args;
+using ::Star::lua_detail::wrap_method_with_signature;
+using ::Star::lua_detail::wrap_table_iterator;
+using ::Star::lua_detail::wrap_table_iterator_args;
+using ::Star::lua_detail::wrap_table_iterator_with_signature;
+}  // namespace lua_detail
 }  // namespace Star

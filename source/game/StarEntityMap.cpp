@@ -367,7 +367,7 @@ EntityId EntityMap::unique_entity_id(String const& unique_id) const {
 
 std::shared_ptr<Entity> EntityMap::entity(EntityId entity_id) const {
     auto entity = m_spatial_map.value(entity_id);
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!entity || entity->entityId() == entity_id));
     }
     return entity;

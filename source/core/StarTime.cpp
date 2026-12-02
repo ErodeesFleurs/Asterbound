@@ -5,22 +5,22 @@ import star.time;
 import star.thread;
 
 namespace Star {
-namespace Time {
+namespace time {
 
 // Implemented by the platform adapter; calendar conversion can fail.
 std::expected<std::tm, StarException> local_calendar_time(std::time_t time);
 
 std::expected<std::chrono::local_time<std::chrono::milliseconds>, StarException>
 local_time(std::chrono::system_clock::time_point time) {
-    auto whole_seconds = std::chrono::floor<std::chrono::seconds>(time);
-    auto calendar = local_calendar_time(std::chrono::system_clock::to_time_t(whole_seconds));
+    auto wholeSeconds = std::chrono::floor<std::chrono::seconds>(time);
+    auto calendar = local_calendar_time(std::chrono::system_clock::to_time_t(wholeSeconds));
     if (!calendar)
         return std::unexpected(std::move(calendar.error()));
     auto date = std::chrono::year(calendar->tm_year + 1900) /
                 std::chrono::month(calendar->tm_mon + 1) / std::chrono::day(calendar->tm_mday);
     return std::chrono::local_days(date) + std::chrono::hours(calendar->tm_hour) +
            std::chrono::minutes(calendar->tm_min) + std::chrono::seconds(calendar->tm_sec) +
-           std::chrono::duration_cast<std::chrono::milliseconds>(time - whole_seconds);
+           std::chrono::duration_cast<std::chrono::milliseconds>(time - wholeSeconds);
 }
 
 double time_since_epoch() {
@@ -76,72 +76,72 @@ String print_duration(double seconds) {
     return String(std::move(result));
 }
 
-}  // namespace Time
+}  // namespace time
 
 Clock::Clock(bool start) : Clock(Duration::zero(), start) {}
-Clock::Clock(Duration initial, bool start) : elapsed(initial) {
+Clock::Clock(Duration initial, bool start) : elapsed_(initial) {
     if (start)
-        started_at = std::chrono::steady_clock::now();
+        startedAt_ = std::chrono::steady_clock::now();
 }
-std::unique_lock<std::mutex> Clock::acquire() const {
-    std::unique_lock lock(mutex, std::defer_lock);
+std::unique_lock<std::mutex> Clock::acquire_() const {
+    std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
     return lock;
 }
 Clock::Clock(Clock const& other) {
-    auto lock = other.acquire();
-    elapsed = other.elapsed;
-    started_at = other.started_at;
+    auto lock = other.acquire_();
+    elapsed_ = other.elapsed_;
+    startedAt_ = other.startedAt_;
 }
 Clock& Clock::operator=(Clock const& other) {
     if (this != &other) {
-        std::scoped_lock lock(mutex, other.mutex);
-        elapsed = other.elapsed;
-        started_at = other.started_at;
+        std::scoped_lock lock(mutex_, other.mutex_);
+        elapsed_ = other.elapsed_;
+        startedAt_ = other.startedAt_;
     }
     return *this;
 }
-Clock::Duration Clock::current_elapsed() const {
-    return started_at ? elapsed + (std::chrono::steady_clock::now() - *started_at) : elapsed;
+Clock::Duration Clock::current_elapsed_() const {
+    return startedAt_ ? elapsed_ + (std::chrono::steady_clock::now() - *startedAt_) : elapsed_;
 }
-void Clock::set_elapsed(Duration value) {
-    elapsed = value;
-    if (started_at)
-        started_at = std::chrono::steady_clock::now();
+void Clock::set_elapsed_(Duration value) {
+    elapsed_ = value;
+    if (startedAt_)
+        startedAt_ = std::chrono::steady_clock::now();
 }
-Clock::Duration Clock::settle() {
-    if (started_at) {
+Clock::Duration Clock::settle_() {
+    if (startedAt_) {
         auto now = std::chrono::steady_clock::now();
-        elapsed += now - *started_at;
-        started_at = now;
+        elapsed_ += now - *startedAt_;
+        startedAt_ = now;
     }
-    return elapsed;
+    return elapsed_;
 }
-void Clock::restart_elapsed(Duration value) {
-    auto lock = acquire();
-    elapsed = value;
-    started_at = std::chrono::steady_clock::now();
+void Clock::restart_elapsed_(Duration value) {
+    auto lock = acquire_();
+    elapsed_ = value;
+    startedAt_ = std::chrono::steady_clock::now();
 }
 void Clock::reset() {
     set_milliseconds(0);
 }
 void Clock::stop() {
-    auto lock = acquire();
-    elapsed = current_elapsed();
-    started_at.reset();
+    auto lock = acquire_();
+    elapsed_ = current_elapsed_();
+    startedAt_.reset();
 }
 void Clock::start() {
-    auto lock = acquire();
-    if (!started_at)
-        started_at = std::chrono::steady_clock::now();
+    auto lock = acquire_();
+    if (!startedAt_)
+        startedAt_ = std::chrono::steady_clock::now();
 }
 bool Clock::running() const {
-    auto lock = acquire();
-    return started_at.has_value();
+    auto lock = acquire_();
+    return startedAt_.has_value();
 }
 double Clock::time() const {
-    auto lock = acquire();
-    return std::chrono::duration<double>(current_elapsed()).count();
+    auto lock = acquire_();
+    return std::chrono::duration<double>(current_elapsed_()).count();
 }
 static std::int64_t rounded_milliseconds(std::chrono::steady_clock::duration value) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(value +
@@ -149,8 +149,8 @@ static std::int64_t rounded_milliseconds(std::chrono::steady_clock::duration val
         .count();
 }
 std::int64_t Clock::milliseconds() const {
-    auto lock = acquire();
-    return rounded_milliseconds(current_elapsed());
+    auto lock = acquire_();
+    return rounded_milliseconds(current_elapsed_());
 }
 static std::chrono::steady_clock::duration clock_duration(double seconds) {
     using Duration = std::chrono::steady_clock::duration;
@@ -159,21 +159,21 @@ static std::chrono::steady_clock::duration clock_duration(double seconds) {
     return Duration(static_cast<Duration::rep>(std::round(ticks.count())));
 }
 void Clock::set_time(double seconds) {
-    auto lock = acquire();
-    set_elapsed(clock_duration(seconds));
+    auto lock = acquire_();
+    set_elapsed_(clock_duration(seconds));
 }
 void Clock::set_milliseconds(std::int64_t millis) {
-    auto lock = acquire();
-    set_elapsed(std::chrono::milliseconds(millis));
+    auto lock = acquire_();
+    set_elapsed_(std::chrono::milliseconds(millis));
 }
 void Clock::adjust_time(double delta) {
-    auto lock = acquire();
-    elapsed =
-        clock_duration(std::max(0.0, std::chrono::duration<double>(settle()).count() + delta));
+    auto lock = acquire_();
+    elapsed_ =
+        clock_duration(std::max(0.0, std::chrono::duration<double>(settle_()).count() + delta));
 }
 void Clock::adjust_milliseconds(std::int64_t delta) {
-    auto lock = acquire();
-    elapsed = std::chrono::milliseconds(rounded_milliseconds(settle()) + delta);
+    auto lock = acquire_();
+    elapsed_ = std::chrono::milliseconds(rounded_milliseconds(settle_()) + delta);
 }
 Timer Timer::with_time(double seconds, bool start) {
     return Timer(clock_duration(-seconds), start);
@@ -184,17 +184,17 @@ Timer Timer::with_milliseconds(std::int64_t millis, bool start) {
 Timer::Timer() : Clock(false) {}
 Timer::Timer(Duration initial, bool start) : Clock(initial, start) {}
 void Timer::restart(double seconds) {
-    restart_elapsed(clock_duration(-seconds));
+    restart_elapsed_(clock_duration(-seconds));
 }
 void Timer::restart_with_milliseconds(std::int64_t millis) {
-    restart_elapsed(std::chrono::milliseconds(-millis));
+    restart_elapsed_(std::chrono::milliseconds(-millis));
 }
 
 double Timer::time_left(bool negative) const {
-    double time_left = -Clock::time();
+    double timeLeft = -Clock::time();
     if (!negative)
-        time_left = std::max(0.0, time_left);
-    return time_left;
+        timeLeft = std::max(0.0, timeLeft);
+    return timeLeft;
 }
 
 std::int64_t Timer::milliseconds_left(bool negative) const {
@@ -203,8 +203,8 @@ std::int64_t Timer::milliseconds_left(bool negative) const {
 }
 
 bool Timer::time_up() const {
-    auto lock = acquire();
-    return current_elapsed() >= Duration::zero();
+    auto lock = acquire_();
+    return current_elapsed_() >= Duration::zero();
 }
 
 }  // namespace Star

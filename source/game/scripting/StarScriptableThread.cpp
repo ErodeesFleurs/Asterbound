@@ -69,7 +69,7 @@ ScriptableThread::create(Json parameters, LuaBaseComponent& parent) {
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     thread->m_luaRoot->add_callbacks("thread", *callbacks);
-    auto configCallbacks = LuaBindings::makeConfigCallbacks(
+    auto configCallbacks = lua_bindings::makeConfigCallbacks(
         [owner = std::ref(*thread)](String const& name, Json const& def) {
             return owner.get().config_value(name, def);
         });

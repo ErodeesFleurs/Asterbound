@@ -12,25 +12,25 @@ namespace Star {
 // Leave identity installed through native thread exit (including its TLS
 // destructors). The state remains alive until that thread has been joined.
 static constinit thread_local std::optional<std::reference_wrapper<NativeThread const>>
-    current_worker;
+    gCurrentWorker;
 
 static bool is_current_worker(NativeThread const& thread) noexcept {
-    return current_worker && std::addressof(current_worker->get()) == std::addressof(thread);
+    return gCurrentWorker && std::addressof(gCurrentWorker->get()) == std::addressof(thread);
 }
 
 void NativeThread::run_worker() {
-    current_worker = std::cref(*this);
-    m_execute(*this);
-    m_phase.store(Phase::Finished, std::memory_order_release);
+    gCurrentWorker = std::cref(*this);
+    execute_(*this);
+    phase_.store(Phase::Finished, std::memory_order_release);
 }
 
 std::expected<void, StarException> NativeThread::launch() {
     // Publish first: a short task may finish before creation returns. Only a
     // failed create (no worker) can roll this publication back.
-    m_phase.store(Phase::Running, std::memory_order_release);
-    auto result = launch_native();
+    phase_.store(Phase::Running, std::memory_order_release);
+    auto result = launch_native_();
     if (!result)
-        m_phase.store(Phase::Joined, std::memory_order_release);
+        phase_.store(Phase::Joined, std::memory_order_release);
     return result;
 }
 
@@ -39,7 +39,7 @@ std::expected<bool, StarException> NativeThread::start() {
     // block on its joiner's lock, even while running its TLS destructors.
     if (is_current_worker(*this))
         return false;
-    std::lock_guard lock(m_mutex);
+    std::lock_guard lock(mutex_);
     if (!is_joined())
         return false;
     auto started = launch();
@@ -51,14 +51,14 @@ std::expected<bool, StarException> NativeThread::start() {
 std::expected<bool, StarException> NativeThread::join() {
     if (is_current_worker(*this))
         return std::unexpected(StarException("Cannot join the current thread"));
-    std::lock_guard lock(m_mutex);
+    std::lock_guard lock(mutex_);
     if (is_joined())
         return false;
-    auto joined = join_native();
+    auto joined = join_native_();
     if (!joined)
         return std::unexpected(std::move(joined.error()));
     // Native exit, including the worker's final publication, precedes restart.
-    m_phase.store(Phase::Joined, std::memory_order_release);
+    phase_.store(Phase::Joined, std::memory_order_release);
     return true;
 }
 
@@ -75,29 +75,29 @@ struct ThreadImpl final : NativeThread {
     Thread& owner;
 };
 
-Thread::Thread(String const& name) : m_impl(std::make_unique<ThreadImpl>(*this, name)) {}
+Thread::Thread(String const& name) : impl_(std::make_unique<ThreadImpl>(*this, name)) {}
 
 Thread::~Thread() {
     if (!is_joined()) {
-        EmergencyLog::error("Thread {} destroyed without joining", m_impl->name);
+        EmergencyLog::error("Thread {} destroyed without joining", impl_->name);
         Star::fatal_error("Cannot destroy an unjoined thread", false);
     }
 }
 
 std::expected<bool, StarException> Thread::start() {
-    return m_impl->start();
+    return impl_->start();
 }
 std::expected<bool, StarException> Thread::join() {
-    return m_impl->join();
+    return impl_->join();
 }
 bool Thread::is_joined() const noexcept {
-    return m_impl->is_joined();
+    return impl_->is_joined();
 }
 bool Thread::is_running() const noexcept {
-    return m_impl->is_running();
+    return impl_->is_running();
 }
 String Thread::name() const {
-    return m_impl->name;
+    return impl_->name;
 }
 
 struct ThreadFunctionImpl final : NativeThread {
@@ -146,11 +146,11 @@ ThreadFunction<void>::ThreadFunction() = default;
 ThreadFunction<void>::ThreadFunction(ThreadFunction&&) noexcept = default;
 
 std::expected<ThreadFunction<void>, StarException>
-ThreadFunction<void>::create_erased(UniqueFunction<std::expected<void, StarException>()> function,
-                                    String const& name) {
+ThreadFunction<void>::create_erased_(UniqueFunction<std::expected<void, StarException>()> function,
+                                     String const& name) {
     ThreadFunction result;
-    result.m_impl = std::make_shared<ThreadFunctionImpl>(std::move(function), name);
-    auto started = result.m_impl->launch();
+    result.impl_ = std::make_shared<ThreadFunctionImpl>(std::move(function), name);
+    auto started = result.impl_->launch();
     if (!started)
         return std::unexpected(std::move(started.error()));
     return result;
@@ -158,13 +158,13 @@ ThreadFunction<void>::create_erased(UniqueFunction<std::expected<void, StarExcep
 
 ThreadFunction<void>::~ThreadFunction() {
     // A retired capture may replace this handle while it is being destroyed.
-    while (auto retired = std::move(m_impl))
+    while (auto retired = std::move(impl_))
         retired->finish_and_report("destruction");
 }
 
 ThreadFunction<void>& ThreadFunction<void>::operator=(ThreadFunction&& other) {
     if (this != &other) {
-        if (auto retired = std::exchange(m_impl, std::move(other.m_impl)))
+        if (auto retired = std::exchange(impl_, std::move(other.impl_)))
             retired->finish_and_report("reassignment");
     }
     return *this;
@@ -175,21 +175,21 @@ std::expected<void, StarException> ThreadFunction<void>::finish() {
         return {};
     // A capture's destructor may itself release or replace the handle. Pin the
     // existing allocation until all of the erased target has been destroyed.
-    auto impl = m_impl;
+    auto impl = impl_;
     return impl->finish();
 }
 
 bool ThreadFunction<void>::is_finished() const noexcept {
-    return !m_impl || m_impl->is_joined();
+    return !impl_ || impl_->is_joined();
 }
 bool ThreadFunction<void>::is_running() const noexcept {
-    return m_impl && m_impl->is_running();
+    return impl_ && impl_->is_running();
 }
 ThreadFunction<void>::operator bool() const noexcept {
     return !is_finished();
 }
 String ThreadFunction<void>::name() const {
-    return m_impl ? m_impl->name : String();
+    return impl_ ? impl_->name : String();
 }
 
 #ifdef STAR_SYSTEM_WINDOWS
@@ -206,11 +206,11 @@ void Thread::sleep_precise(std::uint64_t millis) {
     using namespace std::chrono_literals;
 
     // Bound both the native timeout and conversion to steady_clock ticks.
-    constexpr auto chunk = 24h;
-    constexpr auto chunk_millis = duration_cast<milliseconds>(chunk).count();
-    while (millis > chunk_millis) {
-        std::this_thread::sleep_for(chunk);
-        millis -= chunk_millis;
+    constexpr auto CHUNK = 24h;
+    constexpr auto CHUNK_MILLIS = duration_cast<milliseconds>(CHUNK).count();
+    while (millis > CHUNK_MILLIS) {
+        std::this_thread::sleep_for(CHUNK);
+        millis -= CHUNK_MILLIS;
     }
     if (millis == 0)
         return;
@@ -222,60 +222,60 @@ void Thread::sleep_precise(std::uint64_t millis) {
         if (remaining > 10ms)
             std::this_thread::sleep_for(remaining - 10ms);
         else
-            sleep_tail(remaining);
+            sleep_tail_(remaining);
         now = steady_clock::now();
     } while (now < deadline);
 }
 
 void ReadersWriterMutex::lock_shared() {
-    std::unique_lock locker(m_mutex);
-    if (m_writing || m_waiting_writers) {
-        ++m_waiting_readers;
-        m_read_cond.wait(locker, [&] { return !m_writing && !m_waiting_writers; });
-        --m_waiting_readers;
+    std::unique_lock locker(mutex_);
+    if (writing_ || waitingWriters_) {
+        ++waitingReaders_;
+        readCond_.wait(locker, [&] { return !writing_ && !waitingWriters_; });
+        --waitingReaders_;
     }
-    m_readers++;
+    readers_++;
 }
 
 bool ReadersWriterMutex::try_lock_shared() {
-    std::lock_guard locker(m_mutex);
-    if (m_writing || m_waiting_writers)
+    std::lock_guard locker(mutex_);
+    if (writing_ || waitingWriters_)
         return false;
-    m_readers++;
+    readers_++;
     return true;
 }
 
 void ReadersWriterMutex::unlock_shared() {
-    std::lock_guard locker(m_mutex);
-    if (--m_readers == 0 && m_waiting_writers)
-        m_write_cond.notify_one();
+    std::lock_guard locker(mutex_);
+    if (--readers_ == 0 && waitingWriters_)
+        writeCond_.notify_one();
 }
 
 void ReadersWriterMutex::lock() {
-    std::unique_lock locker(m_mutex);
-    if (m_readers || m_writing) {
-        ++m_waiting_writers;
-        m_write_cond.wait(locker, [&] { return !m_readers && !m_writing; });
-        --m_waiting_writers;
+    std::unique_lock locker(mutex_);
+    if (readers_ || writing_) {
+        ++waitingWriters_;
+        writeCond_.wait(locker, [&] { return !readers_ && !writing_; });
+        --waitingWriters_;
     }
-    m_writing = true;
+    writing_ = true;
 }
 
 bool ReadersWriterMutex::try_lock() {
-    std::lock_guard locker(m_mutex);
-    if (m_readers || m_writing)
+    std::lock_guard locker(mutex_);
+    if (readers_ || writing_)
         return false;
-    m_writing = true;
+    writing_ = true;
     return true;
 }
 
 void ReadersWriterMutex::unlock() {
-    std::lock_guard locker(m_mutex);
-    m_writing = false;
-    if (m_waiting_writers)
-        m_write_cond.notify_one();
-    else if (m_waiting_readers)
-        m_read_cond.notify_all();
+    std::lock_guard locker(mutex_);
+    writing_ = false;
+    if (waitingWriters_)
+        writeCond_.notify_one();
+    else if (waitingReaders_)
+        readCond_.notify_all();
 }
 
 }  // namespace Star

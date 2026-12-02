@@ -764,12 +764,12 @@ std::expected<void, StarException> MerchantPane::setupWidget(std::shared_ptr<Wid
         return std::unexpected(std::move(fetchChildResult660.error()));
     auto unavailableoverlay = std::move(*fetchChildResult660);
     if (unavailable) {
-        itemName->setColor(Color::palette_gray);
+        itemName->setColor(Color::PALETTE_GRAY);
         auto showResult661 = unavailableoverlay->show();
         if (!showResult661)
             return std::unexpected(std::move(showResult661.error()));
     } else {
-        itemName->setColor(Color::palette_white);
+        itemName->setColor(Color::PALETTE_WHITE);
         auto hideResult662 = unavailableoverlay->hide();
         if (!hideResult662)
             return std::unexpected(std::move(hideResult662.error()));
@@ -814,7 +814,7 @@ std::expected<void, StarException> MerchantPane::updateSelection() {
             if (!findChildResult670)
                 return std::unexpected(std::move(findChildResult670.error()));
             std::move(*findChildResult670)->enable();
-            m_countTextBox->setColor(Color::palette_white);
+            m_countTextBox->setColor(Color::PALETTE_WHITE);
             m_buy_count = std::min(m_max_buy_count, 1);
         } else {
             auto findChildResult671 = findChild<ButtonWidget>("spinCount.up");
@@ -825,7 +825,7 @@ std::expected<void, StarException> MerchantPane::updateSelection() {
             if (!findChildResult672)
                 return std::unexpected(std::move(findChildResult672.error()));
             std::move(*findChildResult672)->disable();
-            m_countTextBox->setColor(Color::palette_gray);
+            m_countTextBox->setColor(Color::PALETTE_GRAY);
             m_selectedItem.reset();
             m_buy_count = 0;
         }
@@ -849,7 +849,7 @@ std::expected<void, StarException> MerchantPane::update_buy_total() {
         return std::unexpected(std::move(label.error()));
 
     bool unaffordable = m_buy_total > m_player->currency("money");
-    m_buyTotalLabel->setColor(unaffordable ? Color::palette_red : Color::palette_white);
+    m_buyTotalLabel->setColor(unaffordable ? Color::PALETTE_RED : Color::PALETTE_WHITE);
     m_buyButton->setEnabled(m_buy_total != 0 && !unaffordable && m_selectedItem &&
                             m_selectedItem->max_stack() != 0 &&
                             purchase_total(m_selectedItem->count(), m_buy_count) != 0);

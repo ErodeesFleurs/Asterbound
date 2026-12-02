@@ -561,7 +561,7 @@ const GameTestRegistration stagehand_stores(
                                 "first-state wire field order and encoding are unchanged");
         };
         check_first_state(first_state->first, {});
-        constexpr NetCompatibilityRules legacy_rules(legacy_version);
+        constexpr NetCompatibilityRules legacy_rules(LEGACY_VERSION);
         auto legacy_state = (*master)->write_net_state(0, legacy_rules);
         if (!checked(legacy_state, "encode the first state with legacy compatibility rules"))
             return;

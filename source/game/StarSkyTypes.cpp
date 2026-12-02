@@ -34,17 +34,17 @@ extern std::expected<EnumMap<WarpPhase>, StarException> const warp_phase_names =
                                 {WarpPhase::SpeedingUp, "speedingup"}});
 
 SkyColoring::SkyColoring() {
-    main_color = Color::palette_clear;
+    main_color = Color::PALETTE_CLEAR;
 
-    morning_colors = {Color::palette_clear, Color::palette_clear};
-    day_colors = {Color::palette_clear, Color::palette_clear};
-    evening_colors = {Color::palette_clear, Color::palette_clear};
-    night_colors = {Color::palette_clear, Color::palette_clear};
+    morning_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    day_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    evening_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    night_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
 
-    morning_light_color = Color::palette_clear;
-    day_light_color = Color::palette_clear;
-    evening_light_color = Color::palette_clear;
-    night_light_color = Color::palette_clear;
+    morning_light_color = Color::PALETTE_CLEAR;
+    day_light_color = Color::PALETTE_CLEAR;
+    evening_light_color = Color::PALETTE_CLEAR;
+    night_light_color = Color::PALETTE_CLEAR;
 }
 
 std::expected<SkyColoring, StarException> SkyColoring::create(Json const& variant) {

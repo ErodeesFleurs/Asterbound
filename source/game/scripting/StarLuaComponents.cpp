@@ -362,14 +362,14 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
     }
     if (!has_callbacks("sb")) {
         auto callbacks =
-            LuaBindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
+            lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = add_callbacks("sb", std::move(*callbacks)); !result)
             return std::unexpected(std::move(result.error()));
     }
     if (!has_callbacks("root")) {
-        auto callbacks = LuaBindings::makeRootCallbacks(m_root);
+        auto callbacks = lua_bindings::makeRootCallbacks(m_root);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = add_callbacks("root", std::move(*callbacks)); !result)
@@ -814,13 +814,13 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
     }
     if (auto result = m_host.set_lua_root(world.luaRoot()); !result)
         return std::unexpected(std::move(result.error()));
-    auto worldCallbacks = LuaBindings::makeWorldCallbacks(m_host.root(), world);
+    auto worldCallbacks = lua_bindings::makeWorldCallbacks(m_host.root(), world);
     if (!worldCallbacks)
         return std::unexpected(std::move(worldCallbacks.error()));
     if (auto result = m_host.add_callbacks("world", std::move(*worldCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto result = [&]() -> std::expected<void, StarException> {
-        auto callbacks = LuaBindings::makeWorldThreadCallbacks(m_host.root(), world);
+        auto callbacks = lua_bindings::makeWorldThreadCallbacks(m_host.root(), world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto added = m_host.add_thread_callbacks("world", std::move(*callbacks)); !added)

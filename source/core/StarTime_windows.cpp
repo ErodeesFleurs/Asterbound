@@ -2,7 +2,7 @@
 import std;
 import star.format;
 
-namespace Star { namespace Time {
+namespace Star { namespace time {
 
 std::expected<std::tm, StarException> local_calendar_time(std::time_t time) {
     // The Windows CRT keeps localtime's buffer per thread; copy it immediately.
@@ -13,4 +13,4 @@ std::expected<std::tm, StarException> local_calendar_time(std::time_t time) {
     return *calendar;
 }
 
-}}  // namespace Star::Time
+}}  // namespace Star::time

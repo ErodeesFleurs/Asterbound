@@ -679,7 +679,7 @@ const GameTestRegistration
             ASSERT_TRUE(lua_root) << lua_root.error().what();
             auto context = (*lua_root)->lua_engine().create_context();
             ASSERT_TRUE(context) << context.error().what();
-            auto callbacks = LuaBindings::makeWorldCallbacks(fixture.root(), world);
+            auto callbacks = lua_bindings::makeWorldCallbacks(fixture.root(), world);
             ASSERT_TRUE(callbacks) << callbacks.error().what();
             ASSERT_TRUE(context->set_callbacks("world", *callbacks));
             ASSERT_TRUE(context->set("movement", parameters));

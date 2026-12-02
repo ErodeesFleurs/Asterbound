@@ -58,7 +58,7 @@ Rebuilder::create(Root& root, String const& id,
             if (!context)
                 return std::unexpected(std::move(context.error()));
             if (!root_callbacks) {
-                auto callbacks = LuaBindings::makeRootCallbacks(root, item_catalog);
+                auto callbacks = lua_bindings::makeRootCallbacks(root, item_catalog);
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
                 root_callbacks.emplace(std::move(*callbacks));
@@ -66,8 +66,8 @@ Rebuilder::create(Root& root, String const& id,
             if (auto installed = context->set_callbacks("root", *root_callbacks); !installed)
                 return std::unexpected(std::move(installed.error()));
             if (!utility_callbacks) {
-                auto callbacks = LuaBindings::make_utility_callbacks(root.random(), root.logger(),
-                                                                     root.logMap());
+                auto callbacks = lua_bindings::make_utility_callbacks(root.random(), root.logger(),
+                                                                      root.logMap());
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
                 utility_callbacks.emplace(std::move(*callbacks));

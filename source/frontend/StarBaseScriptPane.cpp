@@ -181,13 +181,13 @@ std::expected<void, StarException> BaseScriptPane::displayed() {
         auto paneAdded = m_script.add_callbacks("pane", std::move(*paneCallbacks));
         if (!paneAdded)
             return std::unexpected(std::move(paneAdded.error()));
-        auto widgetCallbacks = LuaBindings::makeWidgetCallbacks(context(), *this, m_reader);
+        auto widgetCallbacks = lua_bindings::makeWidgetCallbacks(context(), *this, m_reader);
         if (!widgetCallbacks)
             return std::unexpected(std::move(widgetCallbacks.error()));
         auto widgetAdded = m_script.add_callbacks("widget", std::move(*widgetCallbacks));
         if (!widgetAdded)
             return std::unexpected(std::move(widgetAdded.error()));
-        auto configCallbacks = LuaBindings::makeConfigCallbacks(
+        auto configCallbacks = lua_bindings::makeConfigCallbacks(
             [this](String const& name, Json const& def) { return m_config.query(name, def); });
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
@@ -242,7 +242,7 @@ std::expected<void, StarException> BaseScriptPane::tick(float dt) {
     }
     for (auto const& p : m_canvasKeyCallbacks) {
         for (auto const& keyEvent : p.first->pullKeyEvents()) {
-            auto keyName = enum_name<key_names>(keyEvent.key);
+            auto keyName = enum_name<KEY_NAMES>(keyEvent.key);
             if (!keyName)
                 return std::unexpected(std::move(keyName.error()));
             // key_names borrows whole static string literals; Lua copies their bytes.
@@ -337,7 +337,7 @@ BaseScriptPane::createTooltip(Vec2I const& screenPosition) {
     if (!authoredItem)
         return std::unexpected(std::move(authoredItem.error()));
     if (*authoredItem) {
-        if (**authoredItem == lua_nil)
+        if (**authoredItem == LUA_NIL)
             return std::shared_ptr<Pane>{};
         auto handle = std::get_if<LuaUserData>(&**authoredItem);
         if (!handle)
@@ -558,20 +558,20 @@ std::expected<Json, StarException> BaseScriptPane::inputJson(InputEvent const& e
         result.set("screenPosition", json_from_vec2i(position));
     }
     if (auto move = std::get_if<MouseMoveEvent>(&event))
-        result.set("physicalPosition", json_from_vec2f(move->mouse_position));
+        result.set("physicalPosition", json_from_vec2f(move->mousePosition));
     else if (auto down = std::get_if<MouseButtonDownEvent>(&event))
-        result.set("physicalPosition", json_from_vec2f(down->mouse_position));
+        result.set("physicalPosition", json_from_vec2f(down->mousePosition));
     else if (auto up = std::get_if<MouseButtonUpEvent>(&event))
-        result.set("physicalPosition", json_from_vec2f(up->mouse_position));
+        result.set("physicalPosition", json_from_vec2f(up->mousePosition));
     if (auto down = std::get_if<KeyDownEvent>(&event)) {
-        auto name = enum_name<key_names>(down->key);
+        auto name = enum_name<KEY_NAMES>(down->key);
         if (!name)
             return std::unexpected(std::move(name.error()));
         result.set("type", "keyDown");
         result.set("key", String(*name));
         result.set("mods", static_cast<int>(down->mods));
     } else if (auto up = std::get_if<KeyUpEvent>(&event)) {
-        auto name = enum_name<key_names>(up->key);
+        auto name = enum_name<KEY_NAMES>(up->key);
         if (!name)
             return std::unexpected(std::move(name.error()));
         result.set("type", "keyUp");
@@ -583,21 +583,21 @@ std::expected<Json, StarException> BaseScriptPane::inputJson(InputEvent const& e
         result.set("type", "move");
     } else if (auto down = std::get_if<MouseButtonDownEvent>(&event)) {
         result.set("type", "buttonDown");
-        result.set("button", static_cast<int>(down->mouse_button));
-        auto name = enum_name<mouse_button_names>(down->mouse_button);
+        result.set("button", static_cast<int>(down->mouseButton));
+        auto name = enum_name<MOUSE_BUTTON_NAMES>(down->mouseButton);
         if (!name)
             return std::unexpected(std::move(name.error()));
         result.set("buttonName", String(*name));
     } else if (auto up = std::get_if<MouseButtonUpEvent>(&event)) {
         result.set("type", "buttonUp");
-        result.set("button", static_cast<int>(up->mouse_button));
+        result.set("button", static_cast<int>(up->mouseButton));
     } else if (auto wheel = std::get_if<MouseWheelEvent>(&event)) {
         result.set("type", "wheel");
-        result.set("direction", wheel->mouse_wheel == MouseWheel::Up ? 1 : -1);
+        result.set("direction", wheel->mouseWheel == MouseWheel::Up ? 1 : -1);
     } else {
         result.set("type", "controller");
         if (auto down = std::get_if<ControllerButtonDownEvent>(&event)) {
-            auto name = enum_name<controller_button_names>(down->controller_button);
+            auto name = enum_name<CONTROLLER_BUTTON_NAMES>(down->controllerButton);
             if (!name)
                 return std::unexpected(std::move(name.error()));
             result.set("controllerButton", String(*name));

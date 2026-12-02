@@ -68,7 +68,7 @@ struct LuaUserDataMethods<LuaCanvas> {
     [[nodiscard]] static std::expected<LuaMethods<LuaCanvas>, StarException> make();
 };
 
-namespace LuaBindings {
+namespace lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 makeWidgetCallbacks(GuiContext& context, Widget& parentWidget,
                     std::shared_ptr<GuiReader> reader = {});
@@ -92,6 +92,6 @@ using ::Star::LuaUserDataMethods;
 using ::Star::Widget;
 }  // namespace Star
 
-export namespace Star::LuaBindings {
-using ::Star::LuaBindings::makeWidgetCallbacks;
+export namespace Star::lua_bindings {
+using ::Star::lua_bindings::makeWidgetCallbacks;
 }

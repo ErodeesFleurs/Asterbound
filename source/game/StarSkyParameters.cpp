@@ -41,7 +41,7 @@ namespace Star {
 
 SkyParameters::SkyParameters()
     : seed(),
-      sky_coloring(make_right(Color::palette_black)),
+      sky_coloring(make_right(Color::PALETTE_BLACK)),
       settings(JsonObject()) {}
 
 std::expected<SkyParameters, StarException>
@@ -402,7 +402,7 @@ void SkyParameters::read_visitable_parameters(
                        as<FloatingDungeonWorldParameters>(visitable_parameters)) {
             sky_coloring.set_right(floating_dungeon_parameters->ambient_light_level);
         } else {
-            sky_coloring.set_right(Color::palette_black);
+            sky_coloring.set_right(Color::PALETTE_BLACK);
         }
     }
 }

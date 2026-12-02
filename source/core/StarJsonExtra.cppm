@@ -95,7 +95,7 @@ std::expected<List<Directives>, StarException> json_to_directives_list(Json cons
 Json json_from_directives_list(List<Directives> const& v);
 
 std::expected<Json, StarException>
-weighted_choice_from_json(RandomService& random, Json const& source, Json const& default_);
+weighted_choice_from_json(RandomService& random, Json const& source, Json const& defaultValue);
 
 // Assumes that the bins parameter is an array of pairs (arrays), where the
 // first element is a minimum value and the second element is the actual
@@ -306,18 +306,18 @@ std::expected<Json, StarException> json_from_set(SetType const& set) {
 }
 
 template <typename MapType, typename KeyConverter, typename ValueConverter>
-std::expected<MapType, StarException> json_to_map_kv(Json const& v, KeyConverter&& key_convert,
-                                                     ValueConverter&& value_convert) {
+std::expected<MapType, StarException> json_to_map_kv(Json const& v, KeyConverter&& keyConvert,
+                                                     ValueConverter&& valueConvert) {
     auto entries = v.iterate_object();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     MapType result;
     for (auto const& pair : *entries) {
-        auto key = json_extra_detail::convert<typename MapType::key_type>(key_convert, pair.first);
+        auto key = json_extra_detail::convert<typename MapType::key_type>(keyConvert, pair.first);
         if (!key)
             return std::unexpected(std::move(key.error()));
         auto value =
-            json_extra_detail::convert<typename MapType::mapped_type>(value_convert, pair.second);
+            json_extra_detail::convert<typename MapType::mapped_type>(valueConvert, pair.second);
         if (!value)
             return std::unexpected(std::move(value.error()));
         auto added = result.add(std::move(*key), std::move(*value));
@@ -342,14 +342,14 @@ std::expected<MapType, StarException> json_to_map(Json const& v) {
                                    Construct<typename MapType::mapped_type>());
 }
 template <typename MapType, typename KeyConverter, typename ValueConverter>
-std::expected<Json, StarException> json_from_map_kv(MapType const& map, KeyConverter&& key_convert,
-                                                    ValueConverter&& value_convert) {
+std::expected<Json, StarException> json_from_map_kv(MapType const& map, KeyConverter&& keyConvert,
+                                                    ValueConverter&& valueConvert) {
     JsonObject result;
     for (auto const& pair : map) {
-        auto key = json_extra_detail::convert<String>(key_convert, pair.first);
+        auto key = json_extra_detail::convert<String>(keyConvert, pair.first);
         if (!key)
             return std::unexpected(std::move(key.error()));
-        auto value = json_extra_detail::convert<Json>(value_convert, pair.second);
+        auto value = json_extra_detail::convert<Json>(valueConvert, pair.second);
         if (!value)
             return std::unexpected(std::move(value.error()));
         result[std::move(*key)] = std::move(*value);
@@ -414,12 +414,12 @@ std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& 
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& entry : *entries) {
-        auto is_array = entry.is_type(Json::Type::Array);
-        auto weight = is_array ? entry.get_double(0) : entry.get_double("weight");
+        auto isArray = entry.is_type(Json::Type::Array);
+        auto weight = isArray ? entry.get_double(0) : entry.get_double("weight");
         if (!weight)
             return std::unexpected(std::move(weight.error()));
-        auto item = is_array ? json_detail::require_index(entry, 1)
-                             : json_detail::require_field(entry, "item");
+        auto item = isArray ? json_detail::require_index(entry, 1)
+                            : json_detail::require_field(entry, "item");
         if (!item)
             return std::unexpected(std::move(item.error()));
         auto converted = json_extra_detail::convert<T>(converter, item->get());

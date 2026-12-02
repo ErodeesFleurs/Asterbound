@@ -314,18 +314,18 @@ std::expected<void, StarException> ItemDrop::init(World& world, EntityId entity_
         };
         if (auto added = add("itemDrop", make_item_drop_callbacks()); !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("item", LuaBindings::make_item_slot_callbacks(std::cref(m_item)));
+        if (auto added = add("item", lua_bindings::make_item_slot_callbacks(std::cref(m_item)));
             !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("config", LuaBindings::makeConfigCallbacks(
+        if (auto added = add("config", lua_bindings::makeConfigCallbacks(
                                            [this](String const& name, Json const& def) {
                                                return config_value(name, def);
                                            }));
             !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("entity", LuaBindings::makeEntityCallbacks(*this)); !added)
+        if (auto added = add("entity", lua_bindings::makeEntityCallbacks(*this)); !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("mcontroller", LuaBindings::make_movement_controller_callbacks(
+        if (auto added = add("mcontroller", lua_bindings::make_movement_controller_callbacks(
                                                 *m_movement_controller));
             !added)
             return std::unexpected(std::move(added.error()));
@@ -582,7 +582,7 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
         if (!takeable)
             return std::unexpected(std::move(takeable.error()));
         root().spatialLogger().log_poly("world", m_movement_controller->collision_body(),
-                                        (*takeable ? Color::palette_green : Color::palette_red)
+                                        (*takeable ? Color::PALETTE_GREEN : Color::PALETTE_RED)
                                             .to_rgba());
     }
     return {};
@@ -623,7 +623,7 @@ std::expected<void, StarException> ItemDrop::render(RenderCallback& render_callb
                 beam_color = Color::rgb(255, 255, 81);
                 break;
             default:
-                beam_color = Color::palette_white;
+                beam_color = Color::PALETTE_WHITE;
         }
 
         beam_color.set_alpha_f(0.8f);

@@ -39,7 +39,7 @@ namespace Star {
 enum class FontMode : std::uint8_t { Normal, Shadow };
 
 inline Color const& fontModeToColor(FontMode mode) {
-    return mode == FontMode::Shadow ? Color::palette_black : Color::palette_clear;
+    return mode == FontMode::Shadow ? Color::PALETTE_BLACK : Color::PALETTE_CLEAR;
 }
 
 struct TextPositioning {

@@ -303,8 +303,8 @@ static bool control_name_matches(std::string_view value, std::string_view lower_
     });
 }
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Root& root,
-                                                                              Player& player) {
+std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(Root& root,
+                                                                               Player& player) {
     LuaCallbacks callbacks;
 
     if (auto registered =
@@ -348,7 +348,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     if (auto registered =
             callbacks.register_callback("effectsAnimator",
                                         [&player]() -> std::expected<LuaCallbacks, StarException> {
-                                            return LuaBindings::make_networked_animator_callbacks(
+                                            return lua_bindings::make_networked_animator_callbacks(
                                                 *player.effects_animator());
                                         });
         !registered)

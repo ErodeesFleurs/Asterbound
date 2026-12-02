@@ -49,15 +49,15 @@ optional_ref(Source&& source) noexcept(noexcept(static_cast<bool>(source)) && no
 template <typename T>
 class OptionalOutput {
 public:
-    explicit constexpr OptionalOutput(std::optional<T> const& value) noexcept : m_value(value) {}
+    explicit constexpr OptionalOutput(std::optional<T> const& value) noexcept : value_(value) {}
     OptionalOutput(std::optional<T>&&) = delete;
     OptionalOutput(std::optional<T> const&&) = delete;
 
     constexpr std::optional<T> const& get() const noexcept {
-        return m_value.get();
+        return value_.get();
     }
 private:
-    std::reference_wrapper<std::optional<T> const> m_value;
+    std::reference_wrapper<std::optional<T> const> value_;
 };
 
 template <typename T>
@@ -82,7 +82,7 @@ template <typename T>
 void optional_diagnostic_value(T const&&) = delete;
 
 template <typename T>
-using optional_diagnostic_result =
+using OptionalDiagnosticResult =
     decltype(append_text(std::declval<TextBuffer&>(),
                          optional_diagnostic_value(std::declval<T const&>())));
 
@@ -90,13 +90,13 @@ template <typename T>
 concept optional_text_value =
     requires(TextBuffer& output, T const& value) {
         append_text(output, optional_diagnostic_value(value));
-    } && (std::same_as<optional_diagnostic_result<T>, void> ||
-          std::same_as<optional_diagnostic_result<T>, std::expected<void, StarException>>);
+    } && (std::same_as<OptionalDiagnosticResult<T>, void> ||
+          std::same_as<OptionalDiagnosticResult<T>, std::expected<void, StarException>>);
 
 template <optional_text_value T>
 [[nodiscard]] auto write_text(TextBuffer& output, OptionalOutput<T> const& view)
-    -> optional_diagnostic_result<T> {
-    using result_type = optional_diagnostic_result<T>;
+    -> OptionalDiagnosticResult<T> {
+    using result_type = OptionalDiagnosticResult<T>;
     auto const& value = view.get();
     if (!value) {
         output.append("Nothing");
@@ -131,6 +131,6 @@ using ::Star::optional_text_value;
 using ::Star::OptionalOutput;
 using ::Star::output_optional;
 using ::Star::optional_diagnostic_value;
-using ::Star::optional_diagnostic_result;
+using ::Star::OptionalDiagnosticResult;
 using ::Star::write_text;
 }  // namespace Star

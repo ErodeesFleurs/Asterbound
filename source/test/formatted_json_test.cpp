@@ -588,42 +588,42 @@ TEST(FormattedJsonTest, JsonPath) {
     auto result103 = FormattedJson::create(Json{JsonObject{{"hello", "world"}}});
     ASSERT_TRUE(result103);
     FormattedJson expectedHelloWorld = (*result103);
-    auto result104 = JsonPath::Pointer("/foo/bar/1").get(json);
+    auto result104 = json_path::Pointer("/foo/bar/1").get(json);
     ASSERT_TRUE(result104);
     EXPECT_EQ((*result104), expectedHelloWorld);
-    auto result105 = JsonPath::QueryPath("foo.bar[1]").get(json);
+    auto result105 = json_path::QueryPath("foo.bar[1]").get(json);
     ASSERT_TRUE(result105);
     EXPECT_EQ((*result105), expectedHelloWorld);
     auto result106 = FormattedJson::create(Json{1});
     ASSERT_TRUE(result106);
-    auto result107 = JsonPath::Pointer("/baz/0/a").get(json);
+    auto result107 = json_path::Pointer("/baz/0/a").get(json);
     ASSERT_TRUE(result107);
     EXPECT_EQ((*result107), (*result106));
     auto result108 = FormattedJson::create(Json{1});
     ASSERT_TRUE(result108);
-    auto result109 = JsonPath::QueryPath("baz[0].a").get(json);
+    auto result109 = json_path::QueryPath("baz[0].a").get(json);
     ASSERT_TRUE(result109);
     EXPECT_EQ((*result109), (*result108));
 
     auto result110 = FormattedJson::create(Json{0});
     ASSERT_TRUE(result110);
-    auto result111 = JsonPath::Pointer("/baz/0/a").set(json, (*result110));
+    auto result111 = json_path::Pointer("/baz/0/a").set(json, (*result110));
     ASSERT_TRUE(result111);
     json = (*result111);
     auto result112 = FormattedJson::create(Json{4});
     ASSERT_TRUE(result112);
-    auto result113 = JsonPath::QueryPath("baz[1].a").set(json, (*result112));
+    auto result113 = json_path::QueryPath("baz[1].a").set(json, (*result112));
     ASSERT_TRUE(result113);
     json = (*result113);
 
     auto result114 = FormattedJson::parse("{\"b\":1}");
     ASSERT_TRUE(result114);
-    auto result115 = JsonPath::Pointer("/baz/1").add(json, (*result114));
+    auto result115 = json_path::Pointer("/baz/1").add(json, (*result114));
     ASSERT_TRUE(result115);
     json = (*result115);
     auto result116 = FormattedJson::parse("{\"c\":0.5}");
     ASSERT_TRUE(result116);
-    auto result117 = JsonPath::QueryPath("baz[1]").add(json, (*result116));
+    auto result117 = json_path::QueryPath("baz[1]").add(json, (*result116));
     ASSERT_TRUE(result117);
     json = (*result117);
 
@@ -635,17 +635,17 @@ TEST(FormattedJsonTest, JsonPath) {
 
     auto result120 = FormattedJson::create(JsonArray{});
     ASSERT_TRUE(result120);
-    auto result121 = JsonPath::Pointer("/plz").set(json, (*result120));
+    auto result121 = json_path::Pointer("/plz").set(json, (*result120));
     ASSERT_TRUE(result121);
     json = (*result121);
     auto result122 = FormattedJson::create(Json{"thx"});
     ASSERT_TRUE(result122);
-    auto result123 = JsonPath::Pointer("/plz/-").set(json, (*result122));
+    auto result123 = json_path::Pointer("/plz/-").set(json, (*result122));
     ASSERT_TRUE(result123);
     json = (*result123);
     auto result124 = FormattedJson::create(Json{"bye"});
     ASSERT_TRUE(result124);
-    auto result125 = JsonPath::Pointer("/plz/-").add(json, (*result124));
+    auto result125 = json_path::Pointer("/plz/-").add(json, (*result124));
     ASSERT_TRUE(result125);
     json = (*result125);
     auto result126 = FormattedJson::create(Json{JsonArray{"thx", "bye"}});
@@ -659,13 +659,13 @@ TEST(FormattedJsonTest, JsonPath) {
     //    Set 0 => replaces the first array element
     auto result128 = FormattedJson::create(Json{"kthx"});
     ASSERT_TRUE(result128);
-    auto result129 = JsonPath::Pointer("/plz/0").set(json, (*result128));
+    auto result129 = json_path::Pointer("/plz/0").set(json, (*result128));
     ASSERT_TRUE(result129);
     json = (*result129);
     //    Add 0 => inserts a new element at the beginning
     auto result130 = FormattedJson::create(Json{"kbye"});
     ASSERT_TRUE(result130);
-    auto result131 = JsonPath::Pointer("/plz/0").add(json, (*result130));
+    auto result131 = json_path::Pointer("/plz/0").add(json, (*result130));
     ASSERT_TRUE(result131);
     json = (*result131);
     auto result132 = FormattedJson::create(Json{JsonArray{"kbye", "kthx", "bye"}});
@@ -675,19 +675,19 @@ TEST(FormattedJsonTest, JsonPath) {
     ASSERT_TRUE(result133);
     EXPECT_EQ((*result133), expectedKByeKThxBye);
 
-    auto result134 = JsonPath::Pointer("/foo/bar/1").remove(json);
+    auto result134 = json_path::Pointer("/foo/bar/1").remove(json);
     ASSERT_TRUE(result134);
     json = (*result134);
     auto result135 = FormattedJson::create(Json{JsonArray{12, 45}});
     ASSERT_TRUE(result135);
     FormattedJson expectedBar = (*result135);
-    auto result136 = JsonPath::Pointer("/foo/bar").get(json);
+    auto result136 = json_path::Pointer("/foo/bar").get(json);
     ASSERT_TRUE(result136);
     EXPECT_EQ((*result136), expectedBar);
-    auto result137 = JsonPath::QueryPath("foo.bar[1]").remove(json);
+    auto result137 = json_path::QueryPath("foo.bar[1]").remove(json);
     ASSERT_TRUE(result137);
     json = (*result137);
-    auto result138 = JsonPath::QueryPath("foo.bar").get(json);
+    auto result138 = json_path::QueryPath("foo.bar").get(json);
     ASSERT_TRUE(result138);
     EXPECT_EQ((*result138).to_json(), JsonArray{12});
 }

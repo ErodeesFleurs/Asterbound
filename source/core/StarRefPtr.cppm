@@ -41,8 +41,8 @@ class DetachedRef;
 
 template <typename Target, typename Source>
 concept intrusive_castable = intrusive_value<Target> && intrusive_value<Source> &&
-                             capability_castable<cast_result_t<Target, Source>, Source> &&
-                             intrusive_counted<cast_result_t<Target, Source>>;
+                             capability_castable<CastResultT<Target, Source>, Source> &&
+                             intrusive_counted<CastResultT<Target, Source>>;
 
 // Non-atomic intrusive counts, represented by a standard unique owner/deleter.
 // Constructing from a reference retains; detach/adopt transfer an existing count.
@@ -54,54 +54,54 @@ public:
     RefPtr() noexcept = default;
     template <typename U>
     requires(std::is_lvalue_reference_v<U> && intrusive_convertible<std::remove_reference_t<U>, T>)
-    explicit RefPtr(U&& value) noexcept : m_owner(std::addressof(value)) {
-        ref_ptr_inc_ref(*m_owner);
+    explicit RefPtr(U&& value) noexcept : owner_(std::addressof(value)) {
+        ref_ptr_inc_ref(*owner_);
     }
 
     RefPtr(RefPtr const& other) noexcept {
-        assign_retained(other);
+        assign_retained_(other);
     }
     RefPtr(RefPtr&&) noexcept = default;
     template <intrusive_value U>
     requires(!std::same_as<U, T> && intrusive_convertible<U, T>)
     RefPtr(RefPtr<U> const& other) noexcept {
-        assign_retained(other);
+        assign_retained_(other);
     }
     template <intrusive_value U>
     requires(!std::same_as<U, T> && intrusive_convertible<U, T>)
-    RefPtr(RefPtr<U>&& other) noexcept : m_owner(other.m_owner.release()) {}
+    RefPtr(RefPtr<U>&& other) noexcept : owner_(other.owner_.release()) {}
 
     RefPtr& operator=(RefPtr const& other) noexcept {
-        assign_retained(other);
+        assign_retained_(other);
         return *this;
     }
     RefPtr& operator=(RefPtr&& other) noexcept {
         // Consume the source before releasing the old object: it can contain other.
-        m_owner.reset(other.m_owner.release());
+        owner_.reset(other.owner_.release());
         return *this;
     }
     template <intrusive_value U>
     requires(!std::same_as<U, T> && intrusive_convertible<U, T>)
     RefPtr& operator=(RefPtr<U> const& other) noexcept {
-        assign_retained(other);
+        assign_retained_(other);
         return *this;
     }
     template <intrusive_value U>
     requires(!std::same_as<U, T> && intrusive_convertible<U, T>)
     RefPtr& operator=(RefPtr<U>&& other) noexcept {
-        m_owner.reset(other.m_owner.release());
+        owner_.reset(other.owner_.release());
         return *this;
     }
 
     void reset() noexcept {
-        m_owner.reset();
+        owner_.reset();
     }
     void reset(T& value) noexcept
     requires intrusive_counted<T>
     {
-        if (m_owner.get() != std::addressof(value)) {
+        if (owner_.get() != std::addressof(value)) {
             ref_ptr_inc_ref(value);
-            m_owner.reset(std::addressof(value));
+            owner_.reset(std::addressof(value));
         }
     }
     void reset(T&&) = delete;
@@ -112,37 +112,37 @@ public:
     template <intrusive_value U>
     requires intrusive_convertible<U, T>
     void adopt(DetachedRef<U>&& detached) noexcept {
-        *this = std::move(detached.m_owner);
+        *this = std::move(detached.owner_);
     }
 
     void swap(RefPtr& other) noexcept {
-        m_owner.swap(other.m_owner);
+        owner_.swap(other.owner_);
     }
     T& operator*() const noexcept {
-        return *m_owner;
+        return *owner_;
     }
     auto const& operator->() const noexcept {
-        return m_owner;
+        return owner_;
     }
     explicit operator bool() const noexcept {
-        return static_cast<bool>(m_owner);
+        return static_cast<bool>(owner_);
     }
 private:
     template <intrusive_value>
     friend class RefPtr;
     template <intrusive_value Target, intrusive_value Source>
     requires intrusive_castable<Target, Source>
-    friend RefPtr<cast_result_t<Target, Source>> as(RefPtr<Source>&& owner) noexcept;
+    friend RefPtr<CastResultT<Target, Source>> as(RefPtr<Source>&& owner) noexcept;
 
     template <intrusive_value U>
-    void assign_retained(RefPtr<U> const& other) noexcept {
+    void assign_retained_(RefPtr<U> const& other) noexcept {
         if (other)
             reset(*other);
         else
             reset();
     }
 
-    std::unique_ptr<T, IntrusiveDeleter<T>> m_owner;
+    std::unique_ptr<T, IntrusiveDeleter<T>> owner_;
 };
 
 template <intrusive_value T>
@@ -151,16 +151,16 @@ public:
     DetachedRef(DetachedRef&&) noexcept = default;
     DetachedRef& operator=(DetachedRef&&) noexcept = default;
     T& operator*() const noexcept {
-        return *m_owner;
+        return *owner_;
     }
     explicit operator bool() const noexcept {
-        return static_cast<bool>(m_owner);
+        return static_cast<bool>(owner_);
     }
 private:
     template <intrusive_value>
     friend class RefPtr;
-    explicit DetachedRef(RefPtr<T>&& owner) noexcept : m_owner(std::move(owner)) {}
-    RefPtr<T> m_owner;
+    explicit DetachedRef(RefPtr<T>&& owner) noexcept : owner_(std::move(owner)) {}
+    RefPtr<T> owner_;
 };
 
 template <typename T, typename U>
@@ -185,7 +185,7 @@ void swap(RefPtr<T>& left, RefPtr<T>& right) noexcept {
 }
 
 template <cast_target Target, intrusive_value Source>
-requires capability_castable<cast_result_t<Target, Source>, Source>
+requires capability_castable<CastResultT<Target, Source>, Source>
 bool is(RefPtr<Source> const& owner) noexcept {
     if constexpr (std::is_void_v<Target>)
         return static_cast<bool>(owner);
@@ -195,22 +195,22 @@ bool is(RefPtr<Source> const& owner) noexcept {
 
 template <intrusive_value Target, intrusive_value Source>
 requires intrusive_castable<Target, Source>
-RefPtr<cast_result_t<Target, Source>> as(RefPtr<Source> const& owner) noexcept {
+RefPtr<CastResultT<Target, Source>> as(RefPtr<Source> const& owner) noexcept {
     if (owner)
         if (auto adjusted = as_ref<Target>(*owner))
-            return RefPtr<cast_result_t<Target, Source>>(adjusted->get());
+            return RefPtr<CastResultT<Target, Source>>(adjusted->get());
     return {};
 }
 
 template <intrusive_value Target, intrusive_value Source>
 requires intrusive_castable<Target, Source>
-RefPtr<cast_result_t<Target, Source>> as(RefPtr<Source>&& owner) noexcept {
+RefPtr<CastResultT<Target, Source>> as(RefPtr<Source>&& owner) noexcept {
     if (!owner)
         return {};
     if (auto adjusted = as_ref<Target>(*owner)) {
-        RefPtr<cast_result_t<Target, Source>> result;
-        (void)owner.m_owner.release();
-        result.m_owner.reset(std::addressof(adjusted->get()));
+        RefPtr<CastResultT<Target, Source>> result;
+        (void)owner.owner_.release();
+        result.owner_.reset(std::addressof(adjusted->get()));
         return result;
     }
     return {};
@@ -249,14 +249,14 @@ protected:
     RefCounter() = default;
     virtual ~RefCounter() = default;
 private:
-    mutable std::size_t m_ref_count = 0;
+    mutable std::size_t refCount_ = 0;
 };
 
 inline void ref_ptr_inc_ref(RefCounter const& value) noexcept {
-    ++value.m_ref_count;
+    ++value.refCount_;
 }
 inline void ref_ptr_dec_ref(RefCounter const& value) noexcept {
-    if (--value.m_ref_count == 0)
+    if (--value.refCount_ == 0)
         delete std::addressof(value);
 }
 }  // namespace Star

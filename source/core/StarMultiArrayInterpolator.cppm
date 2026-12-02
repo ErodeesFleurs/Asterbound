@@ -47,27 +47,27 @@ concept tensor_piecewise_value = requires(Element& result, Element const& value,
 
 template <typename MultiArrayT, typename PositionT,
           typename WeightFunctionT = LinearWeightOperator<PositionT>>
-requires tensor_weight_function<WeightFunctionT, PositionT, 2> && (MultiArrayT::rank > 0)
+requires tensor_weight_function<WeightFunctionT, PositionT, 2> && (MultiArrayT::RANK > 0)
 struct MultiArrayInterpolator2 {
     using MultiArray = MultiArrayT;
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = MultiArray::rank;
+    static constexpr std::size_t RANK = MultiArray::RANK;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 2>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator2(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_linear_value<Element, Position> && requires {
@@ -80,64 +80,63 @@ struct MultiArrayInterpolator2 {
 
         IndexList imin;
         IndexList imax;
-        Array<WeightList, rank> axis_weights;
+        Array<WeightList, RANK> axisWeights;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto binfo = get_bound2(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto binfo = get_bound2(coord[i], array.extent(i), boundMode);
             imin[i] = binfo.i0;
             imax[i] = binfo.i1;
-            axis_weights[i] = weight_function(Position(binfo.offset));
+            axisWeights[i] = weightFunction(Position(binfo.offset));
         }
 
-        return interpolate_sub(array.view(), imin, imax, axis_weights, IndexList(), 0);
+        return interpolate_sub_(array.view(), imin, imax, axisWeights, IndexList(), 0);
     }
 private:
-    Element interpolate_sub(typename MultiArray::ConstView const& array, IndexList const& imin,
-                            IndexList const& imax, Array<WeightList, rank> const& axis_weights,
-                            IndexList const& index, std::size_t const dim) const {
-        IndexList min_index = index;
-        IndexList max_index = index;
+    Element interpolate_sub_(typename MultiArray::ConstView const& array, IndexList const& imin,
+                             IndexList const& imax, Array<WeightList, RANK> const& axisWeights,
+                             IndexList const& index, std::size_t const dim) const {
+        IndexList minIndex = index;
+        IndexList maxIndex = index;
 
-        min_index[dim] = imin[dim];
-        max_index[dim] = imax[dim];
+        minIndex[dim] = imin[dim];
+        maxIndex[dim] = imax[dim];
 
-        auto const& weights = axis_weights[dim];
+        auto const& weights = axisWeights[dim];
 
-        if (dim == rank - 1) {
-            return weights[0] * array[std::span<std::size_t const, rank>(min_index)] +
-                   weights[1] * array[std::span<std::size_t const, rank>(max_index)];
+        if (dim == RANK - 1) {
+            return weights[0] * array[std::span<std::size_t const, RANK>(minIndex)] +
+                   weights[1] * array[std::span<std::size_t const, RANK>(maxIndex)];
         } else {
             return weights[0] *
-                       interpolate_sub(array, imin, imax, axis_weights, min_index, dim + 1) +
-                   weights[1] *
-                       interpolate_sub(array, imin, imax, axis_weights, max_index, dim + 1);
+                       interpolate_sub_(array, imin, imax, axisWeights, minIndex, dim + 1) +
+                   weights[1] * interpolate_sub_(array, imin, imax, axisWeights, maxIndex, dim + 1);
         }
     }
 };
 
 template <typename MultiArrayT, typename PositionT,
           typename WeightFunctionT = Cubic4WeightOperator<PositionT>>
-requires tensor_weight_function<WeightFunctionT, PositionT, 4> && (MultiArrayT::rank > 0)
+requires tensor_weight_function<WeightFunctionT, PositionT, 4> && (MultiArrayT::RANK > 0)
 struct MultiArrayInterpolator4 {
     using MultiArray = MultiArrayT;
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = MultiArray::rank;
+    static constexpr std::size_t RANK = MultiArray::RANK;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 4>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator4(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_cubic_value<Element, Position> && requires {
@@ -152,28 +151,28 @@ struct MultiArrayInterpolator4 {
         IndexList index1;
         IndexList index2;
         IndexList index3;
-        Array<WeightList, rank> axis_weights;
+        Array<WeightList, RANK> axisWeights;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto bound = get_bound4(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto bound = get_bound4(coord[i], array.extent(i), boundMode);
             index0[i] = bound.i0;
             index1[i] = bound.i1;
             index2[i] = bound.i2;
             index3[i] = bound.i3;
-            axis_weights[i] =
-                array.extent(i) == 1 || (array.extent(i) < 4 && bound_mode != BoundMode::Wrap)
+            axisWeights[i] =
+                array.extent(i) == 1 || (array.extent(i) < 4 && boundMode != BoundMode::Wrap)
                     ? WeightList{0, 1 - bound.offset, bound.offset, 0}
-                    : weight_function(Position(bound.offset));
+                    : weightFunction(Position(bound.offset));
         }
 
-        return interpolate_sub(array.view(), index0, index1, index2, index3, axis_weights,
-                               IndexList(), 0);
+        return interpolate_sub_(array.view(), index0, index1, index2, index3, axisWeights,
+                                IndexList(), 0);
     }
 private:
-    Element interpolate_sub(typename MultiArray::ConstView const& array, IndexList const& i0,
-                            IndexList const& i1, IndexList const& i2, IndexList const& i3,
-                            Array<WeightList, rank> const& axis_weights, IndexList const& index,
-                            std::size_t const dim) const {
+    Element interpolate_sub_(typename MultiArray::ConstView const& array, IndexList const& i0,
+                             IndexList const& i1, IndexList const& i2, IndexList const& i3,
+                             Array<WeightList, RANK> const& axisWeights, IndexList const& index,
+                             std::size_t const dim) const {
         IndexList index0 = index;
         IndexList index1 = index;
         IndexList index2 = index;
@@ -184,39 +183,39 @@ private:
         index2[dim] = i2[dim];
         index3[dim] = i3[dim];
 
-        auto const& weights = axis_weights[dim];
+        auto const& weights = axisWeights[dim];
 
-        if (dim == rank - 1) {
-            return weights[0] * array[std::span<std::size_t const, rank>(index0)] +
-                   weights[1] * array[std::span<std::size_t const, rank>(index1)] +
-                   weights[2] * array[std::span<std::size_t const, rank>(index2)] +
-                   weights[3] * array[std::span<std::size_t const, rank>(index3)];
+        if (dim == RANK - 1) {
+            return weights[0] * array[std::span<std::size_t const, RANK>(index0)] +
+                   weights[1] * array[std::span<std::size_t const, RANK>(index1)] +
+                   weights[2] * array[std::span<std::size_t const, RANK>(index2)] +
+                   weights[3] * array[std::span<std::size_t const, RANK>(index3)];
         } else {
             return weights[0] *
-                       interpolate_sub(array, i0, i1, i2, i3, axis_weights, index0, dim + 1) +
+                       interpolate_sub_(array, i0, i1, i2, i3, axisWeights, index0, dim + 1) +
                    weights[1] *
-                       interpolate_sub(array, i0, i1, i2, i3, axis_weights, index1, dim + 1) +
+                       interpolate_sub_(array, i0, i1, i2, i3, axisWeights, index1, dim + 1) +
                    weights[2] *
-                       interpolate_sub(array, i0, i1, i2, i3, axis_weights, index2, dim + 1) +
+                       interpolate_sub_(array, i0, i1, i2, i3, axisWeights, index2, dim + 1) +
                    weights[3] *
-                       interpolate_sub(array, i0, i1, i2, i3, axis_weights, index3, dim + 1);
+                       interpolate_sub_(array, i0, i1, i2, i3, axisWeights, index3, dim + 1);
         }
     }
 };
 
 template <typename MultiArrayT, typename PositionT,
           typename WeightFunctionT = StepWeightOperator<PositionT>>
-requires tensor_weight_function<WeightFunctionT, PositionT, 2> && (MultiArrayT::rank > 0)
+requires tensor_weight_function<WeightFunctionT, PositionT, 2> && (MultiArrayT::RANK > 0)
 struct MultiArrayPiecewiseInterpolator {
     using MultiArray = MultiArrayT;
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = MultiArray::rank;
+    static constexpr std::size_t RANK = MultiArray::RANK;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 2>;
 
     using WeightFunction = WeightFunctionT;
@@ -229,14 +228,14 @@ struct MultiArrayPiecewiseInterpolator {
             return pr.offset < offset;
         }
     };
-    using PiecewiseRangeList = Array<PiecewiseRange, rank>;
+    using PiecewiseRangeList = Array<PiecewiseRange, RANK>;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayPiecewiseInterpolator(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     // O(n log n) ordering and O(n) sampling for n dimensions.
     Element interpolate(MultiArray const& array, PositionList const& coord) const
@@ -248,37 +247,37 @@ struct MultiArrayPiecewiseInterpolator {
         if (array.empty())
             return Element{};
 
-        PiecewiseRangeList piecewise_range_list;
+        PiecewiseRangeList piecewiseRangeList;
 
-        IndexList min_index;
-        IndexList max_index;
+        IndexList minIndex;
+        IndexList maxIndex;
 
-        for (std::size_t i = 0; i < rank; ++i) {
+        for (std::size_t i = 0; i < RANK; ++i) {
             PiecewiseRange range;
             range.dim = i;
 
-            auto bound = get_bound2(coord[i], array.extent(i), bound_mode);
-            min_index[i] = bound.i0;
-            max_index[i] = bound.i1;
+            auto bound = get_bound2(coord[i], array.extent(i), boundMode);
+            minIndex[i] = bound.i0;
+            maxIndex[i] = bound.i1;
             range.offset = bound.offset;
 
-            piecewise_range_list[i] = range;
+            piecewiseRangeList[i] = range;
         }
 
-        std::sort(piecewise_range_list.begin(), piecewise_range_list.end());
+        std::sort(piecewiseRangeList.begin(), piecewiseRangeList.end());
         auto const view = array.view();
 
-        IndexList location = min_index;
-        Element result = view[std::span<std::size_t const, rank>(location)];
+        IndexList location = minIndex;
+        Element result = view[std::span<std::size_t const, RANK>(location)];
         Element last = result;
         Element current;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto const& pr = piecewise_range_list[i];
-            location[pr.dim] = max_index[pr.dim];
-            current = view[std::span<std::size_t const, rank>(location)];
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto const& pr = piecewiseRangeList[i];
+            location[pr.dim] = maxIndex[pr.dim];
+            current = view[std::span<std::size_t const, RANK>(location)];
 
-            WeightList weights = weight_function(Position(pr.offset));
+            WeightList weights = weightFunction(Position(pr.offset));
             result += last * (weights[0] - 1) + current * weights[1];
             last = current;
         }
@@ -296,21 +295,21 @@ struct MultiArrayInterpolator2<MultiArray<ElementT, 2>, PositionT, WeightFunctio
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = 2;
+    static constexpr std::size_t RANK = 2;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 2>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator2(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_linear_value<Element, Position> && requires {
@@ -325,15 +324,15 @@ struct MultiArrayInterpolator2<MultiArray<ElementT, 2>, PositionT, WeightFunctio
         IndexList imax;
         PositionList offset;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto bound = get_bound2(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto bound = get_bound2(coord[i], array.extent(i), boundMode);
             imin[i] = bound.i0;
             imax[i] = bound.i1;
             offset[i] = bound.offset;
         }
 
-        WeightList xweights = weight_function(Position(offset[0]));
-        WeightList yweights = weight_function(Position(offset[1]));
+        WeightList xweights = weightFunction(Position(offset[0]));
+        WeightList yweights = weightFunction(Position(offset[1]));
 
         auto const view = array.view();
         {
@@ -356,21 +355,21 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 2>, PositionT, WeightFunctio
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = 2;
+    static constexpr std::size_t RANK = 2;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 4>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator4(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_cubic_value<Element, Position> && requires {
@@ -387,8 +386,8 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 2>, PositionT, WeightFunctio
         IndexList index3;
         PositionList offset;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto bound = get_bound4(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto bound = get_bound4(coord[i], array.extent(i), boundMode);
             index0[i] = bound.i0;
             index1[i] = bound.i1;
             index2[i] = bound.i2;
@@ -396,13 +395,13 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 2>, PositionT, WeightFunctio
             offset[i] = bound.offset;
         }
 
-        auto weights_for_axis = [&](std::size_t axis) {
+        auto weightsForAxis = [&](std::size_t axis) {
             // Duplicated first taps encode singleton or non-periodic short axes.
             return index0[axis] == index1[axis] ? WeightList{0, 1 - offset[axis], offset[axis], 0}
-                                                : weight_function(Position(offset[axis]));
+                                                : weightFunction(Position(offset[axis]));
         };
-        WeightList xweights = weights_for_axis(0);
-        WeightList yweights = weights_for_axis(1);
+        WeightList xweights = weightsForAxis(0);
+        WeightList yweights = weightsForAxis(1);
         auto const view = array.view();
 
         return xweights[0] * (yweights[0] * view[index0[0], index0[1]] +
@@ -433,21 +432,21 @@ struct MultiArrayInterpolator2<MultiArray<ElementT, 3>, PositionT, WeightFunctio
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = 3;
+    static constexpr std::size_t RANK = 3;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 2>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator2(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_linear_value<Element, Position> && requires {
@@ -462,16 +461,16 @@ struct MultiArrayInterpolator2<MultiArray<ElementT, 3>, PositionT, WeightFunctio
         IndexList imax;
         PositionList offset;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto bound = get_bound2(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto bound = get_bound2(coord[i], array.extent(i), boundMode);
             imin[i] = bound.i0;
             imax[i] = bound.i1;
             offset[i] = bound.offset;
         }
 
-        WeightList xweights = weight_function(Position(offset[0]));
-        WeightList yweights = weight_function(Position(offset[1]));
-        WeightList zweights = weight_function(Position(offset[2]));
+        WeightList xweights = weightFunction(Position(offset[0]));
+        WeightList yweights = weightFunction(Position(offset[1]));
+        WeightList zweights = weightFunction(Position(offset[2]));
         auto const view = array.view();
 
         {
@@ -498,21 +497,21 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 3>, PositionT, WeightFunctio
     using Position = PositionT;
 
     using Element = typename MultiArray::Element;
-    static constexpr std::size_t rank = 3;
+    static constexpr std::size_t RANK = 3;
 
-    using IndexList = Array<std::size_t, rank>;
-    using SizeList = Array<std::size_t, rank>;
-    using PositionList = Array<Position, rank>;
+    using IndexList = Array<std::size_t, RANK>;
+    using SizeList = Array<std::size_t, RANK>;
+    using PositionList = Array<Position, RANK>;
     using WeightList = Array<Position, 4>;
 
     using WeightFunction = WeightFunctionT;
 
-    WeightFunction weight_function;
-    BoundMode bound_mode;
+    WeightFunction weightFunction;
+    BoundMode boundMode;
 
     MultiArrayInterpolator4(WeightFunction wf, BoundMode b = BoundMode::Clamp)
-        : weight_function(std::move(wf)),
-          bound_mode(b) {}
+        : weightFunction(std::move(wf)),
+          boundMode(b) {}
 
     Element interpolate(MultiArray const& array, PositionList const& coord) const
     requires tensor_cubic_value<Element, Position> && requires {
@@ -529,8 +528,8 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 3>, PositionT, WeightFunctio
         IndexList index3;
         PositionList offset;
 
-        for (std::size_t i = 0; i < rank; ++i) {
-            auto bound = get_bound4(coord[i], array.extent(i), bound_mode);
+        for (std::size_t i = 0; i < RANK; ++i) {
+            auto bound = get_bound4(coord[i], array.extent(i), boundMode);
             index0[i] = bound.i0;
             index1[i] = bound.i1;
             index2[i] = bound.i2;
@@ -538,14 +537,14 @@ struct MultiArrayInterpolator4<MultiArray<ElementT, 3>, PositionT, WeightFunctio
             offset[i] = bound.offset;
         }
 
-        auto weights_for_axis = [&](std::size_t axis) {
+        auto weightsForAxis = [&](std::size_t axis) {
             // Duplicated first taps encode singleton or non-periodic short axes.
             return index0[axis] == index1[axis] ? WeightList{0, 1 - offset[axis], offset[axis], 0}
-                                                : weight_function(Position(offset[axis]));
+                                                : weightFunction(Position(offset[axis]));
         };
-        WeightList xweights = weights_for_axis(0);
-        WeightList yweights = weights_for_axis(1);
-        WeightList zweights = weights_for_axis(2);
+        WeightList xweights = weightsForAxis(0);
+        WeightList yweights = weightsForAxis(1);
+        WeightList zweights = weightsForAxis(2);
         auto const view = array.view();
 
         return xweights[0] * (yweights[0] * (zweights[0] * view[index0[0], index0[1], index0[2]] +

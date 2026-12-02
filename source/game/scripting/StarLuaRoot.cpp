@@ -160,22 +160,22 @@ std::expected<void, StarException> LuaRoot::shutdown() {
     auto profile = engine->get_profile();
     if (profile.empty())
         return {};
-    profile.sort([](auto const& a, auto const& b) { return a.total_time > b.total_time; });
+    profile.sort([](auto const& a, auto const& b) { return a.totalTime > b.totalTime; });
     std::function<Json(LuaProfileEntry const&)> jsonFromProfileEntry =
         [&](LuaProfileEntry const& entry) -> Json {
         JsonObject value;
         value.set("function", entry.name.value_or("<function>"));
-        value.set("scope", entry.name_scope.value_or("?"));
-        value.set("source", Star::format("{}:{}", entry.source, entry.source_line));
-        value.set("self", entry.self_time);
-        value.set("total", entry.total_time);
+        value.set("scope", entry.nameScope.value_or("?"));
+        value.set("source", Star::format("{}:{}", entry.source, entry.sourceLine));
+        value.set("self", entry.selfTime);
+        value.set("total", entry.totalTime);
         // The detached engine and profile retain the entire call tree during export.
         std::vector<std::reference_wrapper<LuaProfileEntry const>> calls;
         calls.reserve(entry.calls.size());
         for (auto const& p : entry.calls)
             calls.push_back(std::cref(*p.second));
         std::sort(calls.begin(), calls.end(),
-                  [](auto a, auto b) { return a.get().total_time > b.get().total_time; });
+                  [](auto a, auto b) { return a.get().totalTime > b.get().totalTime; });
         JsonArray storedCalls;
         storedCalls.reserve(calls.size());
         std::ranges::transform(calls, std::back_inserter(storedCalls),
@@ -195,7 +195,7 @@ std::expected<void, StarException> LuaRoot::shutdown() {
         if (auto result = File::create_directory(m_storageDirectory); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto timestamp = Time::local_time(std::chrono::system_clock::now());
+    auto timestamp = time::local_time(std::chrono::system_clock::now());
     if (!timestamp)
         return std::unexpected(std::move(timestamp.error()));
     auto wholeSeconds = std::chrono::floor<std::chrono::seconds>(*timestamp);

@@ -16,14 +16,14 @@ class CallbackListener : public Listener {
 public:
     template <typename Function>
     requires std::constructible_from<Callback, Function&&>
-    explicit CallbackListener(Function&& callback) : m_callback(std::forward<Function>(callback)) {}
+    explicit CallbackListener(Function&& callback) : callback_(std::forward<Function>(callback)) {}
 
     // An empty std::function is invocable by type, but has no target.
     explicit CallbackListener(std::function<std::expected<void, StarException>()> callback);
 protected:
     [[nodiscard]] std::expected<void, StarException> trigger() override;
 private:
-    Callback m_callback;
+    Callback callback_;
 };
 
 class TrackerListener : public Listener {
@@ -32,7 +32,7 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> trigger() override;
 private:
-    std::atomic<bool> m_triggered{false};
+    std::atomic<bool> triggered_{false};
 };
 
 struct ListenerRegistration;
@@ -53,7 +53,7 @@ public:
 private:
     friend class ListenerGroup;
     explicit ListenerSubscription(std::shared_ptr<ListenerRegistration> registration);
-    std::shared_ptr<ListenerRegistration> m_registration;
+    std::shared_ptr<ListenerRegistration> registration_;
 };
 
 class ListenerGroup {
@@ -67,26 +67,26 @@ public:
 private:
     using Snapshot = std::vector<std::shared_ptr<ListenerRegistration>>;
 
-    void invalidate_snapshot_locked();
+    void invalidate_snapshot_locked_();
 
     // Registry access never invokes callbacks. Dispatch is serial within a group,
     // but permits a callback to trigger that same group recursively.
-    std::mutex m_mutex;
-    std::recursive_mutex m_dispatch_mutex;
+    std::mutex mutex_;
+    std::recursive_mutex dispatchMutex_;
     // An inactive registration may still be running when its owner re-subscribes.
     std::multimap<std::weak_ptr<Listener>, std::shared_ptr<ListenerRegistration>,
                   std::owner_less<std::weak_ptr<Listener>>>
-        m_listeners;
-    std::shared_ptr<Snapshot const> m_snapshot;
-    bool m_cache_next_snapshot = false;
+        listeners_;
+    std::shared_ptr<Snapshot const> snapshot_;
+    bool cacheNextSnapshot_ = false;
 };
 
 inline bool TrackerListener::consume() noexcept {
-    return m_triggered.load() && m_triggered.exchange(false);
+    return triggered_.load() && triggered_.exchange(false);
 }
 
 [[nodiscard]] inline std::expected<void, StarException> TrackerListener::trigger() {
-    m_triggered = true;
+    triggered_ = true;
     return {};
 }
 

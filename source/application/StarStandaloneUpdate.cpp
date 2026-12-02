@@ -176,7 +176,7 @@ void StandaloneUpdate::start(String const& targetVersion) {
         std::vector<char const*> args;
         args.reserve(6 + m_arguments.size());
         args.insert(args.end(), {reinterpret_cast<char const*>(executable.c_str()), "--install",
-                                 product_version.data(), targetVersion.utf8().c_str(),
+                                 PRODUCT_VERSION.data(), targetVersion.utf8().c_str(),
                                  reinterpret_cast<char const*>(client.c_str())});
         for (auto const& arg : m_arguments)
             args.push_back(arg.utf8().c_str());

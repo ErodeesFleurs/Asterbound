@@ -32,14 +32,14 @@ public:
     requires std::invocable<Signature&, Args...>
     decltype(auto) operator()(Args&&... args) const
         noexcept(std::is_nothrow_invocable_v<Signature&, Args...>) {
-        return (*m_function)(std::forward<Args>(args)...);
+        return (*function_)(std::forward<Args>(args)...);
     }
 private:
     friend class DynamicLib;
     explicit DynamicFunction(std::shared_ptr<Signature> function) noexcept
-        : m_function(std::move(function)) {}
+        : function_(std::move(function)) {}
 
-    std::shared_ptr<Signature> m_function;
+    std::shared_ptr<Signature> function_;
 };
 
 class DynamicLib {
@@ -59,8 +59,7 @@ public:
 #endif
     }
     [[nodiscard]] static std::expected<DynamicLib, StarException> open(String const& path);
-    [[nodiscard]] static std::expected<DynamicLib, StarException>
-    open_base(String const& base_name);
+    [[nodiscard]] static std::expected<DynamicLib, StarException> open_base(String const& baseName);
     [[nodiscard]] static std::expected<DynamicLib, StarException> open_current();
 
     // Native loaders do not report types: Signature must match the exported
@@ -68,18 +67,18 @@ public:
     template <dynamic_function_signature Signature>
     [[nodiscard]] std::expected<DynamicFunction<Signature>, StarException>
     find(String const& name) const {
-        return lookup(name).transform([](std::shared_ptr<ErasedFunction>&& function) {
+        return lookup_(name).transform([](std::shared_ptr<ErasedFunction>&& function) {
             return DynamicFunction<Signature>(
                 std::reinterpret_pointer_cast<Signature>(std::move(function)));
         });
     }
 private:
     using ErasedFunction = void();
-    explicit DynamicLib(std::shared_ptr<void> handle) noexcept : m_handle(std::move(handle)) {}
+    explicit DynamicLib(std::shared_ptr<void> handle) noexcept : handle_(std::move(handle)) {}
     [[nodiscard]] std::expected<std::shared_ptr<ErasedFunction>, StarException>
-    lookup(String const& name) const;
+    lookup_(String const& name) const;
 
-    std::shared_ptr<void> m_handle;
+    std::shared_ptr<void> handle_;
 };
 
 }  // namespace Star

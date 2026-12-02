@@ -36,7 +36,7 @@ Json const& base_assets_settings() {
 Json const& base_default_configuration() {
     static Json const configuration = [] {
         // star.version exposes the configured target as "<system> <architecture>".
-        bool const windows = target_architecture.starts_with("windows ");
+        bool const windows = TARGET_ARCHITECTURE.starts_with("windows ");
         JsonObject defaults{{"configurationVersion", JsonObject{{"basic", 2}}},
                             {"gameServerPort", 21025},
                             {"gameServerBind", windows ? Json("*") : Json("::")},
@@ -238,7 +238,7 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     result.logFile = logfile ? logfile->get() : defaults.log_file;
     result.logLevel = defaults.log_level;
     if (auto level = options.first_parameter("loglevel")) {
-        auto parsed = enum_value<log_level_names>(level->get());
+        auto parsed = enum_value<LOG_LEVEL_NAMES>(level->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()).with_context("-loglevel"));
         result.logLevel = *parsed;
@@ -271,7 +271,7 @@ std::expected<RootLoader, StarException> RootLoader::create(Defaults defaults) {
                                                                      : "no log file"));
     if (!logfile)
         return std::unexpected(std::move(logfile.error()));
-    auto level_name = enum_name<log_level_names>(loader.m_defaults.log_level);
+    auto level_name = enum_name<LOG_LEVEL_NAMES>(loader.m_defaults.log_level);
     if (!level_name)
         return std::unexpected(std::move(level_name.error()));
     auto loglevel = loader.add_parameter("loglevel", "level", Optional,

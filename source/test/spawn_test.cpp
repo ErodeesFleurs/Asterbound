@@ -661,7 +661,7 @@ const GameTestRegistration presentation_removal_lifecycle(
             ASSERT_NE(particle, display.particles.end());
             auto sampled_position = light_position + Vec2F(static_cast<float>(endpoint), 0);
             EXPECT_EQ(particle->position, sampled_position);
-            EXPECT_EQ(particle->light, endpoint == 0 ? flash.light : Color::palette_clear);
+            EXPECT_EQ(particle->light, endpoint == 0 ? flash.light : Color::PALETTE_CLEAR);
             auto available = world->waitForLighting(std::ref(display));
             ASSERT_TRUE(available && *available);
             auto light = light_at(*probe_cell);
@@ -746,7 +746,7 @@ const GameTestRegistration presentation_removal_lifecycle(
                     EXPECT_EQ(particle.directives.to_string(), expected);
                     saw_tick |= particle.image == tick_marker;
                     saw_removal |= particle.image == removal_marker;
-                } else if (particle.image.base_path == "/rendering/sprites/error.png" &&
+                } else if (particle.image.basePath == "/rendering/sprites/error.png" &&
                            particle.image.directives.empty() &&
                            world->geometry().diff(particle.position, hit.position).magnitude() <
                                0.5f) {

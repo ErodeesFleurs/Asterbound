@@ -16,7 +16,7 @@ export namespace Star {
 using ::Star::NetworkedAnimator;
 }
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_networked_animator_callbacks(NetworkedAnimator& networked_animator);
 
@@ -38,4 +38,4 @@ register_animator_playback_query_callbacks(LuaCallbacks& callbacks,
 register_animator_drawable_callbacks(LuaCallbacks& callbacks,
                                      NetworkedAnimator& networked_animator);
 }  // namespace Detail
-}  // namespace Star::LuaBindings
+}  // namespace Star::lua_bindings

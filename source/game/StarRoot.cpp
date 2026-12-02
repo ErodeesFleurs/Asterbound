@@ -186,7 +186,7 @@ std::expected<std::unique_ptr<Root>, StarException> Root::create(Settings settin
 }
 
 std::expected<void, StarException> Root::initialize() {
-    auto identity = Curve25519::KeySet::create();
+    auto identity = curve25519::KeySet::create();
     if (!identity)
         return std::unexpected(std::move(identity.error()));
     m_identity.emplace(std::move(*identity));

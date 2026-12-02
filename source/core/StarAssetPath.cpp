@@ -11,8 +11,8 @@ import star.asset_path;
 namespace Star {
 namespace {
 struct PathParts {
-    std::string_view base_path;
-    std::string_view sub_path;
+    std::string_view basePath;
+    std::string_view subPath;
     std::string_view directives;
 };
 
@@ -24,7 +24,7 @@ PathParts split_path(std::string_view path) {
     if (path[boundary] == ':') {
         auto begin = boundary + 1;
         auto end = path.find('?', begin);
-        parts.sub_path =
+        parts.subPath =
             path.substr(begin, end == std::string_view::npos ? path.size() - begin : end - begin);
         boundary = end;
     }
@@ -56,9 +56,9 @@ concept asset_path_output = requires(Output& output, std::string_view bytes) {
 
 template <asset_path_output Output>
 void append_suffix(Output& output, AssetPath const& path) {
-    if (path.sub_path) {
+    if (path.subPath) {
         output.append(":");
-        output.append(path.sub_path->utf8());
+        output.append(path.subPath->utf8());
     }
     path.directives.for_each([&](Directives::Entry const& entry, Directives const& directives) {
         output.append("?");
@@ -91,16 +91,16 @@ void append_normalized_directives(String& output, std::string_view directives) {
     });
 }
 
-String with_sub_path(std::string_view path, std::optional<std::string_view> sub_path) {
+String with_sub_path(std::string_view path, std::optional<std::string_view> subPath) {
     auto parts = split_path(path);
     String result;
-    auto size = parts.base_path.size() + (sub_path ? 1 + sub_path->size() : 0);
+    auto size = parts.basePath.size() + (subPath ? 1 + subPath->size() : 0);
     for_each_directive(parts.directives, [&](std::string_view entry) { size += 1 + entry.size(); });
     result.reserve(size);
-    result.append(parts.base_path);
-    if (sub_path) {
+    result.append(parts.basePath);
+    if (subPath) {
         result.append(":");
-        result.append(*sub_path);
+        result.append(*subPath);
     }
     append_normalized_directives(result, parts.directives);
     return result;
@@ -112,7 +112,7 @@ AssetPath AssetPath::split(String const& path) {
 }
 
 String AssetPath::join(AssetPath const& path) {
-    String result = path.base_path;
+    String result = path.basePath;
     append_suffix(result, path);
     return result;
 }
@@ -125,8 +125,8 @@ bool AssetPath::is_remote(String const& path) {
     return is_embedded(path);
 }
 
-String AssetPath::set_sub_path(String const& path, String const& sub_path) {
-    return with_sub_path(path.utf8(), std::string_view(sub_path.utf8()));
+String AssetPath::set_sub_path(String const& path, String const& subPath) {
+    return with_sub_path(path.utf8(), std::string_view(subPath.utf8()));
 }
 
 String AssetPath::remove_sub_path(String const& path) {
@@ -144,13 +144,13 @@ String AssetPath::add_directives(String const& path, String const& directives) {
         return directives;
     if (directives.empty())
         return path;
-    bool left_joined = path.utf8().back() == '?';
-    bool right_joined = directives.utf8().front() == '?';
+    bool leftJoined = path.utf8().back() == '?';
+    bool rightJoined = directives.utf8().front() == '?';
     String result = path;
-    if (left_joined && right_joined) {
+    if (leftJoined && rightJoined) {
         result.append(std::string_view(directives.utf8()).substr(1));
     } else {
-        if (!left_joined && !right_joined)
+        if (!leftJoined && !rightJoined)
             result.append("?");
         result.append(directives);
     }
@@ -176,11 +176,11 @@ String AssetPath::extension(String const& path) {
     return dot == std::string_view::npos ? String{} : String(file.substr(dot + 1));
 }
 
-String AssetPath::relative_to(String const& source_path, String const& given_path) {
-    auto given = std::string_view(given_path.utf8());
+String AssetPath::relative_to(String const& sourcePath, String const& givenPath) {
+    auto given = std::string_view(givenPath.utf8());
     if (given.starts_with('/'))
-        return given_path;
-    auto directory = directory_view(source_path.utf8());
+        return givenPath;
+    auto directory = directory_view(sourcePath.utf8());
     String result;
     result.reserve(directory.size() + given.size());
     result.append(directory);
@@ -189,15 +189,15 @@ String AssetPath::relative_to(String const& source_path, String const& given_pat
 }
 
 bool AssetPath::operator==(AssetPath const& other) const {
-    return std::tie(base_path, sub_path, directives) ==
-           std::tie(other.base_path, other.sub_path, other.directives);
+    return std::tie(basePath, subPath, directives) ==
+           std::tie(other.basePath, other.subPath, other.directives);
 }
 
 AssetPath::AssetPath(std::string_view path) {
     auto parts = split_path(path);
-    base_path = String(parts.base_path);
-    if (!parts.sub_path.empty())
-        sub_path.emplace(parts.sub_path);
+    basePath = String(parts.basePath);
+    if (!parts.subPath.empty())
+        subPath.emplace(parts.subPath);
     if (!parts.directives.empty())
         directives = String(parts.directives);
 }
@@ -205,36 +205,36 @@ AssetPath::AssetPath(std::string_view path) {
 AssetPath::AssetPath(String const& path) : AssetPath(std::string_view(path.utf8())) {}
 
 AssetPath::AssetPath(AssetPath&& path) noexcept
-    : AssetPath(std::move(path.base_path), std::move(path.sub_path), std::move(path.directives)) {}
+    : AssetPath(std::move(path.basePath), std::move(path.subPath), std::move(path.directives)) {}
 
 AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
     if (this != &path) {
-        base_path = std::move(path.base_path);
-        sub_path = std::exchange(path.sub_path, std::nullopt);
+        basePath = std::move(path.basePath);
+        subPath = std::exchange(path.subPath, std::nullopt);
         directives = std::move(path.directives);
     }
     return *this;
 }
 
-AssetPath::AssetPath(String&& base_path, std::optional<String>&& sub_path,
+AssetPath::AssetPath(String&& basePath, std::optional<String>&& subPath,
                      DirectivesGroup&& directives) noexcept
-    : base_path(std::move(base_path)),
-      sub_path(std::exchange(sub_path, std::nullopt)),
+    : basePath(std::move(basePath)),
+      subPath(std::exchange(subPath, std::nullopt)),
       directives(std::move(directives)) {}
 
-AssetPath::AssetPath(String const& base_path, std::optional<String> const& sub_path,
+AssetPath::AssetPath(String const& basePath, std::optional<String> const& subPath,
                      DirectivesGroup const& directives)
-    : base_path(base_path),
-      sub_path(sub_path),
+    : basePath(basePath),
+      subPath(subPath),
       directives(directives) {}
 
 void write_text(TextBuffer& buffer, AssetPath const& path) {
-    buffer.append(path.base_path.utf8());
+    buffer.append(path.basePath.utf8());
     append_suffix(buffer, path);
 }
 
 std::size_t ValueHash<AssetPath>::operator()(AssetPath const& path) const {
-    return hash_of(path.base_path, path.sub_path, path.directives);
+    return hash_of(path.basePath, path.subPath, path.directives);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& stream,

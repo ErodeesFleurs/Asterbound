@@ -15,7 +15,7 @@ import star.team_client;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeTeamClientCallbacks(TeamClient& teamClient) {
+lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
     LuaCallbacks callbacks;
 
     if (auto result =

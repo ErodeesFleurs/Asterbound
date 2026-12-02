@@ -39,39 +39,39 @@ template <typename Function, typename... Args>
 concept sequence_comparator =
     sequence_predicate<Function, Args...> &&
     (!AlgorithmResultInfo<
-        std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::is_fallible);
+        std::remove_cvref_t<std::invoke_result_t<Function, Args...>>>::IS_FALLIBLE);
 
 template <typename Function, typename Reference>
 concept sequence_transform =
     sequence_callable<Function, Reference> &&
     ((!AlgorithmResultInfo<
-          std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::is_fallible &&
+          std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::IS_FALLIBLE &&
       requires(Function function, Reference value) {
           value = std::invoke(function, std::forward<Reference>(value));
       }) ||
      (AlgorithmResultInfo<
-          std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::is_fallible &&
+          std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::IS_FALLIBLE &&
       requires(Function function, Reference value) {
           value = *std::invoke(function, std::forward<Reference>(value));
       }));
 
 template <typename Function, typename Reference>
-using sequence_mapped_value = typename AlgorithmResultInfo<
+using SequenceMappedValue = typename AlgorithmResultInfo<
     std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::value_type;
 
 template <typename Function, typename Reference>
 concept sequence_mapping = sequence_callable<Function, Reference> &&
-                           std::is_object_v<sequence_mapped_value<Function, Reference>> &&
-                           std::is_move_constructible_v<sequence_mapped_value<Function, Reference>>;
+                           std::is_object_v<SequenceMappedValue<Function, Reference>> &&
+                           std::is_move_constructible_v<SequenceMappedValue<Function, Reference>>;
 
 template <typename Range>
-using sequence_source_reference = std::conditional_t<std::is_rvalue_reference_v<Range&&>,
-                                                     std::ranges::range_rvalue_reference_t<Range>,
-                                                     std::ranges::range_reference_t<Range>>;
+using SequenceSourceReference = std::conditional_t<std::is_rvalue_reference_v<Range&&>,
+                                                   std::ranges::range_rvalue_reference_t<Range>,
+                                                   std::ranges::range_reference_t<Range>>;
 
 template <typename Range, typename Element>
 concept sequence_source = std::ranges::input_range<Range> &&
-                          std::is_constructible_v<Element, sequence_source_reference<Range>>;
+                          std::is_constructible_v<Element, SequenceSourceReference<Range>>;
 
 template <typename Result>
 concept sequence_status =
@@ -110,7 +110,7 @@ concept sequence_set_target =
          { sequence.max_size() } -> std::convertible_to<std::size_t>;
      });
 
-namespace SequenceAlgorithms {
+namespace sequence_algorithms {
 
 template <typename Sequence>
 using ElementBorrow = std::expected<
@@ -193,14 +193,14 @@ auto take_front(Sequence& sequence) -> std::expected<typename Sequence::value_ty
 }
 
 template <typename Sequence>
-void truncate_back(Sequence& sequence, std::size_t maximum_size) {
-    while (sequence.size() > maximum_size)
+void truncate_back(Sequence& sequence, std::size_t maximumSize) {
+    while (sequence.size() > maximumSize)
         sequence.erase(std::prev(sequence.end()));
 }
 
 template <typename Sequence>
-void truncate_front(Sequence& sequence, std::size_t maximum_size) {
-    while (sequence.size() > maximum_size)
+void truncate_front(Sequence& sequence, std::size_t maximumSize) {
+    while (sequence.size() > maximumSize)
         sequence.pop_front();
 }
 
@@ -213,7 +213,7 @@ auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
 
 template <typename Sequence>
 void erase_at(Sequence& sequence, std::size_t i) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(i < sequence.size());
     sequence.erase(sequence.begin() + i);
 }
@@ -221,7 +221,7 @@ void erase_at(Sequence& sequence, std::size_t i) {
 // Half-open range: [size(), size()) is valid, including on an empty sequence.
 template <typename Sequence>
 void erase_at(Sequence& sequence, std::size_t first, std::size_t last) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(first <= last && last <= sequence.size());
     auto begin = sequence.begin();
     sequence.erase(begin + first, begin + last);
@@ -397,8 +397,8 @@ void reserve_append(Sequence& sequence, Source& source) {
 template <typename Sequence, typename Source>
 concept append_source =
     sequence_append_target<Sequence> && sequence_source<Source, typename Sequence::value_type> &&
-    requires(Sequence& sequence, sequence_source_reference<Source> value) {
-        sequence.emplace_back(std::forward<sequence_source_reference<Source>>(value));
+    requires(Sequence& sequence, SequenceSourceReference<Source> value) {
+        sequence.emplace_back(std::forward<SequenceSourceReference<Source>>(value));
     };
 
 template <typename Sequence, typename Source>
@@ -463,7 +463,7 @@ auto append_range(Sequence& sequence, Source&& source) -> typename Sequence::App
                   std::is_trivially_copyable_v<typename Sequence::value_type> &&
                   std::is_move_assignable_v<typename Sequence::value_type> &&
                   std::is_assignable_v<typename Sequence::value_type&,
-                                       sequence_source_reference<Source>> &&
+                                       SequenceSourceReference<Source>> &&
                   requires {
                       typename Sequence::allocator_type;
                       requires std::same_as<typename Sequence::allocator_type,
@@ -497,7 +497,7 @@ auto append_range(Sequence& sequence, Source&& source) -> typename Sequence::App
 
 template <typename Sequence>
 void check_insert_position(Sequence const& sequence, std::size_t position) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed(position <= sequence.size());
 }
 
@@ -576,9 +576,9 @@ requires sequence_predicate<Filter&, std::ranges::range_reference_t<Range>> &&
 auto filter(Range& list, Filter&& filter) {
     using reference = std::ranges::range_reference_t<Range>;
     using Invocation = std::remove_cvref_t<std::invoke_result_t<Filter&, reference>>;
-    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::is_fallible,
+    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::IS_FALLIBLE,
                                       std::expected<void, StarException>, void>;
-    if constexpr (AlgorithmResultInfo<Invocation>::is_fallible) {
+    if constexpr (AlgorithmResultInfo<Invocation>::IS_FALLIBLE) {
         auto destination = list.begin();
         for (auto source = list.begin(); source != list.end(); ++source) {
             auto accepted = std::invoke(filter, *source);
@@ -627,9 +627,9 @@ requires sequence_callable<Function&, std::ranges::range_reference_t<Range>>
 auto exec(Range& list, Function&& function) {
     using reference = std::ranges::range_reference_t<Range>;
     using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::is_fallible,
+    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::IS_FALLIBLE,
                                       std::expected<void, StarException>, void>;
-    if constexpr (AlgorithmResultInfo<Invocation>::is_fallible) {
+    if constexpr (AlgorithmResultInfo<Invocation>::IS_FALLIBLE) {
         for (auto&& e : list) {
             auto result = std::invoke(function, std::forward<decltype(e)>(e));
             if (!result)
@@ -647,9 +647,9 @@ requires sequence_transform<Function&, std::ranges::range_reference_t<Range>>
 auto transform(Range& list, Function&& function) {
     using reference = std::ranges::range_reference_t<Range>;
     using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::is_fallible,
+    using Status = std::conditional_t<AlgorithmResultInfo<Invocation>::IS_FALLIBLE,
                                       std::expected<void, StarException>, void>;
-    if constexpr (AlgorithmResultInfo<Invocation>::is_fallible) {
+    if constexpr (AlgorithmResultInfo<Invocation>::IS_FALLIBLE) {
         for (auto&& e : list) {
             auto result = std::invoke(function, std::forward<decltype(e)>(e));
             if (!result)
@@ -668,9 +668,9 @@ requires sequence_predicate<Function const&, std::ranges::range_reference_t<Rang
 auto any(Range& list, Function&& function) {
     using const_reference = std::ranges::range_reference_t<Range>;
     using Invocation = std::remove_cvref_t<std::invoke_result_t<Function const&, const_reference>>;
-    using Result = std::conditional_t<AlgorithmResultInfo<Invocation>::is_fallible,
+    using Result = std::conditional_t<AlgorithmResultInfo<Invocation>::IS_FALLIBLE,
                                       std::expected<bool, StarException>, bool>;
-    if constexpr (AlgorithmResultInfo<Invocation>::is_fallible) {
+    if constexpr (AlgorithmResultInfo<Invocation>::IS_FALLIBLE) {
         for (auto const& e : list) {
             decltype(auto) accepted = std::invoke(std::as_const(function), e);
             if (!accepted)
@@ -691,9 +691,9 @@ requires sequence_predicate<Function const&, std::ranges::range_reference_t<Rang
 auto all(Range& list, Function&& function) {
     using const_reference = std::ranges::range_reference_t<Range>;
     using Invocation = std::remove_cvref_t<std::invoke_result_t<Function const&, const_reference>>;
-    using Result = std::conditional_t<AlgorithmResultInfo<Invocation>::is_fallible,
+    using Result = std::conditional_t<AlgorithmResultInfo<Invocation>::IS_FALLIBLE,
                                       std::expected<bool, StarException>, bool>;
-    if constexpr (AlgorithmResultInfo<Invocation>::is_fallible) {
+    if constexpr (AlgorithmResultInfo<Invocation>::IS_FALLIBLE) {
         for (auto const& e : list) {
             decltype(auto) accepted = std::invoke(std::as_const(function), e);
             if (!accepted)
@@ -708,7 +708,7 @@ auto all(Range& list, Function&& function) {
         });
     }
 }
-}  // namespace SequenceAlgorithms
+}  // namespace sequence_algorithms
 
 template <typename List>
 requires sequence_container<List const>
@@ -718,7 +718,7 @@ public:
     requires hash_invocable<ValueHash<typename List::value_type> const&,
                             std::ranges::range_reference_t<List const>>;
 private:
-    ValueHash<typename List::value_type> element_hasher;
+    ValueHash<typename List::value_type> elementHasher_;
 };
 
 template <typename Element, typename Allocator = std::allocator<Element>>
@@ -741,16 +741,16 @@ public:
     using AppendResult = void;
 
     constexpr List() noexcept(std::is_nothrow_default_constructible_v<Storage>) = default;
-    constexpr List(Storage const& storage) : m_storage(storage) {}
+    constexpr List(Storage const& storage) : storage_(storage) {}
     constexpr List(Storage&& storage) noexcept(std::is_nothrow_move_constructible_v<Storage>)
-        : m_storage(std::move(storage)) {}
+        : storage_(std::move(storage)) {}
     explicit List(std::size_t length, value_type const& value = value_type())
-        : m_storage(length, value) {}
-    explicit List(std::span<value_type const> values) : m_storage(values.begin(), values.end()) {}
+        : storage_(length, value) {}
+    explicit List(std::span<value_type const> values) : storage_(values.begin(), values.end()) {}
     template <std::input_iterator Iterator>
     requires std::sentinel_for<Iterator, Iterator> &&
              std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
-    List(Iterator first, Iterator last) : m_storage(std::move(first), std::move(last)) {}
+    List(Iterator first, Iterator last) : storage_(std::move(first), std::move(last)) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
     requires(!std::same_as<Iterator, Sentinel>) &&
             std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
@@ -765,52 +765,52 @@ public:
     explicit List(std::from_range_t, Range&& range) {
         append_range(std::forward<Range>(range));
     }
-    List(std::initializer_list<value_type> values) : m_storage(values) {}
+    List(std::initializer_list<value_type> values) : storage_(values) {}
 
-    constexpr iterator begin() noexcept(noexcept(m_storage.begin())) {
-        return m_storage.begin();
+    constexpr iterator begin() noexcept(noexcept(storage_.begin())) {
+        return storage_.begin();
     }
-    constexpr const_iterator begin() const noexcept(noexcept(m_storage.begin())) {
-        return m_storage.begin();
+    constexpr const_iterator begin() const noexcept(noexcept(storage_.begin())) {
+        return storage_.begin();
     }
-    constexpr const_iterator cbegin() const noexcept(noexcept(m_storage.begin())) {
-        return m_storage.begin();
+    constexpr const_iterator cbegin() const noexcept(noexcept(storage_.begin())) {
+        return storage_.begin();
     }
-    constexpr iterator end() noexcept(noexcept(m_storage.end())) {
-        return m_storage.end();
+    constexpr iterator end() noexcept(noexcept(storage_.end())) {
+        return storage_.end();
     }
-    constexpr const_iterator end() const noexcept(noexcept(m_storage.end())) {
-        return m_storage.end();
+    constexpr const_iterator end() const noexcept(noexcept(storage_.end())) {
+        return storage_.end();
     }
-    constexpr const_iterator cend() const noexcept(noexcept(m_storage.end())) {
-        return m_storage.end();
+    constexpr const_iterator cend() const noexcept(noexcept(storage_.end())) {
+        return storage_.end();
     }
-    constexpr reverse_iterator rbegin() noexcept(noexcept(m_storage.rbegin())) {
-        return m_storage.rbegin();
+    constexpr reverse_iterator rbegin() noexcept(noexcept(storage_.rbegin())) {
+        return storage_.rbegin();
     }
-    constexpr const_reverse_iterator rbegin() const noexcept(noexcept(m_storage.rbegin())) {
-        return m_storage.rbegin();
+    constexpr const_reverse_iterator rbegin() const noexcept(noexcept(storage_.rbegin())) {
+        return storage_.rbegin();
     }
-    constexpr const_reverse_iterator crbegin() const noexcept(noexcept(m_storage.rbegin())) {
-        return m_storage.rbegin();
+    constexpr const_reverse_iterator crbegin() const noexcept(noexcept(storage_.rbegin())) {
+        return storage_.rbegin();
     }
-    constexpr reverse_iterator rend() noexcept(noexcept(m_storage.rend())) {
-        return m_storage.rend();
+    constexpr reverse_iterator rend() noexcept(noexcept(storage_.rend())) {
+        return storage_.rend();
     }
-    constexpr const_reverse_iterator rend() const noexcept(noexcept(m_storage.rend())) {
-        return m_storage.rend();
+    constexpr const_reverse_iterator rend() const noexcept(noexcept(storage_.rend())) {
+        return storage_.rend();
     }
-    constexpr const_reverse_iterator crend() const noexcept(noexcept(m_storage.rend())) {
-        return m_storage.rend();
+    constexpr const_reverse_iterator crend() const noexcept(noexcept(storage_.rend())) {
+        return storage_.rend();
     }
-    constexpr size_type size() const noexcept(noexcept(m_storage.size())) {
-        return m_storage.size();
+    constexpr size_type size() const noexcept(noexcept(storage_.size())) {
+        return storage_.size();
     }
-    constexpr bool empty() const noexcept(noexcept(m_storage.empty())) {
-        return m_storage.empty();
+    constexpr bool empty() const noexcept(noexcept(storage_.empty())) {
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     constexpr reference front() noexcept(noexcept(*begin())) {
         return *begin();
@@ -827,112 +827,113 @@ public:
     void push_back(value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        m_storage.push_back(value);
+        storage_.push_back(value);
     }
     void push_back(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        m_storage.push_back(std::move(value));
+        storage_.push_back(std::move(value));
     }
-    void pop_back() noexcept(noexcept(m_storage.pop_back())) {
-        m_storage.pop_back();
+    void pop_back() noexcept(noexcept(storage_.pop_back())) {
+        storage_.pop_back();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     decltype(auto) emplace_back(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_back(std::forward<Args>(args)...))) {
-        return m_storage.emplace_back(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_back(std::forward<Args>(args)...))) {
+        return storage_.emplace_back(std::forward<Args>(args)...);
     }
     decltype(auto) resize(std::size_t size)
     requires std::is_default_constructible_v<value_type>
     {
-        return m_storage.resize(size);
+        return storage_.resize(size);
     }
     decltype(auto) resize(std::size_t size, value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return m_storage.resize(size, value);
+        return storage_.resize(size, value);
     }
     decltype(auto) insert(const_iterator pos, value_type const& value) {
-        return m_storage.insert(pos, value);
+        return storage_.insert(pos, value);
     }
     decltype(auto) insert(const_iterator pos, value_type&& value) {
-        return m_storage.insert(pos, std::move(value));
+        return storage_.insert(pos, std::move(value));
     }
     decltype(auto) insert(const_iterator pos, std::initializer_list<value_type> values) {
-        return m_storage.insert(pos, values);
+        return storage_.insert(pos, values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) insert(const_iterator pos, Iterator first, Iterator last) {
-        return m_storage.insert(pos, first, last);
+        return storage_.insert(pos, first, last);
     }
     decltype(auto) insert(const_iterator pos, std::size_t count, value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return m_storage.insert(pos, count, value);
+        return storage_.insert(pos, count, value);
     }
-    decltype(auto) erase(const_iterator pos) noexcept(noexcept(m_storage.erase(pos))) {
-        return m_storage.erase(pos);
+    decltype(auto) erase(const_iterator pos) noexcept(noexcept(storage_.erase(pos))) {
+        return storage_.erase(pos);
     }
     decltype(auto) erase(const_iterator first,
-                         const_iterator last) noexcept(noexcept(m_storage.erase(first, last))) {
-        return m_storage.erase(first, last);
+                         const_iterator last) noexcept(noexcept(storage_.erase(first, last))) {
+        return storage_.erase(first, last);
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
-    decltype(auto) emplace(const_iterator pos, Args&&... args) noexcept(
-        noexcept(m_storage.emplace(pos, std::forward<Args>(args)...))) {
-        return m_storage.emplace(pos, std::forward<Args>(args)...);
+    decltype(auto)
+    emplace(const_iterator pos,
+            Args&&... args) noexcept(noexcept(storage_.emplace(pos, std::forward<Args>(args)...))) {
+        return storage_.emplace(pos, std::forward<Args>(args)...);
     }
     decltype(auto) assign(std::initializer_list<value_type> values)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return m_storage.assign(values);
+        return storage_.assign(values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) assign(Iterator first, Iterator last) {
-        return m_storage.assign(first, last);
+        return storage_.assign(first, last);
     }
     decltype(auto) assign(std::size_t count, value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return m_storage.assign(count, value);
+        return storage_.assign(count, value);
     }
     constexpr void reserve(size_type capacity) {
-        m_storage.reserve(capacity);
+        storage_.reserve(capacity);
     }
     void shrink_to_fit() {
-        m_storage.shrink_to_fit();
+        storage_.shrink_to_fit();
     }
-    constexpr size_type capacity() const noexcept(noexcept(m_storage.capacity())) {
-        return m_storage.capacity();
+    constexpr size_type capacity() const noexcept(noexcept(storage_.capacity())) {
+        return storage_.capacity();
     }
-    constexpr size_type max_size() const noexcept(noexcept(m_storage.max_size())) {
-        return m_storage.max_size();
+    constexpr size_type max_size() const noexcept(noexcept(storage_.max_size())) {
+        return storage_.max_size();
     }
-    constexpr allocator_type get_allocator() const noexcept(noexcept(m_storage.get_allocator())) {
-        return m_storage.get_allocator();
+    constexpr allocator_type get_allocator() const noexcept(noexcept(storage_.get_allocator())) {
+        return storage_.get_allocator();
     }
     constexpr value_type* data() noexcept
     requires requires(Storage& storage) { storage.data(); }
     {
-        return m_storage.data();
+        return storage_.data();
     }
     constexpr value_type const* data() const noexcept
     requires requires(Storage const& storage) { storage.data(); }
     {
-        return m_storage.data();
+        return storage_.data();
     }
-    void swap(List& other) noexcept(noexcept(m_storage.swap(other.m_storage))) {
-        m_storage.swap(other.m_storage);
+    void swap(List& other) noexcept(noexcept(storage_.swap(other.storage_))) {
+        storage_.swap(other.storage_);
     }
     bool operator==(List const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
     bool operator<(List const& other) const {
-        return m_storage < other.m_storage;
+        return storage_ < other.storage_;
     }
     bool operator>(List const& other) const {
         return other < *this;
@@ -957,85 +958,85 @@ public:
     List sorted(Comparator&& comparator) const
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+        return sequence_algorithms::sorted(*this, std::forward<Comparator>(comparator));
     }
     List sorted() const
     requires sequence_less<reference, reference> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this);
+        return sequence_algorithms::sorted(*this);
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, reference>
     [[nodiscard]] auto transformed(Function&& function) {
-        using Output = List<sequence_mapped_value<Function&, reference>>;
+        using Output = List<SequenceMappedValue<Function&, reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, const_reference>
     [[nodiscard]] auto transformed(Function&& function) const {
-        using Output = List<sequence_mapped_value<Function&, const_reference>>;
+        using Output = List<SequenceMappedValue<Function&, const_reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Container>
     requires sequence_source<Container, value_type>
     auto append_range(Container&& list) -> AppendResult {
-        return SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
+        return sequence_algorithms::append_range(*this, std::forward<Container>(list));
     }
 
     auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::front_value(m_storage);
+        return sequence_algorithms::front_value(storage_);
     }
 
     auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::back_value(m_storage);
+        return sequence_algorithms::back_value(storage_);
     }
 
     std::expected<void, StarException> pop_back_checked() {
-        return SequenceAlgorithms::pop_back_checked(m_storage);
+        return sequence_algorithms::pop_back_checked(storage_);
     }
 
     auto take_back() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_back(m_storage);
+        return sequence_algorithms::take_back(storage_);
     }
 
     auto try_take_back() -> std::optional<value_type> {
-        return SequenceAlgorithms::try_take_back(m_storage);
+        return sequence_algorithms::try_take_back(storage_);
     }
 
-    void truncate_back(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_back(m_storage, maximum_size);
+    void truncate_back(std::size_t maximumSize) {
+        sequence_algorithms::truncate_back(storage_, maximumSize);
     }
 
     bool contains(value_type const& e) const
@@ -1048,14 +1049,14 @@ public:
     std::size_t remove(value_type const& e)
     requires sequence_equal<reference, value_type const&>
     {
-        return SequenceAlgorithms::remove(*this, e);
+        return sequence_algorithms::remove(*this, e);
     }
 
     template <typename Filter>
     requires sequence_predicate<Filter&, reference> &&
              requires(reference slot, value_type&& value) { slot = std::move(value); }
     auto filter(Filter&& filter) {
-        return SequenceAlgorithms::filter(*this, std::forward<Filter>(filter));
+        return sequence_algorithms::filter(*this, std::forward<Filter>(filter));
     }
 
     template <typename Self, typename Filter>
@@ -1066,14 +1067,14 @@ public:
                  slot = std::move(value);
              }
     auto filtered(this Self const& self, Filter&& filter) {
-        return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
+        return sequence_algorithms::filtered(self, std::forward<Filter>(filter));
     }
 
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
-        m_storage.insert(i, std::move(e));
+        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
+        storage_.insert(i, std::move(e));
     }
 
     auto insert_sorted(value_type e) -> AppendResult
@@ -1087,25 +1088,25 @@ public:
     template <typename Function>
     requires sequence_callable<Function&, reference>
     auto exec(Function&& function) {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_callable<Function&, const_reference>
     auto exec(Function&& function) const {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_transform<Function&, reference>
     auto transform(Function&& function) {
-        return SequenceAlgorithms::transform(*this, std::forward<Function>(function));
+        return sequence_algorithms::transform(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto any(Function&& function) const {
-        return SequenceAlgorithms::any(*this, std::forward<Function>(function));
+        return sequence_algorithms::any(*this, std::forward<Function>(function));
     }
 
     auto any() const
@@ -1117,7 +1118,7 @@ public:
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto all(Function&& function) const {
-        return SequenceAlgorithms::all(*this, std::forward<Function>(function));
+        return sequence_algorithms::all(*this, std::forward<Function>(function));
     }
 
     auto all() const
@@ -1129,7 +1130,7 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(m_storage.begin(), m_storage.end(), [&](auto&& left, auto&& right) {
+        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
             return static_cast<bool>(std::invoke(comparator, left, right));
         });
     }
@@ -1141,69 +1142,69 @@ public:
     }
 
     void reverse() {
-        std::reverse(m_storage.begin(), m_storage.end());
+        std::reverse(storage_.begin(), storage_.end());
     }
 
     std::size_t index_of(value_type const& e, std::size_t from = 0) const
     requires sequence_equal<const_reference, value_type const&>
     {
-        return SequenceAlgorithms::index_of(*this, e, from);
+        return sequence_algorithms::index_of(*this, e, from);
     }
 
     std::size_t last_index_of(value_type const& e, std::size_t til = npos) const
     requires sequence_equal<const_reference, value_type const&>
     {
-        return SequenceAlgorithms::last_index_of(*this, e, til);
+        return sequence_algorithms::last_index_of(*this, e, til);
     }
 
     auto at(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
-        if (n >= m_storage.size())
+        if (n >= storage_.size())
             return def;
         return operator[](n);
     }
 
     auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_at(m_storage, i);
+        return sequence_algorithms::take_at(storage_, i);
     }
 
     auto wrap(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     void at(std::size_t) && = delete;
@@ -1212,36 +1213,36 @@ public:
     void wrap(std::size_t) const&& = delete;
 
     auto wrap(std::size_t n, value_type def) const -> value_type {
-        if (m_storage.empty())
+        if (storage_.empty())
             return def;
         else
-            return operator[](n % m_storage.size());
+            return operator[](n % storage_.size());
     }
 
     void erase_at(std::size_t i) {
-        SequenceAlgorithms::erase_at(m_storage, i);
+        sequence_algorithms::erase_at(storage_, i);
     }
 
     void erase_at(std::size_t b, std::size_t e) {
-        SequenceAlgorithms::erase_at(m_storage, b, e);
+        sequence_algorithms::erase_at(storage_, b, e);
     }
 
     auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-        return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
+        return sequence_algorithms::insert_at(*this, pos, std::move(e));
     }
 
     template <typename Container>
     requires sequence_source<Container const&, value_type> &&
              std::ranges::common_range<Container const>
     auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-        return SequenceAlgorithms::insert_range_at(*this, pos, list);
+        return sequence_algorithms::insert_range_at(*this, pos, list);
     }
 
     [[nodiscard]] auto set(std::size_t pos, value_type e) -> std::expected<void, StarException>
     requires std::is_default_constructible_v<value_type> &&
              requires(reference slot, value_type value) { slot = std::move(value); }
     {
-        return SequenceAlgorithms::set(*this, pos, std::move(e));
+        return sequence_algorithms::set(*this, pos, std::move(e));
     }
 
     void swap(std::size_t i, std::size_t j) {
@@ -1249,7 +1250,7 @@ public:
     }
 
     std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-        return SequenceAlgorithms::move_at(m_storage, from, to);
+        return sequence_algorithms::move_at(storage_, from, to);
     }
 
     void first() && = delete;
@@ -1257,12 +1258,12 @@ public:
     void last() && = delete;
     void last() const&& = delete;
 private:
-    Storage m_storage;
+    Storage storage_;
 };
 
-template <typename Element, std::size_t fixed_capacity>
+template <typename Element, std::size_t fixedCapacity>
 class StaticList {
-    using Storage = StaticVector<Element, fixed_capacity>;
+    using Storage = StaticVector<Element, fixedCapacity>;
 public:
     using SequenceContainerTag = void;
     using value_type = Element;
@@ -1277,53 +1278,53 @@ public:
     using AppendResult = decltype(std::declval<Storage&>().push_back(std::declval<value_type>()));
 
     StaticList() = default;
-    StaticList(Storage const& storage) : m_storage(storage) {}
-    StaticList(Storage&& storage) : m_storage(std::move(storage)) {}
+    StaticList(Storage const& storage) : storage_(storage) {}
+    StaticList(Storage&& storage) : storage_(std::move(storage)) {}
 
     iterator begin() {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator begin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator cbegin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     iterator end() {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator end() const {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator cend() const {
-        return m_storage.end();
+        return storage_.end();
     }
     reverse_iterator rbegin() {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator rbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator crbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     reverse_iterator rend() {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator rend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator crend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     std::size_t size() const {
-        return m_storage.size();
+        return storage_.size();
     }
     bool empty() const {
-        return m_storage.empty();
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     reference front() {
         return *begin();
@@ -1354,13 +1355,13 @@ public:
         return {};
     }
     decltype(auto) pop_back() {
-        return m_storage.pop_back();
+        return storage_.pop_back();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     [[nodiscard]] auto emplace_back(Args&&... args)
         -> std::expected<std::reference_wrapper<value_type>, StarException> {
-        auto added = m_storage.emplace_back(std::forward<Args>(args)...);
+        auto added = storage_.emplace_back(std::forward<Args>(args)...);
         if (!added)
             return std::unexpected(std::move(added.error()));
         return std::reference_wrapper<value_type>(back());
@@ -1369,51 +1370,52 @@ public:
     requires std::is_default_constructible_v<value_type> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size);
+        return storage_.resize(size);
     }
     decltype(auto) resize(std::size_t size, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size, value);
+        return storage_.resize(size, value);
     }
     decltype(auto) insert(iterator pos, const_reference value) {
-        return m_storage.insert(pos, value);
+        return storage_.insert(pos, value);
     }
     decltype(auto) insert(iterator pos, value_type&& value) {
-        return m_storage.insert(pos, std::move(value));
+        return storage_.insert(pos, std::move(value));
     }
     decltype(auto) insert(iterator pos, std::initializer_list<value_type> values) {
-        return m_storage.insert(pos, values);
+        return storage_.insert(pos, values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) insert(iterator pos, Iterator first, Iterator last) {
-        return m_storage.insert(pos, first, last);
+        return storage_.insert(pos, first, last);
     }
     decltype(auto) insert(iterator pos, std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference> &&
              requires(Storage& storage) { storage.insert(pos, count, value); }
     {
-        return m_storage.insert(pos, count, value);
+        return storage_.insert(pos, count, value);
     }
-    decltype(auto) erase(iterator pos) noexcept(noexcept(m_storage.erase(pos))) {
-        return m_storage.erase(pos);
+    decltype(auto) erase(iterator pos) noexcept(noexcept(storage_.erase(pos))) {
+        return storage_.erase(pos);
     }
     decltype(auto) erase(iterator first,
-                         iterator last) noexcept(noexcept(m_storage.erase(first, last))) {
-        return m_storage.erase(first, last);
+                         iterator last) noexcept(noexcept(storage_.erase(first, last))) {
+        return storage_.erase(first, last);
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
-    decltype(auto) emplace(iterator pos, Args&&... args) noexcept(
-        noexcept(m_storage.emplace(pos, std::forward<Args>(args)...))) {
-        return m_storage.emplace(pos, std::forward<Args>(args)...);
+    decltype(auto)
+    emplace(iterator pos,
+            Args&&... args) noexcept(noexcept(storage_.emplace(pos, std::forward<Args>(args)...))) {
+        return storage_.emplace(pos, std::forward<Args>(args)...);
     }
     decltype(auto) assign(std::initializer_list<value_type> values)
     requires std::is_constructible_v<value_type, const_reference> &&
              requires(Storage& storage) { storage.assign(values); }
     {
-        return m_storage.assign(values);
+        return storage_.assign(values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>> &&
@@ -1421,49 +1423,49 @@ public:
                  storage.assign(first, last);
              }
     decltype(auto) assign(Iterator first, Iterator last) {
-        return m_storage.assign(first, last);
+        return storage_.assign(first, last);
     }
     decltype(auto) assign(std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference> &&
              requires(Storage& storage) { storage.assign(count, value); }
     {
-        return m_storage.assign(count, value);
+        return storage_.assign(count, value);
     }
     void reserve(std::size_t capacity)
     requires requires(Storage& storage) { storage.reserve(capacity); }
     {
-        m_storage.reserve(capacity);
+        storage_.reserve(capacity);
     }
     void shrink_to_fit()
     requires requires(Storage& storage) { storage.shrink_to_fit(); }
     {
-        m_storage.shrink_to_fit();
+        storage_.shrink_to_fit();
     }
     static constexpr std::size_t capacity() noexcept {
-        return fixed_capacity;
+        return fixedCapacity;
     }
     static constexpr std::size_t max_size() noexcept {
-        return fixed_capacity;
+        return fixedCapacity;
     }
     auto get_allocator() const
     requires requires(Storage const& storage) { storage.get_allocator(); }
     {
-        return m_storage.get_allocator();
+        return storage_.get_allocator();
     }
-    value_type* data() noexcept(noexcept(m_storage.data())) {
-        return m_storage.data();
+    value_type* data() noexcept(noexcept(storage_.data())) {
+        return storage_.data();
     }
-    value_type const* data() const noexcept(noexcept(m_storage.data())) {
-        return m_storage.data();
+    value_type const* data() const noexcept(noexcept(storage_.data())) {
+        return storage_.data();
     }
     void swap(StaticList& other) noexcept(std::is_nothrow_swappable_v<Storage>) {
-        std::swap(m_storage, other.m_storage);
+        std::swap(storage_, other.storage_);
     }
     bool operator==(StaticList const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
     bool operator<(StaticList const& other) const {
-        return m_storage < other.m_storage;
+        return storage_ < other.storage_;
     }
     bool operator>(StaticList const& other) const {
         return other < *this;
@@ -1488,11 +1490,11 @@ public:
     [[nodiscard]] static std::expected<StaticList, StarException> create(std::from_range_t,
                                                                          Range&& range) {
         if constexpr (std::ranges::sized_range<Range>) {
-            if (std::ranges::size(range) > fixed_capacity)
+            if (std::ranges::size(range) > fixedCapacity)
                 return std::unexpected(
                     StaticVectorSizeException("StaticList::create exceeds capacity"));
         } else if constexpr (std::ranges::forward_range<Range>) {
-            if (static_cast<std::size_t>(std::ranges::distance(range)) > fixed_capacity)
+            if (static_cast<std::size_t>(std::ranges::distance(range)) > fixedCapacity)
                 return std::unexpected(
                     StaticVectorSizeException("StaticList::create exceeds capacity"));
         }
@@ -1519,86 +1521,85 @@ public:
     StaticList sorted(Comparator&& comparator) const
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+        return sequence_algorithms::sorted(*this, std::forward<Comparator>(comparator));
     }
     StaticList sorted() const
     requires sequence_less<reference, reference> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this);
+        return sequence_algorithms::sorted(*this);
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, reference>
     [[nodiscard]] auto transformed(Function&& function) {
-        using Output = StaticList<sequence_mapped_value<Function&, reference>, fixed_capacity>;
+        using Output = StaticList<SequenceMappedValue<Function&, reference>, fixedCapacity>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, const_reference>
     [[nodiscard]] auto transformed(Function&& function) const {
-        using Output =
-            StaticList<sequence_mapped_value<Function&, const_reference>, fixed_capacity>;
+        using Output = StaticList<SequenceMappedValue<Function&, const_reference>, fixedCapacity>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Container>
     requires sequence_source<Container, value_type>
     auto append_range(Container&& list) -> AppendResult {
-        return SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
+        return sequence_algorithms::append_range(*this, std::forward<Container>(list));
     }
 
     auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::front_value(m_storage);
+        return sequence_algorithms::front_value(storage_);
     }
 
     auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::back_value(m_storage);
+        return sequence_algorithms::back_value(storage_);
     }
 
     std::expected<void, StarException> pop_back_checked() {
-        return SequenceAlgorithms::pop_back_checked(m_storage);
+        return sequence_algorithms::pop_back_checked(storage_);
     }
 
     auto take_back() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_back(m_storage);
+        return sequence_algorithms::take_back(storage_);
     }
 
     auto try_take_back() -> std::optional<value_type> {
-        return SequenceAlgorithms::try_take_back(m_storage);
+        return sequence_algorithms::try_take_back(storage_);
     }
 
-    void truncate_back(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_back(m_storage, maximum_size);
+    void truncate_back(std::size_t maximumSize) {
+        sequence_algorithms::truncate_back(storage_, maximumSize);
     }
 
     bool contains(const_reference e) const
@@ -1611,14 +1612,14 @@ public:
     std::size_t remove(const_reference e)
     requires sequence_equal<reference, const_reference>
     {
-        return SequenceAlgorithms::remove(*this, e);
+        return sequence_algorithms::remove(*this, e);
     }
 
     template <typename Filter>
     requires sequence_predicate<Filter&, reference> &&
              requires(reference slot, value_type&& value) { slot = std::move(value); }
     auto filter(Filter&& filter) {
-        return SequenceAlgorithms::filter(*this, std::forward<Filter>(filter));
+        return sequence_algorithms::filter(*this, std::forward<Filter>(filter));
     }
 
     template <typename Self, typename Filter>
@@ -1629,14 +1630,14 @@ public:
                  slot = std::move(value);
              }
     auto filtered(this Self const& self, Filter&& filter) {
-        return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
+        return sequence_algorithms::filtered(self, std::forward<Filter>(filter));
     }
 
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
-        auto added = m_storage.insert(i, std::move(e));
+        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
+        auto added = storage_.insert(i, std::move(e));
         if (!added)
             return std::unexpected(std::move(added.error()));
         return {};
@@ -1653,25 +1654,25 @@ public:
     template <typename Function>
     requires sequence_callable<Function&, reference>
     auto exec(Function&& function) {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_callable<Function&, const_reference>
     auto exec(Function&& function) const {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_transform<Function&, reference>
     auto transform(Function&& function) {
-        return SequenceAlgorithms::transform(*this, std::forward<Function>(function));
+        return sequence_algorithms::transform(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto any(Function&& function) const {
-        return SequenceAlgorithms::any(*this, std::forward<Function>(function));
+        return sequence_algorithms::any(*this, std::forward<Function>(function));
     }
 
     auto any() const
@@ -1683,7 +1684,7 @@ public:
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto all(Function&& function) const {
-        return SequenceAlgorithms::all(*this, std::forward<Function>(function));
+        return sequence_algorithms::all(*this, std::forward<Function>(function));
     }
 
     auto all() const
@@ -1695,7 +1696,7 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(m_storage.begin(), m_storage.end(), [&](auto&& left, auto&& right) {
+        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
             return static_cast<bool>(std::invoke(comparator, left, right));
         });
     }
@@ -1707,69 +1708,69 @@ public:
     }
 
     void reverse() {
-        std::reverse(m_storage.begin(), m_storage.end());
+        std::reverse(storage_.begin(), storage_.end());
     }
 
     std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::index_of(*this, e, from);
+        return sequence_algorithms::index_of(*this, e, from);
     }
 
     std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::last_index_of(*this, e, til);
+        return sequence_algorithms::last_index_of(*this, e, til);
     }
 
     auto at(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
-        if (n >= m_storage.size())
+        if (n >= storage_.size())
             return def;
         return operator[](n);
     }
 
     auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_at(m_storage, i);
+        return sequence_algorithms::take_at(storage_, i);
     }
 
     auto wrap(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     void at(std::size_t) && = delete;
@@ -1778,29 +1779,29 @@ public:
     void wrap(std::size_t) const&& = delete;
 
     auto wrap(std::size_t n, value_type def) const -> value_type {
-        if (m_storage.empty())
+        if (storage_.empty())
             return def;
         else
-            return operator[](n % m_storage.size());
+            return operator[](n % storage_.size());
     }
 
     void erase_at(std::size_t i) {
-        SequenceAlgorithms::erase_at(m_storage, i);
+        sequence_algorithms::erase_at(storage_, i);
     }
 
     void erase_at(std::size_t b, std::size_t e) {
-        SequenceAlgorithms::erase_at(m_storage, b, e);
+        sequence_algorithms::erase_at(storage_, b, e);
     }
 
     auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-        return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
+        return sequence_algorithms::insert_at(*this, pos, std::move(e));
     }
 
     template <typename Container>
     requires sequence_source<Container const&, value_type> &&
              std::ranges::common_range<Container const>
     auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-        return SequenceAlgorithms::insert_range_at(*this, pos, list);
+        return sequence_algorithms::insert_range_at(*this, pos, list);
     }
 
     [[nodiscard]] auto set(std::size_t pos, value_type e) -> std::expected<void, StarException>
@@ -1808,7 +1809,7 @@ public:
              std::is_constructible_v<value_type, const_reference> &&
              requires(reference slot, value_type value) { slot = std::move(value); }
     {
-        return SequenceAlgorithms::set(*this, pos, std::move(e));
+        return sequence_algorithms::set(*this, pos, std::move(e));
     }
 
     void swap(std::size_t i, std::size_t j) {
@@ -1816,7 +1817,7 @@ public:
     }
 
     std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-        return SequenceAlgorithms::move_at(m_storage, from, to);
+        return sequence_algorithms::move_at(storage_, from, to);
     }
 
     void first() && = delete;
@@ -1824,12 +1825,12 @@ public:
     void last() && = delete;
     void last() const&& = delete;
 private:
-    Storage m_storage;
+    Storage storage_;
 };
 
-template <typename Element, std::size_t inline_capacity>
+template <typename Element, std::size_t inlineCapacity>
 class SmallList {
-    using Storage = SmallVector<Element, inline_capacity>;
+    using Storage = SmallVector<Element, inlineCapacity>;
 public:
     using SequenceContainerTag = void;
     using value_type = Element;
@@ -1844,12 +1845,12 @@ public:
     using AppendResult = decltype(std::declval<Storage&>().push_back(std::declval<value_type>()));
 
     SmallList() = default;
-    SmallList(Storage const& storage) : m_storage(storage) {}
-    SmallList(Storage&& storage) : m_storage(std::move(storage)) {}
+    SmallList(Storage const& storage) : storage_(storage) {}
+    SmallList(Storage&& storage) : storage_(std::move(storage)) {}
     explicit SmallList(std::size_t length, const_reference value = value_type())
-        : m_storage(length, value) {}
+        : storage_(length, value) {}
     explicit SmallList(std::span<value_type const> values)
-        : m_storage(values.begin(), values.end()) {}
+        : storage_(values.begin(), values.end()) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     SmallList(Iterator first, Sentinel last) {
@@ -1864,52 +1865,52 @@ public:
     explicit SmallList(std::from_range_t, Range&& range) {
         append_range(std::forward<Range>(range));
     }
-    SmallList(std::initializer_list<value_type> values) : m_storage(values) {}
+    SmallList(std::initializer_list<value_type> values) : storage_(values) {}
 
     iterator begin() {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator begin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator cbegin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     iterator end() {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator end() const {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator cend() const {
-        return m_storage.end();
+        return storage_.end();
     }
     reverse_iterator rbegin() {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator rbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator crbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     reverse_iterator rend() {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator rend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator crend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     std::size_t size() const {
-        return m_storage.size();
+        return storage_.size();
     }
     bool empty() const {
-        return m_storage.empty();
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     reference front() {
         return *begin();
@@ -1926,76 +1927,77 @@ public:
     [[nodiscard]] AppendResult push_back(const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.push_back(value);
+        return storage_.push_back(value);
     }
     [[nodiscard]] AppendResult push_back(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return m_storage.push_back(std::move(value));
+        return storage_.push_back(std::move(value));
     }
     decltype(auto) pop_back() {
-        return m_storage.pop_back();
+        return storage_.pop_back();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     reference emplace_back(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_back(std::forward<Args>(args)...))) {
-        m_storage.emplace_back(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_back(std::forward<Args>(args)...))) {
+        storage_.emplace_back(std::forward<Args>(args)...);
         return back();
     }
     decltype(auto) resize(std::size_t size)
     requires std::is_default_constructible_v<value_type> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size);
+        return storage_.resize(size);
     }
     decltype(auto) resize(std::size_t size, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size, value);
+        return storage_.resize(size, value);
     }
     decltype(auto) insert(iterator pos, const_reference value) {
-        return m_storage.insert(pos, value);
+        return storage_.insert(pos, value);
     }
     decltype(auto) insert(iterator pos, value_type&& value) {
-        return m_storage.insert(pos, std::move(value));
+        return storage_.insert(pos, std::move(value));
     }
     decltype(auto) insert(iterator pos, std::initializer_list<value_type> values) {
-        return m_storage.insert(pos, values);
+        return storage_.insert(pos, values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) insert(iterator pos, Iterator first, Iterator last) {
-        return m_storage.insert(pos, first, last);
+        return storage_.insert(pos, first, last);
     }
     decltype(auto) insert(iterator pos, std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference> &&
              requires(Storage& storage) { storage.insert(pos, count, value); }
     {
-        return m_storage.insert(pos, count, value);
+        return storage_.insert(pos, count, value);
     }
-    decltype(auto) erase(iterator pos) noexcept(noexcept(m_storage.erase(pos))) {
-        return m_storage.erase(pos);
+    decltype(auto) erase(iterator pos) noexcept(noexcept(storage_.erase(pos))) {
+        return storage_.erase(pos);
     }
     decltype(auto) erase(iterator first,
-                         iterator last) noexcept(noexcept(m_storage.erase(first, last))) {
-        return m_storage.erase(first, last);
+                         iterator last) noexcept(noexcept(storage_.erase(first, last))) {
+        return storage_.erase(first, last);
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
-    decltype(auto) emplace(iterator pos, Args&&... args) noexcept(
-        noexcept(m_storage.emplace(pos, std::forward<Args>(args)...))) {
-        return m_storage.emplace(pos, std::forward<Args>(args)...);
+    decltype(auto)
+    emplace(iterator pos,
+            Args&&... args) noexcept(noexcept(storage_.emplace(pos, std::forward<Args>(args)...))) {
+        return storage_.emplace(pos, std::forward<Args>(args)...);
     }
     void reserve(std::size_t capacity)
     requires requires(Storage& storage) { storage.reserve(capacity); }
     {
-        m_storage.reserve(capacity);
+        storage_.reserve(capacity);
     }
     void shrink_to_fit()
     requires requires(Storage& storage) { storage.shrink_to_fit(); }
     {
-        m_storage.shrink_to_fit();
+        storage_.shrink_to_fit();
     }
 
     static constexpr std::size_t max_size() noexcept {
@@ -2004,22 +2006,22 @@ public:
     auto get_allocator() const
     requires requires(Storage const& storage) { storage.get_allocator(); }
     {
-        return m_storage.get_allocator();
+        return storage_.get_allocator();
     }
-    value_type* data() noexcept(noexcept(m_storage.data())) {
-        return m_storage.data();
+    value_type* data() noexcept(noexcept(storage_.data())) {
+        return storage_.data();
     }
-    value_type const* data() const noexcept(noexcept(m_storage.data())) {
-        return m_storage.data();
+    value_type const* data() const noexcept(noexcept(storage_.data())) {
+        return storage_.data();
     }
     void swap(SmallList& other) noexcept(std::is_nothrow_swappable_v<Storage>) {
-        std::swap(m_storage, other.m_storage);
+        std::swap(storage_, other.storage_);
     }
     bool operator==(SmallList const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
     bool operator<(SmallList const& other) const {
-        return m_storage < other.m_storage;
+        return storage_ < other.storage_;
     }
     bool operator>(SmallList const& other) const {
         return other < *this;
@@ -2044,86 +2046,85 @@ public:
     SmallList sorted(Comparator&& comparator) const
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+        return sequence_algorithms::sorted(*this, std::forward<Comparator>(comparator));
     }
     SmallList sorted() const
     requires sequence_less<reference, reference> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this);
+        return sequence_algorithms::sorted(*this);
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, reference>
     [[nodiscard]] auto transformed(Function&& function) {
-        using Output = SmallList<sequence_mapped_value<Function&, reference>, inline_capacity>;
+        using Output = SmallList<SequenceMappedValue<Function&, reference>, inlineCapacity>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, const_reference>
     [[nodiscard]] auto transformed(Function&& function) const {
-        using Output =
-            SmallList<sequence_mapped_value<Function&, const_reference>, inline_capacity>;
+        using Output = SmallList<SequenceMappedValue<Function&, const_reference>, inlineCapacity>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Container>
     requires sequence_source<Container, value_type>
     auto append_range(Container&& list) -> AppendResult {
-        return SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
+        return sequence_algorithms::append_range(*this, std::forward<Container>(list));
     }
 
     auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::front_value(m_storage);
+        return sequence_algorithms::front_value(storage_);
     }
 
     auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::back_value(m_storage);
+        return sequence_algorithms::back_value(storage_);
     }
 
     std::expected<void, StarException> pop_back_checked() {
-        return SequenceAlgorithms::pop_back_checked(m_storage);
+        return sequence_algorithms::pop_back_checked(storage_);
     }
 
     auto take_back() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_back(m_storage);
+        return sequence_algorithms::take_back(storage_);
     }
 
     auto try_take_back() -> std::optional<value_type> {
-        return SequenceAlgorithms::try_take_back(m_storage);
+        return sequence_algorithms::try_take_back(storage_);
     }
 
-    void truncate_back(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_back(m_storage, maximum_size);
+    void truncate_back(std::size_t maximumSize) {
+        sequence_algorithms::truncate_back(storage_, maximumSize);
     }
 
     bool contains(const_reference e) const
@@ -2136,14 +2137,14 @@ public:
     std::size_t remove(const_reference e)
     requires sequence_equal<reference, const_reference>
     {
-        return SequenceAlgorithms::remove(*this, e);
+        return sequence_algorithms::remove(*this, e);
     }
 
     template <typename Filter>
     requires sequence_predicate<Filter&, reference> &&
              requires(reference slot, value_type&& value) { slot = std::move(value); }
     auto filter(Filter&& filter) {
-        return SequenceAlgorithms::filter(*this, std::forward<Filter>(filter));
+        return sequence_algorithms::filter(*this, std::forward<Filter>(filter));
     }
 
     template <typename Self, typename Filter>
@@ -2154,14 +2155,14 @@ public:
                  slot = std::move(value);
              }
     auto filtered(this Self const& self, Filter&& filter) {
-        return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
+        return sequence_algorithms::filtered(self, std::forward<Filter>(filter));
     }
 
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
-        m_storage.insert(i, std::move(e));
+        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
+        storage_.insert(i, std::move(e));
     }
 
     auto insert_sorted(value_type e) -> AppendResult
@@ -2175,25 +2176,25 @@ public:
     template <typename Function>
     requires sequence_callable<Function&, reference>
     auto exec(Function&& function) {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_callable<Function&, const_reference>
     auto exec(Function&& function) const {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_transform<Function&, reference>
     auto transform(Function&& function) {
-        return SequenceAlgorithms::transform(*this, std::forward<Function>(function));
+        return sequence_algorithms::transform(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto any(Function&& function) const {
-        return SequenceAlgorithms::any(*this, std::forward<Function>(function));
+        return sequence_algorithms::any(*this, std::forward<Function>(function));
     }
 
     auto any() const
@@ -2205,7 +2206,7 @@ public:
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto all(Function&& function) const {
-        return SequenceAlgorithms::all(*this, std::forward<Function>(function));
+        return sequence_algorithms::all(*this, std::forward<Function>(function));
     }
 
     auto all() const
@@ -2217,7 +2218,7 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(m_storage.begin(), m_storage.end(), [&](auto&& left, auto&& right) {
+        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
             return static_cast<bool>(std::invoke(comparator, left, right));
         });
     }
@@ -2229,69 +2230,69 @@ public:
     }
 
     void reverse() {
-        std::reverse(m_storage.begin(), m_storage.end());
+        std::reverse(storage_.begin(), storage_.end());
     }
 
     std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::index_of(*this, e, from);
+        return sequence_algorithms::index_of(*this, e, from);
     }
 
     std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::last_index_of(*this, e, til);
+        return sequence_algorithms::last_index_of(*this, e, til);
     }
 
     auto at(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
-        if (n >= m_storage.size())
+        if (n >= storage_.size())
             return def;
         return operator[](n);
     }
 
     auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_at(m_storage, i);
+        return sequence_algorithms::take_at(storage_, i);
     }
 
     auto wrap(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     void at(std::size_t) && = delete;
@@ -2300,29 +2301,29 @@ public:
     void wrap(std::size_t) const&& = delete;
 
     auto wrap(std::size_t n, value_type def) const -> value_type {
-        if (m_storage.empty())
+        if (storage_.empty())
             return def;
         else
-            return operator[](n % m_storage.size());
+            return operator[](n % storage_.size());
     }
 
     void erase_at(std::size_t i) {
-        SequenceAlgorithms::erase_at(m_storage, i);
+        sequence_algorithms::erase_at(storage_, i);
     }
 
     void erase_at(std::size_t b, std::size_t e) {
-        SequenceAlgorithms::erase_at(m_storage, b, e);
+        sequence_algorithms::erase_at(storage_, b, e);
     }
 
     auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-        return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
+        return sequence_algorithms::insert_at(*this, pos, std::move(e));
     }
 
     template <typename Container>
     requires sequence_source<Container const&, value_type> &&
              std::ranges::common_range<Container const>
     auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-        return SequenceAlgorithms::insert_range_at(*this, pos, list);
+        return sequence_algorithms::insert_range_at(*this, pos, list);
     }
 
     [[nodiscard]] auto set(std::size_t pos, value_type e) -> std::expected<void, StarException>
@@ -2330,7 +2331,7 @@ public:
              std::is_constructible_v<value_type, const_reference> &&
              requires(reference slot, value_type value) { slot = std::move(value); }
     {
-        return SequenceAlgorithms::set(*this, pos, std::move(e));
+        return sequence_algorithms::set(*this, pos, std::move(e));
     }
 
     void swap(std::size_t i, std::size_t j) {
@@ -2338,7 +2339,7 @@ public:
     }
 
     std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-        return SequenceAlgorithms::move_at(m_storage, from, to);
+        return sequence_algorithms::move_at(storage_, from, to);
     }
 
     void first() && = delete;
@@ -2346,7 +2347,7 @@ public:
     void last() && = delete;
     void last() const&& = delete;
 private:
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <typename Element, typename Allocator = std::allocator<Element>>
@@ -2369,11 +2370,11 @@ public:
     using AppendResult = void;
 
     Deque() = default;
-    Deque(Storage const& storage) : m_storage(storage) {}
-    Deque(Storage&& storage) : m_storage(std::move(storage)) {}
+    Deque(Storage const& storage) : storage_(storage) {}
+    Deque(Storage&& storage) : storage_(std::move(storage)) {}
     explicit Deque(std::size_t length, const_reference value = value_type())
-        : m_storage(length, value) {}
-    explicit Deque(std::span<value_type const> values) : m_storage(values.begin(), values.end()) {}
+        : storage_(length, value) {}
+    explicit Deque(std::span<value_type const> values) : storage_(values.begin(), values.end()) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     Deque(Iterator first, Sentinel last) {
@@ -2385,52 +2386,52 @@ public:
     explicit Deque(std::from_range_t, Range&& range) {
         append_range(std::forward<Range>(range));
     }
-    Deque(std::initializer_list<value_type> values) : m_storage(values) {}
+    Deque(std::initializer_list<value_type> values) : storage_(values) {}
 
     iterator begin() {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator begin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator cbegin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     iterator end() {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator end() const {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator cend() const {
-        return m_storage.end();
+        return storage_.end();
     }
     reverse_iterator rbegin() {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator rbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator crbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     reverse_iterator rend() {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator rend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator crend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
-    size_type size() const noexcept(noexcept(m_storage.size())) {
-        return m_storage.size();
+    size_type size() const noexcept(noexcept(storage_.size())) {
+        return storage_.size();
     }
     bool empty() const {
-        return m_storage.empty();
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     reference front() {
         return *begin();
@@ -2447,111 +2448,112 @@ public:
     void push_back(const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        m_storage.push_back(value);
+        storage_.push_back(value);
     }
     void push_back(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        m_storage.push_back(std::move(value));
+        storage_.push_back(std::move(value));
     }
-    void pop_back() noexcept(noexcept(m_storage.pop_back())) {
-        m_storage.pop_back();
+    void pop_back() noexcept(noexcept(storage_.pop_back())) {
+        storage_.pop_back();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     decltype(auto) emplace_back(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_back(std::forward<Args>(args)...))) {
-        return m_storage.emplace_back(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_back(std::forward<Args>(args)...))) {
+        return storage_.emplace_back(std::forward<Args>(args)...);
     }
     decltype(auto) resize(std::size_t size)
     requires std::is_default_constructible_v<value_type>
     {
-        return m_storage.resize(size);
+        return storage_.resize(size);
     }
     decltype(auto) resize(std::size_t size, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size, value);
+        return storage_.resize(size, value);
     }
     decltype(auto) insert(const_iterator pos, const_reference value) {
-        return m_storage.insert(pos, value);
+        return storage_.insert(pos, value);
     }
     decltype(auto) insert(const_iterator pos, value_type&& value) {
-        return m_storage.insert(pos, std::move(value));
+        return storage_.insert(pos, std::move(value));
     }
     decltype(auto) insert(const_iterator pos, std::initializer_list<value_type> values) {
-        return m_storage.insert(pos, values);
+        return storage_.insert(pos, values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) insert(const_iterator pos, Iterator first, Iterator last) {
-        return m_storage.insert(pos, first, last);
+        return storage_.insert(pos, first, last);
     }
     decltype(auto) insert(const_iterator pos, std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.insert(pos, count, value);
+        return storage_.insert(pos, count, value);
     }
-    decltype(auto) erase(const_iterator pos) noexcept(noexcept(m_storage.erase(pos))) {
-        return m_storage.erase(pos);
+    decltype(auto) erase(const_iterator pos) noexcept(noexcept(storage_.erase(pos))) {
+        return storage_.erase(pos);
     }
     decltype(auto) erase(const_iterator first,
-                         const_iterator last) noexcept(noexcept(m_storage.erase(first, last))) {
-        return m_storage.erase(first, last);
+                         const_iterator last) noexcept(noexcept(storage_.erase(first, last))) {
+        return storage_.erase(first, last);
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
-    decltype(auto) emplace(const_iterator pos, Args&&... args) noexcept(
-        noexcept(m_storage.emplace(pos, std::forward<Args>(args)...))) {
-        return m_storage.emplace(pos, std::forward<Args>(args)...);
+    decltype(auto)
+    emplace(const_iterator pos,
+            Args&&... args) noexcept(noexcept(storage_.emplace(pos, std::forward<Args>(args)...))) {
+        return storage_.emplace(pos, std::forward<Args>(args)...);
     }
     decltype(auto) assign(std::initializer_list<value_type> values)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.assign(values);
+        return storage_.assign(values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) assign(Iterator first, Iterator last) {
-        return m_storage.assign(first, last);
+        return storage_.assign(first, last);
     }
     decltype(auto) assign(std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.assign(count, value);
+        return storage_.assign(count, value);
     }
     void shrink_to_fit() {
-        m_storage.shrink_to_fit();
+        storage_.shrink_to_fit();
     }
-    size_type max_size() const noexcept(noexcept(m_storage.max_size())) {
-        return m_storage.max_size();
+    size_type max_size() const noexcept(noexcept(storage_.max_size())) {
+        return storage_.max_size();
     }
-    allocator_type get_allocator() const noexcept(noexcept(m_storage.get_allocator())) {
-        return m_storage.get_allocator();
+    allocator_type get_allocator() const noexcept(noexcept(storage_.get_allocator())) {
+        return storage_.get_allocator();
     }
     void push_front(const_reference value) {
-        m_storage.push_front(value);
+        storage_.push_front(value);
     }
     void push_front(value_type&& value) {
-        m_storage.push_front(std::move(value));
+        storage_.push_front(std::move(value));
     }
     void pop_front() {
-        m_storage.pop_front();
+        storage_.pop_front();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     decltype(auto) emplace_front(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_front(std::forward<Args>(args)...))) {
-        return m_storage.emplace_front(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_front(std::forward<Args>(args)...))) {
+        return storage_.emplace_front(std::forward<Args>(args)...);
     }
-    void swap(Deque& other) noexcept(noexcept(m_storage.swap(other.m_storage))) {
-        m_storage.swap(other.m_storage);
+    void swap(Deque& other) noexcept(noexcept(storage_.swap(other.storage_))) {
+        storage_.swap(other.storage_);
     }
     bool operator==(Deque const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
     bool operator<(Deque const& other) const {
-        return m_storage < other.m_storage;
+        return storage_ < other.storage_;
     }
     bool operator>(Deque const& other) const {
         return other < *this;
@@ -2576,85 +2578,85 @@ public:
     Deque sorted(Comparator&& comparator) const
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+        return sequence_algorithms::sorted(*this, std::forward<Comparator>(comparator));
     }
     Deque sorted() const
     requires sequence_less<reference, reference> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this);
+        return sequence_algorithms::sorted(*this);
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, reference>
     [[nodiscard]] auto transformed(Function&& function) {
-        using Output = Deque<sequence_mapped_value<Function&, reference>>;
+        using Output = Deque<SequenceMappedValue<Function&, reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, const_reference>
     [[nodiscard]] auto transformed(Function&& function) const {
-        using Output = Deque<sequence_mapped_value<Function&, const_reference>>;
+        using Output = Deque<SequenceMappedValue<Function&, const_reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Container>
     requires sequence_source<Container, value_type>
     auto append_range(Container&& list) -> AppendResult {
-        return SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
+        return sequence_algorithms::append_range(*this, std::forward<Container>(list));
     }
 
     auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::front_value(m_storage);
+        return sequence_algorithms::front_value(storage_);
     }
 
     auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::back_value(m_storage);
+        return sequence_algorithms::back_value(storage_);
     }
 
     std::expected<void, StarException> pop_back_checked() {
-        return SequenceAlgorithms::pop_back_checked(m_storage);
+        return sequence_algorithms::pop_back_checked(storage_);
     }
 
     auto take_back() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_back(m_storage);
+        return sequence_algorithms::take_back(storage_);
     }
 
     auto try_take_back() -> std::optional<value_type> {
-        return SequenceAlgorithms::try_take_back(m_storage);
+        return sequence_algorithms::try_take_back(storage_);
     }
 
-    void truncate_back(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_back(m_storage, maximum_size);
+    void truncate_back(std::size_t maximumSize) {
+        sequence_algorithms::truncate_back(storage_, maximumSize);
     }
 
     bool contains(const_reference e) const
@@ -2667,14 +2669,14 @@ public:
     std::size_t remove(const_reference e)
     requires sequence_equal<reference, const_reference>
     {
-        return SequenceAlgorithms::remove(*this, e);
+        return sequence_algorithms::remove(*this, e);
     }
 
     template <typename Filter>
     requires sequence_predicate<Filter&, reference> &&
              requires(reference slot, value_type&& value) { slot = std::move(value); }
     auto filter(Filter&& filter) {
-        return SequenceAlgorithms::filter(*this, std::forward<Filter>(filter));
+        return sequence_algorithms::filter(*this, std::forward<Filter>(filter));
     }
 
     template <typename Self, typename Filter>
@@ -2685,14 +2687,14 @@ public:
                  slot = std::move(value);
              }
     auto filtered(this Self const& self, Filter&& filter) {
-        return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
+        return sequence_algorithms::filtered(self, std::forward<Filter>(filter));
     }
 
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
-        m_storage.insert(i, std::move(e));
+        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
+        storage_.insert(i, std::move(e));
     }
 
     auto insert_sorted(value_type e) -> AppendResult
@@ -2706,25 +2708,25 @@ public:
     template <typename Function>
     requires sequence_callable<Function&, reference>
     auto exec(Function&& function) {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_callable<Function&, const_reference>
     auto exec(Function&& function) const {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_transform<Function&, reference>
     auto transform(Function&& function) {
-        return SequenceAlgorithms::transform(*this, std::forward<Function>(function));
+        return sequence_algorithms::transform(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto any(Function&& function) const {
-        return SequenceAlgorithms::any(*this, std::forward<Function>(function));
+        return sequence_algorithms::any(*this, std::forward<Function>(function));
     }
 
     auto any() const
@@ -2736,7 +2738,7 @@ public:
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto all(Function&& function) const {
-        return SequenceAlgorithms::all(*this, std::forward<Function>(function));
+        return sequence_algorithms::all(*this, std::forward<Function>(function));
     }
 
     auto all() const
@@ -2748,7 +2750,7 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(m_storage.begin(), m_storage.end(), [&](auto&& left, auto&& right) {
+        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
             return static_cast<bool>(std::invoke(comparator, left, right));
         });
     }
@@ -2760,69 +2762,69 @@ public:
     }
 
     void reverse() {
-        std::reverse(m_storage.begin(), m_storage.end());
+        std::reverse(storage_.begin(), storage_.end());
     }
 
     std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::index_of(*this, e, from);
+        return sequence_algorithms::index_of(*this, e, from);
     }
 
     std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return SequenceAlgorithms::last_index_of(*this, e, til);
+        return sequence_algorithms::last_index_of(*this, e, til);
     }
 
     auto at(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::at(*this, n);
+        return sequence_algorithms::at(*this, n);
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::debug_enabled) {
-            Star::star_assert_failed((n < m_storage.size()));
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((n < storage_.size()));
         }
-        return m_storage.operator[](n);
+        return storage_.operator[](n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
-        if (n >= m_storage.size())
+        if (n >= storage_.size())
             return def;
         return operator[](n);
     }
 
     auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_at(m_storage, i);
+        return sequence_algorithms::take_at(storage_, i);
     }
 
     auto wrap(std::size_t n)
         const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::wrap(*this, n);
+        return sequence_algorithms::wrap(*this, n);
     }
 
     void at(std::size_t) && = delete;
@@ -2831,36 +2833,36 @@ public:
     void wrap(std::size_t) const&& = delete;
 
     auto wrap(std::size_t n, value_type def) const -> value_type {
-        if (m_storage.empty())
+        if (storage_.empty())
             return def;
         else
-            return operator[](n % m_storage.size());
+            return operator[](n % storage_.size());
     }
 
     void erase_at(std::size_t i) {
-        SequenceAlgorithms::erase_at(m_storage, i);
+        sequence_algorithms::erase_at(storage_, i);
     }
 
     void erase_at(std::size_t b, std::size_t e) {
-        SequenceAlgorithms::erase_at(m_storage, b, e);
+        sequence_algorithms::erase_at(storage_, b, e);
     }
 
     auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-        return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
+        return sequence_algorithms::insert_at(*this, pos, std::move(e));
     }
 
     template <typename Container>
     requires sequence_source<Container const&, value_type> &&
              std::ranges::common_range<Container const>
     auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-        return SequenceAlgorithms::insert_range_at(*this, pos, list);
+        return sequence_algorithms::insert_range_at(*this, pos, list);
     }
 
     [[nodiscard]] auto set(std::size_t pos, value_type e) -> std::expected<void, StarException>
     requires std::is_default_constructible_v<value_type> &&
              requires(reference slot, value_type value) { slot = std::move(value); }
     {
-        return SequenceAlgorithms::set(*this, pos, std::move(e));
+        return sequence_algorithms::set(*this, pos, std::move(e));
     }
 
     void swap(std::size_t i, std::size_t j) {
@@ -2868,7 +2870,7 @@ public:
     }
 
     std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-        return SequenceAlgorithms::move_at(m_storage, from, to);
+        return sequence_algorithms::move_at(storage_, from, to);
     }
 
     template <typename Container>
@@ -2876,12 +2878,12 @@ public:
     void prepend_range(Container&& list) {
         if constexpr (std::ranges::bidirectional_range<Container> &&
                       std::ranges::common_range<Container>) {
-            if (!SequenceAlgorithms::aliases(*this, list)) {
+            if (!sequence_algorithms::aliases(*this, list)) {
                 for (auto i = std::ranges::rbegin(list); i != std::ranges::rend(list); ++i) {
                     if constexpr (std::is_rvalue_reference_v<Container&&>)
-                        m_storage.emplace_front(std::move(*i));
+                        storage_.emplace_front(std::move(*i));
                     else
-                        m_storage.emplace_front(*i);
+                        storage_.emplace_front(*i);
                 }
                 return;
             }
@@ -2896,19 +2898,19 @@ public:
                 snapshot.emplace_back(std::forward<decltype(element)>(element));
         }
         for (auto i = snapshot.rbegin(); i != snapshot.rend(); ++i)
-            m_storage.emplace_front(std::move(*i));
+            storage_.emplace_front(std::move(*i));
     }
 
     std::expected<void, StarException> pop_front_checked() {
-        return SequenceAlgorithms::pop_front_checked(m_storage);
+        return sequence_algorithms::pop_front_checked(storage_);
     }
 
     auto take_front() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_front(m_storage);
+        return sequence_algorithms::take_front(storage_);
     }
 
-    void truncate_front(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_front(m_storage, maximum_size);
+    void truncate_front(std::size_t maximumSize) {
+        sequence_algorithms::truncate_front(storage_, maximumSize);
     }
 
     void first() && = delete;
@@ -2916,7 +2918,7 @@ public:
     void last() && = delete;
     void last() const&& = delete;
 private:
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <typename Element, typename Allocator = std::allocator<Element>>
@@ -2939,12 +2941,12 @@ public:
     using AppendResult = void;
 
     LinkedList() = default;
-    LinkedList(Storage const& storage) : m_storage(storage) {}
-    LinkedList(Storage&& storage) : m_storage(std::move(storage)) {}
+    LinkedList(Storage const& storage) : storage_(storage) {}
+    LinkedList(Storage&& storage) : storage_(std::move(storage)) {}
     explicit LinkedList(std::size_t length, const_reference value = value_type())
-        : m_storage(length, value) {}
+        : storage_(length, value) {}
     explicit LinkedList(std::span<value_type const> values)
-        : m_storage(values.begin(), values.end()) {}
+        : storage_(values.begin(), values.end()) {}
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     LinkedList(Iterator first, Sentinel last) {
@@ -2956,52 +2958,52 @@ public:
     explicit LinkedList(std::from_range_t, Range&& range) {
         append_range(std::forward<Range>(range));
     }
-    LinkedList(std::initializer_list<value_type> values) : m_storage(values) {}
+    LinkedList(std::initializer_list<value_type> values) : storage_(values) {}
 
     iterator begin() {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator begin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     const_iterator cbegin() const {
-        return m_storage.begin();
+        return storage_.begin();
     }
     iterator end() {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator end() const {
-        return m_storage.end();
+        return storage_.end();
     }
     const_iterator cend() const {
-        return m_storage.end();
+        return storage_.end();
     }
     reverse_iterator rbegin() {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator rbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     const_reverse_iterator crbegin() const {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     reverse_iterator rend() {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator rend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
     const_reverse_iterator crend() const {
-        return m_storage.rend();
+        return storage_.rend();
     }
-    size_type size() const noexcept(noexcept(m_storage.size())) {
-        return m_storage.size();
+    size_type size() const noexcept(noexcept(storage_.size())) {
+        return storage_.size();
     }
     bool empty() const {
-        return m_storage.empty();
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     reference front() {
         return *begin();
@@ -3018,113 +3020,114 @@ public:
     void push_back(const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        m_storage.push_back(value);
+        storage_.push_back(value);
     }
     void push_back(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        m_storage.push_back(std::move(value));
+        storage_.push_back(std::move(value));
     }
-    void pop_back() noexcept(noexcept(m_storage.pop_back())) {
-        m_storage.pop_back();
+    void pop_back() noexcept(noexcept(storage_.pop_back())) {
+        storage_.pop_back();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     decltype(auto) emplace_back(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_back(std::forward<Args>(args)...))) {
-        return m_storage.emplace_back(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_back(std::forward<Args>(args)...))) {
+        return storage_.emplace_back(std::forward<Args>(args)...);
     }
     decltype(auto) resize(std::size_t size)
     requires std::is_default_constructible_v<value_type>
     {
-        return m_storage.resize(size);
+        return storage_.resize(size);
     }
     decltype(auto) resize(std::size_t size, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.resize(size, value);
+        return storage_.resize(size, value);
     }
     decltype(auto) insert(const_iterator pos, const_reference value) {
-        return m_storage.insert(pos, value);
+        return storage_.insert(pos, value);
     }
     decltype(auto) insert(const_iterator pos, value_type&& value) {
-        return m_storage.insert(pos, std::move(value));
+        return storage_.insert(pos, std::move(value));
     }
     decltype(auto) insert(const_iterator pos, std::initializer_list<value_type> values) {
-        return m_storage.insert(pos, values);
+        return storage_.insert(pos, values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) insert(const_iterator pos, Iterator first, Iterator last) {
-        return m_storage.insert(pos, first, last);
+        return storage_.insert(pos, first, last);
     }
     decltype(auto) insert(const_iterator pos, std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.insert(pos, count, value);
+        return storage_.insert(pos, count, value);
     }
-    decltype(auto) erase(const_iterator pos) noexcept(noexcept(m_storage.erase(pos))) {
-        return m_storage.erase(pos);
+    decltype(auto) erase(const_iterator pos) noexcept(noexcept(storage_.erase(pos))) {
+        return storage_.erase(pos);
     }
     decltype(auto) erase(const_iterator first,
-                         const_iterator last) noexcept(noexcept(m_storage.erase(first, last))) {
-        return m_storage.erase(first, last);
+                         const_iterator last) noexcept(noexcept(storage_.erase(first, last))) {
+        return storage_.erase(first, last);
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
-    decltype(auto) emplace(const_iterator pos, Args&&... args) noexcept(
-        noexcept(m_storage.emplace(pos, std::forward<Args>(args)...))) {
-        return m_storage.emplace(pos, std::forward<Args>(args)...);
+    decltype(auto)
+    emplace(const_iterator pos,
+            Args&&... args) noexcept(noexcept(storage_.emplace(pos, std::forward<Args>(args)...))) {
+        return storage_.emplace(pos, std::forward<Args>(args)...);
     }
     decltype(auto) assign(std::initializer_list<value_type> values)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.assign(values);
+        return storage_.assign(values);
     }
     template <std::input_iterator Iterator>
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     decltype(auto) assign(Iterator first, Iterator last) {
-        return m_storage.assign(first, last);
+        return storage_.assign(first, last);
     }
     decltype(auto) assign(std::size_t count, const_reference value)
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return m_storage.assign(count, value);
+        return storage_.assign(count, value);
     }
-    size_type max_size() const noexcept(noexcept(m_storage.max_size())) {
-        return m_storage.max_size();
+    size_type max_size() const noexcept(noexcept(storage_.max_size())) {
+        return storage_.max_size();
     }
-    allocator_type get_allocator() const noexcept(noexcept(m_storage.get_allocator())) {
-        return m_storage.get_allocator();
+    allocator_type get_allocator() const noexcept(noexcept(storage_.get_allocator())) {
+        return storage_.get_allocator();
     }
     void push_front(const_reference value) {
-        m_storage.push_front(value);
+        storage_.push_front(value);
     }
     void push_front(value_type&& value) {
-        m_storage.push_front(std::move(value));
+        storage_.push_front(std::move(value));
     }
     void pop_front() {
-        m_storage.pop_front();
+        storage_.pop_front();
     }
     template <typename... Args>
     requires std::is_constructible_v<value_type, Args...>
     decltype(auto) emplace_front(Args&&... args) noexcept(
-        noexcept(m_storage.emplace_front(std::forward<Args>(args)...))) {
-        return m_storage.emplace_front(std::forward<Args>(args)...);
+        noexcept(storage_.emplace_front(std::forward<Args>(args)...))) {
+        return storage_.emplace_front(std::forward<Args>(args)...);
     }
     void splice(const_iterator pos, LinkedList& other) {
-        m_storage.splice(pos, other.m_storage);
+        storage_.splice(pos, other.storage_);
     }
     void splice(const_iterator pos, LinkedList& other, const_iterator element) {
-        m_storage.splice(pos, other.m_storage, element);
+        storage_.splice(pos, other.storage_, element);
     }
     void splice(const_iterator pos, LinkedList& other, const_iterator first, const_iterator last) {
-        m_storage.splice(pos, other.m_storage, first, last);
+        storage_.splice(pos, other.storage_, first, last);
     }
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        m_storage.sort([&](auto const& left, auto const& right) {
+        storage_.sort([&](auto const& left, auto const& right) {
             return static_cast<bool>(std::invoke(comparator, left, right));
         });
     }
@@ -3134,24 +3137,24 @@ public:
         sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
     }
     void reverse() {
-        m_storage.reverse();
+        storage_.reverse();
     }
     template <typename Predicate = std::equal_to<value_type>>
     auto unique(Predicate predicate = {}) {
-        return m_storage.unique(std::move(predicate));
+        return storage_.unique(std::move(predicate));
     }
     template <typename Comparator = std::less<value_type>>
     void merge(LinkedList& other, Comparator comparator = {}) {
-        m_storage.merge(other.m_storage, std::move(comparator));
+        storage_.merge(other.storage_, std::move(comparator));
     }
-    void swap(LinkedList& other) noexcept(noexcept(m_storage.swap(other.m_storage))) {
-        m_storage.swap(other.m_storage);
+    void swap(LinkedList& other) noexcept(noexcept(storage_.swap(other.storage_))) {
+        storage_.swap(other.storage_);
     }
     bool operator==(LinkedList const& other) const {
-        return m_storage == other.m_storage;
+        return storage_ == other.storage_;
     }
     bool operator<(LinkedList const& other) const {
-        return m_storage < other.m_storage;
+        return storage_ < other.storage_;
     }
     bool operator>(LinkedList const& other) const {
         return other < *this;
@@ -3178,12 +3181,12 @@ public:
     void prepend_range(Container&& list) {
         if constexpr (std::ranges::bidirectional_range<Container> &&
                       std::ranges::common_range<Container>) {
-            if (!SequenceAlgorithms::aliases(*this, list)) {
+            if (!sequence_algorithms::aliases(*this, list)) {
                 for (auto i = std::ranges::rbegin(list); i != std::ranges::rend(list); ++i) {
                     if constexpr (std::is_rvalue_reference_v<Container&&>)
-                        m_storage.emplace_front(std::move(*i));
+                        storage_.emplace_front(std::move(*i));
                     else
-                        m_storage.emplace_front(*i);
+                        storage_.emplace_front(*i);
                 }
                 return;
             }
@@ -3198,7 +3201,7 @@ public:
                 snapshot.emplace_back(std::forward<decltype(element)>(element));
         }
         for (auto i = snapshot.rbegin(); i != snapshot.rend(); ++i)
-            m_storage.emplace_front(std::move(*i));
+            storage_.emplace_front(std::move(*i));
     }
 
     template <typename Comparator>
@@ -3206,79 +3209,79 @@ public:
     LinkedList sorted(Comparator&& comparator) const
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+        return sequence_algorithms::sorted(*this, std::forward<Comparator>(comparator));
     }
     LinkedList sorted() const
     requires sequence_less<reference, reference> &&
              std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::sorted(*this);
+        return sequence_algorithms::sorted(*this);
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, reference>
     [[nodiscard]] auto transformed(Function&& function) {
-        using Output = LinkedList<sequence_mapped_value<Function&, reference>>;
+        using Output = LinkedList<SequenceMappedValue<Function&, reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_mapping<Function&, const_reference>
     [[nodiscard]] auto transformed(Function&& function) const {
-        using Output = LinkedList<sequence_mapped_value<Function&, const_reference>>;
+        using Output = LinkedList<SequenceMappedValue<Function&, const_reference>>;
         return Star::transform<Output>(*this, std::forward<Function>(function));
     }
 
     auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::first(m_storage);
+        return sequence_algorithms::first(storage_);
     }
 
     auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
     {
-        return SequenceAlgorithms::last(m_storage);
+        return sequence_algorithms::last(storage_);
     }
 
     auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::front_value(m_storage);
+        return sequence_algorithms::front_value(storage_);
     }
 
     auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
     {
-        return SequenceAlgorithms::back_value(m_storage);
+        return sequence_algorithms::back_value(storage_);
     }
 
     std::expected<void, StarException> pop_back_checked() {
-        return SequenceAlgorithms::pop_back_checked(m_storage);
+        return sequence_algorithms::pop_back_checked(storage_);
     }
 
     auto take_back() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_back(m_storage);
+        return sequence_algorithms::take_back(storage_);
     }
 
     auto try_take_back() -> std::optional<value_type> {
-        return SequenceAlgorithms::try_take_back(m_storage);
+        return sequence_algorithms::try_take_back(storage_);
     }
 
-    void truncate_back(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_back(m_storage, maximum_size);
+    void truncate_back(std::size_t maximumSize) {
+        sequence_algorithms::truncate_back(storage_, maximumSize);
     }
 
     bool contains(const_reference e) const
@@ -3291,14 +3294,14 @@ public:
     std::size_t remove(const_reference e)
     requires sequence_equal<reference, const_reference>
     {
-        return SequenceAlgorithms::remove(*this, e);
+        return sequence_algorithms::remove(*this, e);
     }
 
     template <typename Filter>
     requires sequence_predicate<Filter&, reference> &&
              requires(reference slot, value_type&& value) { slot = std::move(value); }
     auto filter(Filter&& filter) {
-        return SequenceAlgorithms::filter(*this, std::forward<Filter>(filter));
+        return sequence_algorithms::filter(*this, std::forward<Filter>(filter));
     }
 
     template <typename Self, typename Filter>
@@ -3309,14 +3312,14 @@ public:
                  slot = std::move(value);
              }
     auto filtered(this Self const& self, Filter&& filter) {
-        return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
+        return sequence_algorithms::filtered(self, std::forward<Filter>(filter));
     }
 
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
-        m_storage.insert(i, std::move(e));
+        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
+        storage_.insert(i, std::move(e));
     }
 
     auto insert_sorted(value_type e) -> AppendResult
@@ -3330,25 +3333,25 @@ public:
     template <typename Function>
     requires sequence_callable<Function&, reference>
     auto exec(Function&& function) {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_callable<Function&, const_reference>
     auto exec(Function&& function) const {
-        return SequenceAlgorithms::exec(*this, std::forward<Function>(function));
+        return sequence_algorithms::exec(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_transform<Function&, reference>
     auto transform(Function&& function) {
-        return SequenceAlgorithms::transform(*this, std::forward<Function>(function));
+        return sequence_algorithms::transform(*this, std::forward<Function>(function));
     }
 
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto any(Function&& function) const {
-        return SequenceAlgorithms::any(*this, std::forward<Function>(function));
+        return sequence_algorithms::any(*this, std::forward<Function>(function));
     }
 
     auto any() const
@@ -3360,7 +3363,7 @@ public:
     template <typename Function>
     requires sequence_predicate<Function const&, const_reference>
     auto all(Function&& function) const {
-        return SequenceAlgorithms::all(*this, std::forward<Function>(function));
+        return sequence_algorithms::all(*this, std::forward<Function>(function));
     }
 
     auto all() const
@@ -3370,15 +3373,15 @@ public:
     }
 
     std::expected<void, StarException> pop_front_checked() {
-        return SequenceAlgorithms::pop_front_checked(m_storage);
+        return sequence_algorithms::pop_front_checked(storage_);
     }
 
     auto take_front() -> std::expected<value_type, StarException> {
-        return SequenceAlgorithms::take_front(m_storage);
+        return sequence_algorithms::take_front(storage_);
     }
 
-    void truncate_front(std::size_t maximum_size) {
-        SequenceAlgorithms::truncate_front(m_storage, maximum_size);
+    void truncate_front(std::size_t maximumSize) {
+        sequence_algorithms::truncate_front(storage_, maximumSize);
     }
 
     void first() && = delete;
@@ -3386,19 +3389,19 @@ public:
     void last() && = delete;
     void last() const&& = delete;
 private:
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <typename Element, typename Allocator>
 struct ValueHash<List<Element, Allocator>> : public ListHasher<List<Element, Allocator>> {};
 
-template <typename Element, std::size_t fixed_capacity>
-struct ValueHash<StaticList<Element, fixed_capacity>>
-    : public ListHasher<StaticList<Element, fixed_capacity>> {};
+template <typename Element, std::size_t fixedCapacity>
+struct ValueHash<StaticList<Element, fixedCapacity>>
+    : public ListHasher<StaticList<Element, fixedCapacity>> {};
 
-template <typename Element, std::size_t inline_capacity>
-struct ValueHash<SmallList<Element, inline_capacity>>
-    : public ListHasher<SmallList<Element, inline_capacity>> {};
+template <typename Element, std::size_t inlineCapacity>
+struct ValueHash<SmallList<Element, inlineCapacity>>
+    : public ListHasher<SmallList<Element, inlineCapacity>> {};
 
 template <typename Element, typename Allocator>
 struct ValueHash<Deque<Element, Allocator>> : public ListHasher<Deque<Element, Allocator>> {};
@@ -3429,25 +3432,25 @@ requires slice_result<List, List>
     return Star::slice(*this, start, stop, step);
 }
 
-template <typename Element, std::size_t fixed_capacity>
+template <typename Element, std::size_t fixedCapacity>
 template <typename Container>
 requires sequence_source<Container const&, Element>
-auto StaticList<Element, fixed_capacity>::from(Container const& c)
+auto StaticList<Element, fixedCapacity>::from(Container const& c)
     -> std::expected<StaticList, StarException> {
     return create(std::from_range, c);
 }
 
-template <typename Element, std::size_t fixed_capacity>
+template <typename Element, std::size_t fixedCapacity>
 template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
 requires std::is_constructible_v<Element, std::iter_reference_t<Iterator>>
-auto StaticList<Element, fixed_capacity>::create(Iterator first, Sentinel last)
+auto StaticList<Element, fixedCapacity>::create(Iterator first, Sentinel last)
     -> std::expected<StaticList, StarException> {
     if constexpr (std::sized_sentinel_for<Sentinel, Iterator>) {
-        if (static_cast<std::size_t>(last - first) > fixed_capacity)
+        if (static_cast<std::size_t>(last - first) > fixedCapacity)
             return std::unexpected(
                 StaticVectorSizeException("StaticList::create exceeds capacity"));
     } else if constexpr (std::forward_iterator<Iterator>) {
-        if (static_cast<std::size_t>(std::ranges::distance(first, last)) > fixed_capacity)
+        if (static_cast<std::size_t>(std::ranges::distance(first, last)) > fixedCapacity)
             return std::unexpected(
                 StaticVectorSizeException("StaticList::create exceeds capacity"));
     }
@@ -3460,14 +3463,14 @@ auto StaticList<Element, fixed_capacity>::create(Iterator first, Sentinel last)
     return result;
 }
 
-template <typename Element, std::size_t fixed_capacity>
-auto StaticList<Element, fixed_capacity>::create(std::initializer_list<Element> list)
+template <typename Element, std::size_t fixedCapacity>
+auto StaticList<Element, fixedCapacity>::create(std::initializer_list<Element> list)
     -> std::expected<StaticList, StarException> {
     return create(list.begin(), list.end());
 }
 
-template <typename Element, std::size_t fixed_capacity>
-auto StaticList<Element, fixed_capacity>::create(std::size_t size, Element const& value)
+template <typename Element, std::size_t fixedCapacity>
+auto StaticList<Element, fixedCapacity>::create(std::size_t size, Element const& value)
     -> std::expected<StaticList, StarException> {
     StaticList result;
     auto resized = result.resize(size, value);
@@ -3476,25 +3479,25 @@ auto StaticList<Element, fixed_capacity>::create(std::size_t size, Element const
     return result;
 }
 
-template <typename Element, std::size_t fixed_capacity>
-auto StaticList<Element, fixed_capacity>::slice(std::optional<int> start, std::optional<int> stop,
-                                                int step) const
+template <typename Element, std::size_t fixedCapacity>
+auto StaticList<Element, fixedCapacity>::slice(std::optional<int> start, std::optional<int> stop,
+                                               int step) const
     -> std::expected<StaticList, StarException>
 requires slice_result<StaticList, StaticList>
 {
     return Star::slice(*this, start, stop, step);
 }
 
-template <typename Element, std::size_t inline_capacity>
+template <typename Element, std::size_t inlineCapacity>
 template <typename Container>
 requires sequence_source<Container const&, Element>
-SmallList<Element, inline_capacity> SmallList<Element, inline_capacity>::from(Container const& c) {
+SmallList<Element, inlineCapacity> SmallList<Element, inlineCapacity>::from(Container const& c) {
     return SmallList(std::from_range, c);
 }
 
-template <typename Element, std::size_t inline_capacity>
-auto SmallList<Element, inline_capacity>::slice(std::optional<int> start, std::optional<int> stop,
-                                                int step) const -> SmallList
+template <typename Element, std::size_t inlineCapacity>
+auto SmallList<Element, inlineCapacity>::slice(std::optional<int> start, std::optional<int> stop,
+                                               int step) const -> SmallList
 requires slice_result<SmallList, SmallList>
 {
     return Star::slice(*this, start, stop, step);
@@ -3524,43 +3527,43 @@ LinkedList<Element, Allocator> LinkedList<Element, Allocator>::from(Container co
 
 template <typename Element, typename Allocator>
 void LinkedList<Element, Allocator>::append_range(LinkedList list) {
-    if (m_storage.get_allocator() == list.m_storage.get_allocator())
-        m_storage.splice(m_storage.end(), list.m_storage);
+    if (storage_.get_allocator() == list.storage_.get_allocator())
+        storage_.splice(storage_.end(), list.storage_);
     else
-        SequenceAlgorithms::append_range(*this, std::move(list));
+        sequence_algorithms::append_range(*this, std::move(list));
 }
 
 template <typename Element, typename Allocator>
 void LinkedList<Element, Allocator>::prepend_range(LinkedList list) {
-    if (m_storage.get_allocator() == list.m_storage.get_allocator())
-        m_storage.splice(m_storage.begin(), list.m_storage);
+    if (storage_.get_allocator() == list.storage_.get_allocator())
+        storage_.splice(storage_.begin(), list.storage_);
     else
         for (auto i = list.rbegin(); i != list.rend(); ++i)
-            m_storage.emplace_front(std::move(*i));
+            storage_.emplace_front(std::move(*i));
 }
 
 template <typename Element, typename Allocator>
 template <typename Container>
 requires sequence_source<Container, Element>
 void LinkedList<Element, Allocator>::append_range(Container&& list) {
-    SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
+    sequence_algorithms::append_range(*this, std::forward<Container>(list));
 }
 
 template <typename Sequence>
-using list_diagnostic_result = optional_diagnostic_result<typename Sequence::value_type>;
+using ListDiagnosticResult = OptionalDiagnosticResult<typename Sequence::value_type>;
 
 template <sequence_container Sequence>
 void write_text(TextBuffer& output, Sequence const& list)
-requires std::same_as<list_diagnostic_result<Sequence>, void>;
+requires std::same_as<ListDiagnosticResult<Sequence>, void>;
 
 template <sequence_container Sequence>
 [[nodiscard]]
 std::expected<void, StarException> write_text(TextBuffer& output, Sequence const& list)
-requires std::same_as<list_diagnostic_result<Sequence>, std::expected<void, StarException>>;
+requires std::same_as<ListDiagnosticResult<Sequence>, std::expected<void, StarException>>;
 
 template <sequence_container Sequence>
 void write_text(TextBuffer& output, Sequence const& list)
-requires std::same_as<list_diagnostic_result<Sequence>, void>
+requires std::same_as<ListDiagnosticResult<Sequence>, void>
 {
     output.push_back('(');
     for (auto i = list.begin(); i != list.end(); ++i) {
@@ -3578,7 +3581,7 @@ requires std::same_as<list_diagnostic_result<Sequence>, void>
 template <sequence_container Sequence>
 [[nodiscard]]
 std::expected<void, StarException> write_text(TextBuffer& output, Sequence const& list)
-requires std::same_as<list_diagnostic_result<Sequence>, std::expected<void, StarException>>
+requires std::same_as<ListDiagnosticResult<Sequence>, std::expected<void, StarException>>
 {
     output.push_back('(');
     for (auto i = list.begin(); i != list.end(); ++i) {
@@ -3600,7 +3603,7 @@ requires hash_invocable<ValueHash<typename List::value_type> const&,
 {
     std::size_t h = 0;
     for (auto const& e : l)
-        hash_combine(h, element_hasher(e));
+        hash_combine(h, elementHasher_(e));
     return h;
 }
 }  // namespace Star
@@ -3610,10 +3613,10 @@ export module star.list;
 export namespace Star {
 template <typename Element, typename Allocator>
 struct ValueHash<List<Element, Allocator>>;
-template <typename Element, std::size_t inline_capacity>
-struct ValueHash<StaticList<Element, inline_capacity>>;
-template <typename Element, std::size_t inline_capacity>
-struct ValueHash<SmallList<Element, inline_capacity>>;
+template <typename Element, std::size_t inlineCapacity>
+struct ValueHash<StaticList<Element, inlineCapacity>>;
+template <typename Element, std::size_t inlineCapacity>
+struct ValueHash<SmallList<Element, inlineCapacity>>;
 template <typename Element, typename Allocator>
 struct ValueHash<Deque<Element, Allocator>>;
 template <typename Element, typename Allocator>

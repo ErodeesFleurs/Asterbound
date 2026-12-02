@@ -35,13 +35,13 @@ struct AssetPath {
     static bool is_remote(String const& path);
 
     // Modify sub-paths while preserving normalized directive entries.
-    static String set_sub_path(String const& joined_path, String const& sub_path);
-    static String remove_sub_path(String const& joined_path);
+    static String set_sub_path(String const& joinedPath, String const& subPath);
+    static String remove_sub_path(String const& joinedPath);
 
     // Get or modify directives directly on a joined path string.
-    static String get_directives(String const& joined_path);
-    static String add_directives(String const& joined_path, String const& directives);
-    static String remove_directives(String const& joined_path);
+    static String get_directives(String const& joinedPath);
+    static String add_directives(String const& joinedPath, String const& directives);
+    static String remove_directives(String const& joinedPath);
 
     // The base directory name for any given path, including the trailing '/'.
     // Ignores sub-path and directives.
@@ -55,12 +55,12 @@ struct AssetPath {
     // sub-paths.
     static String extension(String const& path);
 
-    // Resolves given_path relative to the directory of source_path.
-    // source_path is an absolute file or directory; its sub-path and
-    // directives are ignored. Absolute given_path values are returned unchanged.
+    // Resolves givenPath relative to the directory of sourcePath.
+    // sourcePath is an absolute file or directory; its sub-path and
+    // directives are ignored. Absolute givenPath values are returned unchanged.
     // Relative values are appended to the source directory without filesystem
     // normalization.
-    static String relative_to(String const& source_path, String const& given_path);
+    static String relative_to(String const& sourcePath, String const& givenPath);
 
     AssetPath() = default;
     AssetPath(AssetPath const&) = default;
@@ -72,12 +72,12 @@ struct AssetPath {
     requires(size > 0)
     AssetPath(char const (&path)[size]) : AssetPath(std::string_view(path, size - 1)) {}
     AssetPath(String const& path);
-    AssetPath(String&& base_path, std::optional<String>&& sub_path,
+    AssetPath(String&& basePath, std::optional<String>&& subPath,
               DirectivesGroup&& directives) noexcept;
-    AssetPath(String const& base_path, std::optional<String> const& sub_path,
+    AssetPath(String const& basePath, std::optional<String> const& subPath,
               DirectivesGroup const& directives);
-    String base_path;
-    std::optional<String> sub_path;
+    String basePath;
+    std::optional<String> subPath;
     DirectivesGroup directives;
 
     bool operator==(AssetPath const& rhs) const;

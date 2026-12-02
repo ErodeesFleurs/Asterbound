@@ -327,12 +327,12 @@ std::expected<void, StarException> WorldClient::initialize(std::shared_ptr<Playe
     m_inWorld = false;
 
     m_luaRoot = std::move(luaRoot);
-    auto result5 = LuaBindings::makeUniverseClientThreadCallbacks(this->root(), universe);
+    auto result5 = lua_bindings::makeUniverseClientThreadCallbacks(this->root(), universe);
     if (!result5)
         return std::unexpected(std::move(result5.error()));
     m_luaThreadCallbacks["universe"] = (std::move(*result5));
     auto result6 =
-        LuaBindings::make_celestial_callbacks(this->root(), universe.celestial_database());
+        lua_bindings::make_celestial_callbacks(this->root(), universe.celestial_database());
     if (!result6)
         return std::unexpected(std::move(result6.error()));
     m_luaThreadCallbacks["celestial"] = (std::move(*result6));
@@ -500,12 +500,12 @@ std::expected<void, StarException> WorldClient::initialize(ClientSubWorldId subW
     if (!result37)
         return std::unexpected(std::move(result37.error()));
     m_luaRoot->tune_auto_garbage_collection((std::move(*result36)), (std::move(*result37)));
-    auto result38 = LuaBindings::makeUniverseClientThreadCallbacks(this->root(), universe);
+    auto result38 = lua_bindings::makeUniverseClientThreadCallbacks(this->root(), universe);
     if (!result38)
         return std::unexpected(std::move(result38.error()));
     m_luaThreadCallbacks["universe"] = (std::move(*result38));
     auto result39 =
-        LuaBindings::make_celestial_callbacks(this->root(), universe.celestial_database());
+        lua_bindings::make_celestial_callbacks(this->root(), universe.celestial_database());
     if (!result39)
         return std::unexpected(std::move(result39.error()));
     m_luaThreadCallbacks["celestial"] = (std::move(*result39));
@@ -1490,7 +1490,7 @@ WorldClient::render(WorldRenderData& render_data, unsigned buffer_tiles,
             return std::unexpected(std::move(lights.error()));
         // Particle lights are spread lights in sampled order, after all entity lights.
         for (auto const& particle : render_data.particles)
-            if (particle.light != Color::palette_clear)
+            if (particle.light != Color::PALETTE_CLEAR)
                 lighting_callback.light_sources.push_back(
                     {.position = particle.position, .color = particle.light.to_rgb_f()});
         // Pad by one tile so lights spread correctly across the frame's edges.
@@ -2123,7 +2123,7 @@ WorldClient::handleIncomingPackets(List<std::shared_ptr<Packet>> const& packets)
                     auto const entity_id = entity->entityId();
                     if (connection_for_entity(entity_id) != entity_update_set->for_connection)
                         return {};
-                    if constexpr (Star::debug_enabled)
+                    if constexpr (Star::DEBUG_ENABLED)
                         Star::star_assert_failed((entity->isSlave()));
                     auto const delta = deltas.find_ref(entity_id);
                     return entity->read_net_state(delta ? delta->get() : empty_delta,
@@ -2344,16 +2344,16 @@ WorldClient::handleIncomingPackets(List<std::shared_ptr<Packet>> const& packets)
         } else if (auto damage = as<DamageNotificationPacket>(packet)) {
             std::string_view view =
                 damage->remote_damage_notification.damage_notification.target_material_kind.utf8();
-            constexpr auto full_size = secret_broadcast_prefix.size() + Curve25519::signature_size;
+            constexpr auto full_size = secret_broadcast_prefix.size() + curve25519::SIGNATURE_SIZE;
             constexpr auto legacy_full_size =
-                legacy_voice_prefix.size() + Curve25519::signature_size;
+                legacy_voice_prefix.size() + curve25519::SIGNATURE_SIZE;
 
             if (view.size() >= full_size && view.starts_with(secret_broadcast_prefix)) {
                 if (auto player = m_entityMap->get<Player>(
                         damage->remote_damage_notification.source_entity_id)) {
                     auto public_key = player->get_secret_property_view(secret_broadcast_public_key);
                     auto signature =
-                        view.substr(secret_broadcast_prefix.size(), Curve25519::signature_size);
+                        view.substr(secret_broadcast_prefix.size(), curve25519::SIGNATURE_SIZE);
                     auto raw_broadcast = view.substr(full_size);
                     if (verify_broadcast_signature(player, false,
                                                    public_key
@@ -2373,7 +2373,7 @@ WorldClient::handleIncomingPackets(List<std::shared_ptr<Packet>> const& packets)
                     auto public_key =
                         player->effects_animator()->global_tag(legacy_voice_public_key);
                     auto signature =
-                        view.substr(legacy_voice_prefix.size(), Curve25519::signature_size);
+                        view.substr(legacy_voice_prefix.size(), curve25519::SIGNATURE_SIZE);
                     auto raw = view.substr(legacy_full_size);
                     if (verify_broadcast_signature(player, true,
                                                    public_key ? std::span<char const>(
@@ -2623,7 +2623,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         auto poly = PolyF(RectF::with_center(center, size));
         self.root()
             .spatialLogger()
-            .log_poly("world", poly, Color::palette_cyan.mix(Color::palette_red, expiry).to_rgba());
+            .log_poly("world", poly, Color::PALETTE_CYAN.mix(Color::PALETTE_RED, expiry).to_rgba());
         if (expiry >= 1.0f) {
             self.invalidate_prediction_change(pair.first, pair.second.collision, {});
             return true;
@@ -4735,7 +4735,7 @@ bool WorldClient::verify_broadcast_signature(std::shared_ptr<Player> const& play
     }
     auto& verifier = legacy ? state.legacy : state.modern;
     auto& cached_key = legacy ? state.legacy_key : state.modern_key;
-    if (public_key.size() != Curve25519::public_key_size) {
+    if (public_key.size() != curve25519::PUBLIC_KEY_SIZE) {
         verifier.reset();
         return false;
     }
@@ -4745,9 +4745,9 @@ bool WorldClient::verify_broadcast_signature(std::shared_ptr<Player> const& play
         })) {
         // Invalidate first, including when a replacement is malformed.
         verifier.reset();
-        Curve25519::PublicKey key;
+        curve25519::PublicKey key;
         std::ranges::copy(public_key, key.begin());
-        auto replacement = Curve25519::Verifier::create(key);
+        auto replacement = curve25519::Verifier::create(key);
         if (!replacement)
             return false;
         cached_key = key;

@@ -16,21 +16,21 @@ public:
     void append_to(TextBuffer& output) const;
 private:
 #ifdef STAR_USE_CPPTRACE
-    explicit NativeStack(cpptrace::object_trace&& trace) : m_trace(std::move(trace)) {}
-    cpptrace::object_trace m_trace;
+    explicit NativeStack(cpptrace::object_trace&& trace) : trace_(std::move(trace)) {}
+    cpptrace::object_trace trace_;
 #else
-    static constexpr std::size_t stack_limit = 256;
+    static constexpr std::size_t STACK_LIMIT = 256;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
     struct Module {
         std::uintptr_t base;
-        std::uint32_t image_size;
+        std::uint32_t imageSize;
         std::uint32_t timestamp;
         std::wstring path;
 
         bool operator==(Module const&) const = default;
     };
-    static Module describe_module(std::uintptr_t base);
-    std::vector<Module> m_modules;
+    static Module describe_module_(std::uintptr_t base);
+    std::vector<Module> modules_;
     struct Frame {
         std::uintptr_t address;
         std::size_t module;
@@ -42,7 +42,7 @@ private:
         std::uintptr_t base = 0;
     };
 #endif
-    std::vector<Frame> m_frames;
+    std::vector<Frame> frames_;
 #endif
 };
 

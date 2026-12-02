@@ -5,41 +5,41 @@ import star.string;
 
 namespace Star {
 
-// Shared lifecycle policy; only launch_native, join_native and their C ABI
+// Shared lifecycle policy; only launch_native_, join_native_ and their C ABI
 // entry trampolines depend on the platform. The handle is never observed by
 // queries or read by the worker.
 class NativeThread {
 public:
     using Execute = void(NativeThread&);
 
-    // For a newly constructed, unpublished one-shot state, or under m_mutex.
+    // For a newly constructed, unpublished one-shot state, or under mutex_.
     [[nodiscard]] std::expected<void, StarException> launch();
     [[nodiscard]] std::expected<bool, StarException> start();
     [[nodiscard]] std::expected<bool, StarException> join();
     bool is_joined() const noexcept {
-        return m_phase.load(std::memory_order_acquire) == Phase::Joined;
+        return phase_.load(std::memory_order_acquire) == Phase::Joined;
     }
     bool is_running() const noexcept {
-        return m_phase.load(std::memory_order_acquire) == Phase::Running;
+        return phase_.load(std::memory_order_acquire) == Phase::Running;
     }
     void run_worker();
     String const name;
 protected:
-    NativeThread(String const& name, Execute& execute) : name(name), m_execute(execute) {}
+    NativeThread(String const& name, Execute& execute) : name(name), execute_(execute) {}
     ~NativeThread() = default;
 private:
     enum class Phase : unsigned char { Joined, Running, Finished };
     static_assert(std::atomic<Phase>::is_always_lock_free);
-    [[nodiscard]] std::expected<void, StarException> launch_native();
-    [[nodiscard]] std::expected<void, StarException> join_native();
+    [[nodiscard]] std::expected<void, StarException> launch_native_();
+    [[nodiscard]] std::expected<void, StarException> join_native_();
 
-    Execute& m_execute;
-    std::atomic<Phase> m_phase{Phase::Joined};
-    std::mutex m_mutex;
+    Execute& execute_;
+    std::atomic<Phase> phase_{Phase::Joined};
+    std::mutex mutex_;
 #ifdef STAR_SYSTEM_WINDOWS
-    std::uintptr_t m_handle{};
+    std::uintptr_t handle_{};
 #else
-    std::thread::native_handle_type m_handle{};
+    std::thread::native_handle_type handle_{};
 #endif
 };
 

@@ -45,7 +45,7 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
     locks.reserve(query.size());
     SocketPollResult result;
     for (auto const& [socket, events] : query) {
-        locks.emplace_back(socket->m_mutex);
+        locks.emplace_back(socket->mutex);
         if (!socket->is_open())
             result[socket] = {false, false, true};
     }
@@ -63,12 +63,12 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
     descriptors.reserve(query.size());
     for (auto const& [socket, events] : query) {
         short mask = (events.readable ? POLLIN : 0) | (events.writable ? POLLOUT : 0);
-        descriptors.push_back({socket->is_open() ? socket->m_impl->socket_desc : -1, mask, 0});
+        descriptors.push_back({socket->is_open() ? socket->impl->socketDesc : -1, mask, 0});
     }
 #endif
 
     while (true) {
-        int wait_ms = remaining_wait_ms(deadline);
+        int waitMs = remaining_wait_ms(deadline);
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
         // select overwrites the sets; rebuild them on a retry.
         FD_ZERO(&reads);
@@ -77,17 +77,17 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
         for (auto const& [socket, events] : query) {
             if (!socket->is_open())
                 continue;
-            auto fd = socket->m_impl->socket_desc;
+            auto fd = socket->impl->socketDesc;
             if (events.readable)
                 FD_SET(fd, &reads);
             if (events.writable)
                 FD_SET(fd, &writes);
             FD_SET(fd, &exceptions);
         }
-        auto time = to_timeval(static_cast<unsigned>(wait_ms));
+        auto time = to_timeval(static_cast<unsigned>(waitMs));
         int ready = ::select(0, &reads, &writes, &exceptions, &time);
 #else
-        int ready = ::poll(descriptors.data(), descriptors.size(), wait_ms);
+        int ready = ::poll(descriptors.data(), descriptors.size(), waitMs);
 #endif
         if (ready > 0)
             break;
@@ -108,7 +108,7 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
             continue;
         auto& events = result[socket];
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-        auto fd = socket->m_impl->socket_desc;
+        auto fd = socket->impl->socketDesc;
         events.readable = FD_ISSET(fd, &reads);
         events.writable = FD_ISSET(fd, &writes);
         events.exception = FD_ISSET(fd, &exceptions);
@@ -127,14 +127,14 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
 
 std::expected<void, StarException>
 Socket::wait_for_data(bool writable, std::chrono::steady_clock::time_point deadline) const {
-    std::shared_lock locker(m_mutex);
+    std::shared_lock locker(mutex);
     if (!is_active())
         return {};
-    auto impl = m_impl;
+    auto retained = impl;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    auto wake_socket = impl->prepare_wait();
-    if (!wake_socket)
-        return std::unexpected(std::move(wake_socket.error()));
+    auto wakeSocket = retained->prepare_wait();
+    if (!wakeSocket)
+        return std::unexpected(std::move(wakeSocket.error()));
 #endif
     locker.unlock();
     // Shutdown may race wake-channel initialization before native waiting begins.
@@ -150,17 +150,17 @@ Socket::wait_for_data(bool writable, std::chrono::steady_clock::time_point deadl
         FD_ZERO(&reads);
         FD_ZERO(&writes);
         FD_ZERO(&exceptions);
-        FD_SET(*wake_socket, &reads);
+        FD_SET(*wakeSocket, &reads);
         if (writable)
-            FD_SET(impl->socket_desc, &writes);
+            FD_SET(retained->socketDesc, &writes);
         else
-            FD_SET(impl->socket_desc, &reads);
-        FD_SET(impl->socket_desc, &exceptions);
+            FD_SET(retained->socketDesc, &reads);
+        FD_SET(retained->socketDesc, &exceptions);
         auto time = to_timeval(static_cast<unsigned>(timeout));
         int result = ::select(0, &reads, &writes, &exceptions, &time);
 #else
         pollfd descriptor{};
-        descriptor.fd = impl->socket_desc;
+        descriptor.fd = retained->socketDesc;
         descriptor.events = writable ? POLLOUT : POLLIN;
         int result = ::poll(&descriptor, 1, timeout);
 #endif
@@ -183,49 +183,49 @@ Socket::~Socket() {
 }
 
 std::expected<void, StarException> Socket::bind(Logger& logger,
-                                                HostAddressWithPort const& address_with_port) {
-    std::unique_lock locker(m_mutex);
+                                                HostAddressWithPort const& addressWithPort) {
+    std::unique_lock locker(mutex);
     if (auto status = check_open("Socket::bind"); !status)
         return std::unexpected(std::move(status.error()));
 
-    if (address_with_port.address().mode() != m_network_mode)
+    if (addressWithPort.address().mode() != networkMode)
         return std::unexpected(NetworkException("Bind address does not match socket mode"));
 
     // Ensure quick restarts don't prevent us binding
-    if (auto status = m_impl->set_option(SOL_SOCKET, SO_REUSEADDR, 1); !status)
+    if (auto status = impl->set_option(SOL_SOCKET, SO_REUSEADDR, 1); !status)
         return std::unexpected(std::move(status.error()));
 
     sockaddr_storage storage;
-    auto length = native_from_address(address_with_port, storage);
-    if (::bind(m_impl->socket_desc, reinterpret_cast<sockaddr const*>(&storage), length) < 0)
+    auto length = native_from_address(addressWithPort, storage);
+    if (::bind(impl->socketDesc, reinterpret_cast<sockaddr const*>(&storage), length) < 0)
         return std::unexpected(
-            NetworkException(Star::format("Cannot bind socket to {}: {}", address_with_port,
+            NetworkException(Star::format("Cannot bind socket to {}: {}", addressWithPort,
                                           socket_error_message(last_socket_error()))));
-    if (address_with_port.port() == 0) {
+    if (addressWithPort.port() == 0) {
         length = sizeof(storage);
-        if (::getsockname(m_impl->socket_desc, reinterpret_cast<sockaddr*>(&storage), &length) != 0)
+        if (::getsockname(impl->socketDesc, reinterpret_cast<sockaddr*>(&storage), &length) != 0)
             return std::unexpected(
                 NetworkException::format("Cannot query bound socket address: {}",
                                          socket_error_message(last_socket_error())));
-        auto local = address_from_native(storage, length, native_address_family(m_network_mode));
+        auto local = address_from_native(storage, length, native_address_family(networkMode));
         if (!local)
             return std::unexpected(std::move(local.error()));
-        m_local_address = std::move(*local);
+        localAddress = std::move(*local);
     } else {
-        m_local_address = address_with_port;
+        localAddress = addressWithPort;
     }
 
-    m_socket_mode = SocketMode::Bound;
+    socketMode = SocketMode::Bound;
 
-    return logger.debug("bind {} ({})", address_with_port, m_impl->socket_desc);
+    return logger.debug("bind {} ({})", addressWithPort, impl->socketDesc);
 }
 
 std::expected<void, StarException> Socket::listen(int backlog) {
-    std::unique_lock locker(m_mutex);
+    std::unique_lock locker(mutex);
     if (auto status = check_open("Socket::listen"); !status)
         return std::unexpected(std::move(status.error()));
 
-    if (::listen(m_impl->socket_desc, backlog) != 0)
+    if (::listen(impl->socketDesc, backlog) != 0)
         return std::unexpected(
             NetworkException(Star::format("Could not listen on socket: '{}'",
                                           socket_error_message(last_socket_error()))));
@@ -233,7 +233,7 @@ std::expected<void, StarException> Socket::listen(int backlog) {
 }
 
 std::expected<void, StarException> Socket::set_timeout(unsigned timeout) {
-    std::shared_lock locker(m_mutex);
+    std::shared_lock locker(mutex);
     if (auto status = check_open("Socket::set_timeout"); !status)
         return std::unexpected(std::move(status.error()));
 
@@ -242,27 +242,27 @@ std::expected<void, StarException> Socket::set_timeout(unsigned timeout) {
 #else
     auto value = to_timeval(timeout);
 #endif
-    if (auto status = m_impl->set_option(SOL_SOCKET, SO_RCVTIMEO, value); !status)
+    if (auto status = impl->set_option(SOL_SOCKET, SO_RCVTIMEO, value); !status)
         return std::unexpected(std::move(status.error()));
-    return m_impl->set_option(SOL_SOCKET, SO_SNDTIMEO, value);
+    return impl->set_option(SOL_SOCKET, SO_SNDTIMEO, value);
 }
 
-std::expected<void, StarException> Socket::set_non_blocking(bool non_blocking) {
-    std::shared_lock locker(m_mutex);
+std::expected<void, StarException> Socket::set_non_blocking(bool nonBlocking) {
+    std::shared_lock locker(mutex);
     if (auto status = check_open("Socket::set_non_blocking"); !status)
         return std::unexpected(std::move(status.error()));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    unsigned long mode = non_blocking ? 1 : 0;
-    if (ioctlsocket(m_impl->socket_desc, FIONBIO, &mode) != 0)
+    unsigned long mode = nonBlocking ? 1 : 0;
+    if (ioctlsocket(impl->socketDesc, FIONBIO, &mode) != 0)
         return std::unexpected(NetworkException::format("Cannot set socket non-blocking mode: {}",
                                                         socket_error_message(last_socket_error())));
 #else
-    int flags = fcntl(m_impl->socket_desc, F_GETFL, 0);
+    int flags = fcntl(impl->socketDesc, F_GETFL, 0);
     if (flags < 0)
         return std::unexpected(NetworkException::format("fcntl failure getting socket flags: {}",
                                                         socket_error_message(last_socket_error())));
-    flags = non_blocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-    if (fcntl(m_impl->socket_desc, F_SETFL, flags) != 0)
+    flags = nonBlocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+    if (fcntl(impl->socketDesc, F_SETFL, flags) != 0)
         return std::unexpected(
             NetworkException::format("fcntl failure setting non-blocking mode: {}",
                                      socket_error_message(last_socket_error())));
@@ -271,25 +271,25 @@ std::expected<void, StarException> Socket::set_non_blocking(bool non_blocking) {
 }
 
 NetworkMode Socket::network_mode() const {
-    std::shared_lock locker(m_mutex);
-    return m_network_mode;
+    std::shared_lock locker(mutex);
+    return networkMode;
 }
 
 SocketMode Socket::socket_mode() const {
-    std::shared_lock locker(m_mutex);
-    return m_socket_mode;
+    std::shared_lock locker(mutex);
+    return socketMode;
 }
 
 bool Socket::is_active() const {
-    return m_socket_mode > SocketMode::Shutdown;
+    return socketMode > SocketMode::Shutdown;
 }
 
 bool Socket::is_open() const {
-    return m_socket_mode != SocketMode::Closed;
+    return socketMode != SocketMode::Closed;
 }
 
 void Socket::shutdown() {
-    std::shared_lock locker(m_mutex);
+    std::shared_lock locker(mutex);
     do_shutdown();
 }
 
@@ -297,34 +297,34 @@ void Socket::close() {
     {
         // Blocking send/recv retain shared ownership. Wake them before waiting for
         // exclusive ownership to release the descriptor.
-        std::shared_lock locker(m_mutex);
+        std::shared_lock locker(mutex);
         do_shutdown();
     }
-    std::unique_lock locker(m_mutex);
+    std::unique_lock locker(mutex);
     do_close();
 }
 
-Socket::Socket(NetworkMode network_mode)
-    : m_network_mode(network_mode),
-      m_socket_mode(SocketMode::Closed) {}
+Socket::Socket(NetworkMode networkMode)
+    : networkMode(networkMode),
+      socketMode(SocketMode::Closed) {}
 
 std::expected<void, StarException> Socket::initialize(SocketType type) {
-    m_impl = std::make_shared<SocketImpl>();
-    int family = native_address_family(m_network_mode);
+    impl = std::make_shared<SocketImpl>();
+    int family = native_address_family(networkMode);
     if (family == AF_UNSPEC)
         return std::unexpected(NetworkException("Invalid socket network mode"));
-    m_impl->socket_desc = ::socket(family, type == SocketType::Tcp ? SOCK_STREAM : SOCK_DGRAM, 0);
-    if (invalid_socket_descriptor(m_impl->socket_desc))
+    impl->socketDesc = ::socket(family, type == SocketType::Tcp ? SOCK_STREAM : SOCK_DGRAM, 0);
+    if (invalid_socket_descriptor(impl->socketDesc))
         return std::unexpected(NetworkException::format("cannot create socket: {}",
                                                         socket_error_message(last_socket_error())));
-    m_socket_mode = SocketMode::Shutdown;
+    socketMode = SocketMode::Shutdown;
     return configure();
 }
 
-Socket::Socket(NetworkMode network_mode, std::shared_ptr<SocketImpl> impl, SocketMode socket_mode)
-    : m_network_mode(network_mode),
-      m_impl(std::move(impl)),
-      m_socket_mode(socket_mode) {}
+Socket::Socket(NetworkMode networkMode, std::shared_ptr<SocketImpl> impl, SocketMode socketMode)
+    : networkMode(networkMode),
+      impl(std::move(impl)),
+      socketMode(socketMode) {}
 
 std::expected<void, StarException> Socket::configure() {
     if (auto status = set_timeout(60000); !status)
@@ -332,41 +332,41 @@ std::expected<void, StarException> Socket::configure() {
     return set_non_blocking(false);
 }
 
-std::expected<void, StarException> Socket::check_open(std::string_view method_name) const {
-    if (m_socket_mode == SocketMode::Closed)
-        return std::unexpected(SocketClosedException::format("Socket not open in {}", method_name));
+std::expected<void, StarException> Socket::check_open(std::string_view methodName) const {
+    if (socketMode == SocketMode::Closed)
+        return std::unexpected(SocketClosedException::format("Socket not open in {}", methodName));
     return {};
 }
 
 void Socket::do_shutdown() {
-    if (m_socket_mode <= SocketMode::Shutdown)
+    if (socketMode <= SocketMode::Shutdown)
         return;
 
     // Set socket mode first so that if this causes an exception the exception
     // handlers know the socket is being shut down.
-    m_socket_mode = SocketMode::Shutdown;
+    socketMode = SocketMode::Shutdown;
 
-    if (m_impl && !invalid_socket_descriptor(m_impl->socket_desc)) {
+    if (impl && !invalid_socket_descriptor(impl->socketDesc)) {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-        m_impl->signal_waiters();
-        ::shutdown(m_impl->socket_desc, SD_BOTH);
+        impl->signal_waiters();
+        ::shutdown(impl->socketDesc, SD_BOTH);
 #else
-        ::shutdown(m_impl->socket_desc, SHUT_RDWR);
+        ::shutdown(impl->socketDesc, SHUT_RDWR);
 #endif
     }
 }
 
 void Socket::do_close() {
-    if (m_socket_mode == SocketMode::Closed)
+    if (socketMode == SocketMode::Closed)
         return;
 
     // Set socket mode first so that if this causes an exception the exception
     // handlers know the socket is being closed.
-    m_socket_mode = SocketMode::Closed;
+    socketMode = SocketMode::Closed;
 
     // A readiness waiter keeps the descriptor alive until its native wait exits.
     // do_shutdown above wakes it without waiting for the waiter or risking fd reuse.
-    m_impl.reset();
+    impl.reset();
 }
 
 }  // namespace Star

@@ -11,29 +11,29 @@ import star.byte_array;
 namespace Star {
 
 DataStream::DataStream()
-    : m_byte_order(ByteOrder::BigEndian),
-      m_null_terminated_strings(false),
-      m_stream_compatibility_version(open_protocol_version) {}
+    : byteOrder_(ByteOrder::BigEndian),
+      nullTerminatedStrings_(false),
+      streamCompatibilityVersion_(OPEN_PROTOCOL_VERSION) {}
 ByteOrder DataStream::byte_order() const {
-    return m_byte_order;
+    return byteOrder_;
 }
 void DataStream::set_byte_order(ByteOrder order) {
-    m_byte_order = order;
+    byteOrder_ = order;
 }
 bool DataStream::null_terminated_strings() const {
-    return m_null_terminated_strings;
+    return nullTerminatedStrings_;
 }
 void DataStream::set_null_terminated_strings(bool enabled) {
-    m_null_terminated_strings = enabled;
+    nullTerminatedStrings_ = enabled;
 }
 unsigned DataStream::stream_compatibility_version() const {
-    return m_stream_compatibility_version;
+    return streamCompatibilityVersion_;
 }
 void DataStream::set_stream_compatibility_version(unsigned version) {
-    m_stream_compatibility_version = version;
+    streamCompatibilityVersion_ = version;
 }
 void DataStream::set_stream_compatibility_version(NetCompatibilityRules const& rules) {
-    m_stream_compatibility_version = rules.version();
+    streamCompatibilityVersion_ = rules.version();
 }
 
 std::expected<ByteArray, StarException> DataStream::read_bytes(std::size_t len) {
@@ -179,7 +179,7 @@ DataStream::operator>>(double& value) {
 }
 
 std::expected<std::size_t, StarException> DataStream::write_vlq_u(std::uint64_t value) {
-    std::array<char, max_vlq_bytes> bytes;
+    std::array<char, MAX_VLQ_BYTES> bytes;
     auto count = Star::write_vlq_u(value, std::span(bytes));
     auto result = write_data(std::span(bytes).first(count));
     if (!result)
@@ -194,7 +194,7 @@ std::expected<std::size_t, StarException> DataStream::write_vlq_s(std::size_t va
 }
 std::expected<std::size_t, StarException> DataStream::read_vlq_u(std::uint64_t& value) {
     std::uint64_t decoded = 0;
-    for (std::size_t i = 0; i < max_vlq_bytes; ++i) {
+    for (std::size_t i = 0; i < MAX_VLQ_BYTES; ++i) {
         auto byte = read<std::uint8_t>();
         if (!byte)
             return std::unexpected(std::move(byte.error()));
@@ -246,14 +246,14 @@ std::expected<std::size_t, StarException> DataStream::read_vlq_s() {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(std::string_view value) {
-    auto result = write_string_data({value.data(), value.size()});
+    auto result = write_string_data_({value.data(), value.size()});
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(std::string const& value) {
-    auto result = write_string_data({value.data(), value.size()});
+    auto result = write_string_data_({value.data(), value.size()});
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
@@ -270,7 +270,7 @@ DataStream::operator<<(ByteArray const& value) {
 }
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(String const& value) {
-    auto result = write_string_data(value.utf8());
+    auto result = write_string_data_(value.utf8());
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
@@ -278,7 +278,7 @@ DataStream::operator<<(String const& value) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator>>(std::string& value) {
     std::string decoded;
-    if (m_null_terminated_strings) {
+    if (nullTerminatedStrings_) {
         for (;;) {
             auto byte = read<char>();
             if (!byte)
@@ -324,8 +324,8 @@ DataStream::operator>>(String& value) {
     value = std::move(*decoded);
     return std::ref(*this);
 }
-std::expected<void, StarException> DataStream::write_string_data(std::span<char const> data) {
-    if (m_null_terminated_strings) {
+std::expected<void, StarException> DataStream::write_string_data_(std::span<char const> data) {
+    if (nullTerminatedStrings_) {
         auto result = write_data(data);
         if (!result)
             return std::unexpected(std::move(result.error()));

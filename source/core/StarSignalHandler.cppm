@@ -34,9 +34,9 @@ public:
 private:
     struct Impl;
     explicit SignalHandler(std::unique_ptr<Impl> impl) noexcept;
-    [[nodiscard]] bool restore() noexcept;
+    [[nodiscard]] bool restore_() noexcept;
 
-    std::unique_ptr<Impl> m_impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace Star
@@ -45,17 +45,17 @@ namespace Star {
 
 namespace {
 enum class RegistrationState { available, owned, retired };
-constinit std::atomic<RegistrationState> registration_state{RegistrationState::available};
+constinit std::atomic<RegistrationState> gRegistrationState{RegistrationState::available};
 
 // Callbacks never touch the registration owner or publish other data.
 static_assert(std::atomic<bool>::is_always_lock_free);
-constinit std::atomic<bool> interrupt_pending{false};
+constinit std::atomic<bool> gInterruptPending{false};
 }  // namespace
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
 
 namespace {
-constinit std::atomic_flag fatal_claimed{};
+constinit std::atomic_flag gFatalClaimed{};
 
 std::string_view fault_name(DWORD code) noexcept {
     switch (code) {
@@ -92,14 +92,14 @@ std::string_view fault_name(DWORD code) noexcept {
 
 struct CrashReport {
     EXCEPTION_POINTERS& exception;
-    DWORD thread_id;
+    DWORD threadId;
     std::string_view name;
 };
 
 DWORD WINAPI report_crash(LPVOID argument) noexcept {
     using namespace std::string_view_literals;
     auto& report = *static_cast<CrashReport*>(argument);
-    auto dumped = try_write_minidump(report.thread_id, report.exception);
+    auto dumped = try_write_minidump(report.threadId, report.exception);
     auto const& record = *report.exception.ExceptionRecord;
     std::array<char, 192> text{};
     auto limit = text.end() - 1;
@@ -129,7 +129,7 @@ DWORD WINAPI report_crash(LPVOID argument) noexcept {
 LONG CALLBACK handle_fatal(PEXCEPTION_POINTERS exception) noexcept {
     auto code = exception->ExceptionRecord->ExceptionCode;
     auto name = fault_name(code);
-    if (name.empty() || fatal_claimed.test_and_set(std::memory_order_relaxed))
+    if (name.empty() || gFatalClaimed.test_and_set(std::memory_order_relaxed))
         return EXCEPTION_CONTINUE_SEARCH;
 
     // Never rewrite or resume a damaged stack. A fresh stack performs all dump
@@ -146,33 +146,33 @@ LONG CALLBACK handle_fatal(PEXCEPTION_POINTERS exception) noexcept {
 BOOL WINAPI handle_interrupt(DWORD event) noexcept {
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
         return FALSE;
-    interrupt_pending.store(true, std::memory_order_relaxed);
+    gInterruptPending.store(true, std::memory_order_relaxed);
     return TRUE;
 }
 }  // namespace
 
 struct SignalHandler::Impl {
-    PVOID fatal_handler = nullptr;
-    bool interrupt_installed = false;
+    PVOID fatalHandler = nullptr;
+    bool interruptInstalled = false;
 
     [[nodiscard]] std::expected<void, StarException> install() {
-        fatal_handler = AddVectoredExceptionHandler(1, handle_fatal);
-        if (!fatal_handler)
+        fatalHandler = AddVectoredExceptionHandler(1, handle_fatal);
+        if (!fatalHandler)
             return std::unexpected(StarException("Could not register fatal exception handler"));
         if (!SetConsoleCtrlHandler(handle_interrupt, TRUE))
             return std::unexpected(StarException("Could not register console interrupt handler"));
-        interrupt_installed = true;
+        interruptInstalled = true;
         return {};
     }
 
     [[nodiscard]] std::expected<void, StarException> restore() {
-        if (interrupt_installed && SetConsoleCtrlHandler(handle_interrupt, FALSE))
-            interrupt_installed = false;
-        if (fatal_handler && RemoveVectoredExceptionHandler(fatal_handler))
-            fatal_handler = nullptr;
-        if (interrupt_installed)
+        if (interruptInstalled && SetConsoleCtrlHandler(handle_interrupt, FALSE))
+            interruptInstalled = false;
+        if (fatalHandler && RemoveVectoredExceptionHandler(fatalHandler))
+            fatalHandler = nullptr;
+        if (interruptInstalled)
             return std::unexpected(StarException("Could not remove console interrupt handler"));
-        if (fatal_handler)
+        if (fatalHandler)
             return std::unexpected(StarException("Could not remove fatal exception handler"));
         return {};
     }
@@ -182,7 +182,7 @@ struct SignalHandler::Impl {
 
 struct SignalHandler::Impl {
     struct Registration {
-        int signal_number;
+        int signalNumber;
         struct sigaction previous{};
         bool installed = false;
     };
@@ -195,8 +195,8 @@ struct SignalHandler::Impl {
             return std::unexpected(StarException("Could not initialize signal handler"));
         for (auto& registration : registrations) {
             action.sa_handler =
-                registration.signal_number == SIGINT ? handle_interrupt : handle_fatal;
-            if (::sigaction(registration.signal_number, &action, &registration.previous) != 0)
+                registration.signalNumber == SIGINT ? handle_interrupt : handle_fatal;
+            if (::sigaction(registration.signalNumber, &action, &registration.previous) != 0)
                 return std::unexpected(StarException("Could not register signal handler"));
             registration.installed = true;
         }
@@ -208,7 +208,7 @@ struct SignalHandler::Impl {
         for (auto& registration : registrations | std::views::reverse) {
             if (!registration.installed)
                 continue;
-            if (::sigaction(registration.signal_number, &registration.previous, nullptr) == 0)
+            if (::sigaction(registration.signalNumber, &registration.previous, nullptr) == 0)
                 registration.installed = false;
             else
                 failed = true;
@@ -218,29 +218,29 @@ struct SignalHandler::Impl {
         return {};
     }
 
-    [[noreturn]] static void handle_fatal(int signal_number) noexcept {
+    [[noreturn]] static void handle_fatal(int signalNumber) noexcept {
         using namespace std::string_view_literals;
-        auto message = signal_number == SIGSEGV  ? "Segfault Encountered!\n"sv
-                       : signal_number == SIGILL ? "Illegal Instruction Encountered!\n"sv
-                       : signal_number == SIGFPE ? "Floating Point Exception Encountered!\n"sv
-                                                 : "Bus Error Encountered!\n"sv;
+        auto message = signalNumber == SIGSEGV  ? "Segfault Encountered!\n"sv
+                       : signalNumber == SIGILL ? "Illegal Instruction Encountered!\n"sv
+                       : signalNumber == SIGFPE ? "Floating Point Exception Encountered!\n"sv
+                                                : "Bus Error Encountered!\n"sv;
         (void)::write(STDERR_FILENO, message.data(), message.size());
-        std::_Exit(128 + signal_number);
+        std::_Exit(128 + signalNumber);
     }
 
     static void handle_interrupt(int) noexcept {
-        interrupt_pending.store(true, std::memory_order_relaxed);
+        gInterruptPending.store(true, std::memory_order_relaxed);
     }
 };
 
 #endif
 
-SignalHandler::SignalHandler(std::unique_ptr<Impl> impl) noexcept : m_impl(std::move(impl)) {}
+SignalHandler::SignalHandler(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 SignalHandler::SignalHandler(SignalHandler&&) noexcept = default;
 
 std::expected<SignalHandler, StarException> SignalHandler::create() {
     auto state = RegistrationState::available;
-    if (!registration_state.compare_exchange_strong(state, RegistrationState::owned,
+    if (!gRegistrationState.compare_exchange_strong(state, RegistrationState::owned,
                                                     std::memory_order_acquire,
                                                     std::memory_order_relaxed))
         return std::unexpected(StarException(state == RegistrationState::retired
@@ -248,33 +248,33 @@ std::expected<SignalHandler, StarException> SignalHandler::create() {
                                                  : "Process signal registration is already owned"));
 
     SignalHandler owner(std::make_unique<Impl>());
-    if (auto installed = owner.m_impl->install(); !installed) {
+    if (auto installed = owner.impl_->install(); !installed) {
         // The interrupt callback is installed last: a failed install never published it.
-        if (owner.restore())
-            registration_state.store(RegistrationState::available, std::memory_order_release);
+        if (owner.restore_())
+            gRegistrationState.store(RegistrationState::available, std::memory_order_release);
         return std::unexpected(std::move(installed.error()));
     }
     return owner;
 }
 
-bool SignalHandler::restore() noexcept {
-    if (auto restored = m_impl->restore(); !restored) {
+bool SignalHandler::restore_() noexcept {
+    if (auto restored = impl_->restore(); !restored) {
         // Keep both the claim and the saved native dispositions if removal failed.
-        static auto const unrestored = std::move(m_impl);
+        static auto const unrestored = std::move(impl_);
         EmergencyLog::error("Signal handler teardown: {}", restored.error().what());
         return false;
     }
-    m_impl.reset();
+    impl_.reset();
     return true;
 }
 
 SignalHandler::~SignalHandler() {
-    if (m_impl && restore())
-        registration_state.store(RegistrationState::retired, std::memory_order_release);
+    if (impl_ && restore_())
+        gRegistrationState.store(RegistrationState::retired, std::memory_order_release);
 }
 
 bool SignalHandler::interrupted() const noexcept {
-    return m_impl && interrupt_pending.load(std::memory_order_relaxed);
+    return impl_ && gInterruptPending.load(std::memory_order_relaxed);
 }
 
 }  // namespace Star

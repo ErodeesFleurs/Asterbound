@@ -15,7 +15,7 @@ import star.songbook;
 
 export module star.songbook_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_songbook_callbacks(Songbook& songbook);
 }
@@ -23,7 +23,7 @@ make_songbook_callbacks(Songbook& songbook);
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_songbook_callbacks(Songbook& songbook) {
+lua_bindings::make_songbook_callbacks(Songbook& songbook) {
     LuaCallbacks callbacks;
 
     if (auto registration =

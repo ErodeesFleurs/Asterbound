@@ -54,8 +54,8 @@ concept spatial_predicate = std::invocable<Function&, Value const&> &&
 // An entry owns its exact closed bounds. The secondary index only borrows
 // stable nodes; neither rehashing nor moving the node owner relocates them.
 template <spatial_key KeyT, spatial_scalar ScalarT, typename ValueT, spatial_integer IntT = int,
-          std::size_t block_size = 4096>
-requires allocator_block_size<block_size> && std::is_object_v<ValueT> && (!std::is_array_v<ValueT>)
+          std::size_t blockSize = 4096>
+requires allocator_block_size<blockSize> && std::is_object_v<ValueT> && (!std::is_array_v<ValueT>)
 class SpatialHash2D {
 public:
     using Key = KeyT;
@@ -79,24 +79,24 @@ public:
         Entry(V&& initial, Rects&& bounds, Coverage&& sectors)
             : rects(std::move(bounds)),
               value(std::forward<V>(initial)),
-              coverage(std::move(sectors)) {}
+              coverage_(std::move(sectors)) {}
 
         Rects rects;
         Value value;
     private:
         friend class SpatialHash2D;
-        Coverage coverage;
+        Coverage coverage_;
     };
 
     using EntryMap = StableHashMap<Key, Entry, ValueHash<Key>, std::equal_to<Key>,
-                                   BlockAllocator<std::pair<Key const, Entry>, block_size>>;
+                                   BlockAllocator<std::pair<Key const, Entry>, blockSize>>;
 
     [[nodiscard]] static std::expected<SpatialHash2D, StarException>
-    create(Scalar const& sector_size) {
-        if (!valid_size(sector_size))
+    create(Scalar const& sectorSize) {
+        if (!valid_size_(sectorSize))
             return std::unexpected(
                 StarException("Spatial sector size must be finite and positive"));
-        return SpatialHash2D(sector_size);
+        return SpatialHash2D(sectorSize);
     }
 
     template <int size>
@@ -188,7 +188,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> for_each(Bounds&& bounds,
                                                               Function&& function) const {
         Hits hits;
-        auto gathered = collect_hits(std::forward<Bounds>(bounds), hits);
+        auto gathered = collect_hits_(std::forward<Bounds>(bounds), hits);
         if (!gathered)
             return gathered;
         for (auto entry : hits) {
@@ -209,7 +209,7 @@ public:
     [[nodiscard]] std::expected<bool, StarException> any_of(Bounds&& bounds,
                                                             Predicate&& predicate) const {
         Hits hits;
-        auto gathered = collect_hits(std::forward<Bounds>(bounds), hits);
+        auto gathered = collect_hits_(std::forward<Bounds>(bounds), hits);
         if (!gathered)
             return std::unexpected(std::move(gathered.error()));
         for (auto entry : hits) {
@@ -234,16 +234,16 @@ public:
         // Validate directly into a closed range, without staging another list
         // or reconstructing coverage for a move that stayed in the same cells.
         if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Rect>)
-            return set_single_bounds(existing->get(), bounds);
+            return set_single_bounds_(existing->get(), bounds);
         else if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Coord>)
-            return set_single_bounds(existing->get(), Rect(bounds, bounds));
+            return set_single_bounds_(existing->get(), Rect(bounds, bounds));
         else if constexpr (std::ranges::sized_range<Bounds>)
             if (std::ranges::size(bounds) == 1)
-                return set_single_bounds(existing->get(), *std::ranges::begin(bounds));
-        auto next = prepare_bounds(std::forward<Bounds>(bounds));
+                return set_single_bounds_(existing->get(), *std::ranges::begin(bounds));
+        auto next = prepare_bounds_(std::forward<Bounds>(bounds));
         if (!next)
             return std::unexpected(std::move(next.error()));
-        update(existing->get(), std::move(*next));
+        update_(existing->get(), std::move(*next));
         return {};
     }
 
@@ -252,7 +252,7 @@ public:
              std::is_assignable_v<Value&, V>
     [[nodiscard]] std::expected<void, StarException> set(Key const& key, Bounds&& bounds,
                                                          V&& value) {
-        auto next = prepare_bounds(std::forward<Bounds>(bounds));
+        auto next = prepare_bounds_(std::forward<Bounds>(bounds));
         if (!next)
             return std::unexpected(std::move(next.error()));
         // try_emplace consumes none of its arguments on a hit.
@@ -261,7 +261,7 @@ public:
                                  std::move(next->coverage));
         auto& entry = position->second;
         if (inserted) {
-            change_coverage(entry, Coverage{}, entry.coverage);
+            change_coverage_(entry, Coverage{}, entry.coverage_);
         } else {
             if constexpr (std::same_as<std::remove_cvref_t<V>, Value>) {
                 if (std::addressof(entry.value) != std::addressof(value))
@@ -269,7 +269,7 @@ public:
             } else {
                 entry.value = std::forward<V>(value);
             }
-            update(entry, std::move(*next));
+            update_(entry, std::move(*next));
         }
         return {};
     }
@@ -280,27 +280,27 @@ public:
         auto i = entries_.find(key);
         if (i == entries_.end())
             return {};
-        change_coverage(i->second, i->second.coverage, Coverage{});
+        change_coverage_(i->second, i->second.coverage_, Coverage{});
         std::optional<Value> result(std::in_place, std::move(i->second.value));
         entries_.erase(i);
         return result;
     }
 
-    [[nodiscard]] std::expected<void, StarException> set_sector_size(Scalar const& sector_size) {
-        if (!valid_size(sector_size))
+    [[nodiscard]] std::expected<void, StarException> set_sector_size(Scalar const& sectorSize) {
+        if (!valid_size_(sectorSize))
             return std::unexpected(
                 StarException("Spatial sector size must be finite and positive"));
-        if (sector_size == scale_.size)
+        if (sectorSize == scale_.size)
             return {};
         // New coordinates may no longer fit IntT. Prepare every replacement
         // before touching either the old index or the cached coverage of a node.
-        SectorScale next_scale(sector_size);
+        SectorScale nextScale(sectorSize);
         std::vector<std::pair<std::reference_wrapper<Entry>, Coverage>> plan;
         plan.reserve(size());
         for (auto& item : entries_) {
             CoverageBuilder builder;
             for (auto const& rect : item.second.rects) {
-                auto range = sector_range(rect, next_scale);
+                auto range = sector_range_(rect, nextScale);
                 if (!range)
                     return std::unexpected(std::move(range.error()));
                 builder.add(*range);
@@ -309,10 +309,10 @@ public:
         }
         for (auto& [node, coverage] : plan) {
             auto& entry = node.get();
-            change_coverage(entry, entry.coverage, coverage);
-            entry.coverage = std::move(coverage);
+            change_coverage_(entry, entry.coverage_, coverage);
+            entry.coverage_ = std::move(coverage);
         }
-        scale_ = next_scale;
+        scale_ = nextScale;
         return {};
     }
 private:
@@ -320,15 +320,15 @@ private:
     using Hits = SmallList<EntryRef, 32>;
 
     template <spatial_query_bounds<Rect> Bounds>
-    std::expected<void, StarException> collect_hits(Bounds&& bounds, Hits& hits) const {
-        bool saw_rect = false, may_repeat = false;
+    std::expected<void, StarException> collect_hits_(Bounds&& bounds, Hits& hits) const {
+        bool sawRect = false, mayRepeat = false;
         auto gather = [&](Rect const& rect) -> std::expected<void, StarException> {
-            auto range = sector_range(rect, scale_);
+            auto range = sector_range_(rect, scale_);
             if (!range)
                 return std::unexpected(std::move(range.error()));
             if (range->is_null())
                 return {};
-            may_repeat |= std::exchange(saw_rect, true);
+            mayRepeat |= std::exchange(sawRect, true);
             auto consider = [&](Entry const& entry) {
                 bool intersects = entry.rects.size() == 1
                                       ? entry.rects.front().intersects(rect)
@@ -338,7 +338,7 @@ private:
                 if (intersects)
                     hits.emplace_back(entry);
             };
-            auto visit_bucket = [&](Sector const& cell) {
+            auto visitBucket = [&](Sector const& cell) {
                 auto bucket = sectors_.find(cell);
                 if (bucket != sectors_.end())
                     for (EntryRef entry : bucket->second)
@@ -347,13 +347,13 @@ private:
             // A world-sized query costs O(entries), even when its cell count can't
             // be represented by size_t. Oversized entries are disjoint from buckets.
             if (range->min() == range->max()) {
-                visit_bucket(range->min());
-            } else if (cell_count(*range, std::max<std::size_t>(4, size()))) {
-                may_repeat = true;
-                each_cell(*range, visit_bucket);
+                visitBucket(range->min());
+            } else if (cell_count_(*range, std::max<std::size_t>(4, size()))) {
+                mayRepeat = true;
+                each_cell_(*range, visitBucket);
             } else {
                 for (auto const& item : entries_)
-                    if (!std::holds_alternative<std::monostate>(item.second.coverage))
+                    if (!std::holds_alternative<std::monostate>(item.second.coverage_))
                         consider(item.second);
                 return {};
             }
@@ -361,7 +361,7 @@ private:
                 consider(entry);
             return {};
         };
-        auto gathered = each_rect(std::forward<Bounds>(bounds), gather);
+        auto gathered = each_rect_(std::forward<Bounds>(bounds), gather);
         if (!gathered)
             return gathered;
 
@@ -371,7 +371,7 @@ private:
             std::sort(hits.begin(), end, [](EntryRef a, EntryRef b) {
                 return std::less<>{}(std::addressof(a.get()), std::addressof(b.get()));
             });
-            if (may_repeat)
+            if (mayRepeat)
                 end = std::unique(hits.begin(), end, IdentityEqual{});
         }
         if (end != hits.end())
@@ -408,9 +408,9 @@ private:
                                                  std::monostate> multiplier{};
     };
 
-    explicit SpatialHash2D(Scalar sector_size) : scale_(sector_size) {}
+    explicit SpatialHash2D(Scalar sectorSize) : scale_(sectorSize) {}
 
-    static bool valid_size(Scalar const& size) {
+    static bool valid_size_(Scalar const& size) {
         if constexpr (finite_classifiable<Scalar>)
             if (!is_finite(size))
                 return false;
@@ -420,7 +420,7 @@ private:
     // Exclusive positive bound: converting INT_MAX to a float can round up.
     // Keep division precise (no reciprocal approximation at cell edges), and
     // guard floor-to-integer conversion even when the division overflows.
-    static bool sector_coordinate(Scalar coordinate, SectorScale const& scale, IntT& out) {
+    static bool sector_coordinate_(Scalar coordinate, SectorScale const& scale, IntT& out) {
 #pragma float_control(precise, on)
         if constexpr (spatial_integer<Scalar>) {
             auto quotient = coordinate / scale.size;
@@ -438,18 +438,18 @@ private:
             if constexpr (std::same_as<Scalar, double>)
                 if (quotient == 0 && coordinate < 0)
                     cell = -1;  // A finite binary32 ratio cannot underflow binary64.
-            constexpr double limit =
+            constexpr double LIMIT =
                 double(std::uintmax_t{1} << (std::numeric_limits<IntT>::digits - 1)) * 2;
-            constexpr double lower = std::is_signed_v<IntT> ? -limit : 0;
-            if (!(cell >= lower && cell < limit))
+            constexpr double LOWER = std::is_signed_v<IntT> ? -LIMIT : 0;
+            if (!(cell >= LOWER && cell < LIMIT))
                 return false;
             out = static_cast<IntT>(cell);
         }
         return true;
     }
 
-    static std::expected<SectorRange, StarException> sector_range(Rect const& rect,
-                                                                  SectorScale const& scale) {
+    static std::expected<SectorRange, StarException> sector_range_(Rect const& rect,
+                                                                   SectorScale const& scale) {
         if constexpr (finite_classifiable<Scalar>) {
             // Read the stored objects, not temporary float return values: fast-math
             // can mark a by-value accessor result nofpclass(nan inf) at its ABI.
@@ -465,12 +465,12 @@ private:
         }
         Sector lo, hi;
         for (std::size_t axis = 0; axis != 2; ++axis) {
-            if (!sector_coordinate(rect.min()[axis], scale, lo[axis])) [[unlikely]]
+            if (!sector_coordinate_(rect.min()[axis], scale, lo[axis])) [[unlikely]]
                 return std::unexpected(
                     StarException("Spatial bounds exceed the sector coordinate range"));
             if (rect.min()[axis] == rect.max()[axis])
                 hi[axis] = lo[axis];
-            else if (!sector_coordinate(rect.max()[axis], scale, hi[axis])) [[unlikely]]
+            else if (!sector_coordinate_(rect.max()[axis], scale, hi[axis])) [[unlikely]]
                 return std::unexpected(
                     StarException("Spatial bounds exceed the sector coordinate range"));
         }
@@ -478,21 +478,21 @@ private:
     }
 
     // Compare inclusive extents without overflowing even for [INT_MIN, INT_MAX].
-    static std::optional<std::size_t> cell_count(SectorRange const& range, std::size_t limit) {
+    static std::optional<std::size_t> cell_count_(SectorRange const& range, std::size_t limit) {
         using U = std::make_unsigned_t<IntT>;
-        auto width_delta = U(U(range.x_max()) - U(range.x_min()));
-        auto height_delta = U(U(range.y_max()) - U(range.y_min()));
-        if (width_delta >= limit)
+        auto widthDelta = U(U(range.x_max()) - U(range.x_min()));
+        auto heightDelta = U(U(range.y_max()) - U(range.y_min()));
+        if (widthDelta >= limit)
             return {};
-        auto width = std::size_t(width_delta) + 1;
-        if (height_delta >= limit / width)
+        auto width = std::size_t(widthDelta) + 1;
+        if (heightDelta >= limit / width)
             return {};
-        return width * (std::size_t(height_delta) + 1);
+        return width * (std::size_t(heightDelta) + 1);
     }
 
     template <typename Function>
     requires std::invocable<Function&, Sector const&>
-    static void each_cell(SectorRange const& range, Function&& function) {
+    static void each_cell_(SectorRange const& range, Function&& function) {
         for (IntT x = range.x_min();; ++x) {
             for (IntT y = range.y_min();; ++y) {
                 std::invoke(function, Sector{x, y});
@@ -508,7 +508,7 @@ private:
     requires std::invocable<Function&, Rect const&> &&
              std::same_as<std::invoke_result_t<Function&, Rect const&>,
                           std::expected<void, StarException>>
-    static std::expected<void, StarException> each_rect(Bounds&& bounds, Function&& function) {
+    static std::expected<void, StarException> each_rect_(Bounds&& bounds, Function&& function) {
         if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Coord>) {
             return std::invoke(function, Rect(bounds, bounds));
         } else if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Rect>) {
@@ -535,7 +535,7 @@ private:
             if (std::holds_alternative<SectorRange>(coverage) &&
                 std::get<SectorRange>(coverage) == range)
                 return;
-            auto count = cell_count(range, budget);
+            auto count = cell_count_(range, budget);
             if (!count) {
                 coverage.template emplace<Oversized>();
                 return;
@@ -548,10 +548,10 @@ private:
             if (std::holds_alternative<SectorRange>(coverage)) {
                 auto previous = std::get<SectorRange>(coverage);
                 auto& cells = coverage.template emplace<Cells>();
-                each_cell(previous, [&](Sector const& cell) { cells.emplace_back(cell); });
+                each_cell_(previous, [&](Sector const& cell) { cells.emplace_back(cell); });
             }
             auto& cells = std::get<Cells>(coverage);
-            each_cell(range, [&](Sector const& cell) { cells.emplace_back(cell); });
+            each_cell_(range, [&](Sector const& cell) { cells.emplace_back(cell); });
         }
 
         Coverage finish() {
@@ -570,25 +570,25 @@ private:
     };
 
     template <spatial_entry_bounds<Rect> Bounds>
-    std::expected<PreparedBounds, StarException> prepare_bounds(Bounds&& bounds) const {
+    std::expected<PreparedBounds, StarException> prepare_bounds_(Bounds&& bounds) const {
         PreparedBounds result;
         CoverageBuilder builder;
-        auto checked = each_rect(std::forward<Bounds>(bounds),
-                                 [&](Rect const& rect) -> std::expected<void, StarException> {
-                                     auto range = sector_range(rect, scale_);
-                                     if (!range)
-                                         return std::unexpected(std::move(range.error()));
-                                     builder.add(*range);
-                                     result.rects.emplace_back(rect);
-                                     return {};
-                                 });
+        auto checked = each_rect_(std::forward<Bounds>(bounds),
+                                  [&](Rect const& rect) -> std::expected<void, StarException> {
+                                      auto range = sector_range_(rect, scale_);
+                                      if (!range)
+                                          return std::unexpected(std::move(range.error()));
+                                      builder.add(*range);
+                                      result.rects.emplace_back(rect);
+                                      return {};
+                                  });
         if (!checked)
             return std::unexpected(std::move(checked.error()));
         result.coverage = builder.finish();
         return result;
     }
 
-    static bool covers(Coverage const& coverage, Sector const& cell) {
+    static bool covers_(Coverage const& coverage, Sector const& cell) {
         if (std::holds_alternative<SectorRange>(coverage))
             return std::get<SectorRange>(coverage).contains(cell);
         if (std::holds_alternative<Cells>(coverage)) {
@@ -600,28 +600,28 @@ private:
 
     template <typename Function>
     requires std::invocable<Function&, Sector const&>
-    static void each_indexed_cell(Coverage const& coverage, Function&& function) {
+    static void each_indexed_cell_(Coverage const& coverage, Function&& function) {
         if (std::holds_alternative<SectorRange>(coverage))
-            each_cell(std::get<SectorRange>(coverage), function);
+            each_cell_(std::get<SectorRange>(coverage), function);
         else if (std::holds_alternative<Cells>(coverage))
             for (auto const& cell : std::get<Cells>(coverage))
                 std::invoke(function, cell);
     }
 
-    void change_coverage(Entry const& entry, Coverage const& old, Coverage const& next) {
+    void change_coverage_(Entry const& entry, Coverage const& old, Coverage const& next) {
         if (std::holds_alternative<SectorRange>(old) && std::holds_alternative<SectorRange>(next) &&
             std::get<SectorRange>(old) == std::get<SectorRange>(next))
             return;
-        bool was_oversized = std::holds_alternative<Oversized>(old);
-        bool is_oversized = std::holds_alternative<Oversized>(next);
-        if (was_oversized != is_oversized) {
-            if (is_oversized)
+        bool wasOversized = std::holds_alternative<Oversized>(old);
+        bool isOversized = std::holds_alternative<Oversized>(next);
+        if (wasOversized != isOversized) {
+            if (isOversized)
                 oversized_.add(std::cref(entry));
             else
                 oversized_.remove(std::cref(entry));
         }
-        each_indexed_cell(old, [&](Sector const& cell) {
-            if (!covers(next, cell)) {
+        each_indexed_cell_(old, [&](Sector const& cell) {
+            if (!covers_(next, cell)) {
                 auto bucket = sectors_.find(cell);
                 if (bucket->second.size() == 1)
                     sectors_.erase(bucket);
@@ -629,22 +629,22 @@ private:
                     bucket->second.remove(std::cref(entry));
             }
         });
-        each_indexed_cell(next, [&](Sector const& cell) {
-            if (!covers(old, cell))
+        each_indexed_cell_(next, [&](Sector const& cell) {
+            if (!covers_(old, cell))
                 sectors_[cell].add(std::cref(entry));
         });
     }
 
-    std::expected<void, StarException> set_single_bounds(Entry& entry, Rect const& rect) {
-        auto range = sector_range(rect, scale_);
+    std::expected<void, StarException> set_single_bounds_(Entry& entry, Rect const& rect) {
+        auto range = sector_range_(rect, scale_);
         if (!range)
             return std::unexpected(std::move(range.error()));
-        if (!(std::holds_alternative<SectorRange>(entry.coverage) &&
-              std::get<SectorRange>(entry.coverage) == *range)) {
+        if (!(std::holds_alternative<SectorRange>(entry.coverage_) &&
+              std::get<SectorRange>(entry.coverage_) == *range)) {
             CoverageBuilder builder;
             builder.add(*range);
-            change_coverage(entry, entry.coverage, builder.coverage);
-            entry.coverage = std::move(builder.coverage);
+            change_coverage_(entry, entry.coverage_, builder.coverage);
+            entry.coverage_ = std::move(builder.coverage);
         }
         if (entry.rects.size() == 1) {
             entry.rects.front() = rect;
@@ -656,9 +656,9 @@ private:
         return {};
     }
 
-    void update(Entry& entry, PreparedBounds&& next) {
-        change_coverage(entry, entry.coverage, next.coverage);
-        entry.coverage = std::move(next.coverage);
+    void update_(Entry& entry, PreparedBounds&& next) {
+        change_coverage_(entry, entry.coverage_, next.coverage);
+        entry.coverage_ = std::move(next.coverage);
         entry.rects = std::move(next.rects);
     }
 

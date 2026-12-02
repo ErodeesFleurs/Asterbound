@@ -607,10 +607,10 @@ ChatBubbleManager::add_chat_actions(List<ChatAction> chat_actions, bool silent) 
             position = say_action.position;
 
             TextStyle text_style = m_text_style;
-            auto font_size = config.get_uint("fontSize", text_style.font_size);
+            auto font_size = config.get_uint("fontSize", text_style.fontSize);
             if (!font_size)
                 return std::unexpected(std::move(font_size.error()));
-            text_style.font_size = *font_size;
+            text_style.fontSize = *font_size;
             auto color_json = config.opt("color");
             if (!color_json)
                 return std::unexpected(std::move(color_json.error()));

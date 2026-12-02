@@ -830,10 +830,10 @@ private:
     BroadcastCallback m_broadcastCallback;
     struct BroadcastVerifiers {
         std::weak_ptr<Player> player;
-        std::optional<Curve25519::Verifier> modern;
-        Curve25519::PublicKey modern_key{};
-        std::optional<Curve25519::Verifier> legacy;
-        Curve25519::PublicKey legacy_key{};
+        std::optional<curve25519::Verifier> modern;
+        curve25519::PublicKey modern_key{};
+        std::optional<curve25519::Verifier> legacy;
+        curve25519::PublicKey legacy_key{};
     };
     // Entries exist only for current player entities and are erased on removal.
     std::unordered_map<EntityId, BroadcastVerifiers> m_broadcast_verifiers;

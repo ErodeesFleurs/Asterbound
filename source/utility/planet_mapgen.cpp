@@ -186,7 +186,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         for (std::size_t y = 0; y < size[1]; ++y) {
             if (options.switches.contains("weighting")) {
                 auto layout = worldTemplate.worldLayout();
-                Color color = Color::palette_black;
+                Color color = Color::PALETTE_BLACK;
                 Vec2I pos(x, y);
                 if (options.switches.contains("weightingblocknoise")) {
                     if (auto blockNoise = layout->blockNoise()) {

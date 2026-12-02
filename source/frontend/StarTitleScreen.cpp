@@ -352,7 +352,7 @@ std::expected<void, StarException> TitleScreen::initialize(std::shared_ptr<Unive
     if (*name) {
         if (auto r =
                 m_guiContext.root().logger().info("Title world is {} @ CelestialWorld:{}",
-                                                  Text::strip_escape_codes(**name), **randomWorld);
+                                                  text::strip_escape_codes(**name), **randomWorld);
             !r)
             return std::unexpected(std::move(r.error()));
     }
@@ -465,7 +465,7 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
 
 std::expected<bool, StarException> TitleScreen::handleInputEvent(InputEvent const& event) {
     if (std::holds_alternative<MouseMoveEvent>(event))
-        m_cursorScreenPos = Vec2I(std::get<MouseMoveEvent>(event).mouse_position);
+        m_cursorScreenPos = Vec2I(std::get<MouseMoveEvent>(event).mousePosition);
     if (std::holds_alternative<KeyDownEvent>(event) &&
         m_guiContext.actions(event).contains(InterfaceAction::TitleBack)) {
         if (m_paneManager->topPane({PaneLayer::ModalWindow}))
@@ -822,13 +822,13 @@ std::expected<void, StarException> TitleScreen::initMainMenu() {
         return std::unexpected(std::move(luaRoot.error()));
     if (auto r = m_scriptComponent->set_lua_root(*luaRoot); !r)
         return std::unexpected(std::move(r.error()));
-    auto backgroundCallbacks = LuaBindings::makeWidgetCallbacks(m_guiContext, *m_backgroundMenu);
+    auto backgroundCallbacks = lua_bindings::makeWidgetCallbacks(m_guiContext, *m_backgroundMenu);
     if (!backgroundCallbacks)
         return std::unexpected(std::move(backgroundCallbacks.error()));
     if (auto r = m_scriptComponent->add_callbacks("background", std::move(*backgroundCallbacks));
         !r)
         return std::unexpected(std::move(r.error()));
-    auto widgetCallbacks = LuaBindings::makeWidgetCallbacks(m_guiContext, *m_mainMenu);
+    auto widgetCallbacks = lua_bindings::makeWidgetCallbacks(m_guiContext, *m_mainMenu);
     if (!widgetCallbacks)
         return std::unexpected(std::move(widgetCallbacks.error()));
     if (auto r = m_scriptComponent->add_callbacks("widget", std::move(*widgetCallbacks)); !r)

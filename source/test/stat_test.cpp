@@ -298,7 +298,7 @@ const GameTestRegistration zero_maximum_player_and_lua(
         auto engine = LuaEngine::create();
         ASSERT_TRUE(engine);
         auto context = (*engine)->create_context();
-        auto callbacks = LuaBindings::make_status_controller_callbacks(status);
+        auto callbacks = lua_bindings::make_status_controller_callbacks(status);
         ASSERT_TRUE(context && callbacks);
         ASSERT_TRUE(context->set_callbacks("status", *callbacks));
 
@@ -553,7 +553,7 @@ const GameTestRegistration negative_maximum_player_and_lua(
         if (!fixture.check(bool(engine), "create Lua engine"))
             return;
         auto context = (*engine)->create_context();
-        auto callbacks = LuaBindings::make_status_controller_callbacks(status);
+        auto callbacks = lua_bindings::make_status_controller_callbacks(status);
         if (!fixture.check(context && callbacks && context->set_callbacks("status", *callbacks),
                            "bind real player status callbacks"))
             return;

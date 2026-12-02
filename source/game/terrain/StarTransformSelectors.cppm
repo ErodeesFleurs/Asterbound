@@ -118,7 +118,7 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
         auto name = config.get_string(key("Type"));
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto type = enum_value<perlin_type_names>(StringView(*name));
+        auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*name));
         if (!type)
             return std::unexpected(std::move(type.error()));
         auto octaves = config.get_double(key("Octaves"));

@@ -994,7 +994,7 @@ void benchmark_player_codexes(benchmark::State& state, BenchmarkSession& session
         auto context = (*lua)->create_context();
         if (!context)
             return session.fail(state, context.error());
-        auto callbacks = LuaBindings::make_player_callbacks(session.root, **player);
+        auto callbacks = lua_bindings::make_player_callbacks(session.root, **player);
         if (!callbacks)
             return session.fail(state, callbacks.error());
         auto installed = context->set_callbacks("player", *callbacks);

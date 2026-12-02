@@ -11,16 +11,16 @@ public:
     void append(std::string_view text) {
         if (text.empty())
             return;
-        if (m_dynamic.empty() && text.size() <= m_inline.size() - m_size) {
-            std::copy_n(text.data(), text.size(), m_inline.data() + m_size);
-            m_size += text.size();
+        if (dynamic_.empty() && text.size() <= inline_.size() - size_) {
+            std::copy_n(text.data(), text.size(), inline_.data() + size_);
+            size_ += text.size();
             return;
         }
-        if (m_dynamic.empty()) {
-            m_dynamic.reserve(std::max(m_inline.size() * 2, m_size + text.size()));
-            m_dynamic.assign(m_inline.data(), m_size);
+        if (dynamic_.empty()) {
+            dynamic_.reserve(std::max(inline_.size() * 2, size_ + text.size()));
+            dynamic_.assign(inline_.data(), size_);
         }
-        m_dynamic.append(text);
+        dynamic_.append(text);
     }
 
     void push_back(char value) {
@@ -28,25 +28,25 @@ public:
     }
 
     std::string_view view() const& {
-        if (!m_dynamic.empty())
-            return m_dynamic;
-        return {m_inline.data(), m_size};
+        if (!dynamic_.empty())
+            return dynamic_;
+        return {inline_.data(), size_};
     }
 
     std::string_view view() const&& = delete;
 
     std::string str() && {
-        if (!m_dynamic.empty())
-            return std::move(m_dynamic);
-        return std::string(m_inline.data(), m_size);
+        if (!dynamic_.empty())
+            return std::move(dynamic_);
+        return std::string(inline_.data(), size_);
     }
 private:
-    std::array<char, 512> m_inline;
-    std::size_t m_size = 0;
-    std::string m_dynamic;
+    std::array<char, 512> inline_;
+    std::size_t size_ = 0;
+    std::string dynamic_;
 };
 
-namespace TextDetail {
+namespace text_detail {
 
 // Reject conversions to unrelated owners (for example primitive -> Json).
 // Exact owner overloads and constrained generic writers still win ADL.
@@ -67,11 +67,11 @@ decltype(auto) write_adl_text(TextBuffer& output, T const& value) {
 template <typename T>
 concept standard_text_writable =
     requires(std::formatter<std::remove_cvref_t<T>>& formatter,
-             std::formatter<std::remove_cvref_t<T>> const& const_formatter, T const& value,
-             std::format_parse_context& parse_context, std::format_context& context) {
+             std::formatter<std::remove_cvref_t<T>> const& constFormatter, T const& value,
+             std::format_parse_context& parseContext, std::format_context& context) {
         std::formatter<std::remove_cvref_t<T>>{};
-        { formatter.parse(parse_context) } -> std::same_as<std::format_parse_context::iterator>;
-        { const_formatter.format(value, context) } -> std::same_as<std::format_context::iterator>;
+        { formatter.parse(parseContext) } -> std::same_as<std::format_parse_context::iterator>;
+        { constFormatter.format(value, context) } -> std::same_as<std::format_context::iterator>;
     };
 
 template <typename T>
@@ -92,22 +92,22 @@ concept smart_pointer_text_writable =
     StandardSmartPointer<std::remove_cvref_t<T>>::value &&
     requires(T const& value) { static_cast<void const volatile*>(value.get()); };
 
-}  // namespace TextDetail
+}  // namespace text_detail
 
 inline void append_text(TextBuffer& output, std::string_view value) {
     output.append(value);
 }
 
 template <typename T>
-requires TextDetail::adl_text_writable<T>
+requires text_detail::adl_text_writable<T>
 decltype(auto) append_text(TextBuffer& output, T const& value) {
-    return TextDetail::write_adl_text(output, value);
+    return text_detail::write_adl_text(output, value);
 }
 
 template <typename T>
-requires(!TextDetail::adl_text_writable<T>) &&
-        (TextDetail::standard_text_writable<T> || TextDetail::scalar_enum_text_writable<T> ||
-         TextDetail::smart_pointer_text_writable<T>)
+requires(!text_detail::adl_text_writable<T>) &&
+        (text_detail::standard_text_writable<T> || text_detail::scalar_enum_text_writable<T> ||
+         text_detail::smart_pointer_text_writable<T>)
 void append_text(TextBuffer& output, T const& value) {
     using Value = std::remove_cvref_t<T>;
     if constexpr (std::same_as<Value, bool>) {
@@ -116,11 +116,11 @@ void append_text(TextBuffer& output, T const& value) {
         output.push_back(static_cast<char>(value));
     } else if constexpr (std::floating_point<Value>) {
         std::format_to(std::back_inserter(output), "{:.6g}", value);
-    } else if constexpr (TextDetail::scalar_enum_text_writable<Value>) {
+    } else if constexpr (text_detail::scalar_enum_text_writable<Value>) {
         std::format_to(std::back_inserter(output), "{}", +value);
     } else if constexpr (std::same_as<Value, std::nullptr_t>) {
         output.append("nullptr");
-    } else if constexpr (TextDetail::smart_pointer_text_writable<Value>) {
+    } else if constexpr (text_detail::smart_pointer_text_writable<Value>) {
         if (!value) {
             output.push_back('0');
         } else {
@@ -152,15 +152,15 @@ concept nonfallible_text_writable = requires(TextBuffer& output, T const& value)
 
 template <typename T>
 concept nonfallible_text_writer =
-    TextDetail::adl_text_writable<T> && requires(TextBuffer& output, T const& value) {
-        { TextDetail::write_adl_text(output, value) } -> std::same_as<void>;
+    text_detail::adl_text_writable<T> && requires(TextBuffer& output, T const& value) {
+        { text_detail::write_adl_text(output, value) } -> std::same_as<void>;
     };
 
 // Compose the standard string formatter so alignment, width and precision are
 // preserved without allocating a string for short project representations.
 struct TextFormatter {
     constexpr auto parse(std::format_parse_context& context) {
-        return string_formatter.parse(context);
+        return stringFormatter_.parse(context);
     }
 
     void set_debug_format() = delete;
@@ -169,11 +169,11 @@ struct TextFormatter {
     requires nonfallible_text_writer<T>
     auto format(T const& value, Context& context) const -> typename Context::iterator {
         TextBuffer output;
-        TextDetail::write_adl_text(output, value);
-        return string_formatter.format(output.view(), context);
+        text_detail::write_adl_text(output, value);
+        return stringFormatter_.format(output.view(), context);
     }
 private:
-    std::formatter<std::string_view> string_formatter;
+    std::formatter<std::string_view> stringFormatter_;
 };
 
 }  // namespace Star

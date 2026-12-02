@@ -22,12 +22,13 @@ struct StrongTypedef {
         } else {
             // Compare IEEE representations so fast-math cannot assume away NaNs or signed zero.
             using Bits = std::conditional_t<sizeof(Scalar) == 4, std::uint32_t, std::uint64_t>;
-            constexpr Bits sign = Bits{1} << (std::numeric_limits<Bits>::digits - 1);
-            constexpr Bits infinity = std::bit_cast<Bits>(std::numeric_limits<Scalar>::infinity());
-            auto key = [=](Bits bits) { return bits & sign ? ~bits + Bits{1} : bits | sign; };
+            constexpr Bits SIGN = Bits{1} << (std::numeric_limits<Bits>::digits - 1);
+            constexpr Bits INFINITY_BITS =
+                std::bit_cast<Bits>(std::numeric_limits<Scalar>::infinity());
+            auto key = [=](Bits bits) { return bits & SIGN ? ~bits + Bits{1} : bits | SIGN; };
             auto a = std::bit_cast<Bits>(value);
             auto b = std::bit_cast<Bits>(rhs.value);
-            if ((a & ~sign) > infinity || (b & ~sign) > infinity)
+            if ((a & ~SIGN) > INFINITY_BITS || (b & ~SIGN) > INFINITY_BITS)
                 return std::partial_ordering::unordered;
             return std::partial_ordering(key(a) <=> key(b));
         }

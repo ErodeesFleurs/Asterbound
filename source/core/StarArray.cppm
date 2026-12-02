@@ -36,8 +36,8 @@ template <typename Element>
 concept array_text_writable =
     requires(TextBuffer& output, Element const& element) {
         append_text(output, optional_diagnostic_value(element));
-    } && (std::same_as<optional_diagnostic_result<Element>, void> ||
-          std::same_as<optional_diagnostic_result<Element>, std::expected<void, StarException>>);
+    } && (std::same_as<OptionalDiagnosticResult<Element>, void> ||
+          std::same_as<OptionalDiagnosticResult<Element>, std::expected<void, StarException>>);
 
 // Value-initialized by default; element constructors deliberately default-
 // construct storage, then assign in order with the historical narrowing rules.
@@ -90,7 +90,7 @@ public:
     template <typename = void>
     constexpr Array() noexcept(std::is_nothrow_default_constructible_v<Storage>)
     requires std::is_default_constructible_v<Storage>
-        : m_storage() {}
+        : storage_() {}
 
     explicit constexpr Array(Element const& first) noexcept(
         std::is_nothrow_default_constructible_v<Storage> &&
@@ -100,7 +100,7 @@ public:
     requires(extent == 1 && std::is_default_constructible_v<Storage> &&
              array_assignable<Element, Element>)
     {
-        set(first);
+        set_(first);
     }
 
     template <typename... T>
@@ -114,7 +114,7 @@ public:
     requires(sizeof...(T) + 1 == extent && std::is_default_constructible_v<Storage> &&
              array_assignable<Element, Element> && (array_assignable<Element, T> && ...))
     {
-        set(first, rest...);
+        set_(first, rest...);
     }
 
     template <typename Source>
@@ -132,89 +132,89 @@ public:
     }
 
     constexpr iterator begin() noexcept {
-        return m_storage.begin();
+        return storage_.begin();
     }
     constexpr const_iterator begin() const noexcept {
-        return m_storage.begin();
+        return storage_.begin();
     }
     constexpr const_iterator cbegin() const noexcept {
-        return m_storage.cbegin();
+        return storage_.cbegin();
     }
     constexpr iterator end() noexcept {
-        return m_storage.end();
+        return storage_.end();
     }
     constexpr const_iterator end() const noexcept {
-        return m_storage.end();
+        return storage_.end();
     }
     constexpr const_iterator cend() const noexcept {
-        return m_storage.cend();
+        return storage_.cend();
     }
     constexpr reverse_iterator rbegin() noexcept {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     constexpr const_reverse_iterator rbegin() const noexcept {
-        return m_storage.rbegin();
+        return storage_.rbegin();
     }
     constexpr const_reverse_iterator crbegin() const noexcept {
-        return m_storage.crbegin();
+        return storage_.crbegin();
     }
     constexpr reverse_iterator rend() noexcept {
-        return m_storage.rend();
+        return storage_.rend();
     }
     constexpr const_reverse_iterator rend() const noexcept {
-        return m_storage.rend();
+        return storage_.rend();
     }
     constexpr const_reverse_iterator crend() const noexcept {
-        return m_storage.crend();
+        return storage_.crend();
     }
 
     constexpr std::span<Element, extent> span() & noexcept {
-        return m_storage;
+        return storage_;
     }
     constexpr std::span<Element const, extent> span() const& noexcept {
-        return m_storage;
+        return storage_;
     }
     void span() const&& = delete;
     constexpr size_type size() const noexcept {
-        return m_storage.size();
+        return storage_.size();
     }
     constexpr size_type max_size() const noexcept {
-        return m_storage.max_size();
+        return storage_.max_size();
     }
     constexpr bool empty() const noexcept {
-        return m_storage.empty();
+        return storage_.empty();
     }
     constexpr reference front() noexcept {
-        return m_storage.front();
+        return storage_.front();
     }
     constexpr const_reference front() const noexcept {
-        return m_storage.front();
+        return storage_.front();
     }
     constexpr reference back() noexcept {
-        return m_storage.back();
+        return storage_.back();
     }
     constexpr const_reference back() const noexcept {
-        return m_storage.back();
+        return storage_.back();
     }
     constexpr reference operator[](size_type i) noexcept {
-        return m_storage[i];
+        return storage_[i];
     }
     constexpr const_reference operator[](size_type i) const noexcept {
-        return m_storage[i];
+        return storage_[i];
     }
 
     template <std::size_t index>
     constexpr reference get() noexcept
     requires(index < extent)
     {
-        return m_storage[index];
+        return storage_[index];
     }
 
     template <std::size_t index>
     constexpr const_reference get() const noexcept
     requires(index < extent)
     {
-        return m_storage[index];
+        return storage_[index];
     }
 
     [[nodiscard]] std::expected<std::reference_wrapper<Element>, StarException> at(std::size_t i);
@@ -227,14 +227,14 @@ public:
     requires(extent == 0 || array_assignable<Element, Element>)
     {
         if constexpr (extent != 0)
-            m_storage.fill(element);
+            storage_.fill(element);
     }
 
     constexpr void swap(Array& other) noexcept(extent == 0 || std::is_nothrow_swappable_v<Element>)
     requires(extent == 0 || std::is_swappable_v<Element>)
     {
         if constexpr (extent != 0)
-            m_storage.swap(other.m_storage);
+            storage_.swap(other.storage_);
     }
 
     template <typename Source>
@@ -265,37 +265,37 @@ public:
                  })
     requires(extent == 0 || array_less<ElementT>);
 
-    template <std::size_t new_extent>
-    constexpr Array<Element, new_extent> to_size() const
-        noexcept(std::is_nothrow_default_constructible_v<std::array<Element, new_extent>> &&
-                 std::is_nothrow_move_constructible_v<std::array<Element, new_extent>> &&
-                 (extent == 0 || new_extent == 0 ||
+    template <std::size_t newExtent>
+    constexpr Array<Element, newExtent> to_size() const
+        noexcept(std::is_nothrow_default_constructible_v<std::array<Element, newExtent>> &&
+                 std::is_nothrow_move_constructible_v<std::array<Element, newExtent>> &&
+                 (extent == 0 || newExtent == 0 ||
                   requires(const_iterator input,
-                           typename std::array<Element, new_extent>::iterator output,
+                           typename std::array<Element, newExtent>::iterator output,
                            std::size_t count) {
                       { std::ranges::copy_n(input, count, output) } noexcept;
                   }))
-    requires(std::is_default_constructible_v<std::array<Element, new_extent>> &&
-             std::is_move_constructible_v<std::array<Element, new_extent>> &&
-             (extent == 0 || new_extent == 0 || array_copy_iterator<Element, const_iterator>))
+    requires(std::is_default_constructible_v<std::array<Element, newExtent>> &&
+             std::is_move_constructible_v<std::array<Element, newExtent>> &&
+             (extent == 0 || newExtent == 0 || array_copy_iterator<Element, const_iterator>))
     {
-        Array<Element, new_extent> result;
-        if constexpr (extent != 0 && new_extent != 0)
-            std::ranges::copy_n(begin(), std::min(new_extent, extent), result.begin());
+        Array<Element, newExtent> result;
+        if constexpr (extent != 0 && newExtent != 0)
+            std::ranges::copy_n(begin(), std::min(newExtent, extent), result.begin());
         return result;
     }
 private:
     template <typename... T>
-    constexpr void set(T const&... values) noexcept((requires(Element& element, T const& source) {
+    constexpr void set_(T const&... values) noexcept((requires(Element& element, T const& source) {
         { element = source } noexcept;
     } && ...))
     requires(array_assignable<Element, T> && ...)
     {
         std::size_t i = 0;
-        (static_cast<void>(m_storage[i++] = values), ...);
+        (static_cast<void>(storage_[i++] = values), ...);
     }
 
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <typename DataT, std::size_t extent>
@@ -308,7 +308,7 @@ struct ValueHash<Array<DataT, extent>> {
                  })
     requires(extent == 0 || array_hashable<DataT>);
     // Empty arrays do not need a usable element hasher.
-    std::conditional_t<extent == 0, std::tuple<>, Star::ValueHash<DataT>> data_hasher;
+    std::conditional_t<extent == 0, std::tuple<>, Star::ValueHash<DataT>> dataHasher;
 };
 
 using Array2I = Array<int, 2>;
@@ -334,7 +334,7 @@ std::expected<std::reference_wrapper<Element>, StarException>
 Array<Element, extent>::at(std::size_t i) {
     if (i >= extent)
         return std::unexpected(OutOfRangeException::format("out of range in Array::at({})", i));
-    return std::reference_wrapper<Element>(m_storage[i]);
+    return std::reference_wrapper<Element>(storage_[i]);
 }
 
 template <typename Element, std::size_t extent>
@@ -342,7 +342,7 @@ std::expected<std::reference_wrapper<Element const>, StarException>
 Array<Element, extent>::at(std::size_t i) const {
     if (i >= extent)
         return std::unexpected(OutOfRangeException::format("out of range in Array::at({})", i));
-    return std::reference_wrapper<Element const>(m_storage[i]);
+    return std::reference_wrapper<Element const>(storage_[i]);
 }
 
 template <typename Element, std::size_t extent>
@@ -411,7 +411,7 @@ requires(extent == 0 || array_text_writable<Element>)
     if constexpr (extent == 0) {
         output.push_back(']');
     } else {
-        using Result = optional_diagnostic_result<Element>;
+        using Result = OptionalDiagnosticResult<Element>;
         for (std::size_t i = 0; i < extent; ++i) {
             if constexpr (std::same_as<Result, void>) {
                 append_text(output, optional_diagnostic_value(array[i]));
@@ -441,7 +441,7 @@ requires(extent == 0 || array_hashable<DataT>)
     std::size_t hashval = 0;
     if constexpr (extent != 0) {
         for (std::size_t i = 0; i < extent; ++i)
-            hash_combine(hashval, data_hasher(a[i]));
+            hash_combine(hashval, dataHasher(a[i]));
     }
     return hashval;
 }

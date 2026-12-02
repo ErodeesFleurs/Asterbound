@@ -85,7 +85,7 @@ public:
     Json(double);
     // Pointer-to-bool conversions must not steal UTF-8 view construction.
     template <json_boolean Bool>
-    Json(Bool b) : m_data(b) {}
+    Json(Bool b) : data_(b) {}
     Json(int);
     Json(long);
     Json(long long);
@@ -338,7 +338,7 @@ private:
 
     std::variant<std::monostate, double, bool, std::int64_t, std::shared_ptr<String const>,
                  std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>
-        m_data;
+        data_;
 };
 
 namespace json_detail {
@@ -451,10 +451,10 @@ std::expected<Json, StarException> json_merge_query_impl(String const& key, Json
         return base.query(key, {});
     if (!value->is_type(Json::Type::Object))
         return std::move(*value);
-    auto base_value = base.query(key, {});
-    if (!base_value)
-        return std::unexpected(std::move(base_value.error()));
-    return json_merge(*base_value, *value);
+    auto baseValue = base.query(key, {});
+    if (!baseValue)
+        return std::unexpected(std::move(baseValue.error()));
+    return json_merge(*baseValue, *value);
 }
 
 template <json_source... T>

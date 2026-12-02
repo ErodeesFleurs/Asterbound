@@ -484,14 +484,14 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
             removed = context->remove("versioning");
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
-            auto callbacks = LuaBindings::makeRootCallbacks(m_root, item_catalog);
+            auto callbacks = lua_bindings::makeRootCallbacks(m_root, item_catalog);
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
             auto installed = context->set_callbacks("root", *callbacks);
             if (!installed)
                 return std::unexpected(std::move(installed.error()));
-            auto utility = LuaBindings::make_utility_callbacks(m_root.random(), m_root.logger(),
-                                                               m_root.logMap());
+            auto utility = lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(),
+                                                                m_root.logMap());
             if (!utility)
                 return std::unexpected(std::move(utility.error()));
             installed = context->set_callbacks("sb", *utility);

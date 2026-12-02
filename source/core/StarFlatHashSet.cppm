@@ -14,7 +14,7 @@ public:
     using value_type = Key;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
-    using hasher = Hash;
+    using hasher = Hash;  // NOLINT(readability-identifier-naming): Unordered container alias.
     using key_equal = Equals;
     using allocator_type = Allocator;
     using reference = value_type const&;
@@ -67,65 +67,65 @@ public:
     using iterator = const_iterator;
 
     FlatHashSet() : FlatHashSet(0) {}
-    explicit FlatHashSet(size_type bucket_count, hasher const& hash = hasher(),
+    explicit FlatHashSet(size_type bucketCount, hasher const& hash = hasher(),
                          key_equal const& equal = key_equal(),
                          allocator_type const& alloc = allocator_type())
-        : m_table(bucket_count, GetKey(), hash, equal, alloc) {}
-    FlatHashSet(size_type bucket_count, allocator_type const& alloc)
-        : FlatHashSet(bucket_count, hasher(), key_equal(), alloc) {}
-    FlatHashSet(size_type bucket_count, hasher const& hash, allocator_type const& alloc)
-        : FlatHashSet(bucket_count, hash, key_equal(), alloc) {}
+        : table_(bucketCount, GetKey(), hash, equal, alloc) {}
+    FlatHashSet(size_type bucketCount, allocator_type const& alloc)
+        : FlatHashSet(bucketCount, hasher(), key_equal(), alloc) {}
+    FlatHashSet(size_type bucketCount, hasher const& hash, allocator_type const& alloc)
+        : FlatHashSet(bucketCount, hash, key_equal(), alloc) {}
     explicit FlatHashSet(allocator_type const& alloc)
         : FlatHashSet(0, hasher(), key_equal(), alloc) {}
 
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_value_constructible<value_type, std::iter_reference_t<InputIt>>
-    FlatHashSet(InputIt first, Sentinel last, size_type bucket_count = 0,
+    FlatHashSet(InputIt first, Sentinel last, size_type bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type())
-        : FlatHashSet(bucket_count, hash, equal, alloc) {
+        : FlatHashSet(bucketCount, hash, equal, alloc) {
         // A fresh owner cannot alias its input. Keep reservation here, not in
         // insert_range, where reallocation could invalidate a borrowed source.
         if constexpr (std::sized_sentinel_for<Sentinel, InputIt>)
-            m_table.reserve(static_cast<size_type>(last - first));
+            table_.reserve(static_cast<size_type>(last - first));
         else if constexpr (std::forward_iterator<InputIt>)
-            m_table.reserve(static_cast<size_type>(std::ranges::distance(first, last)));
+            table_.reserve(static_cast<size_type>(std::ranges::distance(first, last)));
         insert(std::move(first), std::move(last));
     }
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_value_constructible<value_type, std::iter_reference_t<InputIt>>
-    FlatHashSet(InputIt first, Sentinel last, size_type bucket_count, allocator_type const& alloc)
-        : FlatHashSet(std::move(first), std::move(last), bucket_count, hasher(), key_equal(),
+    FlatHashSet(InputIt first, Sentinel last, size_type bucketCount, allocator_type const& alloc)
+        : FlatHashSet(std::move(first), std::move(last), bucketCount, hasher(), key_equal(),
                       alloc) {}
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_value_constructible<value_type, std::iter_reference_t<InputIt>>
-    FlatHashSet(InputIt first, Sentinel last, size_type bucket_count, hasher const& hash,
+    FlatHashSet(InputIt first, Sentinel last, size_type bucketCount, hasher const& hash,
                 allocator_type const& alloc)
-        : FlatHashSet(std::move(first), std::move(last), bucket_count, hash, key_equal(), alloc) {}
+        : FlatHashSet(std::move(first), std::move(last), bucketCount, hash, key_equal(), alloc) {}
 
     template <std::ranges::input_range Range>
     requires flat_value_constructible<value_type, std::ranges::range_reference_t<Range>>
-    FlatHashSet(std::from_range_t, Range&& range, size_type bucket_count = 0,
+    FlatHashSet(std::from_range_t, Range&& range, size_type bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type())
-        : FlatHashSet(bucket_count, hash, equal, alloc) {
+        : FlatHashSet(bucketCount, hash, equal, alloc) {
         if constexpr (std::ranges::sized_range<Range>)
-            m_table.reserve(std::ranges::size(range));
+            table_.reserve(std::ranges::size(range));
         else if constexpr (std::ranges::forward_range<Range>)
-            m_table.reserve(static_cast<size_type>(std::ranges::distance(range)));
+            table_.reserve(static_cast<size_type>(std::ranges::distance(range)));
         insert_range(std::forward<Range>(range));
     }
     template <std::ranges::input_range Range>
     requires flat_value_constructible<value_type, std::ranges::range_reference_t<Range>>
-    FlatHashSet(std::from_range_t, Range&& range, size_type bucket_count,
+    FlatHashSet(std::from_range_t, Range&& range, size_type bucketCount,
                 allocator_type const& alloc)
-        : FlatHashSet(std::from_range, std::forward<Range>(range), bucket_count, hasher(),
+        : FlatHashSet(std::from_range, std::forward<Range>(range), bucketCount, hasher(),
                       key_equal(), alloc) {}
     template <std::ranges::input_range Range>
     requires flat_value_constructible<value_type, std::ranges::range_reference_t<Range>>
-    FlatHashSet(std::from_range_t, Range&& range, size_type bucket_count, hasher const& hash,
+    FlatHashSet(std::from_range_t, Range&& range, size_type bucketCount, hasher const& hash,
                 allocator_type const& alloc)
-        : FlatHashSet(std::from_range, std::forward<Range>(range), bucket_count, hash, key_equal(),
+        : FlatHashSet(std::from_range, std::forward<Range>(range), bucketCount, hash, key_equal(),
                       alloc) {}
 
     FlatHashSet(FlatHashSet const&)
@@ -134,25 +134,25 @@ public:
     FlatHashSet(FlatHashSet const& other, allocator_type const& alloc)
     requires(std::is_copy_constructible_v<value_type> &&
              std::is_constructible_v<Table, Table const&, allocator_type const&>)
-        : m_table(other.m_table, alloc) {}
+        : table_(other.table_, alloc) {}
     FlatHashSet(FlatHashSet&&) = default;
     FlatHashSet(FlatHashSet&& other, allocator_type const& alloc)
-        : m_table(std::move(other.m_table), alloc) {}
+        : table_(std::move(other.table_), alloc) {}
     FlatHashSet& operator=(FlatHashSet const&)
     requires(std::is_copy_constructible_v<value_type> && std::is_copy_assignable_v<Table>)
     = default;
     FlatHashSet& operator=(FlatHashSet&&) = default;
 
-    FlatHashSet(std::initializer_list<value_type> init, size_type bucket_count = 0,
+    FlatHashSet(std::initializer_list<value_type> init, size_type bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type())
-        : FlatHashSet(init.begin(), init.end(), bucket_count, hash, equal, alloc) {}
-    FlatHashSet(std::initializer_list<value_type> init, size_type bucket_count,
+        : FlatHashSet(init.begin(), init.end(), bucketCount, hash, equal, alloc) {}
+    FlatHashSet(std::initializer_list<value_type> init, size_type bucketCount,
                 allocator_type const& alloc)
-        : FlatHashSet(init, bucket_count, hasher(), key_equal(), alloc) {}
-    FlatHashSet(std::initializer_list<value_type> init, size_type bucket_count, hasher const& hash,
+        : FlatHashSet(init, bucketCount, hasher(), key_equal(), alloc) {}
+    FlatHashSet(std::initializer_list<value_type> init, size_type bucketCount, hasher const& hash,
                 allocator_type const& alloc)
-        : FlatHashSet(init, bucket_count, hash, key_equal(), alloc) {}
+        : FlatHashSet(init, bucketCount, hash, key_equal(), alloc) {}
     FlatHashSet& operator=(std::initializer_list<value_type> init) {
         clear();
         insert(init.begin(), init.end());
@@ -160,16 +160,16 @@ public:
     }
 
     iterator begin() {
-        return iterator{m_table.begin()};
+        return iterator{table_.begin()};
     }
     iterator end() {
-        return iterator{m_table.end()};
+        return iterator{table_.end()};
     }
     const_iterator begin() const {
-        return const_iterator{m_table.begin()};
+        return const_iterator{table_.begin()};
     }
     const_iterator end() const {
-        return const_iterator{m_table.end()};
+        return const_iterator{table_.end()};
     }
     const_iterator cbegin() const {
         return begin();
@@ -178,25 +178,25 @@ public:
         return end();
     }
     bool empty() const noexcept {
-        return m_table.empty();
+        return table_.empty();
     }
     size_type size() const noexcept {
-        return m_table.size();
+        return table_.size();
     }
     void clear() {
-        m_table.clear();
+        table_.clear();
     }
 
     std::pair<iterator, bool> insert(value_type const& value)
     requires std::is_copy_constructible_v<value_type>
     {
-        auto result = m_table.insert_with(value, [&] { return value_type(value); });
+        auto result = table_.insert_with(value, [&] { return value_type(value); });
         return {iterator{result.first}, result.second};
     }
     std::pair<iterator, bool> insert(value_type&& value)
     requires std::is_move_constructible_v<value_type>
     {
-        auto result = m_table.insert_with(value, [&] { return value_type(std::move(value)); });
+        auto result = table_.insert_with(value, [&] { return value_type(std::move(value)); });
         return {iterator{result.first}, result.second};
     }
     iterator insert(const_iterator, value_type const& value)
@@ -223,7 +223,7 @@ public:
                           std::convertible_to<std::iter_reference_t<InputIt>, value_type const&>)
                 insert(*first);
             else
-                m_table.insert(value_type(*first));
+                table_.insert(value_type(*first));
         }
     }
     template <std::ranges::input_range Range>
@@ -243,7 +243,7 @@ public:
                       (std::convertible_to<Args&&, value_type const&> && ...)) {
             return insert(std::forward<Args>(args)...);
         } else {
-            auto result = m_table.insert(value_type(std::forward<Args>(args)...));
+            auto result = table_.insert(value_type(std::forward<Args>(args)...));
             return {iterator{result.first}, result.second};
         }
     }
@@ -254,10 +254,10 @@ public:
     }
 
     iterator erase(const_iterator pos) {
-        return iterator{m_table.erase(pos.inner)};
+        return iterator{table_.erase(pos.inner)};
     }
     iterator erase(const_iterator first, const_iterator last) {
-        return iterator{m_table.erase(first.inner, last.inner)};
+        return iterator{table_.erase(first.inner, last.inner)};
     }
     size_type erase(key_type const& key) {
         auto position = find(key);
@@ -270,7 +270,7 @@ public:
     value_type extract_value(const_iterator pos)
     requires std::is_move_constructible_v<value_type>
     {
-        return m_table.extract_value(pos.inner);
+        return table_.extract_value(pos.inner);
     }
 
     size_type count(key_type const& key) const {
@@ -280,20 +280,20 @@ public:
         return find(key) != end();
     }
     const_iterator find(key_type const& key) const {
-        return const_iterator{m_table.find(key)};
+        return const_iterator{table_.find(key)};
     }
     iterator find(key_type const& key) {
-        return iterator{m_table.find(key)};
+        return iterator{table_.find(key)};
     }
     template <typename Query>
     requires transparent_hash_lookup<hasher, key_equal, key_type, Query>
     const_iterator find(Query const& key) const {
-        return const_iterator{m_table.find(key)};
+        return const_iterator{table_.find(key)};
     }
     template <typename Query>
     requires transparent_hash_lookup<hasher, key_equal, key_type, Query>
     iterator find(Query const& key) {
-        return iterator{m_table.find(key)};
+        return iterator{table_.find(key)};
     }
     template <typename Query>
     requires transparent_hash_lookup<hasher, key_equal, key_type, Query>
@@ -322,16 +322,16 @@ public:
     }
 
     void reserve(size_type capacity) {
-        m_table.reserve(capacity);
+        table_.reserve(capacity);
     }
     allocator_type get_allocator() const noexcept {
-        return m_table.get_allocator();
+        return table_.get_allocator();
     }
     hasher hash_function() const noexcept(std::is_nothrow_copy_constructible_v<hasher>) {
-        return m_table.hash_function();
+        return table_.hash_function();
     }
     key_equal key_eq() const noexcept(std::is_nothrow_copy_constructible_v<key_equal>) {
-        return m_table.key_eq();
+        return table_.key_eq();
     }
 
     bool operator==(FlatHashSet const& rhs) const
@@ -354,7 +354,7 @@ public:
         return !(*this == rhs);
     }
 private:
-    Table m_table;
+    Table table_;
 };
 
 }  // namespace Star

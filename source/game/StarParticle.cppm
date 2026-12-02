@@ -66,8 +66,8 @@ struct ParticleFields {
     AssetPath image;
     DirectivesGroup directives;
 
-    Color color = Color::palette_white;
-    Color light = Color::palette_clear;
+    Color color = Color::PALETTE_WHITE;
+    Color light = Color::PALETTE_CLEAR;
     float fade = 0.0f;
     bool fullbright = false;
 

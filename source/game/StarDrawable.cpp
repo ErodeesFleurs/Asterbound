@@ -93,7 +93,7 @@ Drawable::ImagePart::remove_directives(ImageMetadataDatabase const& image_metada
         image.directives.clear();
         return std::ref(*this);
     }
-    return commit_centered_directives(*this, image_metadata, {image.base_path, image.sub_path, {}});
+    return commit_centered_directives(*this, image_metadata, {image.basePath, image.subPath, {}});
 }
 
 Drawable Drawable::make_line(Line2F const& line, float line_width, Color const& color,
@@ -209,7 +209,7 @@ Drawable::bound_box_all(ImageMetadataDatabase const& image_metadata,
     return result;
 }
 
-Drawable::Drawable() : color(Color::palette_white), fullbright(false) {}
+Drawable::Drawable() : color(Color::PALETTE_WHITE), fullbright(false) {}
 
 std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase const& image_metadata,
                                                         Json const& json) {

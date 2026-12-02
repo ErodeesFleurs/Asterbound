@@ -137,7 +137,7 @@ StatusController::StatusController(ConstructionKey, Root& root)
       m_unique_effect_metadata([] { return UniqueEffectMetadata::create(); }),
       m_effect_animators([&root] { return EffectAnimator::create(root); }),
       m_primary_script(root),
-      m_primary_animator_id(EffectAnimatorGroup::null_element_id) {}
+      m_primary_animator_id(EffectAnimatorGroup::NULL_ELEMENT_ID) {}
 
 std::expected<std::shared_ptr<StatusController>, StarException>
 StatusController::create(Root& root, Json const& config) {
@@ -1471,23 +1471,23 @@ void StatusController::update_tool_suppression() {
 }
 
 std::expected<void, StarException> StatusController::init_primary_script() {
-    auto status_callbacks = LuaBindings::make_status_controller_callbacks(*this);
+    auto status_callbacks = lua_bindings::make_status_controller_callbacks(*this);
     if (!status_callbacks)
         return std::unexpected(std::move(status_callbacks.error()));
     if (auto result = m_primary_script.add_callbacks("status", std::move(*status_callbacks));
         !result)
         return std::unexpected(std::move(result.error()));
-    auto entity_callbacks = LuaBindings::makeEntityCallbacks(m_parent_entity->get());
+    auto entity_callbacks = lua_bindings::makeEntityCallbacks(m_parent_entity->get());
     if (!entity_callbacks)
         return std::unexpected(std::move(entity_callbacks.error()));
     if (auto result = m_primary_script.add_callbacks("entity", std::move(*entity_callbacks));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (m_primary_animator_id != EffectAnimatorGroup::null_element_id) {
+    if (m_primary_animator_id != EffectAnimatorGroup::NULL_ELEMENT_ID) {
         auto animator = m_effect_animators.get_net_element(m_primary_animator_id);
         if (!animator)
             return std::unexpected(std::move(animator.error()));
-        auto callbacks = LuaBindings::make_networked_animator_callbacks(*(*animator)->animator);
+        auto callbacks = lua_bindings::make_networked_animator_callbacks(*(*animator)->animator);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = m_primary_script.add_callbacks("animator", std::move(*callbacks));
@@ -1532,14 +1532,14 @@ StatusController::init_unique_effect_script(UniqueEffectInstance& unique_effect)
     if (auto result = unique_effect.script.add_callbacks("effect", std::move(*effect_callbacks));
         !result)
         return std::unexpected(std::move(result.error()));
-    auto status_callbacks = LuaBindings::make_status_controller_callbacks(*this);
+    auto status_callbacks = lua_bindings::make_status_controller_callbacks(*this);
     if (!status_callbacks)
         return std::unexpected(std::move(status_callbacks.error()));
     if (auto result = unique_effect.script.add_callbacks("status", std::move(*status_callbacks));
         !result)
         return std::unexpected(std::move(result.error()));
     auto config_callbacks =
-        LuaBindings::makeConfigCallbacks([&unique_effect](String const& name, Json const& def) {
+        lua_bindings::makeConfigCallbacks([&unique_effect](String const& name, Json const& def) {
             return unique_effect.definition.effect_config.query(name, def);
         });
     if (!config_callbacks)
@@ -1547,7 +1547,7 @@ StatusController::init_unique_effect_script(UniqueEffectInstance& unique_effect)
     if (auto result = unique_effect.script.add_callbacks("config", std::move(*config_callbacks));
         !result)
         return std::unexpected(std::move(result.error()));
-    auto entity_callbacks = LuaBindings::makeEntityCallbacks(m_parent_entity->get());
+    auto entity_callbacks = lua_bindings::makeEntityCallbacks(m_parent_entity->get());
     if (!entity_callbacks)
         return std::unexpected(std::move(entity_callbacks.error()));
     if (auto result = unique_effect.script.add_callbacks("entity", std::move(*entity_callbacks));
@@ -1555,7 +1555,7 @@ StatusController::init_unique_effect_script(UniqueEffectInstance& unique_effect)
         return std::unexpected(std::move(result.error()));
     if (unique_effect.animator) {
         auto callbacks =
-            LuaBindings::make_networked_animator_callbacks(*unique_effect.animator->animator);
+            lua_bindings::make_networked_animator_callbacks(*unique_effect.animator->animator);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = unique_effect.script.add_callbacks("animator", std::move(*callbacks));

@@ -43,7 +43,7 @@ Particle moving_particle() {
     particle.size = particle.base_size = 2;
     particle.time_to_live = 10;
     particle.angular_velocity = 8;
-    particle.light = Color::palette_white;
+    particle.light = Color::PALETTE_WHITE;
     particle.fade = 0.2f;
     particle.collides_foreground = particle.collides_liquid = false;
     return particle;
@@ -122,8 +122,8 @@ const GameTestRegistration particle_json_defaults(
         auto& root = fixture.root();
         auto variance = Particle::create(root, JsonObject{{"velocity", JsonArray{4, -2}}});
         ASSERT_TRUE(variance) << variance.error().what();
-        EXPECT_EQ(variance->color, Color::palette_clear);
-        EXPECT_EQ(variance->light, Color::palette_clear);
+        EXPECT_EQ(variance->color, Color::PALETTE_CLEAR);
+        EXPECT_EQ(variance->light, Color::PALETTE_CLEAR);
         EXPECT_EQ(variance->size, 0);
         EXPECT_EQ(variance->base_size, 0);
         EXPECT_EQ(variance->length, 10);
@@ -150,7 +150,7 @@ const GameTestRegistration particle_json_defaults(
         ASSERT_TRUE(textured) << textured.error().what();
         EXPECT_EQ(textured->size, 1);
         EXPECT_EQ(textured->base_size, 1);
-        EXPECT_EQ(textured->color, Color::palette_white);
+        EXPECT_EQ(textured->color, Color::PALETTE_WHITE);
         EXPECT_EQ(textured->velocity, Vec2F(2, -5));
         EXPECT_EQ(textured->final_velocity, textured->velocity);
         EXPECT_TRUE(textured->collides_foreground);
@@ -301,7 +301,7 @@ const GameTestRegistration
                               EXPECT_FLOAT_EQ(samples[0].position[0], 99.5f + clamped);
                               EXPECT_FLOAT_EQ(samples[0].rotation, 4 * clamped);
                               EXPECT_EQ(samples[0].light,
-                                        Color::palette_white.mix(logical_light, clamped));
+                                        Color::PALETTE_WHITE.mix(logical_light, clamped));
                               EXPECT_EQ(samples.data(), allocation);
                               EXPECT_EQ(samples.capacity(), capacity);
                               EXPECT_EQ(manager.particles()[0].position, logical_position);

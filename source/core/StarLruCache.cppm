@@ -74,44 +74,44 @@ public:
     using mapped_type = typename Storage::mapped_type;
 
     explicit LruCacheBase(std::size_t capacity = 256)
-        : m_capacity(std::max(capacity, std::size_t{1})) {
-        trim_to(m_capacity);
+        : capacity_(std::max(capacity, std::size_t{1})) {
+        trim_to_(capacity_);
     }
 
     // At least one slot keeps a newly produced value alive until the next mutation.
     std::size_t capacity() const noexcept {
-        return m_capacity;
+        return capacity_;
     }
     void set_capacity(std::size_t capacity) {
-        m_capacity = std::max(capacity, std::size_t{1});
-        trim_to(m_capacity);
+        capacity_ = std::max(capacity, std::size_t{1});
+        trim_to_(capacity_);
     }
 
     std::size_t size() const {
-        return m_map.size();
+        return map_.size();
     }
     List<key_type> keys() const
     requires std::constructible_from<key_type, key_type const&>
     {
-        return m_map.keys();
+        return map_.keys();
     }
     List<mapped_type> values() const
     requires std::constructible_from<mapped_type, mapped_type const&>
     {
-        return m_map.values();
+        return map_.values();
     }
 
     // A mutable lookup touches MRU; const lookup only observes the entry.
     std::optional<std::reference_wrapper<mapped_type>> find_ref(key_type const& key) {
-        auto position = m_map.find(key);
-        if (position == m_map.end())
+        auto position = map_.find(key);
+        if (position == map_.end())
             return std::nullopt;
-        m_map.move_to_back(position);
+        map_.move_to_back(position);
         return std::ref(position->second);
     }
 
     std::optional<std::reference_wrapper<mapped_type const>> find_ref(key_type const& key) const {
-        return m_map.find_ref(key);
+        return map_.find_ref(key);
     }
 
     // Upsert does not evict: callers may retain a reference across another insertion.
@@ -119,23 +119,23 @@ public:
     requires std::is_assignable_v<mapped_type&, mapped_type&&>
     {
         // Keep duplicate updates off the allocation-capable insertion path.
-        auto position = m_map.find(key);
-        if (position == m_map.end()) {
-            m_map.try_emplace(key, std::move(value));
+        auto position = map_.find(key);
+        if (position == map_.end()) {
+            map_.try_emplace(key, std::move(value));
         } else {
             position->second = std::move(value);
-            m_map.move_to_back(position);
+            map_.move_to_back(position);
         }
     }
 
     bool erase(key_type const& key) {
-        return m_map.erase(key) != 0;
+        return map_.erase(key) != 0;
     }
 
     template <typename Filter>
     requires cache_filter<Filter, key_type, mapped_type>
     void erase_if(Filter&& filter) {
-        Star::erase_if(m_map, [&filter](typename Storage::value_type& entry) {
+        Star::erase_if(map_, [&filter](typename Storage::value_type& entry) {
             return std::invoke(filter, entry.first, entry.second);
         });
     }
@@ -144,14 +144,14 @@ public:
     requires cache_producer<Producer, key_type, mapped_type>
     [[nodiscard]] std::expected<std::reference_wrapper<mapped_type>, StarException>
     get(key_type const& key, Producer&& producer) {
-        auto position = m_map.find(key);
-        if (position != m_map.end()) {
-            m_map.move_to_back(position);
+        auto position = map_.find(key);
+        if (position != map_.end()) {
+            map_.move_to_back(position);
             return std::ref(position->second);
         }
 
         // Failure is not transactional: eviction precedes checking/calling the producer.
-        trim_to(m_capacity - 1);
+        trim_to_(capacity_ - 1);
         if constexpr (!std::is_function_v<std::remove_reference_t<Producer>> &&
                       requires { producer == nullptr; }) {
             if (producer == nullptr)
@@ -162,25 +162,25 @@ public:
             auto value = std::invoke(producer, key);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            position = m_map.try_emplace(key, std::move(*value)).first;
+            position = map_.try_emplace(key, std::move(*value)).first;
         } else {
-            position = m_map.try_emplace(key, std::invoke(producer, key)).first;
+            position = map_.try_emplace(key, std::invoke(producer, key)).first;
         }
         // A producer may have inserted this key while the initial miss was in flight.
         return std::ref(position->second);
     }
 
     void clear() {
-        m_map.clear();
+        map_.clear();
     }
 private:
-    void trim_to(std::size_t limit) {
-        while (m_map.size() > limit)
-            m_map.erase(m_map.begin());
+    void trim_to_(std::size_t limit) {
+        while (map_.size() > limit)
+            map_.erase(map_.begin());
     }
 
-    Storage m_map;
-    std::size_t m_capacity;
+    Storage map_;
+    std::size_t capacity_;
 };
 
 template <typename Key, cache_value Value, typename Compare = std::less<Key>,

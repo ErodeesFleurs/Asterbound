@@ -854,7 +854,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config(Json config,
         }
         light.x_position.set(light_position[0]);
         light.y_position.set(light_position[1]);
-        Color color = Color::palette_white;
+        Color color = Color::PALETTE_WHITE;
         auto color_config = light_config.opt("color");
         if (!color_config)
             return std::unexpected(std::move(color_config.error()));
@@ -922,7 +922,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config(Json config,
         auto angle = light_config.get_float("pointAngle", 0.0f);
         if (!angle)
             return std::unexpected(std::move(angle.error()));
-        light.point_angle.set(*angle * Constants::degrees_to_radians);
+        light.point_angle.set(*angle * constants::DEGREES_TO_RADIANS);
         auto point = light_config.get_bool("pointLight", false);
         if (!point)
             return std::unexpected(std::move(point.error()));
@@ -1971,7 +1971,7 @@ NetworkedAnimator::set_light_point_angle(String const& light_name, float angle) 
     auto entry = m_lights.get(light_name);
     if (!entry)
         return std::unexpected(std::move(entry.error()));
-    entry->get().point_angle.set(angle * Constants::degrees_to_radians);
+    entry->get().point_angle.set(angle * constants::DEGREES_TO_RADIANS);
     return {};
 }
 

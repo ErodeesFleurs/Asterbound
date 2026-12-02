@@ -822,7 +822,7 @@ std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Wi
         return std::unexpected(std::move(unavailable_overlay.error()));
     if (auto result = (*item_name)->setText(name); !result)
         return std::unexpected(std::move(result.error()));
-    (*item_name)->setColor(available ? Color::palette_white : Color::palette_gray);
+    (*item_name)->setColor(available ? Color::PALETTE_WHITE : Color::PALETTE_GRAY);
     if (auto result = (*unavailable_overlay)->setVisibility(!available); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -899,8 +899,8 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
         if (auto result = (*count)->setText(Star::format("{}/{}", available_count, required_count));
             !result)
             return std::unexpected(std::move(result.error()));
-        (*count)->setColor(available_count < required_count ? Color::palette_red
-                                                            : Color::palette_green);
+        (*count)->setColor(available_count < required_count ? Color::PALETTE_RED
+                                                            : Color::PALETTE_GREEN);
         auto icon = (*widget)->fetchChild<ItemSlotWidget>("itemIcon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));

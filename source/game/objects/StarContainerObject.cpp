@@ -1184,7 +1184,7 @@ std::expected<void, StarException> ContainerObject::burnContainerContents() {
                                                          item->count());
                     level = std::min(maxLevel, level + fuelSingle * count);
                     auto consumed = item->consume(count);
-                    if constexpr (Star::debug_enabled) {
+                    if constexpr (Star::DEBUG_ENABLED) {
                         Star::star_assert_failed((consumed));
                     }
                     ((void)(consumed));

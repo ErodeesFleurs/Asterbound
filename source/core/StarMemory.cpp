@@ -19,26 +19,25 @@ bool MemoryAllocation::resize(std::size_t size) noexcept {
     if (size == this->size())
         return true;
     if (size == 0) {
-        m_bytes.reset();
-        m_bytes.get_deleter().capacity = 0;
+        bytes_.reset();
+        bytes_.get_deleter().capacity = 0;
         return true;
     }
-    auto previous = m_bytes.release();
+    auto previous = bytes_.release();
     auto allocated = previous ? reallocate(previous, size) : mi_malloc(size);
     if (!allocated) {
-        m_bytes.reset(previous);
+        bytes_.reset(previous);
         return false;
     }
-    m_bytes.get_deleter().capacity = size;
-    m_bytes.reset(static_cast<char*>(allocated));
+    bytes_.get_deleter().capacity = size;
+    bytes_.reset(static_cast<char*>(allocated));
     return true;
 }
 
-void* reallocate_lua_storage(void*, void* ptr, std::size_t old_size,
-                             std::size_t new_size) noexcept {
-    if (new_size != 0)
-        return reallocate(ptr, new_size);
-    mi_free_size(ptr, old_size);
+void* reallocate_lua_storage(void*, void* ptr, std::size_t oldSize, std::size_t newSize) noexcept {
+    if (newSize != 0)
+        return reallocate(ptr, newSize);
+    mi_free_size(ptr, oldSize);
     return nullptr;
 }
 

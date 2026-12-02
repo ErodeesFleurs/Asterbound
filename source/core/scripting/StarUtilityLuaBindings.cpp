@@ -182,8 +182,8 @@ struct LuaUserDataMethods<PerlinF> {
     }
 };
 
-std::expected<String, StarException> LuaBindings::format_lua(String const& format,
-                                                             std::span<LuaValue const> args) {
+std::expected<String, StarException> lua_bindings::format_lua(String const& format,
+                                                              std::span<LuaValue const> args) {
     if (auto valid = format.size(); !valid)
         return std::unexpected(std::move(valid.error()));
     std::string_view rest = format.utf8();
@@ -200,7 +200,7 @@ std::expected<String, StarException> LuaBindings::format_lua(String const& forma
         if (rest.front() == '%')
             output.push_back('%');
         else if (rest.front() == 's') {
-            auto text = print_lua_value(args.empty() ? lua_nil : args.front());
+            auto text = print_lua_value(args.empty() ? LUA_NIL : args.front());
             if (!text)
                 return std::unexpected(std::move(text.error()));
             output.append(text->utf8());
@@ -223,7 +223,7 @@ std::expected<String, StarException> LuaBindings::format_lua(String const& forma
 namespace {
 std::expected<void, StarException> log_message(Logger& logger, LogLevel level, String const& str,
                                                LuaVariadic<LuaValue> const& args) {
-    auto text = LuaBindings::format_lua(str, args);
+    auto text = lua_bindings::format_lua(str, args);
     if (!text)
         return std::unexpected(std::move(text.error()));
     auto logged =
@@ -233,36 +233,36 @@ std::expected<void, StarException> log_message(Logger& logger, LogLevel level, S
     return {};
 }
 
-std::expected<void, StarException> set_log_map(LogMap& log_map, String const& key,
+std::expected<void, StarException> set_log_map(LogMap& logMap, String const& key,
                                                String const& value,
                                                LuaVariadic<LuaValue> const& args) {
-    auto text = LuaBindings::format_lua(value, args);
+    auto text = lua_bindings::format_lua(value, args);
     if (!text)
         return std::unexpected(std::move(text.error()));
-    log_map.set_value(key, std::move(*text));
+    logMap.set_value(key, std::move(*text));
     return {};
 }
 
 std::expected<LuaValue, StarException> interpolate_sin_ease(LuaEngine& engine, double offset,
                                                             LuaValue const& value1,
                                                             LuaValue const& value2) {
-    auto first_number = engine.lua_maybe_to<double>(value1);
-    if (!first_number)
-        return std::unexpected(std::move(first_number.error()));
-    if (*first_number) {
-        auto second_number = engine.lua_to<double>(value2);
-        if (!second_number)
-            return std::unexpected(std::move(second_number.error()));
-        return engine.lua_from(sin_ease(offset, **first_number, *second_number));
+    auto firstNumber = engine.lua_maybe_to<double>(value1);
+    if (!firstNumber)
+        return std::unexpected(std::move(firstNumber.error()));
+    if (*firstNumber) {
+        auto secondNumber = engine.lua_to<double>(value2);
+        if (!secondNumber)
+            return std::unexpected(std::move(secondNumber.error()));
+        return engine.lua_from(sin_ease(offset, **firstNumber, *secondNumber));
     }
 
-    auto first_vector = engine.lua_to<Vec2F>(value1);
-    if (!first_vector)
-        return std::unexpected(std::move(first_vector.error()));
-    auto second_vector = engine.lua_to<Vec2F>(value2);
-    if (!second_vector)
-        return std::unexpected(std::move(second_vector.error()));
-    return engine.lua_from<Vec2F>(sin_ease(offset, *first_vector, *second_vector));
+    auto firstVector = engine.lua_to<Vec2F>(value1);
+    if (!firstVector)
+        return std::unexpected(std::move(firstVector.error()));
+    auto secondVector = engine.lua_to<Vec2F>(value2);
+    if (!secondVector)
+        return std::unexpected(std::move(secondVector.error()));
+    return engine.lua_from<Vec2F>(sin_ease(offset, *firstVector, *secondVector));
 }
 
 std::expected<std::uint64_t, StarException> hash_lua_values(LuaVariadic<LuaValue> const& values) {
@@ -288,17 +288,17 @@ std::expected<std::uint64_t, StarException> hash_lua_values(LuaVariadic<LuaValue
 }  // namespace
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMap& log_map) {
+lua_bindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMap& logMap) {
     LuaCallbacks callbacks;
     if (auto result =
             callbacks.register_callback("buildInfo",
                                         []() -> Json {
-                                            return JsonObject{{"version", base_game_version},
-                                                              {"architecture", target_architecture},
+                                            return JsonObject{{"version", BASE_GAME_VERSION},
+                                                              {"architecture", TARGET_ARCHITECTURE},
                                                               {"product", "Asterbound"},
-                                                              {"productVersion", product_version},
+                                                              {"productVersion", PRODUCT_VERSION},
                                                               {"assetVersion",
-                                                               bundled_assets_version}};
+                                                               BUNDLED_ASSETS_VERSION}};
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -341,9 +341,9 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setLogMap",
-                                                  [&log_map](String const& key, String const& value,
-                                                             LuaVariadic<LuaValue> const& args) {
-                                                      return set_log_map(log_map, key, value, args);
+                                                  [&logMap](String const& key, String const& value,
+                                                            LuaVariadic<LuaValue> const& args) {
+                                                      return set_log_map(logMap, key, value, args);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -392,7 +392,7 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("stripEscapeCodes",
                                                   [](String const& text) {
-                                                      return Text::strip_escape_codes(text);
+                                                      return text::strip_escape_codes(text);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -440,9 +440,9 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
 
     if (auto result =
             callbacks.register_callback("staticRandomI32",
-                                        [](LuaVariadic<LuaValue> const& hash_values)
+                                        [](LuaVariadic<LuaValue> const& hashValues)
                                             -> std::expected<std::int32_t, StarException> {
-                                            auto hash = hash_lua_values(hash_values);
+                                            auto hash = hash_lua_values(hashValues);
                                             if (!hash)
                                                 return std::unexpected(std::move(hash.error()));
                                             return (std::int32_t)*hash;
@@ -453,13 +453,13 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
     if (auto result =
             callbacks.register_callback("staticRandomI32Range",
                                         [](std::int32_t min, std::int32_t max,
-                                           LuaVariadic<LuaValue> const& hash_values)
+                                           LuaVariadic<LuaValue> const& hashValues)
                                             -> std::expected<std::int32_t, StarException> {
                                             if (max < min)
                                                 return std::unexpected(LuaException(
                                                     "Maximum bound in staticRandomI32Range must be "
                                                     ">= minimum bound!"));
-                                            auto hash = hash_lua_values(hash_values);
+                                            auto hash = hash_lua_values(hashValues);
                                             if (!hash)
                                                 return std::unexpected(std::move(hash.error()));
                                             auto width = static_cast<std::uint32_t>(max) -
@@ -474,9 +474,9 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
 
     if (auto result =
             callbacks.register_callback("staticRandomDouble",
-                                        [](LuaVariadic<LuaValue> const& hash_values)
+                                        [](LuaVariadic<LuaValue> const& hashValues)
                                             -> std::expected<double, StarException> {
-                                            auto hash = hash_lua_values(hash_values);
+                                            auto hash = hash_lua_values(hashValues);
                                             if (!hash)
                                                 return std::unexpected(std::move(hash.error()));
                                             return static_random_unit(*hash);
@@ -487,7 +487,7 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
     if (auto result =
             callbacks.register_callback("staticRandomDoubleRange",
                                         [](double min, double max,
-                                           LuaVariadic<LuaValue> const& hash_values)
+                                           LuaVariadic<LuaValue> const& hashValues)
                                             -> std::expected<double, StarException> {
                                             if (max < min)
                                                 return std::unexpected(LuaException(
@@ -497,7 +497,7 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
                                                 return std::unexpected(LuaException(
                                                     "Bounds in staticRandomDoubleRange must be "
                                                     "finite!"));
-                                            auto hash = hash_lua_values(hash_values);
+                                            auto hash = hash_lua_values(hashValues);
                                             if (!hash)
                                                 return std::unexpected(std::move(hash.error()));
                                             return interpolate_static_random_double(min, max,
@@ -508,16 +508,16 @@ LuaBindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMa
 
     if (auto result =
             callbacks.register_callback("millisecondsSinceEpoch",
-                                        []() { return Time::milliseconds_since_epoch(); });
+                                        []() { return time::milliseconds_since_epoch(); });
         !result)
         return std::unexpected(std::move(result.error()));
 
     if (auto result = callbacks.register_callback("monotonicMilliseconds",
-                                                  []() { return Time::monotonic_milliseconds(); });
+                                                  []() { return time::monotonic_milliseconds(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks.register_callback("monotonicTime", []() { return Time::monotonic_time(); });
+            callbacks.register_callback("monotonicTime", []() { return time::monotonic_time(); });
         !result)
         return std::unexpected(std::move(result.error()));
 

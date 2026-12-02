@@ -334,7 +334,7 @@ const GameTestRegistration damage_duplicate_payload(
         fixture.check(!error.is<JsonException>(), "duplicate error precedes malformed payload");
         fixture.check(summary->asset == duplicate_path.utf8(),
                       "duplicate identifies its defining file");
-        fixture.check(summary->asset_provider.contains("damage-catalog-test-provider"),
+        fixture.check(summary->assetProvider.contains("damage-catalog-test-provider"),
                       "duplicate identifies its asset provider");
     });
 
@@ -449,7 +449,7 @@ const GameTestRegistration damage_nested_failures(
                                                  ? "/damage/invalid.damage"
                                                  : "/damage/elementaltypes.config"),
                           "the first failing asset is retained");
-            fixture.check(summary->asset_provider.contains("damage-catalog-test-provider"),
+            fixture.check(summary->assetProvider.contains("damage-catalog-test-provider"),
                           "nested error retains its asset provider");
         }
     });

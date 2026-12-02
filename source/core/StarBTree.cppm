@@ -16,8 +16,8 @@ template <typename Storage>
 concept btree_storage =
     requires(Storage& storage, typename Storage::Pointer pointer, typename Storage::Key key,
              typename Storage::Data data, typename Storage::Index& index,
-             typename Storage::Index const& const_index, typename Storage::Leaf& leaf,
-             typename Storage::Leaf const& const_leaf, std::size_t i,
+             typename Storage::Index const& constIndex, typename Storage::Leaf& leaf,
+             typename Storage::Leaf const& constLeaf, std::size_t i,
              std::optional<typename Storage::Pointer> next) {
         { storage.root_pointer() } -> std::same_as<typename Storage::Pointer>;
         { storage.root_is_leaf() } -> std::same_as<bool>;
@@ -26,16 +26,16 @@ concept btree_storage =
         {
             storage.load_index(pointer)
         } -> std::same_as<std::expected<typename Storage::Index, StarException>>;
-        { storage.index_pointer_count(const_index) } -> std::same_as<std::size_t>;
-        { storage.index_pointer(const_index, i) } -> std::same_as<typename Storage::Pointer>;
+        { storage.index_pointer_count(constIndex) } -> std::same_as<std::size_t>;
+        { storage.index_pointer(constIndex, i) } -> std::same_as<typename Storage::Pointer>;
         { storage.index_update_pointer(index, i, pointer) } -> std::same_as<void>;
         requires std::same_as<
-            std::remove_cvref_t<decltype(storage.index_key_before(const_index, i))>,
+            std::remove_cvref_t<decltype(storage.index_key_before(constIndex, i))>,
             typename Storage::Key>;
         { storage.index_update_key_before(index, i, key) } -> std::same_as<void>;
         { storage.index_erase_before(index, i) } -> std::same_as<void>;
         { storage.index_insert_after(index, i, key, pointer) } -> std::same_as<void>;
-        { storage.index_level(const_index) } -> std::same_as<std::size_t>;
+        { storage.index_level(constIndex) } -> std::same_as<std::size_t>;
         { storage.set_index_level(index, i) } -> std::same_as<void>;
         { storage.index_needs_shift(index) } -> std::same_as<bool>;
         { storage.index_shift(index, key, index) } -> std::same_as<bool>;
@@ -50,14 +50,14 @@ concept btree_storage =
         {
             storage.load_leaf(pointer)
         } -> std::same_as<std::expected<typename Storage::Leaf, StarException>>;
-        { storage.leaf_element_count(const_leaf) } -> std::same_as<std::size_t>;
-        requires std::same_as<std::remove_cvref_t<decltype(storage.leaf_key(const_leaf, i))>,
+        { storage.leaf_element_count(constLeaf) } -> std::same_as<std::size_t>;
+        requires std::same_as<std::remove_cvref_t<decltype(storage.leaf_key(constLeaf, i))>,
                               typename Storage::Key>;
-        requires std::same_as<std::remove_cvref_t<decltype(storage.leaf_data(const_leaf, i))>,
+        requires std::same_as<std::remove_cvref_t<decltype(storage.leaf_data(constLeaf, i))>,
                               typename Storage::Data>;
         { storage.leaf_insert(leaf, i, key, std::move(data)) } -> std::same_as<void>;
         { storage.leaf_erase(leaf, i) } -> std::same_as<void>;
-        { storage.next_leaf(const_leaf) } -> std::same_as<std::optional<typename Storage::Pointer>>;
+        { storage.next_leaf(constLeaf) } -> std::same_as<std::optional<typename Storage::Pointer>>;
         { storage.set_next_leaf(leaf, next) } -> std::same_as<void>;
         { storage.set_next_leaf(leaf, pointer) } -> std::same_as<void>;
         { storage.leaf_needs_shift(leaf) } -> std::same_as<bool>;
@@ -74,7 +74,7 @@ concept btree_storage =
         } -> std::same_as<std::expected<void, StarException>>;
         { std::as_const(key) < std::as_const(key) } -> std::convertible_to<bool>;
         { pointer != storage.root_pointer() } -> std::convertible_to<bool>;
-        { pointer != storage.index_pointer(const_index, i) } -> std::convertible_to<bool>;
+        { pointer != storage.index_pointer(constIndex, i) } -> std::convertible_to<bool>;
     } &&
     std::default_initializable<typename Storage::Key> &&
     std::default_initializable<typename Storage::Data> &&
@@ -116,7 +116,7 @@ public:
 
     template <typename... Args>
     requires std::constructible_from<Storage, Args...>
-    explicit BTree(std::in_place_t, Args&&... args) : m_storage(std::forward<Args>(args)...) {}
+    explicit BTree(std::in_place_t, Args&&... args) : storage_(std::forward<Args>(args)...) {}
 
     [[nodiscard]] std::expected<bool, StarException> contains(Key const& k);
 
@@ -224,101 +224,101 @@ private:
     struct ModifyInfo {
         ModifyInfo(ModifyAction a, DataElement e);
 
-        DataElement target_element;
+        DataElement targetElement;
         ModifyAction action;
         bool found;
         ModifyState state;
 
-        Key new_key;
-        Pointer new_pointer;
+        Key newKey;
+        Pointer newPointer;
     };
 
-    [[nodiscard]] std::expected<bool, StarException> contains(Index const& index, Key const& k);
-    [[nodiscard]] std::expected<bool, StarException> contains(Leaf const& leaf, Key const& k);
+    [[nodiscard]] std::expected<bool, StarException> contains_(Index const& index, Key const& k);
+    [[nodiscard]] std::expected<bool, StarException> contains_(Leaf const& leaf, Key const& k);
 
-    [[nodiscard]] std::expected<std::optional<Data>, StarException> find(Index const& index,
-                                                                         Key const& k);
-    [[nodiscard]] std::expected<std::optional<Data>, StarException> find(Leaf const& leaf,
-                                                                         Key const& k);
-
-    // Returns the highest key for the last leaf we have searched
-    template <typename Visitor>
-    requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-    [[nodiscard]] std::expected<Key, StarException> for_each(Index const& index, Key const& lower,
-                                                             Key const& upper, Visitor&& o);
-    template <typename Visitor>
-    requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-    [[nodiscard]] std::expected<Key, StarException> for_each(Leaf const& leaf, Key const& lower,
-                                                             Key const& upper, Visitor&& o);
+    [[nodiscard]] std::expected<std::optional<Data>, StarException> find_(Index const& index,
+                                                                          Key const& k);
+    [[nodiscard]] std::expected<std::optional<Data>, StarException> find_(Leaf const& leaf,
+                                                                          Key const& k);
 
     // Returns the highest key for the last leaf we have searched
     template <typename Visitor>
     requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-    [[nodiscard]] std::expected<Key, StarException> for_all(Index const& index, Visitor&& o);
+    [[nodiscard]] std::expected<Key, StarException> for_each_(Index const& index, Key const& lower,
+                                                              Key const& upper, Visitor&& o);
     template <typename Visitor>
     requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-    [[nodiscard]] std::expected<Key, StarException> for_all(Leaf const& leaf, Visitor&& o);
+    [[nodiscard]] std::expected<Key, StarException> for_each_(Leaf const& leaf, Key const& lower,
+                                                              Key const& upper, Visitor&& o);
+
+    // Returns the highest key for the last leaf we have searched
+    template <typename Visitor>
+    requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
+    [[nodiscard]] std::expected<Key, StarException> for_all_(Index const& index, Visitor&& o);
+    template <typename Visitor>
+    requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
+    [[nodiscard]] std::expected<Key, StarException> for_all_(Leaf const& leaf, Visitor&& o);
 
     template <typename Visitor, typename ErrorHandler>
     requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data> &&
              btree_error_handler<ErrorHandler>
-    [[nodiscard]] std::expected<void, StarException> recover_all(Index const& index, Visitor&& o,
-                                                                 ErrorHandler&& error);
+    [[nodiscard]] std::expected<void, StarException> recover_all_(Index const& index, Visitor&& o,
+                                                                  ErrorHandler&& error);
     template <typename Visitor, typename ErrorHandler>
     requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data> &&
              btree_error_handler<ErrorHandler>
-    [[nodiscard]] std::expected<void, StarException> recover_all(Leaf const& leaf, Visitor&& o,
-                                                                 ErrorHandler&& error);
+    [[nodiscard]] std::expected<void, StarException> recover_all_(Leaf const& leaf, Visitor&& o,
+                                                                  ErrorHandler&& error);
 
     // Variable size values mean that merges can happen on inserts, so can't
     // split up into insert / erase methods
-    [[nodiscard]] std::expected<void, StarException> modify(Leaf& leaf_node, ModifyInfo& info);
-    [[nodiscard]] std::expected<void, StarException> modify(Index& index_node, ModifyInfo& info);
-    [[nodiscard]] std::expected<bool, StarException> modify(DataElement e, ModifyAction action);
+    [[nodiscard]] std::expected<void, StarException> modify_(Leaf& leafNode, ModifyInfo& info);
+    [[nodiscard]] std::expected<void, StarException> modify_(Index& indexNode, ModifyInfo& info);
+    [[nodiscard]] std::expected<bool, StarException> modify_(DataElement e, ModifyAction action);
 
     // Traverses Indexes down the tree on the left side to get the least valued
     // key that is pointed to by any leaf under this index.  Needed when joining.
-    [[nodiscard]] std::expected<Key, StarException> leftmost_key(Index const& index);
+    [[nodiscard]] std::expected<Key, StarException> leftmost_key_(Index const& index);
 
     template <typename Visitor>
     requires btree_node_visitor<Visitor, typename Storage::Index, typename Storage::Leaf>
-    [[nodiscard]] std::expected<void, StarException> for_all_nodes(Index const& index,
-                                                                   Visitor&& visitor);
+    [[nodiscard]] std::expected<void, StarException> for_all_nodes_(Index const& index,
+                                                                    Visitor&& visitor);
 
-    std::pair<std::size_t, bool> leaf_lower_bound(Leaf const& leaf, Key const& key);
-    std::size_t index_upper_bound(Index const& index, Key const& key);
+    std::pair<std::size_t, bool> leaf_lower_bound_(Leaf const& leaf, Key const& key);
+    std::size_t index_upper_bound_(Index const& index, Key const& key);
 
-    Storage m_storage;
+    Storage storage_;
 };
 
 template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains(Key const& k) {
-    if (m_storage.root_is_leaf()) {
-        auto leaf = m_storage.load_leaf(m_storage.root_pointer());
+    if (storage_.root_is_leaf()) {
+        auto leaf = storage_.load_leaf(storage_.root_pointer());
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        return contains(*leaf, k);
+        return contains_(*leaf, k);
     } else {
-        auto index = m_storage.load_index(m_storage.root_pointer());
+        auto index = storage_.load_index(storage_.root_pointer());
         if (!index)
             return std::unexpected(std::move(index.error()));
-        return contains(*index, k);
+        return contains_(*index, k);
     }
 }
 
 template <btree_storage Storage>
 [[nodiscard]] auto BTree<Storage>::find(Key const& k)
     -> std::expected<std::optional<Data>, StarException> {
-    if (m_storage.root_is_leaf()) {
-        auto leaf = m_storage.load_leaf(m_storage.root_pointer());
+    if (storage_.root_is_leaf()) {
+        auto leaf = storage_.load_leaf(storage_.root_pointer());
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        return find(*leaf, k);
+        return find_(*leaf, k);
     } else {
-        auto index = m_storage.load_index(m_storage.root_pointer());
+        auto index = storage_.load_index(storage_.root_pointer());
         if (!index)
             return std::unexpected(std::move(index.error()));
-        return find(*index, k);
+        return find_(*index, k);
     }
 }
 
@@ -338,19 +338,19 @@ template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
 [[nodiscard]] std::expected<void, StarException>
 BTree<Storage>::for_each(Key const& lower, Key const& upper, Visitor&& visitor) {
-    if (m_storage.root_is_leaf()) {
-        auto root_leaf = m_storage.load_leaf(m_storage.root_pointer());
-        if (!root_leaf)
-            return std::unexpected(std::move(root_leaf.error()));
-        auto visited = for_each((*root_leaf), lower, upper, visitor);
+    if (storage_.root_is_leaf()) {
+        auto rootLeaf = storage_.load_leaf(storage_.root_pointer());
+        if (!rootLeaf)
+            return std::unexpected(std::move(rootLeaf.error()));
+        auto visited = for_each_((*rootLeaf), lower, upper, visitor);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
 
     } else {
-        auto root_index = m_storage.load_index(m_storage.root_pointer());
-        if (!root_index)
-            return std::unexpected(std::move(root_index.error()));
-        auto visited = for_each((*root_index), lower, upper, visitor);
+        auto rootIndex = storage_.load_index(storage_.root_pointer());
+        if (!rootIndex)
+            return std::unexpected(std::move(rootIndex.error()));
+        auto visited = for_each_((*rootIndex), lower, upper, visitor);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
     }
@@ -361,19 +361,19 @@ template <btree_storage Storage>
 template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
 [[nodiscard]] std::expected<void, StarException> BTree<Storage>::for_all(Visitor&& visitor) {
-    if (m_storage.root_is_leaf()) {
-        auto root_leaf = m_storage.load_leaf(m_storage.root_pointer());
-        if (!root_leaf)
-            return std::unexpected(std::move(root_leaf.error()));
-        auto visited = for_all((*root_leaf), visitor);
+    if (storage_.root_is_leaf()) {
+        auto rootLeaf = storage_.load_leaf(storage_.root_pointer());
+        if (!rootLeaf)
+            return std::unexpected(std::move(rootLeaf.error()));
+        auto visited = for_all_((*rootLeaf), visitor);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
 
     } else {
-        auto root_index = m_storage.load_index(m_storage.root_pointer());
-        if (!root_index)
-            return std::unexpected(std::move(root_index.error()));
-        auto visited = for_all((*root_index), visitor);
+        auto rootIndex = storage_.load_index(storage_.root_pointer());
+        if (!rootIndex)
+            return std::unexpected(std::move(rootIndex.error()));
+        auto visited = for_all_((*rootIndex), visitor);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
     }
@@ -386,51 +386,51 @@ requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::
          btree_error_handler<ErrorHandler>
 [[nodiscard]] std::expected<void, StarException> BTree<Storage>::recover_all(Visitor&& visitor,
                                                                              ErrorHandler&& error) {
-    if (m_storage.root_is_leaf()) {
-        auto node = m_storage.load_leaf(m_storage.root_pointer());
+    if (storage_.root_is_leaf()) {
+        auto node = storage_.load_leaf(storage_.root_pointer());
         if (!node) {
             ExceptionDiagnostic const diagnostic(node.error());
             return std::invoke(error, std::string_view("Error loading root index or leaf node"),
                                diagnostic);
         }
-        return recover_all(*node, visitor, error);
+        return recover_all_(*node, visitor, error);
     }
-    auto node = m_storage.load_index(m_storage.root_pointer());
+    auto node = storage_.load_index(storage_.root_pointer());
     if (!node) {
         ExceptionDiagnostic const diagnostic(node.error());
         return std::invoke(error, std::string_view("Error loading root index or leaf node"),
                            diagnostic);
     }
-    return recover_all(*node, visitor, error);
+    return recover_all_(*node, visitor, error);
 }
 
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_node_visitor<Visitor, typename Storage::Index, typename Storage::Leaf>
 [[nodiscard]] std::expected<void, StarException> BTree<Storage>::for_all_nodes(Visitor&& visitor) {
-    if (m_storage.root_is_leaf()) {
-        auto leaf = m_storage.load_leaf(m_storage.root_pointer());
+    if (storage_.root_is_leaf()) {
+        auto leaf = storage_.load_leaf(storage_.root_pointer());
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
         if (auto visited = std::invoke(visitor, std::as_const(*leaf)); !visited)
             return std::unexpected(std::move(visited.error()));
     } else {
-        auto index = m_storage.load_index(m_storage.root_pointer());
+        auto index = storage_.load_index(storage_.root_pointer());
         if (!index)
             return std::unexpected(std::move(index.error()));
-        return for_all_nodes(*index, visitor);
+        return for_all_nodes_(*index, visitor);
     }
     return {};
 }
 
 template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException> BTree<Storage>::insert(Key k, Data data) {
-    return modify(DataElement{std::move(k), std::move(data)}, InsertAction);
+    return modify_(DataElement{std::move(k), std::move(data)}, InsertAction);
 }
 
 template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException> BTree<Storage>::erase(Key k) {
-    return modify(DataElement{std::move(k), Data()}, EraseAction);
+    return modify_(DataElement{std::move(k), Data()}, EraseAction);
 }
 
 template <btree_storage Storage>
@@ -482,22 +482,22 @@ template <btree_storage Storage>
 
 template <btree_storage Storage>
 [[nodiscard]] std::expected<std::uint32_t, StarException> BTree<Storage>::index_levels() {
-    if (m_storage.root_is_leaf()) {
+    if (storage_.root_is_leaf()) {
         return 0;
     } else {
-        auto root_index = m_storage.load_index(m_storage.root_pointer());
-        if (!root_index)
-            return std::unexpected(std::move(root_index.error()));
-        return m_storage.index_level((*root_index)) + 1;
+        auto rootIndex = storage_.load_index(storage_.root_pointer());
+        if (!rootIndex)
+            return std::unexpected(std::move(rootIndex.error()));
+        return storage_.index_level((*rootIndex)) + 1;
     }
 }
 
 template <btree_storage Storage>
 [[nodiscard]] std::expected<void, StarException> BTree<Storage>::create_new_root() {
-    auto root_pointer = m_storage.store_leaf(m_storage.create_leaf());
-    if (!root_pointer)
-        return std::unexpected(std::move(root_pointer.error()));
-    return m_storage.set_new_root(*root_pointer, true);
+    auto rootPointer = storage_.store_leaf(storage_.create_leaf());
+    if (!rootPointer)
+        return std::unexpected(std::move(rootPointer.error()));
+    return storage_.set_new_root(*rootPointer, true);
 }
 
 template <btree_storage Storage>
@@ -516,7 +516,7 @@ BTree<Storage>::RecordCounter::operator()(Index const&) {
 template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException>
 BTree<Storage>::RecordCounter::operator()(Leaf const& leaf) {
-    count += parent.m_storage.leaf_element_count(leaf);
+    count += parent.storage_.leaf_element_count(leaf);
     return true;
 }
 
@@ -524,7 +524,7 @@ template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException>
 BTree<Storage>::IndexCounter::operator()(Index const& index) {
     ++count;
-    if (parent.m_storage.index_level(index) == 0) {
+    if (parent.storage_.index_level(index) == 0) {
         return false;
     } else {
         return true;
@@ -540,9 +540,9 @@ BTree<Storage>::IndexCounter::operator()(Leaf const&) {
 template <btree_storage Storage>
 [[nodiscard]] std::expected<bool, StarException>
 BTree<Storage>::LeafCounter::operator()(Index const& index) {
-    if (parent.m_storage.index_level(index) == 0) {
+    if (parent.storage_.index_level(index) == 0) {
 
-        count += parent.m_storage.index_pointer_count(index);
+        count += parent.storage_.index_pointer_count(index);
         return false;
     } else {
 
@@ -559,58 +559,58 @@ BTree<Storage>::LeafCounter::operator()(Leaf const&) {
 
 template <btree_storage Storage>
 BTree<Storage>::ModifyInfo::ModifyInfo(ModifyAction a, DataElement e)
-    : target_element(std::move(e)),
+    : targetElement(std::move(e)),
       action(a) {
     found = false;
     state = Done;
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains(Index const& index,
-                                                                          Key const& k) {
-    std::size_t i = index_upper_bound(index, k);
-    if (m_storage.index_level(index) == 0) {
-        auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains_(Index const& index,
+                                                                           Key const& k) {
+    std::size_t i = index_upper_bound_(index, k);
+    if (storage_.index_level(index) == 0) {
+        auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        return contains(*leaf, k);
+        return contains_(*leaf, k);
     } else {
-        auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-        if (!child_index)
-            return std::unexpected(std::move(child_index.error()));
-        return contains(*child_index, k);
+        auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+        if (!childIndex)
+            return std::unexpected(std::move(childIndex.error()));
+        return contains_(*childIndex, k);
     }
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains(Leaf const& leaf,
-                                                                          Key const& k) {
-    return leaf_lower_bound(leaf, k).second;
+[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains_(Leaf const& leaf,
+                                                                           Key const& k) {
+    return leaf_lower_bound_(leaf, k).second;
 }
 
 template <btree_storage Storage>
-[[nodiscard]] auto BTree<Storage>::find(Index const& index, Key const& k)
+[[nodiscard]] auto BTree<Storage>::find_(Index const& index, Key const& k)
     -> std::expected<std::optional<Data>, StarException> {
-    std::size_t i = index_upper_bound(index, k);
-    if (m_storage.index_level(index) == 0) {
-        auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+    std::size_t i = index_upper_bound_(index, k);
+    if (storage_.index_level(index) == 0) {
+        auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        return find(*leaf, k);
+        return find_(*leaf, k);
     } else {
-        auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-        if (!child_index)
-            return std::unexpected(std::move(child_index.error()));
-        return find(*child_index, k);
+        auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+        if (!childIndex)
+            return std::unexpected(std::move(childIndex.error()));
+        return find_(*childIndex, k);
     }
 }
 
 template <btree_storage Storage>
-[[nodiscard]] auto BTree<Storage>::find(Leaf const& leaf, Key const& k)
+[[nodiscard]] auto BTree<Storage>::find_(Leaf const& leaf, Key const& k)
     -> std::expected<std::optional<Data>, StarException> {
-    std::pair<std::size_t, bool> res = leaf_lower_bound(leaf, k);
+    std::pair<std::size_t, bool> res = leaf_lower_bound_(leaf, k);
     if (res.second) {
-        return std::optional<Data>(std::in_place, m_storage.leaf_data(leaf, res.first));
+        return std::optional<Data>(std::in_place, storage_.leaf_data(leaf, res.first));
     } else {
         return {};
     }
@@ -619,168 +619,168 @@ template <btree_storage Storage>
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-[[nodiscard]] auto BTree<Storage>::for_each(Index const& index, Key const& lower, Key const& upper,
-                                            Visitor&& o) -> std::expected<Key, StarException> {
-    std::size_t i = index_upper_bound(index, lower);
-    Key last_key;
+[[nodiscard]] auto BTree<Storage>::for_each_(Index const& index, Key const& lower, Key const& upper,
+                                             Visitor&& o) -> std::expected<Key, StarException> {
+    std::size_t i = index_upper_bound_(index, lower);
+    Key lastKey;
 
-    if (m_storage.index_level(index) == 0) {
-        auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+    if (storage_.index_level(index) == 0) {
+        auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        auto visited = for_each((*leaf), lower, upper, o);
+        auto visited = for_each_((*leaf), lower, upper, o);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
-        last_key = std::move(*visited);
+        lastKey = std::move(*visited);
     } else {
-        auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-        if (!child_index)
-            return std::unexpected(std::move(child_index.error()));
-        auto visited = for_each((*child_index), lower, upper, o);
+        auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+        if (!childIndex)
+            return std::unexpected(std::move(childIndex.error()));
+        auto visited = for_each_((*childIndex), lower, upper, o);
         if (!visited)
             return std::unexpected(std::move(visited.error()));
-        last_key = std::move(*visited);
+        lastKey = std::move(*visited);
     }
 
-    if (!(last_key < upper)) {
-        return last_key;
+    if (!(lastKey < upper)) {
+        return lastKey;
     }
 
-    while (i < m_storage.index_pointer_count(index) - 1) {
+    while (i < storage_.index_pointer_count(index) - 1) {
 
         ++i;
 
-        // We're visiting the right side of the key, so if last_key >=
+        // We're visiting the right side of the key, so if lastKey >=
         // index_key_before(index, i), we have already visited this node via next_leaf
         // pointers, so skip it.
-        if (!(last_key < m_storage.index_key_before(index, i))) {
+        if (!(lastKey < storage_.index_key_before(index, i))) {
             continue;
         }
 
-        if (m_storage.index_level(index) == 0) {
-            auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+        if (storage_.index_level(index) == 0) {
+            auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
             if (!leaf)
                 return std::unexpected(std::move(leaf.error()));
-            auto visited = for_each((*leaf), lower, upper, o);
+            auto visited = for_each_((*leaf), lower, upper, o);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
-            last_key = std::move(*visited);
+            lastKey = std::move(*visited);
         } else {
-            auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-            if (!child_index)
-                return std::unexpected(std::move(child_index.error()));
-            auto visited = for_each((*child_index), lower, upper, o);
+            auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+            if (!childIndex)
+                return std::unexpected(std::move(childIndex.error()));
+            auto visited = for_each_((*childIndex), lower, upper, o);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
-            last_key = std::move(*visited);
+            lastKey = std::move(*visited);
         }
 
-        if (!(last_key < upper)) {
+        if (!(lastKey < upper)) {
             break;
         }
     }
 
-    return last_key;
+    return lastKey;
 }
 
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-[[nodiscard]] auto BTree<Storage>::for_each(Leaf const& leaf, Key const& lower, Key const& upper,
-                                            Visitor&& o) -> std::expected<Key, StarException> {
-    if (m_storage.leaf_element_count(leaf) == 0) {
+[[nodiscard]] auto BTree<Storage>::for_each_(Leaf const& leaf, Key const& lower, Key const& upper,
+                                             Visitor&& o) -> std::expected<Key, StarException> {
+    if (storage_.leaf_element_count(leaf) == 0) {
         return Key();
     }
 
-    std::size_t lower_index = leaf_lower_bound(leaf, lower).first;
+    std::size_t lowerIndex = leaf_lower_bound_(leaf, lower).first;
 
-    for (std::size_t i = lower_index; i != m_storage.leaf_element_count(leaf); ++i) {
+    for (std::size_t i = lowerIndex; i != storage_.leaf_element_count(leaf); ++i) {
 
-        decltype(auto) current_key = m_storage.leaf_key(leaf, i);
-        auto const& key = current_key;
+        decltype(auto) currentKey = storage_.leaf_key(leaf, i);
+        auto const& key = currentKey;
         if (!(key < lower)) {
 
             if (key < upper) {
-                auto const& data = m_storage.leaf_data(leaf, i);
+                auto const& data = storage_.leaf_data(leaf, i);
                 if (auto visited = std::invoke(o, key, data); !visited)
                     return std::unexpected(std::move(visited.error()));
             } else {
-                return Key(std::forward<decltype(current_key)>(current_key));
+                return Key(std::forward<decltype(currentKey)>(currentKey));
             }
         }
     }
 
-    if (auto next_leaf_pointer = m_storage.next_leaf(leaf)) {
-        auto next_leaf = m_storage.load_leaf(*next_leaf_pointer);
-        if (!next_leaf)
-            return std::unexpected(std::move(next_leaf.error()));
-        return for_each(*next_leaf, lower, upper, o);
+    if (auto nextLeafPointer = storage_.next_leaf(leaf)) {
+        auto nextLeaf = storage_.load_leaf(*nextLeafPointer);
+        if (!nextLeaf)
+            return std::unexpected(std::move(nextLeaf.error()));
+        return for_each_(*nextLeaf, lower, upper, o);
     } else {
-        return m_storage.leaf_key(leaf, m_storage.leaf_element_count(leaf) - 1);
+        return storage_.leaf_key(leaf, storage_.leaf_element_count(leaf) - 1);
     }
 }
 
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-[[nodiscard]] auto BTree<Storage>::for_all(Index const& index, Visitor&& o)
+[[nodiscard]] auto BTree<Storage>::for_all_(Index const& index, Visitor&& o)
     -> std::expected<Key, StarException> {
-    Key last_key;
-    for (std::size_t i = 0; i < m_storage.index_pointer_count(index); ++i) {
+    Key lastKey;
+    for (std::size_t i = 0; i < storage_.index_pointer_count(index); ++i) {
 
-        // If we're to the right of a given key, but last_key >= this key, then we
+        // If we're to the right of a given key, but lastKey >= this key, then we
         // must have already visited this node via next_leaf pointers, so we can
         // skip it.
-        if (i > 0 && !(last_key < m_storage.index_key_before(index, i))) {
+        if (i > 0 && !(lastKey < storage_.index_key_before(index, i))) {
             continue;
         }
 
-        if (m_storage.index_level(index) == 0) {
-            auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+        if (storage_.index_level(index) == 0) {
+            auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
             if (!leaf)
                 return std::unexpected(std::move(leaf.error()));
-            auto visited = for_all((*leaf), o);
+            auto visited = for_all_((*leaf), o);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
-            last_key = std::move(*visited);
+            lastKey = std::move(*visited);
         } else {
-            auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-            if (!child_index)
-                return std::unexpected(std::move(child_index.error()));
-            auto visited = for_all((*child_index), o);
+            auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+            if (!childIndex)
+                return std::unexpected(std::move(childIndex.error()));
+            auto visited = for_all_((*childIndex), o);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
-            last_key = std::move(*visited);
+            lastKey = std::move(*visited);
         }
     }
 
-    return last_key;
+    return lastKey;
 }
 
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data>
-[[nodiscard]] auto BTree<Storage>::for_all(Leaf const& leaf, Visitor&& o)
+[[nodiscard]] auto BTree<Storage>::for_all_(Leaf const& leaf, Visitor&& o)
     -> std::expected<Key, StarException> {
-    if (m_storage.leaf_element_count(leaf) == 0) {
+    if (storage_.leaf_element_count(leaf) == 0) {
         return Key();
     }
 
-    for (std::size_t i = 0; i != m_storage.leaf_element_count(leaf); ++i) {
+    for (std::size_t i = 0; i != storage_.leaf_element_count(leaf); ++i) {
 
-        auto const& key = m_storage.leaf_key(leaf, i);
-        auto const& data = m_storage.leaf_data(leaf, i);
+        auto const& key = storage_.leaf_key(leaf, i);
+        auto const& data = storage_.leaf_data(leaf, i);
         if (auto visited = std::invoke(o, key, data); !visited)
             return std::unexpected(std::move(visited.error()));
     }
 
-    if (auto next_leaf_pointer = m_storage.next_leaf(leaf)) {
-        auto next_leaf = m_storage.load_leaf(*next_leaf_pointer);
-        if (!next_leaf)
-            return std::unexpected(std::move(next_leaf.error()));
-        return for_all(*next_leaf, o);
+    if (auto nextLeafPointer = storage_.next_leaf(leaf)) {
+        auto nextLeaf = storage_.load_leaf(*nextLeafPointer);
+        if (!nextLeaf)
+            return std::unexpected(std::move(nextLeaf.error()));
+        return for_all_(*nextLeaf, o);
     } else {
-        return m_storage.leaf_key(leaf, m_storage.leaf_element_count(leaf) - 1);
+        return storage_.leaf_key(leaf, storage_.leaf_element_count(leaf) - 1);
     }
 }
 
@@ -789,10 +789,10 @@ template <typename Visitor, typename ErrorHandler>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data> &&
          btree_error_handler<ErrorHandler>
 [[nodiscard]] std::expected<void, StarException>
-BTree<Storage>::recover_all(Index const& index, Visitor&& visitor, ErrorHandler&& error) {
-    for (std::size_t i = 0; i < m_storage.index_pointer_count(index); ++i) {
-        if (m_storage.index_level(index) == 0) {
-            auto node = m_storage.load_leaf(m_storage.index_pointer(index, i));
+BTree<Storage>::recover_all_(Index const& index, Visitor&& visitor, ErrorHandler&& error) {
+    for (std::size_t i = 0; i < storage_.index_pointer_count(index); ++i) {
+        if (storage_.index_level(index) == 0) {
+            auto node = storage_.load_leaf(storage_.index_pointer(index, i));
             if (!node) {
                 ExceptionDiagnostic const diagnostic(node.error());
                 auto reported =
@@ -801,11 +801,11 @@ BTree<Storage>::recover_all(Index const& index, Visitor&& visitor, ErrorHandler&
                     return std::unexpected(std::move(reported.error()));
                 continue;
             }
-            auto recovered = recover_all(*node, visitor, error);
+            auto recovered = recover_all_(*node, visitor, error);
             if (!recovered)
                 return std::unexpected(std::move(recovered.error()));
         } else {
-            auto node = m_storage.load_index(m_storage.index_pointer(index, i));
+            auto node = storage_.load_index(storage_.index_pointer(index, i));
             if (!node) {
                 ExceptionDiagnostic const diagnostic(node.error());
                 auto reported =
@@ -814,7 +814,7 @@ BTree<Storage>::recover_all(Index const& index, Visitor&& visitor, ErrorHandler&
                     return std::unexpected(std::move(reported.error()));
                 continue;
             }
-            auto recovered = recover_all(*node, visitor, error);
+            auto recovered = recover_all_(*node, visitor, error);
             if (!recovered)
                 return std::unexpected(std::move(recovered.error()));
         }
@@ -827,10 +827,10 @@ template <typename Visitor, typename ErrorHandler>
 requires btree_record_visitor<Visitor, typename Storage::Key, typename Storage::Data> &&
          btree_error_handler<ErrorHandler>
 [[nodiscard]] std::expected<void, StarException>
-BTree<Storage>::recover_all(Leaf const& leaf, Visitor&& visitor, ErrorHandler&& error) {
-    for (std::size_t i = 0; i != m_storage.leaf_element_count(leaf); ++i) {
-        auto const& key = m_storage.leaf_key(leaf, i);
-        auto const& data = m_storage.leaf_data(leaf, i);
+BTree<Storage>::recover_all_(Leaf const& leaf, Visitor&& visitor, ErrorHandler&& error) {
+    for (std::size_t i = 0; i != storage_.leaf_element_count(leaf); ++i) {
+        auto const& key = storage_.leaf_key(leaf, i);
+        auto const& data = storage_.leaf_data(leaf, i);
         auto visited = std::invoke(visitor, key, data);
         if (!visited) {
             ExceptionDiagnostic const diagnostic(visited.error());
@@ -841,16 +841,16 @@ BTree<Storage>::recover_all(Leaf const& leaf, Visitor&& visitor, ErrorHandler&& 
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<void, StarException> BTree<Storage>::modify(Leaf& leaf_node,
-                                                                        ModifyInfo& info) {
+[[nodiscard]] std::expected<void, StarException> BTree<Storage>::modify_(Leaf& leafNode,
+                                                                         ModifyInfo& info) {
     info.state = Done;
 
-    std::pair<std::size_t, bool> res = leaf_lower_bound(leaf_node, info.target_element.key);
+    std::pair<std::size_t, bool> res = leaf_lower_bound_(leafNode, info.targetElement.key);
     std::size_t i = res.first;
     if (res.second) {
 
         info.found = true;
-        m_storage.leaf_erase(leaf_node, i);
+        storage_.leaf_erase(leafNode, i);
     }
 
     // No change necessary.
@@ -859,24 +859,24 @@ template <btree_storage Storage>
     }
 
     if (info.action == InsertAction) {
-        m_storage.leaf_insert(leaf_node, i, info.target_element.key,
-                              std::move(info.target_element.data));
+        storage_.leaf_insert(leafNode, i, info.targetElement.key,
+                             std::move(info.targetElement.data));
     }
 
-    auto split_result = m_storage.leaf_split(leaf_node);
-    if (split_result) {
+    auto splitResult = storage_.leaf_split(leafNode);
+    if (splitResult) {
 
-        m_storage.set_next_leaf(*split_result, m_storage.next_leaf(leaf_node));
-        info.new_key = m_storage.leaf_key(*split_result, 0);
-        auto stored_leaf = m_storage.store_leaf(std::move(*split_result));
-        if (!stored_leaf)
-            return std::unexpected(std::move(stored_leaf.error()));
-        info.new_pointer = std::move(*stored_leaf);
+        storage_.set_next_leaf(*splitResult, storage_.next_leaf(leafNode));
+        info.newKey = storage_.leaf_key(*splitResult, 0);
+        auto storedLeaf = storage_.store_leaf(std::move(*splitResult));
+        if (!storedLeaf)
+            return std::unexpected(std::move(storedLeaf.error()));
+        info.newPointer = std::move(*storedLeaf);
 
-        m_storage.set_next_leaf(leaf_node, info.new_pointer);
+        storage_.set_next_leaf(leafNode, info.newPointer);
         info.state = LeafSplit;
     } else {
-        if (m_storage.leaf_needs_shift(leaf_node)) {
+        if (storage_.leaf_needs_shift(leafNode)) {
 
             info.state = LeafNeedsJoin;
         } else {
@@ -888,30 +888,30 @@ template <btree_storage Storage>
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<void, StarException> BTree<Storage>::modify(Index& index_node,
-                                                                        ModifyInfo& info) {
-    std::size_t i = index_upper_bound(index_node, info.target_element.key);
-    Pointer next_pointer = m_storage.index_pointer(index_node, i);
+[[nodiscard]] std::expected<void, StarException> BTree<Storage>::modify_(Index& indexNode,
+                                                                         ModifyInfo& info) {
+    std::size_t i = index_upper_bound_(indexNode, info.targetElement.key);
+    Pointer nextPointer = storage_.index_pointer(indexNode, i);
 
-    Leaf lower_leaf;
-    Index lower_index;
-    if (m_storage.index_level(index_node) == 0) {
+    Leaf lowerLeaf;
+    Index lowerIndex;
+    if (storage_.index_level(indexNode) == 0) {
 
-        auto loaded_leaf = m_storage.load_leaf(next_pointer);
-        if (!loaded_leaf)
-            return std::unexpected(std::move(loaded_leaf.error()));
-        lower_leaf = std::move(*loaded_leaf);
-        auto modified = modify(lower_leaf, info);
+        auto loadedLeaf = storage_.load_leaf(nextPointer);
+        if (!loadedLeaf)
+            return std::unexpected(std::move(loadedLeaf.error()));
+        lowerLeaf = std::move(*loadedLeaf);
+        auto modified = modify_(lowerLeaf, info);
         if (!modified)
             return std::unexpected(std::move(modified.error()));
 
     } else {
 
-        auto loaded_index = m_storage.load_index(next_pointer);
-        if (!loaded_index)
-            return std::unexpected(std::move(loaded_index.error()));
-        lower_index = std::move(*loaded_index);
-        auto modified = modify(lower_index, info);
+        auto loadedIndex = storage_.load_index(nextPointer);
+        if (!loadedIndex)
+            return std::unexpected(std::move(loadedIndex.error()));
+        lowerIndex = std::move(*loadedIndex);
+        auto modified = modify_(lowerIndex, info);
         if (!modified)
             return std::unexpected(std::move(modified.error()));
     }
@@ -920,11 +920,11 @@ template <btree_storage Storage>
         return {};
     }
 
-    bool self_updated = false;
+    bool selfUpdated = false;
 
     std::size_t left = 0;
     std::size_t right = 0;
-    if (i != 0 && i == m_storage.index_pointer_count(index_node) - 1) {
+    if (i != 0 && i == storage_.index_pointer_count(indexNode) - 1) {
 
         left = i - 1;
         right = i;
@@ -936,66 +936,66 @@ template <btree_storage Storage>
 
     if (info.state == LeafNeedsJoin) {
 
-        if (m_storage.index_pointer_count(index_node) < 2) {
+        if (storage_.index_pointer_count(indexNode) < 2) {
 
             // Don't have enough leaves to join, just do the pending update.
             info.state = LeafNeedsUpdate;
         } else {
 
-            auto sibling_leaf =
-                m_storage.load_leaf(m_storage.index_pointer(index_node, left == i ? right : left));
-            if (!sibling_leaf)
-                return std::unexpected(std::move(sibling_leaf.error()));
+            auto siblingLeaf =
+                storage_.load_leaf(storage_.index_pointer(indexNode, left == i ? right : left));
+            if (!siblingLeaf)
+                return std::unexpected(std::move(siblingLeaf.error()));
 
-            Leaf& left_leaf = left == i ? lower_leaf : *sibling_leaf;
-            Leaf& right_leaf = left == i ? *sibling_leaf : lower_leaf;
+            Leaf& leftLeaf = left == i ? lowerLeaf : *siblingLeaf;
+            Leaf& rightLeaf = left == i ? *siblingLeaf : lowerLeaf;
 
-            if (!m_storage.leaf_shift(left_leaf, right_leaf)) {
+            if (!storage_.leaf_shift(leftLeaf, rightLeaf)) {
 
                 // Leaves not modified, just do the pending update.
                 info.state = LeafNeedsUpdate;
             } else {
-                if (m_storage.leaf_element_count(right_leaf) == 0) {
+                if (storage_.leaf_element_count(rightLeaf) == 0) {
 
                     // Leaves merged.
-                    m_storage.set_next_leaf(left_leaf, m_storage.next_leaf(right_leaf));
-                    auto deleted_leaf = m_storage.delete_leaf(std::move(right_leaf));
-                    if (!deleted_leaf)
-                        return std::unexpected(std::move(deleted_leaf.error()));
+                    storage_.set_next_leaf(leftLeaf, storage_.next_leaf(rightLeaf));
+                    auto deletedLeaf = storage_.delete_leaf(std::move(rightLeaf));
+                    if (!deletedLeaf)
+                        return std::unexpected(std::move(deletedLeaf.error()));
 
                     // Replace two sibling pointer elements with one pointing to merged
                     // leaf.
                     if (left != 0) {
-                        m_storage.index_update_key_before(index_node, left,
-                                                          m_storage.leaf_key(left_leaf, 0));
+                        storage_.index_update_key_before(indexNode, left,
+                                                         storage_.leaf_key(leftLeaf, 0));
                     }
 
-                    auto stored_left_leaf = m_storage.store_leaf(std::move(left_leaf));
-                    if (!stored_left_leaf)
-                        return std::unexpected(std::move(stored_left_leaf.error()));
-                    m_storage.index_update_pointer(index_node, left, (*stored_left_leaf));
-                    m_storage.index_erase_before(index_node, right);
+                    auto storedLeftLeaf = storage_.store_leaf(std::move(leftLeaf));
+                    if (!storedLeftLeaf)
+                        return std::unexpected(std::move(storedLeftLeaf.error()));
+                    storage_.index_update_pointer(indexNode, left, (*storedLeftLeaf));
+                    storage_.index_erase_before(indexNode, right);
 
-                    self_updated = true;
+                    selfUpdated = true;
                 } else {
 
                     // Leaves shifted.
-                    auto stored_left_leaf = m_storage.store_leaf(std::move(left_leaf));
-                    if (!stored_left_leaf)
-                        return std::unexpected(std::move(stored_left_leaf.error()));
-                    m_storage.index_update_pointer(index_node, left, (*stored_left_leaf));
+                    auto storedLeftLeaf = storage_.store_leaf(std::move(leftLeaf));
+                    if (!storedLeftLeaf)
+                        return std::unexpected(std::move(storedLeftLeaf.error()));
+                    storage_.index_update_pointer(indexNode, left, (*storedLeftLeaf));
 
                     // Right leaf first key changes on shift, so always need to update
                     // left index node.
-                    m_storage.index_update_key_before(index_node, right,
-                                                      m_storage.leaf_key(right_leaf, 0));
+                    storage_.index_update_key_before(indexNode, right,
+                                                     storage_.leaf_key(rightLeaf, 0));
 
-                    auto stored_right_leaf = m_storage.store_leaf(std::move(right_leaf));
-                    if (!stored_right_leaf)
-                        return std::unexpected(std::move(stored_right_leaf.error()));
-                    m_storage.index_update_pointer(index_node, right, (*stored_right_leaf));
+                    auto storedRightLeaf = storage_.store_leaf(std::move(rightLeaf));
+                    if (!storedRightLeaf)
+                        return std::unexpected(std::move(storedRightLeaf.error()));
+                    storage_.index_update_pointer(indexNode, right, (*storedRightLeaf));
 
-                    self_updated = true;
+                    selfUpdated = true;
                 }
             }
         }
@@ -1003,70 +1003,70 @@ template <btree_storage Storage>
 
     if (info.state == IndexNeedsJoin) {
 
-        if (m_storage.index_pointer_count(index_node) < 2) {
+        if (storage_.index_pointer_count(indexNode) < 2) {
 
             // Don't have enough indexes to join, just do the pending update.
             info.state = IndexNeedsUpdate;
         } else {
 
-            auto sibling_index =
-                m_storage.load_index(m_storage.index_pointer(index_node, left == i ? right : left));
-            if (!sibling_index)
-                return std::unexpected(std::move(sibling_index.error()));
+            auto siblingIndex =
+                storage_.load_index(storage_.index_pointer(indexNode, left == i ? right : left));
+            if (!siblingIndex)
+                return std::unexpected(std::move(siblingIndex.error()));
 
-            Index& left_index = left == i ? lower_index : *sibling_index;
-            Index& right_index = left == i ? *sibling_index : lower_index;
+            Index& leftIndex = left == i ? lowerIndex : *siblingIndex;
+            Index& rightIndex = left == i ? *siblingIndex : lowerIndex;
 
-            auto right_key = leftmost_key(right_index);
-            if (!right_key)
-                return std::unexpected(std::move(right_key.error()));
-            if (!m_storage.index_shift(left_index, (*right_key), right_index)) {
+            auto rightKey = leftmost_key_(rightIndex);
+            if (!rightKey)
+                return std::unexpected(std::move(rightKey.error()));
+            if (!storage_.index_shift(leftIndex, (*rightKey), rightIndex)) {
 
                 // Indexes not modified, just do the pending update.
                 info.state = IndexNeedsUpdate;
             } else {
-                if (m_storage.index_pointer_count(right_index) == 0) {
+                if (storage_.index_pointer_count(rightIndex) == 0) {
 
                     // Indexes merged.
-                    m_storage.delete_index(std::move(right_index));
+                    storage_.delete_index(std::move(rightIndex));
 
                     // Replace two sibling pointer elements with one pointing to merged
                     // index.
                     if (left != 0) {
-                        auto left_key = leftmost_key(left_index);
-                        if (!left_key)
-                            return std::unexpected(std::move(left_key.error()));
-                        m_storage.index_update_key_before(index_node, left, (*left_key));
+                        auto leftKey = leftmost_key_(leftIndex);
+                        if (!leftKey)
+                            return std::unexpected(std::move(leftKey.error()));
+                        storage_.index_update_key_before(indexNode, left, (*leftKey));
                     }
 
-                    auto stored_left_index = m_storage.store_index(std::move(left_index));
-                    if (!stored_left_index)
-                        return std::unexpected(std::move(stored_left_index.error()));
-                    m_storage.index_update_pointer(index_node, left, (*stored_left_index));
-                    m_storage.index_erase_before(index_node, right);
+                    auto storedLeftIndex = storage_.store_index(std::move(leftIndex));
+                    if (!storedLeftIndex)
+                        return std::unexpected(std::move(storedLeftIndex.error()));
+                    storage_.index_update_pointer(indexNode, left, (*storedLeftIndex));
+                    storage_.index_erase_before(indexNode, right);
 
-                    self_updated = true;
+                    selfUpdated = true;
                 } else {
 
                     // Indexes shifted.
-                    auto stored_left_index = m_storage.store_index(std::move(left_index));
-                    if (!stored_left_index)
-                        return std::unexpected(std::move(stored_left_index.error()));
-                    m_storage.index_update_pointer(index_node, left, (*stored_left_index));
+                    auto storedLeftIndex = storage_.store_index(std::move(leftIndex));
+                    if (!storedLeftIndex)
+                        return std::unexpected(std::move(storedLeftIndex.error()));
+                    storage_.index_update_pointer(indexNode, left, (*storedLeftIndex));
 
                     // Right index first key changes on shift, so always need to update
                     // right index node.
-                    auto right_key = leftmost_key(right_index);
-                    if (!right_key)
-                        return std::unexpected(std::move(right_key.error()));
-                    Key key_for_right = std::move(*right_key);
-                    auto stored_right_index = m_storage.store_index(std::move(right_index));
-                    if (!stored_right_index)
-                        return std::unexpected(std::move(stored_right_index.error()));
-                    m_storage.index_update_pointer(index_node, right, (*stored_right_index));
-                    m_storage.index_update_key_before(index_node, right, key_for_right);
+                    auto rightKey = leftmost_key_(rightIndex);
+                    if (!rightKey)
+                        return std::unexpected(std::move(rightKey.error()));
+                    Key keyForRight = std::move(*rightKey);
+                    auto storedRightIndex = storage_.store_index(std::move(rightIndex));
+                    if (!storedRightIndex)
+                        return std::unexpected(std::move(storedRightIndex.error()));
+                    storage_.index_update_pointer(indexNode, right, (*storedRightIndex));
+                    storage_.index_update_key_before(indexNode, right, keyForRight);
 
-                    self_updated = true;
+                    selfUpdated = true;
                 }
             }
         }
@@ -1074,66 +1074,66 @@ template <btree_storage Storage>
 
     if (info.state == LeafSplit) {
 
-        auto stored_leaf = m_storage.store_leaf(std::move(lower_leaf));
-        if (!stored_leaf)
-            return std::unexpected(std::move(stored_leaf.error()));
-        m_storage.index_update_pointer(index_node, i, (*stored_leaf));
-        m_storage.index_insert_after(index_node, i, info.new_key, info.new_pointer);
-        self_updated = true;
+        auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
+        if (!storedLeaf)
+            return std::unexpected(std::move(storedLeaf.error()));
+        storage_.index_update_pointer(indexNode, i, (*storedLeaf));
+        storage_.index_insert_after(indexNode, i, info.newKey, info.newPointer);
+        selfUpdated = true;
     }
 
     if (info.state == IndexSplit) {
 
-        auto stored_index = m_storage.store_index(std::move(lower_index));
-        if (!stored_index)
-            return std::unexpected(std::move(stored_index.error()));
-        m_storage.index_update_pointer(index_node, i, (*stored_index));
-        m_storage.index_insert_after(index_node, i, info.new_key, info.new_pointer);
-        self_updated = true;
+        auto storedIndex = storage_.store_index(std::move(lowerIndex));
+        if (!storedIndex)
+            return std::unexpected(std::move(storedIndex.error()));
+        storage_.index_update_pointer(indexNode, i, (*storedIndex));
+        storage_.index_insert_after(indexNode, i, info.newKey, info.newPointer);
+        selfUpdated = true;
     }
 
     if (info.state == LeafNeedsUpdate) {
 
-        auto stored_leaf = m_storage.store_leaf(std::move(lower_leaf));
-        if (!stored_leaf)
-            return std::unexpected(std::move(stored_leaf.error()));
-        Pointer lower_leaf_pointer = std::move(*stored_leaf);
-        if (lower_leaf_pointer != m_storage.index_pointer(index_node, i)) {
+        auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
+        if (!storedLeaf)
+            return std::unexpected(std::move(storedLeaf.error()));
+        Pointer lowerLeafPointer = std::move(*storedLeaf);
+        if (lowerLeafPointer != storage_.index_pointer(indexNode, i)) {
 
-            m_storage.index_update_pointer(index_node, i, lower_leaf_pointer);
-            self_updated = true;
+            storage_.index_update_pointer(indexNode, i, lowerLeafPointer);
+            selfUpdated = true;
         }
     }
 
     if (info.state == IndexNeedsUpdate) {
 
-        auto stored_index = m_storage.store_index(std::move(lower_index));
-        if (!stored_index)
-            return std::unexpected(std::move(stored_index.error()));
-        Pointer lower_index_pointer = std::move(*stored_index);
-        if (lower_index_pointer != m_storage.index_pointer(index_node, i)) {
+        auto storedIndex = storage_.store_index(std::move(lowerIndex));
+        if (!storedIndex)
+            return std::unexpected(std::move(storedIndex.error()));
+        Pointer lowerIndexPointer = std::move(*storedIndex);
+        if (lowerIndexPointer != storage_.index_pointer(indexNode, i)) {
 
-            m_storage.index_update_pointer(index_node, i, lower_index_pointer);
-            self_updated = true;
+            storage_.index_update_pointer(indexNode, i, lowerIndexPointer);
+            selfUpdated = true;
         }
     }
 
-    auto split_result = m_storage.index_split(index_node);
-    if (split_result) {
+    auto splitResult = storage_.index_split(indexNode);
+    if (splitResult) {
 
-        info.new_key = split_result->first;
-        auto stored_index = m_storage.store_index(std::move(*split_result).second);
-        if (!stored_index)
-            return std::unexpected(std::move(stored_index.error()));
-        info.new_pointer = std::move(*stored_index);
+        info.newKey = splitResult->first;
+        auto storedIndex = storage_.store_index(std::move(*splitResult).second);
+        if (!storedIndex)
+            return std::unexpected(std::move(storedIndex.error()));
+        info.newPointer = std::move(*storedIndex);
         info.state = IndexSplit;
-        self_updated = true;
+        selfUpdated = true;
     } else {
-        if (m_storage.index_needs_shift(index_node)) {
+        if (storage_.index_needs_shift(indexNode)) {
 
             info.state = IndexNeedsJoin;
         } else {
-            if (self_updated) {
+            if (selfUpdated) {
 
                 info.state = IndexNeedsUpdate;
             } else {
@@ -1146,47 +1146,47 @@ template <btree_storage Storage>
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::modify(DataElement e,
-                                                                        ModifyAction action) {
+[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::modify_(DataElement e,
+                                                                         ModifyAction action) {
     ModifyInfo info(action, std::move(e));
 
-    Leaf lower_leaf;
-    Index lower_index;
-    if (m_storage.root_is_leaf()) {
+    Leaf lowerLeaf;
+    Index lowerIndex;
+    if (storage_.root_is_leaf()) {
 
-        auto loaded_leaf = m_storage.load_leaf(m_storage.root_pointer());
-        if (!loaded_leaf)
-            return std::unexpected(std::move(loaded_leaf.error()));
-        lower_leaf = std::move(*loaded_leaf);
-        auto modified = modify(lower_leaf, info);
+        auto loadedLeaf = storage_.load_leaf(storage_.root_pointer());
+        if (!loadedLeaf)
+            return std::unexpected(std::move(loadedLeaf.error()));
+        lowerLeaf = std::move(*loadedLeaf);
+        auto modified = modify_(lowerLeaf, info);
         if (!modified)
             return std::unexpected(std::move(modified.error()));
 
     } else {
 
-        auto loaded_index = m_storage.load_index(m_storage.root_pointer());
-        if (!loaded_index)
-            return std::unexpected(std::move(loaded_index.error()));
-        lower_index = std::move(*loaded_index);
-        auto modified = modify(lower_index, info);
+        auto loadedIndex = storage_.load_index(storage_.root_pointer());
+        if (!loadedIndex)
+            return std::unexpected(std::move(loadedIndex.error()));
+        lowerIndex = std::move(*loadedIndex);
+        auto modified = modify_(lowerIndex, info);
         if (!modified)
             return std::unexpected(std::move(modified.error()));
     }
 
     if (info.state == IndexNeedsJoin) {
 
-        if (m_storage.index_pointer_count(lower_index) == 1) {
+        if (storage_.index_pointer_count(lowerIndex) == 1) {
 
             // If root index has single pointer, then make that the new root.
 
             // release index first (to support the common use case of delaying
             // removes until set_new_root)
-            Pointer pointer = m_storage.index_pointer(lower_index, 0);
-            std::size_t level = m_storage.index_level(lower_index);
-            m_storage.delete_index(std::move(lower_index));
-            auto root_changed = m_storage.set_new_root(pointer, level == 0);
-            if (!root_changed)
-                return std::unexpected(std::move(root_changed.error()));
+            Pointer pointer = storage_.index_pointer(lowerIndex, 0);
+            std::size_t level = storage_.index_level(lowerIndex);
+            storage_.delete_index(std::move(lowerIndex));
+            auto rootChanged = storage_.set_new_root(pointer, level == 0);
+            if (!rootChanged)
+                return std::unexpected(std::move(rootChanged.error()));
 
         } else {
 
@@ -1203,55 +1203,55 @@ template <btree_storage Storage>
 
     if (info.state == LeafSplit || info.state == IndexSplit) {
 
-        Index new_root;
+        Index newRoot;
         if (info.state == IndexSplit) {
 
-            auto root_index_level = m_storage.index_level(lower_index) + 1;
-            auto stored_index = m_storage.store_index(std::move(lower_index));
-            if (!stored_index)
-                return std::unexpected(std::move(stored_index.error()));
-            new_root = m_storage.create_index((*stored_index));
-            m_storage.set_index_level(new_root, root_index_level);
+            auto rootIndexLevel = storage_.index_level(lowerIndex) + 1;
+            auto storedIndex = storage_.store_index(std::move(lowerIndex));
+            if (!storedIndex)
+                return std::unexpected(std::move(storedIndex.error()));
+            newRoot = storage_.create_index((*storedIndex));
+            storage_.set_index_level(newRoot, rootIndexLevel);
         } else {
 
-            auto stored_leaf = m_storage.store_leaf(std::move(lower_leaf));
-            if (!stored_leaf)
-                return std::unexpected(std::move(stored_leaf.error()));
-            new_root = m_storage.create_index((*stored_leaf));
-            m_storage.set_index_level(new_root, 0);
+            auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
+            if (!storedLeaf)
+                return std::unexpected(std::move(storedLeaf.error()));
+            newRoot = storage_.create_index((*storedLeaf));
+            storage_.set_index_level(newRoot, 0);
         }
-        m_storage.index_insert_after(new_root, 0, info.new_key, info.new_pointer);
-        auto stored_root = m_storage.store_index(std::move(new_root));
-        if (!stored_root)
-            return std::unexpected(std::move(stored_root.error()));
-        auto root_changed = m_storage.set_new_root((*stored_root), false);
-        if (!root_changed)
-            return std::unexpected(std::move(root_changed.error()));
+        storage_.index_insert_after(newRoot, 0, info.newKey, info.newPointer);
+        auto storedRoot = storage_.store_index(std::move(newRoot));
+        if (!storedRoot)
+            return std::unexpected(std::move(storedRoot.error()));
+        auto rootChanged = storage_.set_new_root((*storedRoot), false);
+        if (!rootChanged)
+            return std::unexpected(std::move(rootChanged.error()));
     }
 
     if (info.state == IndexNeedsUpdate) {
 
-        auto stored_index = m_storage.store_index(std::move(lower_index));
-        if (!stored_index)
-            return std::unexpected(std::move(stored_index.error()));
-        Pointer new_root_pointer = std::move(*stored_index);
-        if (new_root_pointer != m_storage.root_pointer()) {
-            auto root_changed = m_storage.set_new_root(new_root_pointer, false);
-            if (!root_changed)
-                return std::unexpected(std::move(root_changed.error()));
+        auto storedIndex = storage_.store_index(std::move(lowerIndex));
+        if (!storedIndex)
+            return std::unexpected(std::move(storedIndex.error()));
+        Pointer newRootPointer = std::move(*storedIndex);
+        if (newRootPointer != storage_.root_pointer()) {
+            auto rootChanged = storage_.set_new_root(newRootPointer, false);
+            if (!rootChanged)
+                return std::unexpected(std::move(rootChanged.error()));
         }
     }
 
     if (info.state == LeafNeedsUpdate) {
 
-        auto stored_leaf = m_storage.store_leaf(std::move(lower_leaf));
-        if (!stored_leaf)
-            return std::unexpected(std::move(stored_leaf.error()));
-        Pointer new_root_pointer = std::move(*stored_leaf);
-        if (new_root_pointer != m_storage.root_pointer()) {
-            auto root_changed = m_storage.set_new_root(new_root_pointer, true);
-            if (!root_changed)
-                return std::unexpected(std::move(root_changed.error()));
+        auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
+        if (!storedLeaf)
+            return std::unexpected(std::move(storedLeaf.error()));
+        Pointer newRootPointer = std::move(*storedLeaf);
+        if (newRootPointer != storage_.root_pointer()) {
+            auto rootChanged = storage_.set_new_root(newRootPointer, true);
+            if (!rootChanged)
+                return std::unexpected(std::move(rootChanged.error()));
         }
     }
 
@@ -1259,28 +1259,28 @@ template <btree_storage Storage>
 }
 
 template <btree_storage Storage>
-[[nodiscard]] auto BTree<Storage>::leftmost_key(Index const& index)
+[[nodiscard]] auto BTree<Storage>::leftmost_key_(Index const& index)
     -> std::expected<Key, StarException> {
-    if (m_storage.index_level(index) == 0) {
+    if (storage_.index_level(index) == 0) {
 
-        auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, 0));
+        auto leaf = storage_.load_leaf(storage_.index_pointer(index, 0));
         if (!leaf)
             return std::unexpected(std::move(leaf.error()));
-        return m_storage.leaf_key(*leaf, 0);
+        return storage_.leaf_key(*leaf, 0);
     } else {
 
-        auto child_index = m_storage.load_index(m_storage.index_pointer(index, 0));
-        if (!child_index)
-            return std::unexpected(std::move(child_index.error()));
-        return leftmost_key(*child_index);
+        auto childIndex = storage_.load_index(storage_.index_pointer(index, 0));
+        if (!childIndex)
+            return std::unexpected(std::move(childIndex.error()));
+        return leftmost_key_(*childIndex);
     }
 }
 
 template <btree_storage Storage>
 template <typename Visitor>
 requires btree_node_visitor<Visitor, typename Storage::Index, typename Storage::Leaf>
-[[nodiscard]] std::expected<void, StarException> BTree<Storage>::for_all_nodes(Index const& index,
-                                                                               Visitor&& visitor) {
+[[nodiscard]] std::expected<void, StarException> BTree<Storage>::for_all_nodes_(Index const& index,
+                                                                                Visitor&& visitor) {
     auto visited = std::invoke(visitor, index);
     if (!visited)
         return std::unexpected(std::move(visited.error()));
@@ -1288,26 +1288,26 @@ requires btree_node_visitor<Visitor, typename Storage::Index, typename Storage::
         return {};
     }
 
-    for (std::size_t i = 0; i < m_storage.index_pointer_count(index); ++i) {
+    for (std::size_t i = 0; i < storage_.index_pointer_count(index); ++i) {
 
-        if (m_storage.index_level(index) != 0) {
+        if (storage_.index_level(index) != 0) {
 
-            auto child_index = m_storage.load_index(m_storage.index_pointer(index, i));
-            if (!child_index)
-                return std::unexpected(std::move(child_index.error()));
-            auto visited_child = for_all_nodes((*child_index), visitor);
-            if (!visited_child)
-                return std::unexpected(std::move(visited_child.error()));
+            auto childIndex = storage_.load_index(storage_.index_pointer(index, i));
+            if (!childIndex)
+                return std::unexpected(std::move(childIndex.error()));
+            auto visitedChild = for_all_nodes_((*childIndex), visitor);
+            if (!visitedChild)
+                return std::unexpected(std::move(visitedChild.error()));
 
         } else {
 
-            auto leaf = m_storage.load_leaf(m_storage.index_pointer(index, i));
+            auto leaf = storage_.load_leaf(storage_.index_pointer(index, i));
             if (!leaf)
                 return std::unexpected(std::move(leaf.error()));
-            auto visited_leaf = std::invoke(visitor, std::as_const(*leaf));
-            if (!visited_leaf)
-                return std::unexpected(std::move(visited_leaf.error()));
-            if (!(*visited_leaf)) {
+            auto visitedLeaf = std::invoke(visitor, std::as_const(*leaf));
+            if (!visitedLeaf)
+                return std::unexpected(std::move(visitedLeaf.error()));
+            if (!(*visitedLeaf)) {
                 return {};
             }
         }
@@ -1316,19 +1316,19 @@ requires btree_node_visitor<Visitor, typename Storage::Index, typename Storage::
 }
 
 template <btree_storage Storage>
-std::pair<std::size_t, bool> BTree<Storage>::leaf_lower_bound(Leaf const& leaf, Key const& key) {
-    auto const size = m_storage.leaf_element_count(leaf);
+std::pair<std::size_t, bool> BTree<Storage>::leaf_lower_bound_(Leaf const& leaf, Key const& key) {
+    auto const size = storage_.leaf_element_count(leaf);
     auto indices = std::views::iota(std::size_t{0}, size);
     auto found = std::ranges::lower_bound(
         indices, key, [](Key const& left, Key const& right) { return left < right; },
-        [&](std::size_t i) -> decltype(auto) { return m_storage.leaf_key(leaf, i); });
+        [&](std::size_t i) -> decltype(auto) { return storage_.leaf_key(leaf, i); });
     auto const position = static_cast<std::size_t>(found - indices.begin());
-    return {position, position < size && !(key < m_storage.leaf_key(leaf, position))};
+    return {position, position < size && !(key < storage_.leaf_key(leaf, position))};
 }
 
 template <btree_storage Storage>
-std::size_t BTree<Storage>::index_upper_bound(Index const& index, Key const& key) {
-    auto const size = m_storage.index_pointer_count(index);
+std::size_t BTree<Storage>::index_upper_bound_(Index const& index, Key const& key) {
+    auto const size = storage_.index_pointer_count(index);
     if (size == 0)
         return 0;
 
@@ -1336,7 +1336,7 @@ std::size_t BTree<Storage>::index_upper_bound(Index const& index, Key const& key
     auto indices = std::views::iota(std::size_t{1}, size);
     auto found = std::ranges::upper_bound(
         indices, key, [](Key const& left, Key const& right) { return left < right; },
-        [&](std::size_t i) -> decltype(auto) { return m_storage.index_key_before(index, i); });
+        [&](std::size_t i) -> decltype(auto) { return storage_.index_key_before(index, i); });
     return static_cast<std::size_t>(found - indices.begin());
 }
 

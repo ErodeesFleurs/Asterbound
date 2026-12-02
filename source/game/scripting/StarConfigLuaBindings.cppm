@@ -13,7 +13,7 @@ class LuaCallbacks;
 
 export module star.config_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> makeConfigCallbacks(
     std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter);
 }

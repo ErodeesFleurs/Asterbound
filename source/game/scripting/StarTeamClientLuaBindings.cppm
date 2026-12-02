@@ -10,7 +10,7 @@ class TeamClient;
 
 export module star.team_client_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 makeTeamClientCallbacks(TeamClient& teamClient);
 }

@@ -94,10 +94,10 @@ std::expected<StringList, StarException> split_shell_words(String const& command
     StringList words;
     std::string_view input = command.utf8();
     char32_t quote = 0;
-    bool word_started = false;
-    auto current_word = [&]() -> String& {
-        if (!word_started) {
-            word_started = true;
+    bool wordStarted = false;
+    auto currentWord = [&]() -> String& {
+        if (!wordStarted) {
+            wordStarted = true;
             return words.emplace_back();
         }
         return words.back();
@@ -112,7 +112,7 @@ std::expected<StringList, StarException> split_shell_words(String const& command
             ++run;
         }
         if (run != 0) {
-            current_word().append(input.substr(0, run));
+            currentWord().append(input.substr(0, run));
             input.remove_prefix(run);
             continue;
         }
@@ -120,11 +120,11 @@ std::expected<StringList, StarException> split_shell_words(String const& command
         if (!point)
             return std::unexpected(std::move(point.error()));
         if (!quote && String::is_space(*point)) {
-            word_started = false;
+            wordStarted = false;
             continue;
         }
         if ((*point == '\'' || *point == '"') && (!quote || quote == *point)) {
-            current_word();
+            currentWord();
             quote = quote ? 0 : *point;
             continue;
         }
@@ -133,7 +133,7 @@ std::expected<StringList, StarException> split_shell_words(String const& command
             if (!point)
                 return std::unexpected(std::move(point.error()));
         }
-        auto appended = current_word().append(*point);
+        auto appended = currentWord().append(*point);
         if (!appended)
             return std::unexpected(std::move(appended.error()));
     }

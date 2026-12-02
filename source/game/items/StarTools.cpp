@@ -1211,10 +1211,10 @@ std::expected<List<Drawable>, StarException> PaintingBeamTool::drawables() const
                 auto directives = color.substr(*directivesStart);
                 if (!directives)
                     return std::unexpected(std::move(directives.error()));
-                image.sub_path = image.sub_path.value_or("0") + *index;
+                image.subPath = image.subPath.value_or("0") + *index;
                 image.directives += *directives;
             } else {
-                image.sub_path = image.sub_path.value_or("0") + color;
+                image.subPath = image.subPath.value_or("0") + color;
             }
         }
     }
@@ -1246,7 +1246,7 @@ PaintingBeamTool::preview_tiles(bool shifting) const {
     if (!worldResult)
         return std::unexpected(std::move(worldResult.error()));
     auto& worldp = worldResult->get();
-    Vec3B light = Color::palette_white.to_rgb();
+    Vec3B light = Color::PALETTE_WHITE.to_rgb();
     bool inRange = ownerp.is_admin();
     if (!inRange) {
         auto range = ownerp.in_tool_range();

@@ -206,9 +206,9 @@ std::optional<Image> decode_thumbnail(std::string_view bytes) {
 }  // namespace
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeClipboardCallbacks(Input& input, RootBase& root, Logger& logger,
-                                    std::shared_ptr<ApplicationController> appController,
-                                    bool alwaysAllow) {
+lua_bindings::makeClipboardCallbacks(Input& input, RootBase& root, Logger& logger,
+                                     std::shared_ptr<ApplicationController> appController,
+                                     bool alwaysAllow) {
     LuaCallbacks callbacks;
     auto available = [appController, alwaysAllow, &input]() {
         return alwaysAllow || (appController->isFocused() && input.clipboard_allowed());
@@ -243,10 +243,10 @@ LuaBindings::makeClipboardCallbacks(Input& input, RootBase& root, Logger& logger
                                                  -> std::expected<LuaValue, StarException> {
                                                  auto image = decode_thumbnail(bytes.view().utf8());
                                                  if (!image)
-                                                     return lua_nil;
+                                                     return LUA_NIL;
                                                  Buffer buffer;
                                                  if (!image->write_png(logger, buffer))
-                                                     return lua_nil;
+                                                     return LUA_NIL;
                                                  return engine.create_string(
                                                      std::string_view(buffer.span().data(),
                                                                       buffer.data_size()));

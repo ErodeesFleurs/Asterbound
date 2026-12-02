@@ -774,30 +774,30 @@ std::expected<void, StarException> TechController::initialize_modules() {
             };
             if (auto result = add("tech", make_tech_callbacks(module)); !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto result = add("config", LuaBindings::makeConfigCallbacks(
+            if (auto result = add("config", lua_bindings::makeConfigCallbacks(
                                                 [&module](String const& name, Json const& def) {
                                                     return module.parameters.query(name, def);
                                                 }));
                 !result)
                 return std::unexpected(std::move(result.error()));
             if (auto result =
-                    add("entity", LuaBindings::makeEntityCallbacks(m_parent_entity->get()));
+                    add("entity", lua_bindings::makeEntityCallbacks(m_parent_entity->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
             auto animator = m_tech_animators.get_net_element(module.animator_id);
             if (!animator)
                 return std::unexpected(std::move(animator.error()));
-            if (auto result = add("animator", LuaBindings::make_networked_animator_callbacks(
+            if (auto result = add("animator", lua_bindings::make_networked_animator_callbacks(
                                                   *(*animator)->animator));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto result = add("status", LuaBindings::make_status_controller_callbacks(
+            if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                                 m_status_controller->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
             if (auto player = as_ref<Player>(m_parent_entity->get())) {
                 if (auto result =
-                        add("player", LuaBindings::make_player_callbacks(m_root, player->get()));
+                        add("player", lua_bindings::make_player_callbacks(m_root, player->get()));
                     !result)
                     return std::unexpected(std::move(result.error()));
             }

@@ -343,7 +343,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
             return String(Star::format("Join failed! Server does not support connections with "
                                        "protocol version {}",
                                        star_protocol_version));
-        VersionNumber peer_version = legacy_version;
+        VersionNumber peer_version = LEGACY_VERSION;
         bool status_effect_names = false;
         bool legacyServer =
             forceLegacy || protocolResponse->compression_mode() != PacketCompressionMode::Enabled;
@@ -359,7 +359,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                     return std::unexpected(std::move(version.error()));
                 peer_version = *version;
                 auto capability =
-                    protocolResponse->info.get_bool(status_effect_names_capability, false);
+                    protocolResponse->info.get_bool(STATUS_EFFECT_NAMES_CAPABILITY, false);
                 if (!capability)
                     return std::unexpected(std::move(capability.error()));
                 status_effect_names = *capability;
@@ -428,10 +428,10 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                                                   m_mainPlayer->log().intro_complete(), account);
         if (!legacyServer) {
             JsonObject info{{"brand", "Asterbound"},
-                            {"openProtocolVersion", open_protocol_version}};
+                            {"openProtocolVersion", OPEN_PROTOCOL_VERSION}};
             // Echo only a capability this server offered; numeric versions are not mutual feature flags.
             if (rules.supports_status_effect_names())
-                info.try_emplace(status_effect_names_capability, true);
+                info.try_emplace(STATUS_EFFECT_NAMES_CAPABILITY, true);
             request->info = std::move(info);
         }
         auto operation8 = connection.pushSingle(std::move(request));
@@ -1320,14 +1320,14 @@ std::expected<void, StarException> UniverseClient::startLuaScripts() {
             auto operation26 = script->set_scripts(std::move(scripts));
             if (!operation26)
                 return std::unexpected(std::move(operation26.error()));
-            auto callbacksResult = LuaBindings::makeUniverseClientThreadCallbacks(m_root, *this);
+            auto callbacksResult = lua_bindings::makeUniverseClientThreadCallbacks(m_root, *this);
             if (!callbacksResult)
                 return std::unexpected(std::move(callbacksResult.error()));
             auto callbacks = std::move(*callbacksResult);
             auto operation27 = script->add_thread_callbacks("universe", std::move(callbacks));
             if (!operation27)
                 return std::unexpected(std::move(operation27.error()));
-            auto character_callbacks = LuaBindings::make_client_character_callbacks(*this);
+            auto character_callbacks = lua_bindings::make_client_character_callbacks(*this);
             if (!character_callbacks)
                 return std::unexpected(std::move(character_callbacks.error()));
             if (auto added = script->add_callbacks("client", std::move(*character_callbacks));
@@ -2022,7 +2022,7 @@ std::expected<bool, StarException> UniverseClient::switchPlayer(String const& na
     auto uuid = std::move(*uuid_result);
     if (uuid)
         return switchPlayer(*uuid);
-    if (name.utf8_size() == uuid_size * 2) {
+    if (name.utf8_size() == UUID_SIZE * 2) {
         auto parsed_result = Uuid::from_hex((name).utf8());
         if (!parsed_result)
             return std::unexpected(std::move(parsed_result.error()));

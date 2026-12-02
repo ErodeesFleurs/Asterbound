@@ -2,8 +2,8 @@ import std;
 import star.format;
 import star.byte_array;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 #include <zstd.h>
 #include <stdio.h>
@@ -19,10 +19,10 @@ IOException zstd_error(std::string_view operation, std::size_t status) {
 bool overlaps(std::span<char const> input, std::span<char const> output) {
     if (input.empty() || output.empty())
         return false;
-    auto input_address = reinterpret_cast<std::uintptr_t>(input.data());
-    auto output_address = reinterpret_cast<std::uintptr_t>(output.data());
-    return input_address >= output_address ? input_address - output_address < output.size()
-                                           : output_address - input_address < input.size();
+    auto inputAddress = reinterpret_cast<std::uintptr_t>(input.data());
+    auto outputAddress = reinterpret_cast<std::uintptr_t>(output.data());
+    return inputAddress >= outputAddress ? inputAddress - outputAddress < output.size()
+                                         : outputAddress - inputAddress < input.size();
 }
 
 // Input may borrow any part of the output allocation, including its spare tail.
@@ -68,22 +68,22 @@ void ZstdContext::DecompressionDeleter::operator()(ZSTD_DCtx* context) const noe
 
 std::expected<void, StarException> ZstdContext::compress(std::span<char const> input,
                                                          ByteArray& output, int level) {
-    if (!m_compressor)
-        m_compressor.reset(ZSTD_createCCtx());
-    if (!m_compressor)
+    if (!compressor_)
+        compressor_.reset(ZSTD_createCCtx());
+    if (!compressor_)
         return std::unexpected(IOException("Cannot create ZSTD compressor"));
     auto bound = ZSTD_compressBound(input.size());
     if (ZSTD_isError(bound))
         return std::unexpected(zstd_error("compression bound", bound));
     if (bound > ByteArray::max_size())
         return std::unexpected(IOException("ZSTD compressed output size overflow"));
-    m_scratch.resize(bound);
-    auto size = ZSTD_compressCCtx(m_compressor.get(), m_scratch.span().data(), bound, input.data(),
+    scratch_.resize(bound);
+    auto size = ZSTD_compressCCtx(compressor_.get(), scratch_.span().data(), bound, input.data(),
                                   input.size(), level);
     if (ZSTD_isError(size))
         return std::unexpected(zstd_error("compression", size));
-    m_scratch.resize(size);
-    std::swap(m_scratch, output);
+    scratch_.resize(size);
+    std::swap(scratch_, output);
     return {};
 }
 
@@ -91,8 +91,8 @@ std::expected<void, StarException> ZstdContext::decompress(std::span<char const>
                                                            ByteArray& output, std::size_t limit) {
     // Accept the legacy empty-buffer sentinel as well as real empty Zstd frames.
     if (input.empty()) {
-        m_scratch.clear();
-        std::swap(m_scratch, output);
+        scratch_.clear();
+        std::swap(scratch_, output);
         return {};
     }
     auto size = ZSTD_getFrameContentSize(input.data(), input.size());
@@ -104,79 +104,79 @@ std::expected<void, StarException> ZstdContext::decompress(std::span<char const>
         return std::unexpected(
             IOException::format("ZSTD frame declares {} bytes, above the {} byte limit", size,
                                 limit));
-    if (!m_decompressor)
-        m_decompressor.reset(ZSTD_createDCtx());
-    if (!m_decompressor)
+    if (!decompressor_)
+        decompressor_.reset(ZSTD_createDCtx());
+    if (!decompressor_)
         return std::unexpected(IOException("Cannot create ZSTD decompressor"));
-    m_scratch.resize(size);
-    auto decoded = ZSTD_decompressDCtx(m_decompressor.get(), m_scratch.span().data(), size,
+    scratch_.resize(size);
+    auto decoded = ZSTD_decompressDCtx(decompressor_.get(), scratch_.span().data(), size,
                                        input.data(), input.size());
     if (ZSTD_isError(decoded))
         return std::unexpected(zstd_error("decompression", decoded));
-    m_scratch.resize(decoded);
-    std::swap(m_scratch, output);
+    scratch_.resize(decoded);
+    std::swap(scratch_, output);
     return {};
 }
 
 std::expected<CompressionStream, StarException> CompressionStream::create() {
     CompressionStream stream;
-    stream.m_context.reset(ZSTD_createCCtx());
-    if (!stream.m_context)
+    stream.context_.reset(ZSTD_createCCtx());
+    if (!stream.context_)
         return std::unexpected(IOException("Cannot create ZSTD compression stream"));
     auto status =
-        ZSTD_CCtx_setParameter(stream.m_context.get(), ZSTD_c_enableLongDistanceMatching, 1);
+        ZSTD_CCtx_setParameter(stream.context_.get(), ZSTD_c_enableLongDistanceMatching, 1);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("set long-distance matching", status));
-    status = ZSTD_CCtx_setParameter(stream.m_context.get(), ZSTD_c_windowLog, 24);
+    status = ZSTD_CCtx_setParameter(stream.context_.get(), ZSTD_c_windowLog, 24);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("set compression window", status));
-    status = ZSTD_CCtx_setParameter(stream.m_context.get(), ZSTD_c_compressionLevel, 2);
+    status = ZSTD_CCtx_setParameter(stream.context_.get(), ZSTD_c_compressionLevel, 2);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("set compression level", status));
     return stream;
 }
 
 std::expected<void, StarException> CompressionStream::reset() {
-    if (!m_context)
+    if (!context_)
         return std::unexpected(IOException("Cannot reset a moved-from ZSTD compression stream"));
-    auto status = ZSTD_CCtx_reset(m_context.get(), ZSTD_reset_session_only);
+    auto status = ZSTD_CCtx_reset(context_.get(), ZSTD_reset_session_only);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("reset compression stream", status));
-    m_failed = false;
+    failed_ = false;
     return {};
 }
 
 std::expected<void, StarException> CompressionStream::compress(std::span<char const> input,
                                                                ByteArray& output) {
-    if (!m_context || m_failed)
+    if (!context_ || failed_)
         return std::unexpected(IOException("ZSTD compression stream requires reset"));
     ByteArray snapshot;
     stabilize(input, output, snapshot);
     auto bound = ZSTD_compressBound(input.size());
     if (ZSTD_isError(bound))
         return std::unexpected(zstd_error("compression bound", bound));
-    auto chunk_size = std::max(std::size_t(64), std::min(bound, ZSTD_CStreamOutSize()));
+    auto chunkSize = std::max(std::size_t(64), std::min(bound, ZSTD_CStreamOutSize()));
     ZSTD_inBuffer source{input.data(), input.size(), 0};
     auto written = output.size();
     for (;;) {
-        if (chunk_size > ByteArray::max_size() - written) {
-            m_failed = true;
+        if (chunkSize > ByteArray::max_size() - written) {
+            failed_ = true;
             return std::unexpected(IOException("ZSTD compressed output size overflow"));
         }
-        output.reserve(written + chunk_size);
+        output.reserve(written + chunkSize);
         ZSTD_outBuffer destination{output.spare_capacity().subspan(written - output.size()).data(),
-                                   chunk_size, 0};
-        auto previous_input = source.pos;
-        auto status = ZSTD_compressStream2(m_context.get(), &destination, &source, ZSTD_e_flush);
+                                   chunkSize, 0};
+        auto previousInput = source.pos;
+        auto status = ZSTD_compressStream2(context_.get(), &destination, &source, ZSTD_e_flush);
         if (ZSTD_isError(status)) {
-            m_failed = true;
+            failed_ = true;
             return std::unexpected(zstd_error("compression", status));
         }
         written += destination.pos;
         if (!status && source.pos == source.size)
             break;
-        if (previous_input == source.pos && !destination.pos) {
-            m_failed = true;
+        if (previousInput == source.pos && !destination.pos) {
+            failed_ = true;
             return std::unexpected(IOException("ZSTD compression made no progress"));
         }
     }
@@ -190,28 +190,28 @@ std::expected<ByteArray, StarException> CompressionStream::compress(std::span<ch
 
 std::expected<DecompressionStream, StarException> DecompressionStream::create() {
     DecompressionStream stream;
-    stream.m_context.reset(ZSTD_createDCtx());
-    if (!stream.m_context)
+    stream.context_.reset(ZSTD_createDCtx());
+    if (!stream.context_)
         return std::unexpected(IOException("Cannot create ZSTD decompression stream"));
-    auto status = ZSTD_DCtx_setParameter(stream.m_context.get(), ZSTD_d_windowLogMax, 25);
+    auto status = ZSTD_DCtx_setParameter(stream.context_.get(), ZSTD_d_windowLogMax, 25);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("set decompression window", status));
     return stream;
 }
 
 std::expected<void, StarException> DecompressionStream::reset() {
-    if (!m_context)
+    if (!context_)
         return std::unexpected(IOException("Cannot reset a moved-from ZSTD decompression stream"));
-    auto status = ZSTD_DCtx_reset(m_context.get(), ZSTD_reset_session_only);
+    auto status = ZSTD_DCtx_reset(context_.get(), ZSTD_reset_session_only);
     if (ZSTD_isError(status))
         return std::unexpected(zstd_error("reset decompression stream", status));
-    m_failed = false;
+    failed_ = false;
     return {};
 }
 
 std::expected<DecompressionResult, StarException>
 DecompressionStream::decompress(std::span<char const> input, std::span<char> output) {
-    if (!m_context || m_failed)
+    if (!context_ || failed_)
         return std::unexpected(IOException("ZSTD decompression stream requires reset"));
     if (overlaps(input, output))
         return std::unexpected(IOException("ZSTD decompression spans overlap"));
@@ -219,9 +219,9 @@ DecompressionStream::decompress(std::span<char const> input, std::span<char> out
         return DecompressionResult{0, 0};
     ZSTD_inBuffer source{input.data(), input.size(), 0};
     ZSTD_outBuffer destination{output.data(), output.size(), 0};
-    auto status = ZSTD_decompressStream(m_context.get(), &destination, &source);
+    auto status = ZSTD_decompressStream(context_.get(), &destination, &source);
     if (ZSTD_isError(status)) {
-        m_failed = true;
+        failed_ = true;
         return std::unexpected(zstd_error("decompression", status));
     }
     return DecompressionResult{source.pos, destination.pos};
@@ -229,27 +229,27 @@ DecompressionStream::decompress(std::span<char const> input, std::span<char> out
 
 std::expected<void, StarException>
 DecompressionStream::decompress(std::span<char const> input, ByteArray& output, std::size_t limit) {
-    if (!m_context || m_failed)
+    if (!context_ || failed_)
         return std::unexpected(IOException("ZSTD decompression stream requires reset"));
     ByteArray snapshot;
     stabilize(input, output, snapshot);
-    auto original_size = output.size();
-    auto budget = std::min(limit, ByteArray::max_size() - original_size);
+    auto originalSize = output.size();
+    auto budget = std::min(limit, ByteArray::max_size() - originalSize);
     std::size_t produced = 0;
-    auto chunk_hint = std::max(std::size_t(256), std::min(input.size(), std::size_t(8192)) * 4);
+    auto chunkHint = std::max(std::size_t(256), std::min(input.size(), std::size_t(8192)) * 4);
     std::array<char, 1> probe;
     for (;;) {
-        auto chunk_size = std::min(chunk_hint, budget - produced);
+        auto chunkSize = std::min(chunkHint, budget - produced);
         std::span<char> tail = probe;
-        if (chunk_size) {
-            output.reserve(original_size + produced + chunk_size);
-            tail = output.spare_capacity().subspan(produced, chunk_size);
+        if (chunkSize) {
+            output.reserve(originalSize + produced + chunkSize);
+            tail = output.spare_capacity().subspan(produced, chunkSize);
         }
         auto decoded = decompress(input, tail);
         if (!decoded)
             return std::unexpected(std::move(decoded.error()));
-        if (!chunk_size && decoded->produced) {
-            m_failed = true;
+        if (!chunkSize && decoded->produced) {
+            failed_ = true;
             return std::unexpected(
                 IOException::format("ZSTD decompression exceeds limit of {} bytes", limit));
         }
@@ -258,12 +258,12 @@ DecompressionStream::decompress(std::span<char const> input, ByteArray& output, 
         if (input.empty() && decoded->produced < tail.size())
             break;
         if (!decoded->consumed && !decoded->produced) {
-            m_failed = true;
+            failed_ = true;
             return std::unexpected(IOException("ZSTD decompression made no progress"));
         }
-        chunk_hint = std::min(chunk_hint * 2, std::size_t(32768));
+        chunkHint = std::min(chunkHint * 2, std::size_t(32768));
     }
-    output.resize(original_size + produced);
+    output.resize(originalSize + produced);
     return {};
 }
 

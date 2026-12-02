@@ -39,27 +39,27 @@ protected:
     void push_integer(std::int64_t value);
 private:
     struct Sentry {
-        std::size_t m_previous;
-        std::size_t m_first_key;  // No index for arrays.
+        std::size_t previous;
+        std::size_t firstKey;  // No index for arrays.
     };
     struct OwnedKey {};
     using StackEntry = std::variant<Json, Sentry, OwnedKey>;
     static_assert(sizeof(StackEntry) == sizeof(std::variant<Json, std::size_t>));
-    static constexpr std::size_t m_no_index = std::numeric_limits<std::size_t>::max();
+    static constexpr std::size_t NO_INDEX = std::numeric_limits<std::size_t>::max();
 
-    void push(Json v);
-    void push_string(String&& value);
-    std::expected<Json, StarException> pop();
-    void discard_owned_key();
-    std::expected<void, StarException> set(Json v);
-    void push_sentry(std::size_t first_key);
-    bool is_sentry() const;
+    void push_(Json v);
+    void push_string_(String&& value);
+    std::expected<Json, StarException> pop_();
+    void discard_owned_key_();
+    std::expected<void, StarException> set_(Json v);
+    void push_sentry_(std::size_t firstKey);
+    bool is_sentry_() const;
 
     // Sentries link to the enclosing index; each OwnedKey marks a String in
     // stack order without growing every value slot to fit a String.
-    List<StackEntry> m_stack;
-    List<String> m_keys;
-    std::size_t m_active_sentry = m_no_index;
+    List<StackEntry> stack_;
+    List<String> keys_;
+    std::size_t activeSentry_ = NO_INDEX;
 };
 
 template <typename JsonLike>
@@ -95,40 +95,40 @@ concept json_streamable = requires(JsonLike const& value, JsonStream& stream) {
 // Unlike back_insert_iterator<String>, this sink propagates Unicode errors.
 class JsonStringOutputIterator {
 public:
-    explicit JsonStringOutputIterator(String& string) : m_output(string) {}
+    explicit JsonStringOutputIterator(String& string) : output_(string) {}
     std::expected<void, StarException> push(char32_t c) {
-        return m_output.push_back(c);
+        return output_.push_back(c);
     }
 private:
-    String& m_output;
+    String& output_;
 };
 
 // UTF-8 output can append validated runs without an iterator assignment per byte.
 class JsonUtf8StringOutputIterator {
 public:
-    explicit JsonUtf8StringOutputIterator(std::string& string) : m_output(string) {}
+    explicit JsonUtf8StringOutputIterator(std::string& string) : output_(string) {}
     std::expected<void, StarException> push(char c) {
-        m_output.push_back(c);
+        output_.push_back(c);
         return {};
     }
     std::expected<void, StarException> append(std::string_view bytes) {
-        m_output.append(bytes);
+        output_.append(bytes);
         return {};
     }
 private:
-    std::string& m_output;
+    std::string& output_;
 };
 
 template <json_input_iterator InputIterator, typename Stream = JsonBuilderStream,
           typename JsonLike = Json>
 requires json_builder_stream<Stream, JsonLike>
 std::expected<JsonLike, StarException> input_utf32_json(InputIterator begin, InputIterator end,
-                                                        JsonParseType parse_type) {
+                                                        JsonParseType parseType) {
     Stream stream;
     // Only the ordinary DOM discards trivia. Custom streams keep the parser's
     // historical whitespace callbacks, including subclasses of the DOM builder.
     JsonParser<InputIterator, !std::is_same_v<Stream, JsonBuilderStream>> parser(stream);
-    auto parsed = parser.parse(begin, end, parse_type);
+    auto parsed = parser.parse(begin, end, parseType);
     if (!parsed) {
         if (parsed.error().template is<JsonParserException>())
             return std::unexpected(
@@ -151,24 +151,24 @@ class JsonUtf8InputIterator {
 public:
     JsonUtf8InputIterator() = default;
     JsonUtf8InputIterator(InputIterator current, InputIterator end)
-        : m_current(current),
-          m_end(end) {}
+        : current_(current),
+          end_(end) {}
 
     std::expected<char32_t, StarException> read() const {
-        if (m_current == m_end)
+        if (current_ == end_)
             return std::unexpected(UnicodeException("Cannot read past end of UTF-8 range"));
-        if (m_width != 0)
-            return m_point;
+        if (width_ != 0)
+            return point_;
         if constexpr (std::contiguous_iterator<InputIterator> &&
                       std::same_as<std::iter_value_t<InputIterator>, char>) {
-            auto decoded = utf8_decode_char(std::string_view(m_current, m_end), m_point);
+            auto decoded = utf8_decode_char(std::string_view(current_, end_), point_);
             if (!decoded)
                 return std::unexpected(std::move(decoded.error()));
-            m_width = *decoded;
-            return m_point;
+            width_ = *decoded;
+            return point_;
         }
         char bytes[4];
-        auto lookahead = m_current;
+        auto lookahead = current_;
         bytes[0] = *lookahead++;
         auto first = static_cast<unsigned char>(bytes[0]);
         unsigned wanted = 1;
@@ -179,21 +179,21 @@ public:
         else if ((first & 0xf8) == 0xf0)
             wanted = 4;
         std::size_t available = 1;
-        while (available < wanted && lookahead != m_end)
+        while (available < wanted && lookahead != end_)
             bytes[available++] = *lookahead++;
-        auto decoded = utf8_decode_char(std::string_view(bytes, available), m_point);
+        auto decoded = utf8_decode_char(std::string_view(bytes, available), point_);
         if (!decoded)
             return std::unexpected(std::move(decoded.error()));
-        m_width = *decoded;
-        return m_point;
+        width_ = *decoded;
+        return point_;
     }
 
     std::expected<void, StarException> advance() {
         auto point = read();
         if (!point)
             return std::unexpected(std::move(point.error()));
-        std::advance(m_current, m_width);
-        m_width = 0;
+        std::advance(current_, width_);
+        width_ = 0;
         return {};
     }
 
@@ -201,19 +201,19 @@ public:
     requires(std::contiguous_iterator<InputIterator> &&
              std::same_as<std::iter_value_t<InputIterator>, char>)
     {
-        if (m_current == m_end)
+        if (current_ == end_)
             return {};
-        return std::string_view(m_current, m_end);
+        return std::string_view(current_, end_);
     }
 
     bool operator==(JsonUtf8InputIterator const& other) const {
-        return m_current == other.m_current;
+        return current_ == other.current_;
     }
 private:
-    InputIterator m_current{};
-    InputIterator m_end{};
-    mutable char32_t m_point = 0;
-    mutable std::size_t m_width = 0;
+    InputIterator current_{};
+    InputIterator end_{};
+    mutable char32_t point_ = 0;
+    mutable std::size_t width_ = 0;
 };
 
 template <std::forward_iterator InputIterator, typename Stream = JsonBuilderStream,
@@ -221,10 +221,10 @@ template <std::forward_iterator InputIterator, typename Stream = JsonBuilderStre
 requires std::convertible_to<std::iter_reference_t<InputIterator>, char> &&
          json_builder_stream<Stream, JsonLike>
 std::expected<JsonLike, StarException> input_utf8_json(InputIterator begin, InputIterator end,
-                                                       JsonParseType parse_type) {
+                                                       JsonParseType parseType) {
     using Utf32Input = JsonUtf8InputIterator<InputIterator>;
     return input_utf32_json<Utf32Input, Stream, JsonLike>(Utf32Input(begin, end),
-                                                          Utf32Input(end, end), parse_type);
+                                                          Utf32Input(end, end), parseType);
 }
 
 template <typename OutputIterator>

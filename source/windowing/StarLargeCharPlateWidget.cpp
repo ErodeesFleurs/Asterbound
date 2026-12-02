@@ -236,7 +236,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         if (!v)
             return std::unexpected(std::move(v.error()));
         auto label =
-            LabelWidget::create(context, std::move(text), Color::palette_white, h->get(), v->get());
+            LabelWidget::create(context, std::move(text), Color::PALETTE_WHITE, h->get(), v->get());
         if (!label)
             return std::unexpected(std::move(label.error()));
         (*label)->setPosition(offset);

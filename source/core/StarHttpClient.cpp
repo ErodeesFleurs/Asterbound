@@ -173,9 +173,9 @@ std::expected<HttpResponse, StarException> perform_request(HttpRequest const& re
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_TIMEOUT, static_cast<long>(request.timeout));
     set(CURLOPT_TCP_KEEPALIVE, 1L);
-    static auto const user_agent =
+    static auto const userAgent =
         std::format("curl/{}", curl_version_info(CURLVERSION_NOW)->version);
-    set(CURLOPT_USERAGENT, user_agent.c_str());
+    set(CURLOPT_USERAGENT, userAgent.c_str());
     set(CURLOPT_ACCEPT_ENCODING, "");
     set(CURLOPT_HTTPHEADER, headers->get());
     set(CURLOPT_WRITEFUNCTION, &receive_body);
@@ -283,18 +283,18 @@ std::expected<void, StarException> validate_http_headers(StringMap<String> const
 }
 
 HttpClient::~HttpClient() {
-    m_stopped.store(true, std::memory_order_relaxed);
-    // WorkerPool's destructor joins before m_stopped is destroyed.
+    stopped_.store(true, std::memory_order_relaxed);
+    // WorkerPool's destructor joins before stopped_ is destroyed.
 }
 
 std::expected<void, StarException> HttpClient::stop() {
     // Only submitters and other stoppers need this lock, never a progress callback.
-    std::lock_guard lock(m_mutex);
-    m_stopped.store(true, std::memory_order_relaxed);
-    if (m_pool) {
-        if (auto joined = m_pool->stop(); !joined)
+    std::lock_guard lock(mutex_);
+    stopped_.store(true, std::memory_order_relaxed);
+    if (pool_) {
+        if (auto joined = pool_->stop(); !joined)
             return joined;
-        m_pool.reset();
+        pool_.reset();
     }
     return {};
 }
@@ -307,22 +307,21 @@ HttpClient::request(HttpRequest request) {
         return std::unexpected(std::move(valid.error()));
     if (auto valid = validate_http_headers(request.headers); !valid)
         return std::unexpected(std::move(valid.error()));
-    std::lock_guard lock(m_mutex);
-    if (m_stopped.load(std::memory_order_relaxed))
+    std::lock_guard lock(mutex_);
+    if (stopped_.load(std::memory_order_relaxed))
         return std::unexpected(StarException("HTTP client stopped"));
-    if (!m_pool) {
+    if (!pool_) {
         if (auto initialized = initialize_curl(); !initialized)
             return std::unexpected(std::move(initialized.error()));
-        m_pool.emplace("HttpClient");
-        if (auto started = m_pool->start(4); !started) {
-            m_pool.reset();
+        pool_.emplace("HttpClient");
+        if (auto started = pool_->start(4); !started) {
+            pool_.reset();
             return std::unexpected(std::move(started.error()));
         }
     }
-    return m_pool->add_producer<HttpResponse>(
-        [request = std::move(request), &stopped = m_stopped]() {
-            return perform_request(request, stopped);
-        });
+    return pool_->add_producer<HttpResponse>([request = std::move(request), &stopped = stopped_]() {
+        return perform_request(request, stopped);
+    });
 }
 
 }  // namespace Star

@@ -257,7 +257,7 @@ std::expected<List<Drawable>, StarException> ArmorItem::drawables() const {
 }
 
 std::expected<float, StarException> ArmorItem::getAngle(float) {
-    return -25.0f * Constants::degrees_to_radians;
+    return -25.0f * constants::DEGREES_TO_RADIANS;
 }
 
 std::expected<void, StarException> ArmorItem::fire(FireMode, bool, bool) {

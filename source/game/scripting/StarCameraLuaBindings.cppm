@@ -11,7 +11,7 @@ class WorldCamera;
 
 export module star.camera_lua_bindings;
 
-export namespace Star { namespace LuaBindings {
+export namespace Star { namespace lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> makeCameraCallbacks(Root& root,
                                                                              WorldCamera& camera);
-}}  // namespace Star::LuaBindings
+}}  // namespace Star::lua_bindings

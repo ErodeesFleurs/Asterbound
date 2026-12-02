@@ -58,7 +58,7 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     if (!type)
         return std::unexpected(std::move(type.error()));
     particle.type = *type;
-    particle.color = particle.type == Type::Variance ? Color::palette_clear : Color::palette_white;
+    particle.color = particle.type == Type::Variance ? Color::PALETTE_CLEAR : Color::PALETTE_WHITE;
     auto size = config.get_float("size", particle.type == Type::Variance ? 0.0f : 1.0f);
     if (!size)
         return std::unexpected(std::move(size.error()));
@@ -299,7 +299,7 @@ void Particle::advance(float dt, Motion const& motion) {
     position = motion.position;
     rotation += angular_velocity * dt;
 
-    if (light != Color::palette_clear)
+    if (light != Color::PALETTE_CLEAR)
         light.fade(fade * dt);
 
     time_to_live = motion.time_to_live;
@@ -422,7 +422,7 @@ void Particle::destruction_update() {
         } else if (destruction_action == DestructionAction::Image) {
             if (!destruction_set) {
                 size = 1.0f;
-                color = Color::palette_white;
+                color = Color::PALETTE_WHITE;
                 type = Particle::Type::Textured;
                 image = destruction_image;
                 angular_velocity = 0.0f;

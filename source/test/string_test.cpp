@@ -766,66 +766,66 @@ TEST(StringTest, FixedEnumNamesPreserveCaseInsensitiveLookupAndCanonicalNames) {
             EXPECT_EQ(*canonical, spelling);
         }
     };
-    roundTrip.operator()<log_level_names>();
-    roundTrip.operator()<key_names>();
-    roundTrip.operator()<key_mod_names>();
-    roundTrip.operator()<mouse_button_names>();
-    roundTrip.operator()<mouse_wheel_names>();
-    roundTrip.operator()<controller_axis_names>();
-    roundTrip.operator()<controller_button_names>();
-    EXPECT_EQ(enum_value<key_names>("kEyPaD eNtEr"), Key::KeypadEnter);
-    EXPECT_EQ(enum_value<key_mod_names>("lMeTa"), KeyMod::LGui);
-    EXPECT_EQ(enum_name<key_names>(Key::Escape), "Esc");
-    EXPECT_EQ(enum_name<key_names>(Key::Delete), "Del");
-    EXPECT_EQ(enum_name<controller_button_names>(ControllerButton::Invalid), "Invalid");
+    roundTrip.operator()<LOG_LEVEL_NAMES>();
+    roundTrip.operator()<KEY_NAMES>();
+    roundTrip.operator()<KEY_MOD_NAMES>();
+    roundTrip.operator()<MOUSE_BUTTON_NAMES>();
+    roundTrip.operator()<MOUSE_WHEEL_NAMES>();
+    roundTrip.operator()<CONTROLLER_AXIS_NAMES>();
+    roundTrip.operator()<CONTROLLER_BUTTON_NAMES>();
+    EXPECT_EQ(enum_value<KEY_NAMES>("kEyPaD eNtEr"), Key::KeypadEnter);
+    EXPECT_EQ(enum_value<KEY_MOD_NAMES>("lMeTa"), KeyMod::LGui);
+    EXPECT_EQ(enum_name<KEY_NAMES>(Key::Escape), "Esc");
+    EXPECT_EQ(enum_name<KEY_NAMES>(Key::Delete), "Del");
+    EXPECT_EQ(enum_name<CONTROLLER_BUTTON_NAMES>(ControllerButton::Invalid), "Invalid");
 }
 
 TEST(StringTest, FixedEnumNamesDistinguishUnknownNamesInvalidUtf8AndSparseValues) {
     for (std::string_view text : {"", "Escape", "LMeta", "日本語", "K", "A "}) {
-        auto optional = maybe_enum_value<key_names>(text);
+        auto optional = maybe_enum_value<KEY_NAMES>(text);
         ASSERT_TRUE(optional);
         EXPECT_FALSE(*optional);
-        auto required = enum_value<key_names>(text);
+        auto required = enum_value<KEY_NAMES>(text);
         ASSERT_FALSE(required);
         EXPECT_TRUE(required.error().is<MapException>());
     }
-    auto embeddedNull = enum_value<key_names>(std::string_view("A\0", 2));
+    auto embeddedNull = enum_value<KEY_NAMES>(std::string_view("A\0", 2));
     ASSERT_FALSE(embeddedNull);
     EXPECT_TRUE(embeddedNull.error().is<MapException>());
     for (std::string_view bytes :
          {std::string_view("\xff", 1), std::string_view("A\xff", 2),
           std::string_view("zzzz\xc3", 5), std::string_view("\xc3\xa9\xff", 3)}) {
-        auto optional = maybe_enum_value<key_names>(bytes);
+        auto optional = maybe_enum_value<KEY_NAMES>(bytes);
         ASSERT_FALSE(optional);
         EXPECT_TRUE(optional.error().is<UnicodeException>());
-        auto required = enum_value<log_level_names>(bytes);
+        auto required = enum_value<LOG_LEVEL_NAMES>(bytes);
         ASSERT_FALSE(required);
         EXPECT_TRUE(required.error().is<UnicodeException>());
     }
-    auto unknownKey = enum_name<key_names>(static_cast<Key>(65535));
+    auto unknownKey = enum_name<KEY_NAMES>(static_cast<Key>(65535));
     ASSERT_FALSE(unknownKey);
     EXPECT_TRUE(unknownKey.error().is<MapException>());
-    auto unnamedModifier = enum_name<key_mod_names>(KeyMod::Scroll);
+    auto unnamedModifier = enum_name<KEY_MOD_NAMES>(KeyMod::Scroll);
     ASSERT_FALSE(unnamedModifier);
     EXPECT_TRUE(unnamedModifier.error().is<MapException>());
-    auto unnamedAxis = enum_name<controller_axis_names>(ControllerAxis::Invalid);
+    auto unnamedAxis = enum_name<CONTROLLER_AXIS_NAMES>(ControllerAxis::Invalid);
     ASSERT_FALSE(unnamedAxis);
     EXPECT_TRUE(unnamedAxis.error().is<MapException>());
-    auto unknownLevel = enum_value<log_level_names>("warning");
+    auto unknownLevel = enum_value<LOG_LEVEL_NAMES>("warning");
     ASSERT_FALSE(unknownLevel);
     EXPECT_TRUE(unknownLevel.error().is<MapException>());
 }
 
 TEST(StringTest, FixedEnumNamesPreserveEnumSortedIterationAndText) {
     StringList modifiers;
-    for (auto const& [value, name] : key_mod_names)
+    for (auto const& [value, name] : KEY_MOD_NAMES)
         modifiers.push_back(String(name));
     EXPECT_EQ(modifiers, (StringList{"NoMod", "LShift", "RShift", "LCtrl", "RCtrl", "LAlt", "RAlt",
                                      "LMeta", "RMeta", "Num", "Caps", "AltGr"}));
     EXPECT_EQ(modifiers.join(" + "), "NoMod + LShift + RShift + LCtrl + RCtrl + LAlt + RAlt + "
                                      "LMeta + RMeta + Num + Caps + AltGr");
     StringList tail;
-    for (auto const& [value, name] : key_names)
+    for (auto const& [value, name] : KEY_NAMES)
         if (value >= Key::NumLock)
             tail.push_back(String(name));
     EXPECT_EQ(tail, (StringList{"NumLock", "CapsLock", "ScrollLock",  "RShift", "LShift", "RCtrl",
@@ -1316,15 +1316,15 @@ TEST(StringTest, JoinedAccumulatorRetainsExistingEmptyAndInvalidByteBoundaries) 
 
 TEST(TextTest, CommandBoundariesAndStyleRollback) {
     String mixed(std::string("a^^red;中\x1breset;^"));
-    EXPECT_EQ(Text::strip_escape_codes(mixed), String("a^中\x1breset;^"));
-    EXPECT_EQ(Text::visible_length(mixed), 11u);
+    EXPECT_EQ(text::strip_escape_codes(mixed), String("a^中\x1breset;^"));
+    EXPECT_EQ(text::visible_length(mixed), 11u);
     String split(std::string("\xc3^red;\xa9"));
-    EXPECT_EQ(Text::visible_length(split), 1u);
+    EXPECT_EQ(text::visible_length(split), 1u);
     TextStyle style;
-    auto original = style.line_spacing;
+    auto original = style.lineSpacing;
     EXPECT_FALSE(
         style.load_json(JsonObject{{"lineSpacing", 3}, {"fontSize", std::uint64_t{1} << 40}}));
-    EXPECT_EQ(style.line_spacing, original);
+    EXPECT_EQ(style.lineSpacing, original);
 }
 
 TEST(StringTest, EscapeProcessingPreservesBinaryFragmentsAndFirstCallbackError) {
@@ -1332,7 +1332,7 @@ TEST(StringTest, EscapeProcessingPreservesBinaryFragmentsAndFirstCallbackError) 
     StringView text(std::string_view(input, sizeof(input) - 1));
     std::vector<std::string> fragments;
     std::vector<std::string> commands;
-    auto processed = Text::process_text(
+    auto processed = text::process_text(
         text,
         [&](StringView part) -> std::expected<bool, StarException> {
             fragments.emplace_back(part.utf8());
@@ -1349,7 +1349,7 @@ TEST(StringTest, EscapeProcessingPreservesBinaryFragmentsAndFirstCallbackError) 
 
     fragments.clear();
     commands.clear();
-    auto failed = Text::process_text(
+    auto failed = text::process_text(
         text,
         [&](StringView part) -> std::expected<bool, StarException> {
             fragments.emplace_back(part.utf8());

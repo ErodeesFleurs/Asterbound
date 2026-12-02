@@ -18,7 +18,7 @@ namespace Star {
 template <typename Signal>
 class NetElementSignal : public NetElement {
 public:
-    NetElementSignal(std::size_t max_signal_queue = 32);
+    NetElementSignal(std::size_t maxSignalQueue = 32);
 
     void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>> version =
                               std::nullopt) override;
@@ -29,15 +29,15 @@ public:
                                                               NetCompatibilityRules rules) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     void send(Signal signal);
@@ -49,23 +49,23 @@ private:
         bool received;
     };
 
-    std::size_t m_max_signal_queue;
-    std::optional<std::reference_wrapper<NetElementVersion const>> m_net_version = std::nullopt;
-    bool m_net_interpolation_enabled = false;
-    Deque<SignalEntry> m_signals;
-    Deque<std::pair<float, Signal>> m_pending_signals;
+    std::size_t maxSignalQueue_;
+    std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
+    bool netInterpolationEnabled_ = false;
+    Deque<SignalEntry> signals_;
+    Deque<std::pair<float, Signal>> pendingSignals_;
 };
 
 template <typename Signal>
-NetElementSignal<Signal>::NetElementSignal(std::size_t max_signal_queue) {
-    m_max_signal_queue = max_signal_queue;
+NetElementSignal<Signal>::NetElementSignal(std::size_t maxSignalQueue) {
+    maxSignalQueue_ = maxSignalQueue;
 }
 
 template <typename Signal>
 void NetElementSignal<Signal>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
-    m_net_version = version;
-    m_signals.clear();
+    netVersion_ = version;
+    signals_.clear();
 }
 
 template <typename Signal>
@@ -83,15 +83,15 @@ NetElementSignal<Signal>::net_load(DataStream&, NetCompatibilityRules) {
 template <typename Signal>
 [[nodiscard]] std::expected<void, StarException>
 NetElementSignal<Signal>::enable_net_interpolation(float) {
-    m_net_interpolation_enabled = true;
+    netInterpolationEnabled_ = true;
     return {};
 }
 
 template <typename Signal>
 [[nodiscard]] std::expected<void, StarException>
 NetElementSignal<Signal>::disable_net_interpolation() {
-    m_net_interpolation_enabled = false;
-    for (auto& p : std::exchange(m_pending_signals, {}))
+    netInterpolationEnabled_ = false;
+    for (auto& p : std::exchange(pendingSignals_, {}))
         send(std::move(p.second));
     return {};
 }
@@ -99,38 +99,38 @@ NetElementSignal<Signal>::disable_net_interpolation() {
 template <typename Signal>
 [[nodiscard]] std::expected<void, StarException>
 NetElementSignal<Signal>::tick_net_interpolation(float dt) {
-    for (auto& p : m_pending_signals)
+    for (auto& p : pendingSignals_)
         p.first -= dt;
 
-    while (!m_pending_signals.empty() && m_pending_signals.front().first <= 0.0f) {
-        send(std::move(m_pending_signals.front().second));
-        m_pending_signals.pop_front();
+    while (!pendingSignals_.empty() && pendingSignals_.front().first <= 0.0f) {
+        send(std::move(pendingSignals_.front().second));
+        pendingSignals_.pop_front();
     }
     return {};
 }
 
 template <typename Signal>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementSignal<Signal>::write_net_delta(DataStream& ds, std::uint64_t from_version,
+NetElementSignal<Signal>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                                           NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return false;
-    std::size_t num_to_write = 0;
-    for (auto const& p : m_signals) {
-        if (p.version >= from_version)
-            ++num_to_write;
+    std::size_t numToWrite = 0;
+    for (auto const& p : signals_) {
+        if (p.version >= fromVersion)
+            ++numToWrite;
     }
-    if (num_to_write == 0)
+    if (numToWrite == 0)
         return false;
 
     {
-        auto result = ds.write_vlq_u(num_to_write);
+        auto result = ds.write_vlq_u(numToWrite);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
 
-    for (auto const& p : m_signals) {
-        if (p.version >= from_version) {
+    for (auto const& p : signals_) {
+        if (p.version >= fromVersion) {
             auto result = ds.write(p.signal);
             if (!result)
                 return std::unexpected(std::move(result.error()));
@@ -142,27 +142,27 @@ NetElementSignal<Signal>::write_net_delta(DataStream& ds, std::uint64_t from_ver
 
 template <typename Signal>
 [[nodiscard]] std::expected<void, StarException>
-NetElementSignal<Signal>::read_net_delta(DataStream& ds, float interpolation_time,
+NetElementSignal<Signal>::read_net_delta(DataStream& ds, float interpolationTime,
                                          NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     auto count = ds.read_vlq_u();
     if (!count)
         return std::unexpected(std::move(count.error()));
-    std::size_t num_to_read = *count;
-    for (std::size_t i = 0; i < num_to_read; ++i) {
+    std::size_t numToRead = *count;
+    for (std::size_t i = 0; i < numToRead; ++i) {
         Signal s;
         {
             auto result = ds.read(s);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        if (m_net_interpolation_enabled && interpolation_time > 0.0f) {
-            if (!m_pending_signals.empty() && m_pending_signals.back().first > interpolation_time) {
-                for (auto& p : std::exchange(m_pending_signals, {}))
+        if (netInterpolationEnabled_ && interpolationTime > 0.0f) {
+            if (!pendingSignals_.empty() && pendingSignals_.back().first > interpolationTime) {
+                for (auto& p : std::exchange(pendingSignals_, {}))
                     send(std::move(p.second));
             }
-            m_pending_signals.push_back({interpolation_time, std::move(s)});
+            pendingSignals_.push_back({interpolationTime, std::move(s)});
         } else {
             send(std::move(s));
         }
@@ -172,16 +172,15 @@ NetElementSignal<Signal>::read_net_delta(DataStream& ds, float interpolation_tim
 
 template <typename Signal>
 void NetElementSignal<Signal>::send(Signal signal) {
-    m_signals.emplace_back(m_net_version ? m_net_version->get().current() : 0, std::move(signal),
-                           false);
-    while (m_signals.size() > m_max_signal_queue)
-        m_signals.pop_front();
+    signals_.emplace_back(netVersion_ ? netVersion_->get().current() : 0, std::move(signal), false);
+    while (signals_.size() > maxSignalQueue_)
+        signals_.pop_front();
 }
 
 template <typename Signal>
 List<Signal> NetElementSignal<Signal>::receive() {
     List<Signal> received;
-    for (auto& p : m_signals) {
+    for (auto& p : signals_) {
         if (!p.received) {
             received.push_back(p.signal);
             p.received = true;

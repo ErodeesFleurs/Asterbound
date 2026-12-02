@@ -6,13 +6,13 @@ import star.format;
 namespace Star {
 
 template <typename>
-inline constexpr bool is_unique_function_expected = false;
+inline constexpr bool IS_UNIQUE_FUNCTION_EXPECTED = false;
 
 template <typename Value, typename Error>
-inline constexpr bool is_unique_function_expected<std::expected<Value, Error>> = true;
+inline constexpr bool IS_UNIQUE_FUNCTION_EXPECTED<std::expected<Value, Error>> = true;
 
 template <typename Result>
-concept unique_function_expected = is_unique_function_expected<std::remove_cvref_t<Result>>;
+concept unique_function_expected = IS_UNIQUE_FUNCTION_EXPECTED<std::remove_cvref_t<Result>>;
 
 template <typename From, typename To>
 concept safe_reference_result =
@@ -29,11 +29,11 @@ concept unique_function_target =
     (!std::is_reference_v<Result> ||
      safe_reference_result<std::invoke_result_t<std::decay_t<Callable>&, Args...>, Result>);
 
-inline constexpr std::size_t unique_function_inline_size = 3 * sizeof(std::nullptr_t);
+inline constexpr std::size_t UNIQUE_FUNCTION_INLINE_SIZE = 3 * sizeof(std::nullptr_t);
 
 template <typename Value>
 concept unique_function_inline_slot =
-    std::is_object_v<Value> && sizeof(Value) <= unique_function_inline_size &&
+    std::is_object_v<Value> && sizeof(Value) <= UNIQUE_FUNCTION_INLINE_SIZE &&
     alignof(Value) <= alignof(std::max_align_t) && std::is_nothrow_move_constructible_v<Value>;
 
 template <typename Result>
@@ -58,7 +58,7 @@ class UniqueFunction;
 template <typename Result, typename... Args>
 class UniqueFunction<Result(Args...)> {
     struct Storage {
-        alignas(std::max_align_t) std::byte bytes[unique_function_inline_size];
+        alignas(std::max_align_t) std::byte bytes[UNIQUE_FUNCTION_INLINE_SIZE];
 
         template <unique_function_inline_slot Slot>
         Slot& get() noexcept {
@@ -70,7 +70,7 @@ class UniqueFunction<Result(Args...)> {
         void construct(Value&& value) {
             std::construct_at(reinterpret_cast<Slot*>(bytes), std::forward<Value>(value));
         }
-    } m_storage;
+    } storage_;
 
     struct Operations {
         Result (&invoke)(Storage&, Args&&...);
@@ -80,16 +80,16 @@ class UniqueFunction<Result(Args...)> {
     // The optional lives in static storage, not in every wrapper. Each instance
     // borrows either a target's table or the single disengaged table.
     using OperationTable = std::optional<Operations>;
-    static constexpr OperationTable empty_table{};
-    std::reference_wrapper<OperationTable const> m_operations{empty_table};
+    static constexpr OperationTable EMPTY_TABLE{};
+    std::reference_wrapper<OperationTable const> operations_{EMPTY_TABLE};
 
     template <typename Function>
-    using slot_type = std::conditional_t<unique_function_inline_slot<Function>, Function,
-                                         std::unique_ptr<Function>>;
+    using SlotType = std::conditional_t<unique_function_inline_slot<Function>, Function,
+                                        std::unique_ptr<Function>>;
 
     template <typename Function>
-    static Result invoke_target(Storage& storage, Args&&... args) {
-        auto& slot = storage.template get<slot_type<Function>>();
+    static Result invoke_target_(Storage& storage, Args&&... args) {
+        auto& slot = storage.template get<SlotType<Function>>();
         if constexpr (unique_function_inline_slot<Function>)
             return std::invoke_r<Result>(slot, std::forward<Args>(args)...);
         else
@@ -97,37 +97,37 @@ class UniqueFunction<Result(Args...)> {
     }
 
     template <unique_function_inline_slot Slot>
-    static void destroy_slot(Storage& storage) noexcept {
+    static void destroy_slot_(Storage& storage) noexcept {
         std::destroy_at(std::addressof(storage.template get<Slot>()));
     }
 
     template <unique_function_inline_slot Slot>
-    static void move_slot(Storage& destination, Storage& source) noexcept {
+    static void move_slot_(Storage& destination, Storage& source) noexcept {
         auto& slot = source.template get<Slot>();
         destination.template construct<Slot>(std::move(slot));
         std::destroy_at(std::addressof(slot));
     }
 
     template <typename Function>
-    static constexpr OperationTable operations =
-        Operations{invoke_target<Function>, destroy_slot<slot_type<Function>>,
-                   move_slot<slot_type<Function>>};
+    static constexpr OperationTable OPERATIONS =
+        Operations{invoke_target_<Function>, destroy_slot_<SlotType<Function>>,
+                   move_slot_<SlotType<Function>>};
 
-    OperationTable const& take_operations() noexcept {
-        return std::exchange(m_operations, std::cref(empty_table)).get();
+    OperationTable const& take_operations_() noexcept {
+        return std::exchange(operations_, std::cref(EMPTY_TABLE)).get();
     }
 
-    void reset() noexcept {
-        if (auto const& table = take_operations())
-            table->destroy(m_storage);
+    void reset_() noexcept {
+        if (auto const& table = take_operations_())
+            table->destroy(storage_);
     }
 
-    void move_from(UniqueFunction& source) noexcept {
+    void move_from_(UniqueFunction& source) noexcept {
         // User move constructors and destructors can query or clear the source.
         // Publish the destination only after the old slot's lifetime has ended.
-        if (auto const& table = source.take_operations()) {
-            table->move(m_storage, source.m_storage);
-            m_operations = table;
+        if (auto const& table = source.take_operations_()) {
+            table->move(storage_, source.storage_);
+            operations_ = table;
         }
     }
 public:
@@ -151,48 +151,48 @@ public:
                 return;
         }
         if constexpr (unique_function_inline_slot<Function>)
-            m_storage.template construct<Function>(std::forward<Callable>(callable));
+            storage_.template construct<Function>(std::forward<Callable>(callable));
         else
-            m_storage.template construct<slot_type<Function>>(
+            storage_.template construct<SlotType<Function>>(
                 std::make_unique<Function>(std::forward<Callable>(callable)));
-        m_operations = operations<Function>;
+        operations_ = OPERATIONS<Function>;
     }
 
     UniqueFunction(UniqueFunction&& source) noexcept {
-        move_from(source);
+        move_from_(source);
     }
 
     UniqueFunction& operator=(UniqueFunction&& source) noexcept {
         if (this != std::addressof(source)) {
-            reset();
-            move_from(source);
+            reset_();
+            move_from_(source);
         }
         return *this;
     }
 
     UniqueFunction& operator=(std::nullptr_t) noexcept {
-        reset();
+        reset_();
         return *this;
     }
     ~UniqueFunction() {
-        reset();
+        reset_();
     }
     explicit operator bool() const noexcept {
-        return m_operations.get().has_value();
+        return operations_.get().has_value();
     }
 
     [[nodiscard]] InvocationResult operator()(Args... args) {
-        auto const& table = m_operations.get();
+        auto const& table = operations_.get();
         if (!table)
             return std::unexpected(StarException("Cannot invoke an empty UniqueFunction"));
         if constexpr (std::is_void_v<Result>) {
-            table->invoke(m_storage, std::forward<Args>(args)...);
+            table->invoke(storage_, std::forward<Args>(args)...);
             return {};
         } else if constexpr (std::is_reference_v<Result>) {
-            auto&& result = table->invoke(m_storage, std::forward<Args>(args)...);
+            auto&& result = table->invoke(storage_, std::forward<Args>(args)...);
             return std::reference_wrapper<std::remove_reference_t<Result>>(result);
         } else {
-            return table->invoke(m_storage, std::forward<Args>(args)...);
+            return table->invoke(storage_, std::forward<Args>(args)...);
         }
     }
 };

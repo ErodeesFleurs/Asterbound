@@ -252,7 +252,7 @@ void BM_PathSetSerializeDestroy(benchmark::State& state) {
     for (std::size_t i = 0; i < depth; ++i)
         path += "/next";
     path += "/value";
-    Star::JsonPath::Pointer pointer{String(path)};
+    Star::json_path::Pointer pointer{String(path)};
     Json replacement(99);
     auto oldOutput = base.repr(0, true);
     auto expectedOutput = expected.repr(0, true);

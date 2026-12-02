@@ -392,14 +392,14 @@ ItemDatabase::build_item_config(ItemData const& data, Json parameters, std::opti
         auto context = lua_root->create_context(**builder);
         if (!context)
             return std::unexpected(std::move(context.error()));
-        auto root_callbacks = LuaBindings::makeRootCallbacks(m_root, std::cref(*this));
+        auto root_callbacks = lua_bindings::makeRootCallbacks(m_root, std::cref(*this));
         if (!root_callbacks)
             return std::unexpected(std::move(root_callbacks.error()));
         auto set_root = context->set_callbacks("root", *root_callbacks);
         if (!set_root)
             return std::unexpected(std::move(set_root.error()));
         auto utility_callbacks =
-            LuaBindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
+            lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
         if (!utility_callbacks)
             return std::unexpected(std::move(utility_callbacks.error()));
         auto set_utility = context->set_callbacks("sb", *utility_callbacks);
@@ -704,7 +704,7 @@ ItemDatabase::apply_augment(std::shared_ptr<Item> const& item, AugmentItem& augm
         auto removed = script.remove_callbacks("root");
         if (!removed)
             return std::unexpected(std::move(removed.error()));
-        auto root_callbacks = LuaBindings::makeRootCallbacks(m_root, std::cref(*this));
+        auto root_callbacks = lua_bindings::makeRootCallbacks(m_root, std::cref(*this));
         if (!root_callbacks)
             return std::unexpected(std::move(root_callbacks.error()));
         if (auto added = script.add_callbacks("root", std::move(*root_callbacks)); !added)
@@ -716,13 +716,13 @@ ItemDatabase::apply_augment(std::shared_ptr<Item> const& item, AugmentItem& augm
             return std::unexpected(std::move(scripts.error()));
         if (auto set = script.set_scripts(std::move(*scripts)); !set)
             return std::unexpected(std::move(set.error()));
-        auto item_callbacks = LuaBindings::make_item_callbacks(augment);
+        auto item_callbacks = lua_bindings::make_item_callbacks(augment);
         if (!item_callbacks)
             return std::unexpected(std::move(item_callbacks.error()));
         if (auto added = script.add_callbacks("item", std::move(*item_callbacks)); !added)
             return std::unexpected(std::move(added.error()));
         auto config_callbacks =
-            LuaBindings::makeConfigCallbacks([&augment](String const& name, Json const& def) {
+            lua_bindings::makeConfigCallbacks([&augment](String const& name, Json const& def) {
                 return augment.instance_value(name, def);
             });
         if (!config_callbacks)
@@ -768,7 +768,7 @@ std::expected<bool, StarException> ItemDatabase::age_item(std::shared_ptr<Item>&
     auto removed = script.remove_callbacks("root");
     if (!removed)
         return std::unexpected(std::move(removed.error()));
-    auto callbacks = LuaBindings::makeRootCallbacks(m_root, std::cref(*this));
+    auto callbacks = lua_bindings::makeRootCallbacks(m_root, std::cref(*this));
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     if (auto added = script.add_callbacks("root", std::move(*callbacks)); !added)

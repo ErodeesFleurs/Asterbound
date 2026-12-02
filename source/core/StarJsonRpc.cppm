@@ -62,11 +62,11 @@ private:
         std::shared_ptr<JsonRpcRemoteFunction const> target;
     };
 
-    Logger& m_logger;
-    StableStringMap<RegisteredHandler> m_handlers;
-    Map<std::uint64_t, RpcPromiseKeeper<Json>> m_pending_response;
-    List<Json> m_pending;
-    std::uint64_t m_request_id = 0;
+    Logger& logger_;
+    StableStringMap<RegisteredHandler> handlers_;
+    Map<std::uint64_t, RpcPromiseKeeper<Json>> pendingResponse_;
+    List<Json> pending_;
+    std::uint64_t requestId_ = 0;
 };
 
 }  // namespace Star

@@ -10,7 +10,7 @@ module star.compression;
 namespace Star {
 namespace {
 
-constexpr std::size_t codec_chunk_size = 32 * 1024;
+constexpr std::size_t CODEC_CHUNK_SIZE = 32 * 1024;
 
 struct ZlibStream {
     zng_stream state{};
@@ -43,25 +43,25 @@ bool overlaps_output(std::span<char const> input, ByteArray const& output) {
         return false;
     // Integer differences avoid unrelated-pointer comparisons and end-address
     // overflow, and include initialized input borrowed from the reserved tail.
-    auto input_address = reinterpret_cast<std::uintptr_t>(input.data());
-    auto output_address = reinterpret_cast<std::uintptr_t>(output.span().data());
-    return input_address >= output_address ? input_address - output_address < output.capacity()
-                                           : output_address - input_address < input.size();
+    auto inputAddress = reinterpret_cast<std::uintptr_t>(input.data());
+    auto outputAddress = reinterpret_cast<std::uintptr_t>(output.span().data());
+    return inputAddress >= outputAddress ? inputAddress - outputAddress < output.capacity()
+                                         : outputAddress - inputAddress < input.size();
 }
 
 std::expected<void, StarException> inflate_data(std::span<char const> input, ByteArray& output,
-                                                std::size_t limit, int window_bits) {
-    ByteArray staged_input;
+                                                std::size_t limit, int windowBits) {
+    ByteArray stagedInput;
     if (overlaps_output(input, output)) {
-        staged_input = ByteArray(input);
-        input = staged_input.span();
+        stagedInput = ByteArray(input);
+        input = stagedInput.span();
     }
     output.clear();
     if (input.empty())
         return {};
     ZlibStream owner(true);
     auto& stream = owner.state;
-    int status = zng_inflateInit2(&stream, window_bits);
+    int status = zng_inflateInit2(&stream, windowBits);
     if (status != Z_OK)
         return std::unexpected(IOException::format("Failed to initialise inflate ({})", status));
     owner.active = true;
@@ -76,25 +76,25 @@ std::expected<void, StarException> inflate_data(std::span<char const> input, Byt
             consumed += chunk;
         }
         auto committed = output.size();
-        if (codec_chunk_size > ByteArray::max_size() - committed)
+        if (CODEC_CHUNK_SIZE > ByteArray::max_size() - committed)
             return std::unexpected(IOException("Decompressed output size overflow"));
         // Keep call boundaries stable: failure publishes earlier accepted calls,
         // so changing the writable chunk would also change the error prefix.
-        output.reserve(committed + codec_chunk_size);
+        output.reserve(committed + CODEC_CHUNK_SIZE);
         stream.next_out = reinterpret_cast<std::uint8_t*>(output.spare_capacity().data());
-        stream.avail_out = codec_chunk_size;
-        auto previous_input = stream.avail_in;
+        stream.avail_out = CODEC_CHUNK_SIZE;
+        auto previousInput = stream.avail_in;
         status = zng_inflate(&stream, Z_NO_FLUSH);
         if (status != Z_OK && status != Z_STREAM_END && status != Z_BUF_ERROR)
             return std::unexpected(IOException::format("Decompression error ({}): {}", status,
                                                        stream.msg ? stream.msg : "no detail"));
-        auto produced = codec_chunk_size - stream.avail_out;
+        auto produced = CODEC_CHUNK_SIZE - stream.avail_out;
         // Neither codec failures nor limit failures publish this call's tail.
         if (limit && produced > limit - committed)
             return std::unexpected(
                 IOException::format("Decompression exceeds limit of {} bytes", limit));
         output.resize(committed + produced);
-        if (status != Z_STREAM_END && !produced && previous_input == stream.avail_in)
+        if (status != Z_STREAM_END && !produced && previousInput == stream.avail_in)
             return std::unexpected(IOException::format("Incomplete compressed data ({})", status));
     } while (status != Z_STREAM_END);
     status = owner.end();
@@ -112,10 +112,10 @@ void compact_result(ByteArray& output) {
 
 std::expected<void, StarException> compress(std::span<char const> input, ByteArray& output,
                                             CompressionLevel level) {
-    ByteArray staged_input;
+    ByteArray stagedInput;
     if (overlaps_output(input, output)) {
-        staged_input = ByteArray(input);
-        input = staged_input.span();
+        stagedInput = ByteArray(input);
+        input = stagedInput.span();
     }
     output.clear();
     if (input.empty())
@@ -128,8 +128,8 @@ std::expected<void, StarException> compress(std::span<char const> input, ByteArr
     owner.active = true;
     // Small inputs fit in their native bound without a 32KiB scratch allocation.
     // Larger inputs grow incrementally, never reserving their uncompressed size.
-    auto output_chunk = input.size() <= 4096 ? std::size_t(zng_deflateBound(&stream, input.size()))
-                                             : codec_chunk_size;
+    auto outputChunk = input.size() <= 4096 ? std::size_t(zng_deflateBound(&stream, input.size()))
+                                            : CODEC_CHUNK_SIZE;
     std::size_t consumed = 0;
     do {
         if (!stream.avail_in && consumed < input.size()) {
@@ -141,16 +141,16 @@ std::expected<void, StarException> compress(std::span<char const> input, ByteArr
             consumed += chunk;
         }
         auto committed = output.size();
-        if (output_chunk > ByteArray::max_size() - committed)
+        if (outputChunk > ByteArray::max_size() - committed)
             return std::unexpected(IOException("Compressed output size overflow"));
-        output.reserve(committed + output_chunk);
+        output.reserve(committed + outputChunk);
         stream.next_out = reinterpret_cast<std::uint8_t*>(output.spare_capacity().data());
-        stream.avail_out = output_chunk;
+        stream.avail_out = outputChunk;
         status = zng_deflate(&stream, consumed == input.size() ? Z_FINISH : Z_NO_FLUSH);
         if (status != Z_OK && status != Z_STREAM_END)
             return std::unexpected(IOException::format("Compression error ({}): {}", status,
                                                        stream.msg ? stream.msg : "no detail"));
-        output.resize(committed + output_chunk - stream.avail_out);
+        output.resize(committed + outputChunk - stream.avail_out);
     } while (status != Z_STREAM_END);
     status = owner.end();
     if (status != Z_OK)

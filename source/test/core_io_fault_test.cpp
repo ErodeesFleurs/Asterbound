@@ -14,7 +14,7 @@ import star.string;
 #include "gtest/gtest.h"
 
 using namespace Star;
-using Curve25519::SecretKey;
+using curve25519::SecretKey;
 
 namespace {
 thread_local bool fail_entropy_read = false;
@@ -105,13 +105,13 @@ TEST(FileTest, LogSinkCountsPartialWritesBeforeTheNextRotation) {
 
 TEST(Curve25519Test, EntropyFailureCannotCreateAnIdentity) {
     // Finish native initialization before the scoped OS-read failure.
-    ASSERT_TRUE(Curve25519::KeySet::from_seed(SecretKey{}));
+    ASSERT_TRUE(curve25519::KeySet::from_seed(SecretKey{}));
     fail_entropy_read = true;
-    auto generated = Curve25519::KeySet::create();
+    auto generated = curve25519::KeySet::create();
     fail_entropy_read = false;
     EXPECT_FALSE(generated);
-    auto recovered = Curve25519::KeySet::create();
+    auto recovered = curve25519::KeySet::create();
     ASSERT_TRUE(recovered) << recovered.error().what();
     auto signature = recovered->sign({});
-    EXPECT_TRUE(Curve25519::verify(signature, recovered->public_key(), {}));
+    EXPECT_TRUE(curve25519::verify(signature, recovered->public_key(), {}));
 }

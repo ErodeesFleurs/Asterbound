@@ -1026,8 +1026,8 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     frame.is_fullbright = true;
     auto& sky = frame.sky_render_data;
     sky.day_level = sky.sky_alpha = 1;
-    sky.top_rect_color = sky.bottom_rect_color = Color::palette_black;
-    sky.flash_color = Color::palette_clear;
+    sky.top_rect_color = sky.bottom_rect_color = Color::PALETTE_BLACK;
+    sky.flash_color = Color::PALETTE_CLEAR;
     painter->camera().setScreenSize({Width, Height});
     painter->setCameraPosition(frame.geometry, {0, 24});
     using Layer = Particle::Layer;
@@ -1050,7 +1050,7 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     auto const green = Color::rgb(0, 255, 0);
     auto const cyan = Color::rgb(0, 255, 255);
     auto const blue = Color::rgb(0, 0, 255);
-    auto const white = Color::palette_white;
+    auto const white = Color::PALETTE_WHITE;
     frame.particles = {ember(Layer::Front, 16, blue),  ember(Layer::Middle, 24, green),
                        ember(Layer::Back, 36, red),    ember(Layer::Front, 8, white),
                        ember(Layer::Back, 32, orange), ember(Layer::Middle, 20, cyan)};
@@ -1084,7 +1084,7 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
         // The complete row checks all six nested edges and the topmost color
         // at every overlap, independent of the interleaved source order.
         for (unsigned x = 0; x < Width; ++x) {
-            Color expected = Color::palette_black;
+            Color expected = Color::PALETTE_BLACK;
             for (auto const& [radius, color] : rings) {
                 if (x >= 40 - radius && x < 40 + radius)
                     expected = color;

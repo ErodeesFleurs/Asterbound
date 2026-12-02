@@ -26,7 +26,7 @@ using namespace Star;
 int const ImagePreviewWidth = 300;
 int const ImagePreviewHeight = 600;
 
-JsonEditor::JsonEditor(std::shared_ptr<::Star::JsonPath::Path> const& path, Options const& options,
+JsonEditor::JsonEditor(std::shared_ptr<::Star::json_path::Path> const& path, Options const& options,
                        List<String> const& files)
     : QMainWindow(),
       m_path(path),
@@ -205,7 +205,7 @@ void JsonEditor::displayCurrentFile() {
 void JsonEditor::updateValueEditor() {
     auto value = m_path->get(m_currentJson);
     if (!value) {
-        if (!value.error().is<JsonPath::TraversalException>()) {
+        if (!value.error().is<json_path::TraversalException>()) {
             m_errorDialog->showMessage(QString::fromStdString(value.error().what()));
             return;
         }
@@ -240,7 +240,7 @@ void JsonEditor::updateImagePreview() {
     for (auto const& imagePath : m_options.editorImages) {
         auto value = imagePath->get(m_currentJson);
         if (!value) {
-            if (value.error().is<JsonPath::TraversalException>())
+            if (value.error().is<json_path::TraversalException>())
                 continue;
             m_errorDialog->showMessage(QString::fromStdString(value.error().what()));
             return;
@@ -265,7 +265,7 @@ void JsonEditor::updateImagePreview() {
 }
 
 std::expected<int, StarException> Star::edit(Logger& logger, int argc, char* argv[],
-                                             std::shared_ptr<::Star::JsonPath::Path> const& path,
+                                             std::shared_ptr<::Star::json_path::Path> const& path,
                                              Options const& options, List<Input> const& inputs) {
     QApplication app(argc, argv);
     StringList files;

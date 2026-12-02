@@ -37,8 +37,8 @@ module star.camera_lua_bindings;
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> LuaBindings::makeCameraCallbacks(Root& root,
-                                                                            WorldCamera& camera) {
+std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Root& root,
+                                                                             WorldCamera& camera) {
     LuaCallbacks callbacks;
 
     if (auto result = callbacks.register_callback_with_signature<

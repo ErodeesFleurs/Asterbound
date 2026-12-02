@@ -85,7 +85,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare(Root& ro
         auto resolved =
             AssetPath::relative_to(directory.empty() ? source_directory : directory, *base);
         if (resolved.utf8().find_first_of("<:?") == std::string::npos)
-            animation.m_image.base_path = std::move(resolved);
+            animation.m_image.basePath = std::move(resolved);
         else
             animation.m_frame_template = std::move(resolved);
     }
@@ -155,7 +155,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare(Root& ro
     auto color_config = config.opt("color");
     if (!color_config)
         return std::unexpected(std::move(color_config.error()));
-    animation.m_color = Color::palette_white;
+    animation.m_color = Color::PALETTE_WHITE;
     if (*color_config) {
         auto color = json_to_color(**color_config);
         if (!color)
@@ -225,7 +225,7 @@ void Animation::refresh_image() {
         return;
     if (m_frame_template.empty()) {
         if (m_append_frame)
-            m_image.sub_path = std::to_string(m_frame);
+            m_image.subPath = std::to_string(m_frame);
         return;
     }
 

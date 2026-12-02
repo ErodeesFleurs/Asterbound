@@ -1423,7 +1423,7 @@ const GameTestRegistration self_damage_history(
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = LuaBindings::make_status_controller_callbacks(player.status_controller());
+        auto callbacks = lua_bindings::make_status_controller_callbacks(player.status_controller());
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("status", *callbacks));
         ASSERT_TRUE(context->set_path("player_id", player.entityId()));
@@ -1604,7 +1604,7 @@ const GameTestRegistration
         if (!fixture.check(bool(setup.init(fixture.root())), "create player world"))
             return;
         auto& sender = *setup.player;
-        NetCompatibilityRules rules(legacy_version);
+        NetCompatibilityRules rules(LEGACY_VERSION);
         auto initial = sender.net_store(rules);
         if (!fixture.check(bool(initial), "serialize master"))
             return;
@@ -2041,7 +2041,7 @@ const GameTestRegistration sleeveLighting(
             ASSERT_EQ(chest->get().fullbright(), fullbright);
             ASSERT_TRUE((*humanoid)->set_wearable_from_chest(0, chest->get(), identity.gender));
             auto sleeve =
-                AssetPath::split(chest->get().backSleeveFrameset(identity.gender)).base_path;
+                AssetPath::split(chest->get().backSleeveFrameset(identity.gender)).basePath;
             for (auto direction : {Direction::Left, Direction::Right}) {
                 (*humanoid)->set_facing_direction(direction);
                 for (bool holding : {false, true}) {
@@ -2053,8 +2053,7 @@ const GameTestRegistration sleeveLighting(
                     ASSERT_TRUE(drawables) << drawables.error().what();
                     unsigned sleeves = 0;
                     for (auto const& drawable : *drawables) {
-                        if (drawable.is_image() &&
-                            drawable.image_part().image.base_path == sleeve) {
+                        if (drawable.is_image() && drawable.image_part().image.basePath == sleeve) {
                             ++sleeves;
                             EXPECT_EQ(drawable.fullbright, fullbright)
                                 << "holding=" << holding << ", armor fullbright=" << fullbright;
@@ -2117,7 +2116,7 @@ const GameTestRegistration transientMovementAnimation(
         ASSERT_TRUE(lua);
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context);
-        auto callbacks = LuaBindings::make_player_callbacks(**root, player);
+        auto callbacks = lua_bindings::make_player_callbacks(**root, player);
         ASSERT_TRUE(callbacks);
         ASSERT_TRUE(context->set_callbacks("player", *callbacks));
         auto valid = context->eval<bool>(R"LUA(
@@ -2136,8 +2135,8 @@ const GameTestRegistration transientMovementAnimation(
         std::uint64_t step = 0;
         constexpr float dt = 1.f / 60;
         auto tick = [&] { return player.update(dt, step++); };
-        std::array rules{NetCompatibilityRules(legacy_version),
-                         NetCompatibilityRules(open_protocol_version)};
+        std::array rules{NetCompatibilityRules(LEGACY_VERSION),
+                         NetCompatibilityRules(OPEN_PROTOCOL_VERSION)};
         std::array<std::shared_ptr<Player>, 2> remotes;
         std::array<std::uint64_t, 2> versions{};
         auto uninitRemotes = make_scope_exit([&] {
@@ -2335,7 +2334,7 @@ const GameTestRegistration refreshedMovementCycles(
                             ASSERT_TRUE(drawables) << drawables.error().what();
                             String renderedFrames;
                             for (auto const& drawable : *drawables) {
-                                if (drawable.is_image() && drawable.image_part().image.sub_path)
+                                if (drawable.is_image() && drawable.image_part().image.subPath)
                                     renderedFrames += AssetPath::join(drawable.image_part().image);
                             }
                             frames.insert(std::move(renderedFrames));
@@ -2493,7 +2492,7 @@ const GameTestRegistration animatorSemanticSampling(
         auto made = NetworkedAnimator::create(fixture.root(), *config);
         ASSERT_TRUE(made) << made.error().what();
         auto& animator = **made;
-        auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::palette_white);
+        auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::PALETTE_WHITE);
         animator.set_part_drawables("body", {line});
         NetworkedAnimator::DynamicTarget events;
         ASSERT_TRUE(animator.update(.1f, std::ref(events)));
@@ -2689,7 +2688,7 @@ const GameTestRegistration sampledPartTransformOverrides(
         ASSERT_TRUE(made) << made.error().what();
         auto& animator = **made;
         ASSERT_TRUE(animator.update(0, {}));
-        auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::palette_white);
+        auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::PALETTE_WHITE);
         animator.set_part_drawables("child", {line});
         auto expectVec = [](Vec2F const& actual, Vec2F const& expected) {
             EXPECT_NEAR(actual[0], expected[0], 1e-5f);
@@ -3029,7 +3028,7 @@ const GameTestRegistration playerPresentationEvents(
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context);
         auto callbacks =
-            LuaBindings::make_movement_controller_callbacks(player.movement_controller());
+            lua_bindings::make_movement_controller_callbacks(player.movement_controller());
         ASSERT_TRUE(callbacks);
         ASSERT_TRUE(context->set_callbacks("mcontroller", *callbacks));
         auto epoch = player.presentation_epoch();
@@ -3397,10 +3396,10 @@ static void exercise_dummy_preview(Root& root, Json const& config) {
     auto back = as<BackArmor>(item(back_name, {}));
     ASSERT_TRUE(back);
     auto gender = Gender::Male;
-    auto back_image = AssetPath::split(back->frameset(gender)).base_path;
+    auto back_image = AssetPath::split(back->frameset(gender)).basePath;
     auto shows_back = [&](List<Drawable> const& drawables) {
         return std::ranges::any_of(drawables, [&](Drawable const& d) {
-            return d.is_image() && d.image_part().image.base_path == back_image;
+            return d.is_image() && d.image_part().image.basePath == back_image;
         });
     };
     auto legacy = config.erase("animation");
@@ -3690,7 +3689,7 @@ const GameTestRegistration humanoid_dance_playback(
         auto find_sprite = [](List<Drawable> const& drawables, String const& path)
             -> std::optional<std::reference_wrapper<Drawable::ImagePart const>> {
             for (auto const& drawable : drawables)
-                if (drawable.is_image() && drawable.image_part().image.base_path == path)
+                if (drawable.is_image() && drawable.image_part().image.basePath == path)
                     return std::cref(drawable.image_part());
             return {};
         };
@@ -3698,7 +3697,7 @@ const GameTestRegistration humanoid_dance_playback(
                               bool held) {
             auto body = find_sprite(drawables, "/humanoid/human/malebody.png");
             ASSERT_TRUE(body);
-            EXPECT_EQ(body->get().image.sub_path, body_frame);
+            EXPECT_EQ(body->get().image.subPath, body_frame);
             EXPECT_EQ(std::ranges::count_if(drawables, &Drawable::is_line), held ? 2 : 0);
         };
         auto near = [](Vec2F actual, Vec2F expected) {
@@ -3738,8 +3737,8 @@ const GameTestRegistration humanoid_dance_playback(
                 auto body = find_sprite(*backwards, "/humanoid/human/malebody.png");
                 ASSERT_TRUE(arm);
                 ASSERT_TRUE(body);
-                EXPECT_EQ(arm->get().image.sub_path, "walk.3");
-                EXPECT_EQ(body->get().image.sub_path, "walk.8");
+                EXPECT_EQ(arm->get().image.subPath, "walk.3");
+                EXPECT_EQ(body->get().image.subPath, "walk.8");
                 EXPECT_EQ(model.bob_y_offset(), 5.f / tile_pixels);
                 ASSERT_TRUE(model.set_moving_backwards(false));
             }
@@ -3750,9 +3749,9 @@ const GameTestRegistration humanoid_dance_playback(
             model.set_rotation(.4f);
             auto unprefixed = model.render(true);
             ASSERT_TRUE(unprefixed) << unprefixed.error().what();
-            auto alt = Drawable::make_line(Line2F({0, 0}, {1, 0}), 2, Color::palette_white, {1, 2});
+            auto alt = Drawable::make_line(Line2F({0, 0}, {1, 0}), 2, Color::PALETTE_WHITE, {1, 2});
             auto primary =
-                Drawable::make_line(Line2F({0, 0}, {0, 1}), 3, Color::palette_white, {3, 4});
+                Drawable::make_line(Line2F({0, 0}, {0, 1}), 3, Color::PALETTE_WHITE, {3, 4});
             model.set_hand_non_rotated_drawables(ToolHand::Alt, {alt});
             model.set_hand_non_rotated_drawables(ToolHand::Primary, {primary});
             auto prefixed = model.render(true);
@@ -3780,7 +3779,7 @@ const GameTestRegistration humanoid_dance_playback(
                 model.set_hand_frame_overrides(hand, "rotation", "rotation");
                 model.set_hand_parameters(hand, true, 0, 0, false, false, false);
                 model.set_hand_drawables(hand, {Drawable::make_line(Line2F({0, 0}, {1, 0}), 1,
-                                                                    Color::palette_white)});
+                                                                    Color::PALETTE_WHITE)});
             }
             auto idle = model.render();
             ASSERT_TRUE(idle) << idle.error().what();
@@ -3820,7 +3819,7 @@ const GameTestRegistration humanoid_dance_playback(
                             find_sprite(*shown, front ? String("/humanoid/human/frontarm.png")
                                                       : String("/humanoid/human/backarm.png"));
                         ASSERT_TRUE(arm);
-                        EXPECT_EQ(arm->get().image.sub_path,
+                        EXPECT_EQ(arm->get().image.subPath,
                                   front ? String("idle.3") : String("rotation"));
                         auto const& matrix = arm->get().transformation;
                         float rotation = front ? .5f : -.25f;

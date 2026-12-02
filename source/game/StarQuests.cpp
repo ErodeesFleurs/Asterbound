@@ -1193,20 +1193,20 @@ std::expected<void, StarException> Quest::init_script_bindings() {
     if (!added_quest)
         return std::unexpected(std::move(added_quest.error()));
     if (m_client) {
-        auto celestial = LuaBindings::make_celestial_callbacks(m_root, m_client->get());
+        auto celestial = lua_bindings::make_celestial_callbacks(m_root, m_client->get());
         if (!celestial)
             return std::unexpected(std::move(celestial.error()));
         auto added_celestial = m_script_component.add_callbacks("celestial", std::move(*celestial));
         if (!added_celestial)
             return std::unexpected(std::move(added_celestial.error()));
     }
-    auto player = LuaBindings::make_player_callbacks(m_root, m_player->get());
+    auto player = lua_bindings::make_player_callbacks(m_root, m_player->get());
     if (!player)
         return std::unexpected(std::move(player.error()));
     auto added_player = m_script_component.add_callbacks("player", std::move(*player));
     if (!added_player)
         return std::unexpected(std::move(added_player.error()));
-    auto configuration = LuaBindings::makeConfigCallbacks(
+    auto configuration = lua_bindings::makeConfigCallbacks(
         [&quest = *this](String const& name,
                          Json const& def) -> std::expected<Json, StarException> {
             auto config = quest.get_template();
@@ -1219,14 +1219,14 @@ std::expected<void, StarException> Quest::init_script_bindings() {
     auto added_config = m_script_component.add_callbacks("config", std::move(*configuration));
     if (!added_config)
         return std::unexpected(std::move(added_config.error()));
-    auto entity = LuaBindings::makeEntityCallbacks(m_player->get());
+    auto entity = lua_bindings::makeEntityCallbacks(m_player->get());
     if (!entity)
         return std::unexpected(std::move(entity.error()));
     auto added_entity = m_script_component.add_callbacks("entity", std::move(*entity));
     if (!added_entity)
         return std::unexpected(std::move(added_entity.error()));
     auto status =
-        LuaBindings::make_status_controller_callbacks(m_player->get().status_controller());
+        lua_bindings::make_status_controller_callbacks(m_player->get().status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
     auto added_status = m_script_component.add_callbacks("status", std::move(*status));

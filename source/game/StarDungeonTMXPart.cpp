@@ -213,7 +213,7 @@ std::expected<bool, StarException> TmxObject::visit_tiles(TmxMap const& map,
         }
         return false;
     }
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((kind_ == ObjectKind::Polyline));
     for (Vec2I point : polyline_) {
         auto result = emit_offset({static_cast<std::int64_t>(rect_.x_min()) + point.x(),
@@ -349,7 +349,7 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
             bytes = std::move(base64_data);
         } else {
             auto decoded = [&]() -> std::expected<ByteArray, StarException> {
-                auto limit = std::min(byte_count, max_uncompressed_size);
+                auto limit = std::min(byte_count, MAX_UNCOMPRESSED_SIZE);
                 if (*compression == "gzip")
                     return decompress_gzip(base64_data, limit);
                 if (*compression == "zlib")

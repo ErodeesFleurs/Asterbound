@@ -14,27 +14,27 @@ namespace Star {
 class Logger;
 
 struct GetCommand {
-    std::shared_ptr<JsonPath::Path> path;
+    std::shared_ptr<json_path::Path> path;
     bool opt;
     bool children;
 };
 
 struct SetCommand {
-    std::shared_ptr<JsonPath::Path> path;
+    std::shared_ptr<json_path::Path> path;
     FormattedJson value;
 };
 
 struct AddCommand {
-    std::shared_ptr<JsonPath::Path> path;
+    std::shared_ptr<json_path::Path> path;
     FormattedJson value;
 };
 
 struct RemoveCommand {
-    std::shared_ptr<JsonPath::Path> path;
+    std::shared_ptr<json_path::Path> path;
 };
 
 struct EditCommand {
-    std::shared_ptr<JsonPath::Path> path;
+    std::shared_ptr<json_path::Path> path;
 };
 
 using Command =
@@ -125,7 +125,7 @@ struct Options {
     bool inPlace;
     InsertLocation insertLocation;
     std::shared_ptr<JsonInputFormat> editFormat;
-    List<std::shared_ptr<JsonPath::Path>> editorImages;
+    List<std::shared_ptr<json_path::Path>> editorImages;
     std::shared_ptr<Output> output;
 };
 
@@ -153,7 +153,7 @@ struct ParsedArgs {
 };
 
 [[nodiscard]] std::expected<FormattedJson, StarException>
-addOrSet(bool add, std::shared_ptr<JsonPath::Path> path, FormattedJson const& input,
+addOrSet(bool add, std::shared_ptr<json_path::Path> path, FormattedJson const& input,
          InsertLocation insertLocation, FormattedJson const& value);
 [[nodiscard]] std::expected<String, StarException> reprWithLineEnding(FormattedJson const& json);
 [[nodiscard]] std::expected<StringList, StarException> findFiles(Logger& logger,

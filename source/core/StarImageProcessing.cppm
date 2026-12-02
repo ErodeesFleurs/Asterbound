@@ -39,7 +39,7 @@ struct HueShiftImageOperation {
     static HueShiftImageOperation hue_shift_degrees(float degrees);
 
     // Value here is normalized to [0, 1).
-    float hue_shift_amount;
+    float hueShiftAmount;
 };
 
 struct SaturationShiftImageOperation {
@@ -47,8 +47,8 @@ struct SaturationShiftImageOperation {
     static SaturationShiftImageOperation saturation_shift_100(float amount);
 
     // value here is normalized to 1.0
-    float saturation_shift_amount;
-    bool directive_rounding = false;
+    float saturationShiftAmount;
+    bool directiveRounding = false;
 };
 
 struct BrightnessMultiplyImageOperation {
@@ -56,15 +56,15 @@ struct BrightnessMultiplyImageOperation {
     // means "x2" and -100 means "x0"
     static BrightnessMultiplyImageOperation brightness_multiply_100(float amount);
 
-    float brightness_multiply;
+    float brightnessMultiply;
 };
 
 struct ColorLookupTables {
     ColorLookupTables(Vec3B color, float amount);
 
-    std::array<std::uint8_t, 256> r_table;
-    std::array<std::uint8_t, 256> g_table;
-    std::array<std::uint8_t, 256> b_table;
+    std::array<std::uint8_t, 256> rTable;
+    std::array<std::uint8_t, 256> gTable;
+    std::array<std::uint8_t, 256> bTable;
 };
 
 // Fades R G and B channels to the given color by the given amount, ignores A
@@ -76,13 +76,13 @@ struct FadeToColorImageOperation {
 
     // Copies retain the immutable tables selected at construction, independently of the public fields.
     ColorLookupTables const& color_tables() const& {
-        return tables ? *tables : identity_color_tables();
+        return tables_ ? *tables_ : identity_color_tables_();
     }
     ColorLookupTables const& color_tables() const&& = delete;
 private:
-    static ColorLookupTables const& identity_color_tables();
+    static ColorLookupTables const& identity_color_tables_();
 
-    std::shared_ptr<ColorLookupTables const> tables;
+    std::shared_ptr<ColorLookupTables const> tables_;
 };
 
 // Applies two FadeToColor operations in alternating rows to produce a scanline effect
@@ -99,14 +99,14 @@ struct SetColorImageOperation {
 using ColorReplaceMap = HashMap<Vec4B, Vec4B>;
 
 struct ColorReplaceImageOperation {
-    ColorReplaceMap color_replace_map;
+    ColorReplaceMap colorReplaceMap;
 };
 
 struct AlphaMaskImageOperation {
     enum MaskMode { Additive, Subtractive };
 
     MaskMode mode;
-    StringList mask_images;
+    StringList maskImages;
     Vec2I offset;
 };
 
@@ -114,9 +114,9 @@ struct BlendImageOperation {
     enum BlendMode { Multiply, Screen };
 
     BlendMode mode;
-    StringList blend_images;
+    StringList blendImages;
     Vec2I offset;
-    bool directive_rounding = false;
+    bool directiveRounding = false;
 };
 
 struct MultiplyImageOperation {
@@ -125,11 +125,11 @@ struct MultiplyImageOperation {
 
 struct BorderImageOperation {
     unsigned pixels;
-    Vec4B start_color;
-    Vec4B end_color;
-    bool outline_only;
-    bool include_transparent;
-    bool directive_rounding = false;
+    Vec4B startColor;
+    Vec4B endColor;
+    bool outlineOnly;
+    bool includeTransparent;
+    bool directiveRounding = false;
 };
 
 [[nodiscard]] std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size,
@@ -180,21 +180,21 @@ StringList image_operation_references(List<ImageOperation> const& operations);
 
 using ImageReferenceCallback =
     std::function<std::expected<std::optional<std::reference_wrapper<Image const>>, StarException>(
-        String const& ref_name)>;
+        String const& refName)>;
 
 [[nodiscard]] std::expected<void, StarException>
 process_image_operation(ImageOperation const& operation, Image& input,
-                        ImageReferenceCallback ref_callback = {});
+                        ImageReferenceCallback refCallback = {});
 
 [[nodiscard]] std::expected<Image, StarException>
 process_image_operations(List<ImageOperation> const& operations, Image input,
-                         ImageReferenceCallback ref_callback = {});
+                         ImageReferenceCallback refCallback = {});
 
 // Applies the same optimizer in place to stable operation references. On failure,
 // successful prefix mutations and the failing operation's format promotion remain.
 [[nodiscard]] std::expected<void, StarException>
 process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations,
-                         Image& image, ImageReferenceCallback ref_callback = {});
+                         Image& image, ImageReferenceCallback refCallback = {});
 }  // namespace Star
 
 export module star.image_processing;

@@ -211,20 +211,20 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto player =
-        LuaBindings::make_player_callbacks(guiContext.root(), *pane->m_client->mainPlayer());
+        lua_bindings::make_player_callbacks(guiContext.root(), *pane->m_client->mainPlayer());
     if (!player)
         return std::unexpected(std::move(player.error()));
     auto playerAdded = pane->m_script.add_callbacks("player", std::move(*player));
     if (!playerAdded)
         return std::unexpected(std::move(playerAdded.error()));
-    auto status = LuaBindings::make_status_controller_callbacks(
+    auto status = lua_bindings::make_status_controller_callbacks(
         pane->m_client->mainPlayer()->status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
     auto statusAdded = pane->m_script.add_callbacks("status", std::move(*status));
     if (!statusAdded)
         return std::unexpected(std::move(statusAdded.error()));
-    auto celestial = LuaBindings::make_celestial_callbacks(guiContext.root(), *pane->m_client);
+    auto celestial = lua_bindings::make_celestial_callbacks(guiContext.root(), *pane->m_client);
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
     auto celestialAdded = pane->m_script.add_callbacks("celestial", std::move(*celestial));
@@ -239,7 +239,7 @@ std::expected<void, StarException> ScriptPane::displayed() {
         auto configured = m_script.set_lua_root(world->luaRoot());
         if (!configured)
             return std::unexpected(std::move(configured.error()));
-        auto callbacks = LuaBindings::makeWorldCallbacks(context().root(), *world);
+        auto callbacks = lua_bindings::makeWorldCallbacks(context().root(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         auto added = m_script.add_callbacks("world", std::move(*callbacks));

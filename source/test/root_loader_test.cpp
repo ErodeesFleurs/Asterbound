@@ -339,7 +339,7 @@ const GameTestRegistration runtime_config_override(
         ASSERT_TRUE(engine) << engine.error().what();
         auto lua = (*engine)->create_context();
         ASSERT_TRUE(lua) << lua.error().what();
-        auto callbacks = LuaBindings::makeRootCallbacks(root);
+        auto callbacks = lua_bindings::makeRootCallbacks(root);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(lua->set_callbacks("root", *callbacks));
         ASSERT_TRUE(lua->eval<void>("root.setConfiguration('humanoidHeadRotation', false)"));

@@ -151,9 +151,9 @@ std::expected<TextStyle, StarException> canvasTextStyle(Json const& sizeOrStyle,
     if (!size)
         return std::unexpected(std::move(size.error()));
     TextStyle style;
-    style.font_size = *size;
-    style.color = color.value_or(Color::palette_white).to_rgba();
-    style.line_spacing = spacing.value_or(default_line_spacing);
+    style.fontSize = *size;
+    style.color = color.value_or(Color::PALETTE_WHITE).to_rgba();
+    style.lineSpacing = spacing.value_or(DEFAULT_LINE_SPACING);
     style.font = font.value_or("");
     style.directives = directives.value_or("");
     return style;
@@ -186,7 +186,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
     auto registerCanvasMethod = [&]<typename Function>(String name, Function function)
     requires requires {
         typename FunctionTraits<Function>::result_type;
-        typename FunctionTraits<Function>::argument_types;
+        typename FunctionTraits<Function>::ArgumentTypes;
     }
     {
         using Return = typename AlgorithmResultInfo<
@@ -210,7 +210,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                         return std::invoke(function, handle.canvas, std::forward<Args>(args)...);
                     }
                 };
-            }(std::type_identity<typename FunctionTraits<Function>::argument_types>{});
+            }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
         return methods.register_method(std::move(name), std::move(guarded));
     };
     if (auto registered = registerCanvasMethod("size",
@@ -319,11 +319,11 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                                                    scale.value_or(1.0f),
                                                                    color
                                                                        .value_or(
-                                                                           Color::palette_white)
+                                                                           Color::PALETTE_WHITE)
                                                                        .to_rgba());
                                      else
                                          canvas->drawImage(image, position, scale.value_or(1.0f),
-                                                           color.value_or(Color::palette_white)
+                                                           color.value_or(Color::PALETTE_WHITE)
                                                                .to_rgba());
                                  });
         !registered)
@@ -342,7 +342,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                      auto drawable =
                                          Drawable::make_image(**metadata, image, 1.0, true,
                                                               {0.0, 0.0},
-                                                              color.value_or(Color::palette_white));
+                                                              color.value_or(Color::PALETTE_WHITE));
                                      if (!drawable)
                                          return std::unexpected(std::move(drawable.error()));
                                      if (std::holds_alternative<Vec2F>(scale))
@@ -363,7 +363,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  [](std::shared_ptr<CanvasWidget> canvas, String image,
                                     RectF texture, RectF screen, std::optional<Color> color) {
                                      canvas->drawImageRect(std::move(image), texture, screen,
-                                                           color.value_or(Color::palette_white)
+                                                           color.value_or(Color::PALETTE_WHITE)
                                                                .to_rgba());
                                  });
         !registered)
@@ -375,7 +375,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Color> color) {
                                      canvas->drawTiledImage(std::move(image), scale.value_or(1.0f),
                                                             offset, screen,
-                                                            color.value_or(Color::palette_white)
+                                                            color.value_or(Color::PALETTE_WHITE)
                                                                 .to_rgba());
                                  });
         !registered)
@@ -386,7 +386,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Color> color, std::optional<float> width) {
                                      canvas
                                          ->drawLine(begin, end,
-                                                    color.value_or(Color::palette_white).to_rgba(),
+                                                    color.value_or(Color::PALETTE_WHITE).to_rgba(),
                                                     width.value_or(1.0f));
                                  });
         !registered)
@@ -395,7 +395,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
             registerCanvasMethod("drawRect",
                                  [](std::shared_ptr<CanvasWidget> canvas, RectF rect,
                                     std::optional<Color> color) {
-                                     canvas->drawRect(rect, color.value_or(Color::palette_white)
+                                     canvas->drawRect(rect, color.value_or(Color::PALETTE_WHITE)
                                                                 .to_rgba());
                                  });
         !registered)
@@ -406,7 +406,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Color> color, std::optional<float> width) {
                                      canvas
                                          ->drawPoly(poly,
-                                                    color.value_or(Color::palette_white).to_rgba(),
+                                                    color.value_or(Color::PALETTE_WHITE).to_rgba(),
                                                     width.value_or(1.0f));
                                  });
         !registered)
@@ -427,7 +427,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                                                 polygon.vertex(2));
                                      }
                                      canvas->drawTriangles(triangles,
-                                                           color.value_or(Color::palette_white)
+                                                           color.value_or(Color::PALETTE_WHITE)
                                                                .to_rgba());
                                      return {};
                                  });
@@ -474,7 +474,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
     return methods;
 }
 
-namespace LuaBindings {
+namespace lua_bindings {
 
 std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& context, Widget& widget,
                                                                std::shared_ptr<GuiReader> reader) {
@@ -1925,6 +1925,6 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
     return callbacks;
 }
 
-}  // namespace LuaBindings
+}  // namespace lua_bindings
 
 }  // namespace Star

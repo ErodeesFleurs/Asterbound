@@ -537,7 +537,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
             if (auto light = m_config->light_colors.find_ref(color_name)) {
                 m_light_source_color.set(light->get());
             } else {
-                m_light_source_color.set(Color::palette_clear);
+                m_light_source_color.set(Color::PALETTE_CLEAR);
             }
             m_sound_effect_enabled.set(true);
             m_liquid_check_timer = GameTimer(m_config->liquid_check_interval);
@@ -588,7 +588,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
                 m_script_component.add_callbacks("object", std::move(object_callbacks));
             if (!operation5)
                 return std::unexpected(std::move(operation5.error()));
-            auto config_callbacks_result = LuaBindings::makeConfigCallbacks(
+            auto config_callbacks_result = lua_bindings::makeConfigCallbacks(
                 [this](String const& name, Json const& def) { return config_value(name, def); });
             if (!config_callbacks_result)
                 return std::unexpected(std::move(config_callbacks_result.error()));
@@ -597,7 +597,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
                 m_script_component.add_callbacks("config", std::move(config_callbacks));
             if (!operation6)
                 return std::unexpected(std::move(operation6.error()));
-            auto entity_callbacks_result = LuaBindings::makeEntityCallbacks(*this);
+            auto entity_callbacks_result = lua_bindings::makeEntityCallbacks(*this);
             if (!entity_callbacks_result)
                 return std::unexpected(std::move(entity_callbacks_result.error()));
             auto entity_callbacks = std::move(*entity_callbacks_result);
@@ -606,7 +606,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
             if (!operation7)
                 return std::unexpected(std::move(operation7.error()));
             auto animator_callbacks_result =
-                LuaBindings::make_networked_animator_callbacks(*m_networked_animator);
+                lua_bindings::make_networked_animator_callbacks(*m_networked_animator);
             if (!animator_callbacks_result)
                 return std::unexpected(std::move(animator_callbacks_result.error()));
             auto animator_callbacks = std::move(*animator_callbacks_result);
@@ -622,7 +622,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
             auto operation10 = m_scripted_animator.set_scripts(m_config->animation_scripts);
             if (!operation10)
                 return std::unexpected(std::move(operation10.error()));
-            auto animation_callbacks_result = LuaBindings::
+            auto animation_callbacks_result = lua_bindings::
                 make_scripted_animator_callbacks(*m_networked_animator,
                                                  [this](String const& name, Json const& def)
                                                      -> std::expected<Json, StarException> {
@@ -645,7 +645,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
                                                   std::move(object_animator_callbacks));
             if (!operation12)
                 return std::unexpected(std::move(operation12.error()));
-            auto config_callbacks_result = LuaBindings::makeConfigCallbacks(
+            auto config_callbacks_result = lua_bindings::makeConfigCallbacks(
                 [this](String const& name, Json const& def) { return config_value(name, def); });
             if (!config_callbacks_result)
                 return std::unexpected(std::move(config_callbacks_result.error()));
@@ -654,7 +654,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entity_id
                 m_scripted_animator.add_callbacks("config", std::move(config_callbacks));
             if (!operation13)
                 return std::unexpected(std::move(operation13.error()));
-            auto entity_callbacks_result = LuaBindings::makeEntityCallbacks(*this);
+            auto entity_callbacks_result = lua_bindings::makeEntityCallbacks(*this);
             if (!entity_callbacks_result)
                 return std::unexpected(std::move(entity_callbacks_result.error()));
             auto entity_callbacks = std::move(*entity_callbacks_result);
@@ -2715,7 +2715,7 @@ Object::Node::create(Json const& position_config, Json const& config, WireDirect
     auto position = json_to_vec2i(position_config);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    auto color = config.get("color", json_from_color(Color::palette_red)).and_then(json_to_color);
+    auto color = config.get("color", json_from_color(Color::PALETTE_RED)).and_then(json_to_color);
     if (!color)
         return std::unexpected(std::move(color.error()));
     auto icon = config.get_string("icon", direction == WireDirection::Input

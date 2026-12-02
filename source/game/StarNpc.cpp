@@ -547,7 +547,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entity_id, E
             return std::unexpected(std::move(result89.error()));
 
         auto result90 =
-            LuaBindings::makeConfigCallbacks([this](String const& name, Json const& def) {
+            lua_bindings::makeConfigCallbacks([this](String const& name, Json const& def) {
                 return m_npc_variant.script_config.query(name, def);
             });
         if (!result90)
@@ -556,28 +556,28 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entity_id, E
         if (!result91)
             return std::unexpected(std::move(result91.error()));
 
-        auto result92 = LuaBindings::makeEntityCallbacks(*this);
+        auto result92 = lua_bindings::makeEntityCallbacks(*this);
         if (!result92)
             return std::unexpected(std::move(result92.error()));
         auto result93 = m_script_component.add_callbacks("entity", std::move(*result92));
         if (!result93)
             return std::unexpected(std::move(result93.error()));
 
-        auto result94 = LuaBindings::make_status_controller_callbacks(*m_status_controller);
+        auto result94 = lua_bindings::make_status_controller_callbacks(*m_status_controller);
         if (!result94)
             return std::unexpected(std::move(result94.error()));
         auto result95 = m_script_component.add_callbacks("status", std::move(*result94));
         if (!result95)
             return std::unexpected(std::move(result95.error()));
 
-        auto result96 = LuaBindings::make_behavior_callbacks(this->root(), m_behaviors);
+        auto result96 = lua_bindings::make_behavior_callbacks(this->root(), m_behaviors);
         if (!result96)
             return std::unexpected(std::move(result96.error()));
         auto result97 = m_script_component.add_callbacks("behavior", std::move(*result96));
         if (!result97)
             return std::unexpected(std::move(result97.error()));
 
-        auto result98 = LuaBindings::make_songbook_callbacks(*m_songbook);
+        auto result98 = lua_bindings::make_songbook_callbacks(*m_songbook);
         if (!result98)
             return std::unexpected(std::move(result98.error()));
         auto result99 = m_script_component.add_callbacks("songbook", std::move(*result98));
@@ -600,7 +600,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entity_id, E
             return std::unexpected(std::move(bound.error()));
 
         auto result110 =
-            LuaBindings::makeConfigCallbacks([this](String const& name, Json const& def) {
+            lua_bindings::makeConfigCallbacks([this](String const& name, Json const& def) {
                 return m_npc_variant.script_config.query(name, def);
             });
         if (!result110)
@@ -609,7 +609,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entity_id, E
         if (!result111)
             return std::unexpected(std::move(result111.error()));
 
-        auto result112 = LuaBindings::makeEntityCallbacks(*this);
+        auto result112 = lua_bindings::makeEntityCallbacks(*this);
         if (!result112)
             return std::unexpected(std::move(result112.error()));
         auto result113 = m_scripted_animator.add_callbacks("entity", std::move(*result112));
@@ -2839,7 +2839,7 @@ bool Npc::is_admin() const {
 }
 
 Color Npc::favorite_color() const {
-    return Color::palette_white;
+    return Color::PALETTE_WHITE;
 }
 
 std::expected<float, StarException> Npc::beam_gun_radius() const {
@@ -3296,7 +3296,7 @@ std::expected<void, StarException> Npc::bind_actor_animator() {
     if (!body)
         return std::unexpected(std::move(body.error()));
     auto callbacks =
-        LuaBindings::make_networked_animator_callbacks((*body)->networked_animator()->get());
+        lua_bindings::make_networked_animator_callbacks((*body)->networked_animator()->get());
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     if (auto bound = m_script_component.add_callbacks("animator", std::move(*callbacks)); !bound)
@@ -3312,12 +3312,12 @@ std::expected<void, StarException> Npc::bind_presentation_animator() {
     if (auto scripts = m_scripted_animator.set_scripts((*body)->animation_scripts()); !scripts)
         return std::unexpected(std::move(scripts.error()));
     auto callbacks =
-        LuaBindings::make_scripted_animator_callbacks((*body)->networked_animator()->get(),
-                                                      [this](String const& name,
-                                                             Json const& default_value) {
-                                                          return m_scripted_animation_parameters
-                                                              .value(name, default_value);
-                                                      });
+        lua_bindings::make_scripted_animator_callbacks((*body)->networked_animator()->get(),
+                                                       [this](String const& name,
+                                                              Json const& default_value) {
+                                                           return m_scripted_animation_parameters
+                                                               .value(name, default_value);
+                                                       });
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     if (auto bound = m_scripted_animator.add_callbacks("animationConfig", std::move(*callbacks));

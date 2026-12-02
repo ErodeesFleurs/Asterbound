@@ -207,7 +207,7 @@ std::optional<Vec2F> eventMousePosition(InputEvent const& event) {
                           std::same_as<Event, MouseButtonDownEvent> ||
                           std::same_as<Event, MouseButtonUpEvent> ||
                           std::same_as<Event, MouseWheelEvent>)
-                return input.mouse_position;
+                return input.mousePosition;
             else
                 return {};
         },
@@ -632,7 +632,7 @@ GuiContext::setTextStyle(TextStyle const& textStyle, float pixelRatio) {
     auto style = painter->get().setTextStyle(textStyle);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    style->get().font_size *= pixelRatio;
+    style->get().fontSize *= pixelRatio;
     return *style;
 }
 
@@ -657,7 +657,7 @@ std::expected<void, StarException> GuiContext::setLineSpacing(float lineSpacing)
 }
 
 std::expected<void, StarException> GuiContext::setDefaultLineSpacing() {
-    return setLineSpacing(default_line_spacing);
+    return setLineSpacing(DEFAULT_LINE_SPACING);
 }
 
 std::expected<int, StarException> GuiContext::stringWidth(String const& s) {

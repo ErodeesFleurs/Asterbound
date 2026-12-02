@@ -23,11 +23,11 @@ concept displacement_scalar =
 }  // namespace rect_detail
 
 // Axis aligned box that can be used as a bounding volume.
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 class Box {
 public:
-    using Coord = Vector<T, dimension_count>;
-    using Line = Star::Line<T, dimension_count>;
+    using Coord = Vector<T, dimensionCount>;
+    using Line = Star::Line<T, dimensionCount>;
     using LineIntersectResult = typename Line::IntersectResult;
 
     struct IntersectResult {
@@ -36,7 +36,7 @@ public:
         // Directed displacement along the selected axis. Integer differences can be
         // negative even for unsigned boxes, and can exceed a signed coordinate's range.
         using Scalar = std::conditional_t<std::integral<T>, std::intmax_t, T>;
-        Vector<Scalar, dimension_count> overlap;
+        Vector<Scalar, dimensionCount> overlap;
         // Whether or not the intersection is touching only.  No overlap.
         bool glances;
     };
@@ -48,8 +48,8 @@ public:
     // point box.
     template <typename B>
     requires requires(B const& b) {
-        Vector<T, dimension_count>::floor(b.min());
-        Vector<T, dimension_count>::ceil(b.max());
+        Vector<T, dimensionCount>::floor(b.min());
+        Vector<T, dimensionCount>::ceil(b.max());
     }
     static Box integral(B const& box);
 
@@ -57,20 +57,20 @@ public:
     // the nearest whole number (does not necessarily contain the given box).
     template <typename B>
     requires requires(B const& b) {
-        Vector<T, dimension_count>::round(b.min());
-        Vector<T, dimension_count>::round(b.max());
+        Vector<T, dimensionCount>::round(b.min());
+        Vector<T, dimensionCount>::round(b.max());
     }
     static Box round(B const& box);
 
     template <typename... TN>
-    requires((std::same_as<TN, Vector<T, dimension_count>> ||
-              std::same_as<TN, Box<T, dimension_count>>) &&
+    requires((std::same_as<TN, Vector<T, dimensionCount>> ||
+              std::same_as<TN, Box<T, dimensionCount>>) &&
              ...)
     static Box bound_box_of(TN const&... list);
 
     template <typename Collection>
     requires std::ranges::input_range<Collection const> &&
-             std::constructible_from<Vector<T, dimension_count>,
+             std::constructible_from<Vector<T, dimensionCount>,
                                      std::ranges::range_reference_t<Collection const>>
     static Box bound_box_of_points(Collection const& collection);
 
@@ -83,7 +83,7 @@ public:
     constexpr Box(Coord const& min, Coord const& max);
 
     template <typename T2>
-    explicit Box(Box<T2, dimension_count> const& b);
+    explicit Box(Box<T2, dimensionCount> const& b);
 
     // Is equal to null()
     bool is_null() const;
@@ -126,9 +126,9 @@ public:
     // Return false without mutation for reversed bounds, nonpositive components
     // or integer results that cannot be represented.
     bool set_aspect(Coord const& aspect, bool shrink = false)
-    requires(dimension_count > 0 && rect_detail::aspect_scalar<T>);
+    requires(dimensionCount > 0 && rect_detail::aspect_scalar<T>);
     bool make_cube()
-    requires(dimension_count > 0 && rect_detail::aspect_scalar<T>);
+    requires(dimensionCount > 0 && rect_detail::aspect_scalar<T>);
 
     Coord center() const;
     // Translate by the difference between c and center(). The integer endpoints
@@ -153,7 +153,7 @@ public:
 
     // Same integer representability preconditions as scalar expand().
     void expand(Coord const& factor);
-    Box expanded(Vector<T, dimension_count> const& factor) const;
+    Box expanded(Vector<T, dimensionCount> const& factor) const;
 
     // Scale around origin.
     void scale(T factor);
@@ -161,7 +161,7 @@ public:
 
     // Scale around origin.
     void scale(Coord const& factor);
-    Box scaled(Vector<T, dimension_count> const& factor) const;
+    Box scaled(Vector<T, dimensionCount> const& factor) const;
 
     // Increase all dimensions by a constant amount on all sides
     void pad(T amount);
@@ -169,7 +169,7 @@ public:
 
     // Increase all dimensions by a constant amount
     void pad(Coord const& amount);
-    Box padded(Vector<T, dimension_count> const& amount) const;
+    Box padded(Vector<T, dimensionCount> const& amount) const;
 
     // Opposite of pad
     void trim(T amount);
@@ -177,35 +177,35 @@ public:
 
     // Opposite of pad
     void trim(Coord const& amount);
-    Box trimmed(Vector<T, dimension_count> const& amount) const;
+    Box trimmed(Vector<T, dimensionCount> const& amount) const;
 
     // Flip around some dimension (may make box have negative volume)
     void flip(std::size_t dimension);
     Box flipped(std::size_t dimension) const;
 
     constexpr Coord const& min() const& {
-        return m_min;
+        return minCorner;
     }
     constexpr Coord& min() & {
-        return m_min;
+        return minCorner;
     }
     constexpr Coord min() && {
-        return std::move(m_min);
+        return std::move(minCorner);
     }
     constexpr Coord min() const&& {
-        return m_min;
+        return minCorner;
     }
     constexpr Coord const& max() const& {
-        return m_max;
+        return maxCorner;
     }
     constexpr Coord& max() & {
-        return m_max;
+        return maxCorner;
     }
     constexpr Coord max() && {
-        return std::move(m_max);
+        return std::move(maxCorner);
     }
     constexpr Coord max() const&& {
-        return m_max;
+        return maxCorner;
     }
 
     void set_min(Coord const& c);
@@ -217,11 +217,11 @@ public:
     // Use intersects() for comparison-only queries, including integral coordinates
     // too wide for a directed difference in intmax_t.
     IntersectResult intersection(Box const& b) const
-    requires(dimension_count > 0 && rect_detail::displacement_scalar<T>);
-    bool intersects(Box const& b, bool include_edges = true) const;
+    requires(dimensionCount > 0 && rect_detail::displacement_scalar<T>);
+    bool intersects(Box const& b, bool includeEdges = true) const;
 
-    bool contains(Coord const& p, bool include_edges = true) const;
-    bool contains(Box const& b, bool include_edges = true) const;
+    bool contains(Coord const& p, bool includeEdges = true) const;
+    bool contains(Box const& b, bool includeEdges = true) const;
 
     // A version of contains that includes the min edges but not the max edges,
     // useful to select based on adjoining boxes without overlap.
@@ -241,69 +241,69 @@ public:
 
     // The invers of normal, find the real space position of this normalized
     // coordinate.
-    Coord eval(Coord const& normalized_coord) const;
+    Coord eval(Coord const& normalizedCoord) const;
 
     // 2D Only
 
-    constexpr Box(T min_x, T min_y, T max_x, T max_y)
-    requires(dimension_count == 2);
+    constexpr Box(T minX, T minY, T maxX, T maxY)
+    requires(dimensionCount == 2);
 
     T x_min() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     T x_max() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     T y_min() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     T y_max() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
 
-    void set_x_min(T x_min)
-    requires(dimension_count == 2);
-    void set_x_max(T x_max)
-    requires(dimension_count == 2);
-    void set_y_min(T y_min)
-    requires(dimension_count == 2);
-    void set_y_max(T y_max)
-    requires(dimension_count == 2);
+    void set_x_min(T xMin)
+    requires(dimensionCount == 2);
+    void set_x_max(T xMax)
+    requires(dimensionCount == 2);
+    void set_y_min(T yMin)
+    requires(dimensionCount == 2);
+    void set_y_max(T yMax)
+    requires(dimensionCount == 2);
 
     T width() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     T height() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
 
     void translate(T x, T y)
-    requires(dimension_count == 2);
-    void translate_to_include(T x, T y, T x_padding = 0, T y_padding = 0)
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
+    void translate_to_include(T x, T y, T xPadding = 0, T yPadding = 0)
+    requires(dimensionCount == 2);
     void scale(T x, T y)
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     void expand(T x, T y)
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     void flip_horizontal()
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     void flip_vertical()
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
 
     Array<Line, 4> edges() const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     bool intersects(Line const& l) const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     bool intersects_circle(Coord const& position, T radius) const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
     LineIntersectResult edge_intersection(Line const& l) const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
 
     // Regions in this rectangle but not in rect, ordered left, right, bottom, top.
     SmallList<Box, 4> subtract(Box const& rect) const
-    requires(dimension_count == 2);
+    requires(dimensionCount == 2);
 protected:
-    Coord m_min;
-    Coord m_max;
+    Coord minCorner;
+    Coord maxCorner;
 };
 
-template <typename T, std::size_t dimension_count>
-requires nonfallible_text_writable<Vector<T, dimension_count>>
-void write_text(TextBuffer& output, Box<T, dimension_count> const& box);
+template <typename T, std::size_t dimensionCount>
+requires nonfallible_text_writable<Vector<T, dimensionCount>>
+void write_text(TextBuffer& output, Box<T, dimensionCount> const& box);
 
 template <typename T>
 using Rect = Box<T, 2>;
@@ -313,185 +313,185 @@ using RectU = Rect<unsigned>;
 using RectF = Rect<float>;
 using RectD = Rect<double>;
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::null() {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::null() {
     return Box(Coord::filled(std::numeric_limits<T>::max()),
                Coord::filled(std::numeric_limits<T>::lowest()));
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::inf() {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::inf() {
     return Box(Coord::filled(std::numeric_limits<T>::lowest()),
                Coord::filled(std::numeric_limits<T>::max()));
 }
 
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 template <typename B>
 requires requires(B const& b) {
-    Vector<T, dimension_count>::floor(b.min());
-    Vector<T, dimension_count>::ceil(b.max());
+    Vector<T, dimensionCount>::floor(b.min());
+    Vector<T, dimensionCount>::ceil(b.max());
 }
-Box<T, dimension_count> Box<T, dimension_count>::integral(B const& box) {
+Box<T, dimensionCount> Box<T, dimensionCount>::integral(B const& box) {
     return Box(Coord::floor(box.min()), Coord::ceil(box.max()));
 }
 
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 template <typename B>
 requires requires(B const& b) {
-    Vector<T, dimension_count>::round(b.min());
-    Vector<T, dimension_count>::round(b.max());
+    Vector<T, dimensionCount>::round(b.min());
+    Vector<T, dimensionCount>::round(b.max());
 }
-Box<T, dimension_count> Box<T, dimension_count>::round(B const& box) {
+Box<T, dimensionCount> Box<T, dimensionCount>::round(B const& box) {
     return Box(Coord::round(box.min()), Coord::round(box.max()));
 }
 
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 template <typename... TN>
-requires((std::same_as<TN, Vector<T, dimension_count>> ||
-          std::same_as<TN, Box<T, dimension_count>>) &&
+requires((std::same_as<TN, Vector<T, dimensionCount>> ||
+          std::same_as<TN, Box<T, dimensionCount>>) &&
          ...)
-Box<T, dimension_count> Box<T, dimension_count>::bound_box_of(TN const&... list) {
+Box<T, dimensionCount> Box<T, dimensionCount>::bound_box_of(TN const&... list) {
     Box b = null();
     (b.combine(list), ...);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 template <typename Collection>
 requires std::ranges::input_range<Collection const> &&
-         std::constructible_from<Vector<T, dimension_count>,
+         std::constructible_from<Vector<T, dimensionCount>,
                                  std::ranges::range_reference_t<Collection const>>
-Box<T, dimension_count> Box<T, dimension_count>::bound_box_of_points(Collection const& collection) {
+Box<T, dimensionCount> Box<T, dimensionCount>::bound_box_of_points(Collection const& collection) {
     Box b = null();
     for (auto&& point : collection)
         b.combine(Coord(std::forward<decltype(point)>(point)));
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::with_size(Coord const& min, Coord const& size) {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::with_size(Coord const& min, Coord const& size) {
     return Box(min, min + size);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::with_center(Coord const& center,
-                                                             Coord const& size) {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::with_center(Coord const& center, Coord const& size) {
     auto half = size / 2;
     return Box(center - half, center + half);
 }
 
-template <typename T, std::size_t dimension_count>
-constexpr Box<T, dimension_count>::Box(Coord const& min, Coord const& max)
-    : m_min(min),
-      m_max(max) {}
+template <typename T, std::size_t dimensionCount>
+constexpr Box<T, dimensionCount>::Box(Coord const& min, Coord const& max)
+    : minCorner(min),
+      maxCorner(max) {}
 
-template <typename T, std::size_t dimension_count>
+template <typename T, std::size_t dimensionCount>
 template <typename T2>
-Box<T, dimension_count>::Box(Box<T2, dimension_count> const& b) : m_min(b.min()),
-                                                                  m_max(b.max()) {}
+Box<T, dimensionCount>::Box(Box<T2, dimensionCount> const& b)
+    : minCorner(b.min()),
+      maxCorner(b.max()) {}
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::is_null() const {
-    return m_min == Coord::filled(std::numeric_limits<T>::max()) &&
-           m_max == Coord::filled(std::numeric_limits<T>::lowest());
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::is_null() const {
+    return minCorner == Coord::filled(std::numeric_limits<T>::max()) &&
+           maxCorner == Coord::filled(std::numeric_limits<T>::lowest());
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::is_negative() const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (m_max[i] < m_min[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::is_negative() const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (maxCorner[i] < minCorner[i])
             return true;
     }
     return false;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::is_empty() const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (m_max[i] <= m_min[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::is_empty() const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (maxCorner[i] <= minCorner[i])
             return true;
     }
     return false;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::combine(Box const& box) {
-    m_min = box.m_min.piecewise_min(m_min);
-    m_max = box.m_max.piecewise_max(m_max);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::combine(Box const& box) {
+    minCorner = box.minCorner.piecewise_min(minCorner);
+    maxCorner = box.maxCorner.piecewise_max(maxCorner);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::combined(Box const& box) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::combined(Box const& box) const {
     auto b = *this;
     b.combine(box);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::combine(Coord const& point) {
-    m_min = m_min.piecewise_min(point);
-    m_max = m_max.piecewise_max(point);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::combine(Coord const& point) {
+    minCorner = minCorner.piecewise_min(point);
+    maxCorner = maxCorner.piecewise_max(point);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::combined(Coord const& point) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::combined(Coord const& point) const {
     auto b = *this;
     b.combine(point);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::limit(Box const& box) {
-    m_min = m_min.piecewise_max(box.m_min);
-    m_max = m_max.piecewise_min(box.m_max);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::limit(Box const& box) {
+    minCorner = minCorner.piecewise_max(box.minCorner);
+    maxCorner = maxCorner.piecewise_min(box.maxCorner);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::limited(Box const& box) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::limited(Box const& box) const {
     auto b = *this;
     b.limit(box);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::make_positive() {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (m_max[i] < m_min[i])
-            std::swap(m_max[i], m_min[i]);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::make_positive() {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (maxCorner[i] < minCorner[i])
+            std::swap(maxCorner[i], minCorner[i]);
     }
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::range_set_if_empty(Box const& b) {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (m_max[i] <= m_min[i])
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::range_set_if_empty(Box const& b) {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (maxCorner[i] <= minCorner[i])
             set_range(i, b.range(i));
     }
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::make_cube()
-requires(dimension_count > 0 && rect_detail::aspect_scalar<T>)
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::make_cube()
+requires(dimensionCount > 0 && rect_detail::aspect_scalar<T>)
 {
     return set_aspect(Coord::filled(1));
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::size() const -> Coord {
-    return m_max - m_min;
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::size() const -> Coord {
+    return maxCorner - minCorner;
 }
 
-template <typename T, std::size_t dimension_count>
-T Box<T, dimension_count>::size(std::size_t dim) const {
-    return m_max[dim] - m_min[dim];
+template <typename T, std::size_t dimensionCount>
+T Box<T, dimensionCount>::size(std::size_t dim) const {
+    return maxCorner[dim] - minCorner[dim];
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::set_aspect(Coord const& aspect, bool shrink)
-requires(dimension_count > 0 && rect_detail::aspect_scalar<T>)
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::set_aspect(Coord const& aspect, bool shrink)
+requires(dimensionCount > 0 && rect_detail::aspect_scalar<T>)
 {
-    for (std::size_t i = 0; i < dimension_count; ++i)
-        if (!(aspect[i] > 0) || m_max[i] < m_min[i])
+    for (std::size_t i = 0; i < dimensionCount; ++i)
+        if (!(aspect[i] > 0) || maxCorner[i] < minCorner[i])
             return false;
 
     if constexpr (std::integral<T>) {
@@ -499,14 +499,14 @@ requires(dimension_count > 0 && rect_detail::aspect_scalar<T>)
         // difference still gives the exact width, even across zero.
         using U = std::make_unsigned_t<T>;
         U scale = shrink ? std::numeric_limits<U>::max() : U{};
-        for (std::size_t i = 0; i < dimension_count; ++i) {
-            U width = static_cast<U>(m_max[i]) - static_cast<U>(m_min[i]);
+        for (std::size_t i = 0; i < dimensionCount; ++i) {
+            U width = static_cast<U>(maxCorner[i]) - static_cast<U>(minCorner[i]);
             U ratio = width / static_cast<U>(aspect[i]);
             scale = shrink ? std::min(scale, ratio) : std::max(scale, ratio);
         }
         auto middle = center();
         Coord half;
-        for (std::size_t i = 0; i < dimension_count; ++i) {
+        for (std::size_t i = 0; i < dimensionCount; ++i) {
             U component = static_cast<U>(aspect[i]);
             if (scale > std::numeric_limits<U>::max() / component)
                 return false;
@@ -515,8 +515,8 @@ requires(dimension_count > 0 && rect_detail::aspect_scalar<T>)
                 middle[i] > std::numeric_limits<T>::max() - half[i])
                 return false;
         }
-        m_min = middle - half;
-        m_max = middle + half;
+        minCorner = middle - half;
+        maxCorner = middle + half;
     } else {
         auto ratios = size().piecewise_divide(aspect);
         auto scale = shrink ? ratios.min() : ratios.max();
@@ -525,12 +525,12 @@ requires(dimension_count > 0 && rect_detail::aspect_scalar<T>)
     return true;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::center() const -> Coord {
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::center() const -> Coord {
     if constexpr (std::integral<T>) {
         Coord result;
-        for (std::size_t i = 0; i < dimension_count; ++i) {
-            auto a = m_min[i], b = m_max[i];
+        for (std::size_t i = 0; i < dimensionCount; ++i) {
+            auto a = minCorner[i], b = maxCorner[i];
             // Shared bits plus half the differing bits gives floor((a+b)/2)
             // without forming the sum. Correct negative odd sums toward zero.
             auto differing = a ^ b;
@@ -541,226 +541,226 @@ auto Box<T, dimension_count>::center() const -> Coord {
         }
         return result;
     } else {
-        return (m_min + m_max) / 2;
+        return (minCorner + maxCorner) / 2;
     }
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::set_center(Coord const& c) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::set_center(Coord const& c) {
     if constexpr (std::signed_integral<T>) {
         using U = std::make_unsigned_t<T>;
         auto middle = center();
-        for (std::size_t i = 0; i < dimension_count; ++i) {
+        for (std::size_t i = 0; i < dimensionCount; ++i) {
             U delta = static_cast<U>(c[i]) - static_cast<U>(middle[i]);
-            m_min[i] = static_cast<T>(static_cast<U>(m_min[i]) + delta);
-            m_max[i] = static_cast<T>(static_cast<U>(m_max[i]) + delta);
+            minCorner[i] = static_cast<T>(static_cast<U>(minCorner[i]) + delta);
+            maxCorner[i] = static_cast<T>(static_cast<U>(maxCorner[i]) + delta);
         }
     } else {
         translate(c - center());
     }
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::translate(Coord const& c) {
-    m_min += c;
-    m_max += c;
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::translate(Coord const& c) {
+    minCorner += c;
+    maxCorner += c;
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::translated(Coord const& c) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::translated(Coord const& c) const {
     auto b = *this;
     b.translate(c);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::translate_to_include(Coord const& coord, Coord const& padding) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::translate_to_include(Coord const& coord, Coord const& padding) {
     Coord translation;
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (coord[i] < m_min[i] + padding[i])
-            translation[i] = coord[i] - m_min[i] - padding[i];
-        else if (coord[i] > m_max[i] - padding[i])
-            translation[i] = coord[i] - m_max[i] + padding[i];
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (coord[i] < minCorner[i] + padding[i])
+            translation[i] = coord[i] - minCorner[i] - padding[i];
+        else if (coord[i] > maxCorner[i] - padding[i])
+            translation[i] = coord[i] - maxCorner[i] + padding[i];
     }
     translate(translation);
 }
 
-template <typename T, std::size_t dimension_count>
-Vector<T, 2> Box<T, dimension_count>::range(std::size_t dim) const {
-    return {m_min[dim], m_max[dim]};
+template <typename T, std::size_t dimensionCount>
+Vector<T, 2> Box<T, dimensionCount>::range(std::size_t dim) const {
+    return {minCorner[dim], maxCorner[dim]};
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::set_range(std::size_t dim, Vector<T, 2> v) {
-    m_min[dim] = v[0];
-    m_max[dim] = v[1];
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::set_range(std::size_t dim, Vector<T, 2> v) {
+    minCorner[dim] = v[0];
+    maxCorner[dim] = v[1];
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::combine_range(std::size_t dim, Vector<T, 2> v) {
-    m_min[dim] = std::min(m_min[dim], v[0]);
-    m_max[dim] = std::max(m_max[dim], v[1]);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::combine_range(std::size_t dim, Vector<T, 2> v) {
+    minCorner[dim] = std::min(minCorner[dim], v[0]);
+    maxCorner[dim] = std::max(maxCorner[dim], v[1]);
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::limit_range(std::size_t dim, Vector<T, 2> v) {
-    m_min[dim] = std::max(m_min[dim], v[0]);
-    m_max[dim] = std::min(m_max[dim], v[1]);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::limit_range(std::size_t dim, Vector<T, 2> v) {
+    minCorner[dim] = std::max(minCorner[dim], v[0]);
+    maxCorner[dim] = std::min(maxCorner[dim], v[1]);
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::expand(T factor) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::expand(T factor) {
     *this = expanded(factor);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::expanded(T factor) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::expanded(T factor) const {
     return with_center(center(), size() * factor);
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::expand(Coord const& factor) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::expand(Coord const& factor) {
     *this = expanded(factor);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::expanded(Coord const& factor) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::expanded(Coord const& factor) const {
     return with_center(center(), size().piecewise_multiply(factor));
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::scale(T factor) {
-    for (std::size_t i = 0; i < dimension_count; ++i)
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::scale(T factor) {
+    for (std::size_t i = 0; i < dimensionCount; ++i)
         set_range(i, range(i) * factor);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::scaled(T factor) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::scaled(T factor) const {
     auto b = *this;
     b.scale(factor);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::scale(Coord const& factor) {
-    for (std::size_t i = 0; i < dimension_count; ++i)
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::scale(Coord const& factor) {
+    for (std::size_t i = 0; i < dimensionCount; ++i)
         set_range(i, range(i) * factor[i]);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::scaled(Coord const& factor) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::scaled(Coord const& factor) const {
     auto b = *this;
     b.scale(factor);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::pad(T amount) {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        m_min[i] -= amount;
-        m_max[i] += amount;
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::pad(T amount) {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        minCorner[i] -= amount;
+        maxCorner[i] += amount;
     }
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::padded(T amount) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::padded(T amount) const {
     auto b = *this;
     b.pad(amount);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::pad(Coord const& amount) {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        m_min[i] -= amount[i];
-        m_max[i] += amount[i];
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::pad(Coord const& amount) {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        minCorner[i] -= amount[i];
+        maxCorner[i] += amount[i];
     }
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::padded(Coord const& amount) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::padded(Coord const& amount) const {
     auto b = *this;
     b.pad(amount);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::trim(T amount) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::trim(T amount) {
     pad(-amount);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::trimmed(T amount) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::trimmed(T amount) const {
     auto b = *this;
     b.trim(amount);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::trim(Coord const& amount) {
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::trim(Coord const& amount) {
     pad(-amount);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::trimmed(Coord const& amount) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::trimmed(Coord const& amount) const {
     auto b = *this;
     b.trim(amount);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::flip(std::size_t dimension) {
-    std::swap(m_min[dimension], m_max[dimension]);
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::flip(std::size_t dimension) {
+    std::swap(minCorner[dimension], maxCorner[dimension]);
 }
 
-template <typename T, std::size_t dimension_count>
-Box<T, dimension_count> Box<T, dimension_count>::flipped(std::size_t dimension) const {
+template <typename T, std::size_t dimensionCount>
+Box<T, dimensionCount> Box<T, dimensionCount>::flipped(std::size_t dimension) const {
     auto b = *this;
     b.flip(dimension);
     return b;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::normal(Coord const& coord) const -> Coord {
-    return (coord - m_min).piecewise_divide(m_max - m_min);
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::normal(Coord const& coord) const -> Coord {
+    return (coord - minCorner).piecewise_divide(maxCorner - minCorner);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::eval(Coord const& normalized_coord) const -> Coord {
-    return normalized_coord.piecewise_multiply(m_max - m_min) + m_min;
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::eval(Coord const& normalizedCoord) const -> Coord {
+    return normalizedCoord.piecewise_multiply(maxCorner - minCorner) + minCorner;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::set_min(Coord const& c) {
-    m_min = c;
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::set_min(Coord const& c) {
+    minCorner = c;
 }
 
-template <typename T, std::size_t dimension_count>
-void Box<T, dimension_count>::set_max(Coord const& c) {
-    m_max = c;
+template <typename T, std::size_t dimensionCount>
+void Box<T, dimensionCount>::set_max(Coord const& c) {
+    maxCorner = c;
 }
 
-template <typename T, std::size_t dimension_count>
-T Box<T, dimension_count>::volume() const {
+template <typename T, std::size_t dimensionCount>
+T Box<T, dimensionCount>::volume() const {
     return size().product();
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::overlap(Box const& b) const -> Box {
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::overlap(Box const& b) const -> Box {
     return limited(b);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::intersection(Box const& b) const -> IntersectResult
-requires(dimension_count > 0 && rect_detail::displacement_scalar<T>)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::intersection(Box const& b) const -> IntersectResult
+requires(dimensionCount > 0 && rect_detail::displacement_scalar<T>)
 {
     using D = typename IntersectResult::Scalar;
-    D depth = static_cast<D>(m_max[0]) - static_cast<D>(b.m_min[0]);
+    D depth = static_cast<D>(maxCorner[0]) - static_cast<D>(b.minCorner[0]);
     std::size_t axis = 0;
     bool negative = true;
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        D left = static_cast<D>(m_max[i]) - static_cast<D>(b.m_min[i]);
-        D right = static_cast<D>(b.m_max[i]) - static_cast<D>(m_min[i]);
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        D left = static_cast<D>(maxCorner[i]) - static_cast<D>(b.minCorner[i]);
+        D right = static_cast<D>(b.maxCorner[i]) - static_cast<D>(minCorner[i]);
         if (left < depth) {
             depth = left;
             axis = i;
@@ -778,68 +778,68 @@ requires(dimension_count > 0 && rect_detail::displacement_scalar<T>)
     return result;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::intersects(Box const& b, bool include_edges) const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (include_edges) {
-            if (m_max[i] < b.m_min[i] || b.m_max[i] < m_min[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::intersects(Box const& b, bool includeEdges) const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (includeEdges) {
+            if (maxCorner[i] < b.minCorner[i] || b.maxCorner[i] < minCorner[i])
                 return false;
         } else {
-            if (m_max[i] <= b.m_min[i] || b.m_max[i] <= m_min[i])
+            if (maxCorner[i] <= b.minCorner[i] || b.maxCorner[i] <= minCorner[i])
                 return false;
         }
     }
     return true;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::contains(Coord const& p, bool include_edges) const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (include_edges) {
-            if (p[i] < m_min[i] || p[i] > m_max[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::contains(Coord const& p, bool includeEdges) const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (includeEdges) {
+            if (p[i] < minCorner[i] || p[i] > maxCorner[i])
                 return false;
         } else {
-            if (p[i] <= m_min[i] || p[i] >= m_max[i])
+            if (p[i] <= minCorner[i] || p[i] >= maxCorner[i])
                 return false;
         }
     }
     return true;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::contains(Box const& b, bool include_edges) const {
-    return contains(b.min(), include_edges) && contains(b.max(), include_edges);
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::contains(Box const& b, bool includeEdges) const {
+    return contains(b.min(), includeEdges) && contains(b.max(), includeEdges);
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::belongs(Coord const& p) const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (p[i] < m_min[i] || p[i] >= m_max[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::belongs(Coord const& p) const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (p[i] < minCorner[i] || p[i] >= maxCorner[i])
             return false;
     }
 
     return true;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::contains_epsilon(Coord const& p, unsigned epsilons) const {
-    for (std::size_t i = 0; i < dimension_count; ++i) {
-        if (p[i] < m_min[i] || p[i] > m_max[i])
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::contains_epsilon(Coord const& p, unsigned epsilons) const {
+    for (std::size_t i = 0; i < dimensionCount; ++i) {
+        if (p[i] < minCorner[i] || p[i] > maxCorner[i])
             return false;
-        if (near_equal(p[i], m_min[i], epsilons) || near_equal(p[i], m_max[i], epsilons))
+        if (near_equal(p[i], minCorner[i], epsilons) || near_equal(p[i], maxCorner[i], epsilons))
             return false;
     }
     return true;
 }
 
-template <typename T, std::size_t dimension_count>
-bool Box<T, dimension_count>::contains_epsilon(Box const& b, unsigned epsilons) const {
+template <typename T, std::size_t dimensionCount>
+bool Box<T, dimensionCount>::contains_epsilon(Box const& b, unsigned epsilons) const {
     return contains_epsilon(b.min(), epsilons) && contains_epsilon(b.max(), epsilons);
 }
 
-template <typename T, std::size_t dimension_count>
-requires nonfallible_text_writable<Vector<T, dimension_count>>
-void write_text(TextBuffer& output, Box<T, dimension_count> const& box) {
+template <typename T, std::size_t dimensionCount>
+requires nonfallible_text_writable<Vector<T, dimensionCount>>
+void write_text(TextBuffer& output, Box<T, dimensionCount> const& box) {
     output.append("Box{min:");
     append_text(output, box.min());
     output.append(" max:");
@@ -847,126 +847,126 @@ void write_text(TextBuffer& output, Box<T, dimension_count> const& box) {
     output.push_back('}');
 }
 
-template <typename T, std::size_t dimension_count>
-constexpr Box<T, dimension_count>::Box(T min_x, T min_y, T max_x, T max_y)
-requires(dimension_count == 2)
-    : Box(Coord(min_x, min_y), Coord(max_x, max_y)) {}
+template <typename T, std::size_t dimensionCount>
+constexpr Box<T, dimensionCount>::Box(T minX, T minY, T maxX, T maxY)
+requires(dimensionCount == 2)
+    : Box(Coord(minX, minY), Coord(maxX, maxY)) {}
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::x_min() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::x_min() const -> T
+requires(dimensionCount == 2)
 {
     return min()[0];
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::x_max() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::x_max() const -> T
+requires(dimensionCount == 2)
 {
     return max()[0];
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::y_min() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::y_min() const -> T
+requires(dimensionCount == 2)
 {
     return min()[1];
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::y_max() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::y_max() const -> T
+requires(dimensionCount == 2)
 {
     return max()[1];
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::set_x_min(T x_min) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::set_x_min(T xMin) -> void
+requires(dimensionCount == 2)
 {
-    m_min[0] = x_min;
+    minCorner[0] = xMin;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::set_x_max(T x_max) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::set_x_max(T xMax) -> void
+requires(dimensionCount == 2)
 {
-    m_max[0] = x_max;
+    maxCorner[0] = xMax;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::set_y_min(T y_min) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::set_y_min(T yMin) -> void
+requires(dimensionCount == 2)
 {
-    m_min[1] = y_min;
+    minCorner[1] = yMin;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::set_y_max(T y_max) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::set_y_max(T yMax) -> void
+requires(dimensionCount == 2)
 {
-    m_max[1] = y_max;
+    maxCorner[1] = yMax;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::width() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::width() const -> T
+requires(dimensionCount == 2)
 {
     return size(0);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::height() const -> T
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::height() const -> T
+requires(dimensionCount == 2)
 {
     return size(1);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::translate(T x, T y) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::translate(T x, T y) -> void
+requires(dimensionCount == 2)
 {
     translate(Coord(x, y));
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::translate_to_include(T x, T y, T x_padding, T y_padding) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::translate_to_include(T x, T y, T xPadding, T yPadding) -> void
+requires(dimensionCount == 2)
 {
-    translate_to_include(Coord(x, y), Coord(x_padding, y_padding));
+    translate_to_include(Coord(x, y), Coord(xPadding, yPadding));
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::scale(T x, T y) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::scale(T x, T y) -> void
+requires(dimensionCount == 2)
 {
     scale(Coord(x, y));
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::expand(T x, T y) -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::expand(T x, T y) -> void
+requires(dimensionCount == 2)
 {
     expand(Coord(x, y));
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::flip_horizontal() -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::flip_horizontal() -> void
+requires(dimensionCount == 2)
 {
     flip(0);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::flip_vertical() -> void
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::flip_vertical() -> void
+requires(dimensionCount == 2)
 {
     flip(1);
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::edges() const -> Array<Line, 4>
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::edges() const -> Array<Line, 4>
+requires(dimensionCount == 2)
 {
     Array<Line, 4> res;
     res[0] = {min(), {min()[0], max()[1]}};
@@ -976,9 +976,9 @@ requires(dimension_count == 2)
     return res;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::intersects(Line const& l) const -> bool
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::intersects(Line const& l) const -> bool
+requires(dimensionCount == 2)
 {
     if (contains(l.min()) || contains(l.max()))
         return true;
@@ -990,9 +990,9 @@ requires(dimension_count == 2)
     return false;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::intersects_circle(Coord const& position, T radius) const -> bool
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::intersects_circle(Coord const& position, T radius) const -> bool
+requires(dimensionCount == 2)
 {
     if (contains(position))
         return true;
@@ -1009,8 +1009,8 @@ requires(dimension_count == 2)
             return std::abs(a - b);
         }
     };
-    auto [left, right] = std::minmax(m_min[0], m_max[0]);
-    auto [bottom, top] = std::minmax(m_min[1], m_max[1]);
+    auto [left, right] = std::minmax(minCorner[0], maxCorner[0]);
+    auto [bottom, top] = std::minmax(minCorner[1], maxCorner[1]);
     auto dx = distance(position[0], std::clamp(position[0], left, right));
     auto dy = distance(position[1], std::clamp(position[1], bottom, top));
     auto r = static_cast<decltype(dx)>(radius);
@@ -1027,42 +1027,42 @@ requires(dimension_count == 2)
 }
 
 // returns the closest intersection point (from l.min())
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::edge_intersection(Line const& l) const -> LineIntersectResult
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::edge_intersection(Line const& l) const -> LineIntersectResult
+requires(dimensionCount == 2)
 {
     Array<LineIntersectResult, 4> candidates;
-    std::size_t num_candidates = 0;
+    std::size_t numCandidates = 0;
 
     for (auto const& edge : edges()) {
         auto res = l.intersection(edge);
         if (res.intersects)
-            candidates[num_candidates++] = res;
+            candidates[numCandidates++] = res;
     }
 
-    if (num_candidates == 0)
+    if (numCandidates == 0)
         return {};
 
-    if (num_candidates == 2) {
+    if (numCandidates == 2) {
         if (candidates[1].t < candidates[0].t)
             std::swap(candidates[0], candidates[1]);
-    } else if (num_candidates > 2) {
+    } else if (numCandidates > 2) {
         // Corners and coincident edges can tie. Keep the original four-edge
         // traversal and sort here: the selected point and t are observable.
-        std::sort(candidates.begin(), candidates.begin() + num_candidates,
+        std::sort(candidates.begin(), candidates.begin() + numCandidates,
                   [](LineIntersectResult const& a, LineIntersectResult const& b) {
                       return a.t < b.t;
                   });
     }
 
     auto& first = candidates[0];
-    if (num_candidates <= 2) {
+    if (numCandidates <= 2) {
         if (contains(l.min(), false) || contains(l.max(), false) ||
-            (num_candidates == 2 && contains(l.min()) && !candidates[1].glances))
+            (numCandidates == 2 && contains(l.min()) && !candidates[1].glances))
             first.glances = false;
-        if (num_candidates == 2)
+        if (numCandidates == 2)
             first.coincides |= candidates[1].coincides;
-    } else if (num_candidates == 3) {
+    } else if (numCandidates == 3) {
         // Either the line runs along a side or it crosses a corner and a side.
         first.coincides |= candidates[1].coincides || candidates[2].coincides;
         first.glances = first.coincides;
@@ -1073,9 +1073,9 @@ requires(dimension_count == 2)
     return first;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::subtract(Box const& rect) const -> SmallList<Box, 4>
-requires(dimension_count == 2)
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::subtract(Box const& rect) const -> SmallList<Box, 4>
+requires(dimensionCount == 2)
 {
     SmallList<Box, 4> regions;
     auto cut = overlap(rect);
@@ -1098,11 +1098,11 @@ requires(dimension_count == 2)
     return regions;
 }
 
-template <typename T, std::size_t dimension_count>
-auto Box<T, dimension_count>::nearest_coord_to(Coord const& c) const -> Coord {
+template <typename T, std::size_t dimensionCount>
+auto Box<T, dimensionCount>::nearest_coord_to(Coord const& c) const -> Coord {
     Coord result = c;
-    for (std::size_t i = 0; i < dimension_count; ++i)
-        result[i] = clamp(result[i], m_min[i], m_max[i]);
+    for (std::size_t i = 0; i < dimensionCount; ++i)
+        result[i] = clamp(result[i], minCorner[i], maxCorner[i]);
     return result;
 }
 
@@ -1110,9 +1110,9 @@ auto Box<T, dimension_count>::nearest_coord_to(Coord const& c) const -> Coord {
 
 export module star.rect;
 
-export template <typename T, std::size_t dimension_count>
-requires Star::nonfallible_text_writable<Star::Vector<T, dimension_count>>
-struct std::formatter<Star::Box<T, dimension_count>> : Star::TextFormatter {};
+export template <typename T, std::size_t dimensionCount>
+requires Star::nonfallible_text_writable<Star::Vector<T, dimensionCount>>
+struct std::formatter<Star::Box<T, dimensionCount>> : Star::TextFormatter {};
 
 export namespace Star {
 using ::Star::Box;

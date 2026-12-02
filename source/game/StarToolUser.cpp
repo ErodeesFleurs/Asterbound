@@ -386,7 +386,7 @@ ToolUser::render_object_previews(Vec2F aim_position, Direction walking_direction
         if (!preview)
             return std::unexpected(std::move(preview.error()));
 
-        Color opacity_mask = Color::palette_white;
+        Color opacity_mask = Color::PALETTE_WHITE;
         auto opacity = item.getAppropriateOpacity();
         if (!opacity)
             return std::unexpected(std::move(opacity.error()));

@@ -254,7 +254,7 @@ void measure_codec(benchmark::State& state, bool zstd, bool decompress) {
         auto size = compressed.size();
         auto status = zng_compress2(reinterpret_cast<unsigned char*>(compressed.data()), &size,
                                     reinterpret_cast<unsigned char const*>(golden.data()),
-                                    golden.size(), Star::medium_compression);
+                                    golden.size(), Star::MEDIUM_COMPRESSION);
         if (!require(state, status == Z_OK, "independent zlib fixture compression failed"))
             return;
         compressed.resize(size);

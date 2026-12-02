@@ -119,7 +119,7 @@ std::expected<void, StarException> TextBoxWidget::initialize() {
     if (!style)
         return std::unexpected(std::move(style.error()));
     m_textStyle = std::move(*style);
-    setSize({m_maxWidth + 6, m_textStyle.font_size + 2});
+    setSize({m_maxWidth + 6, m_textStyle.fontSize + 2});
     auto horizontalJson = config->get("textboxCursorHorizontal");
     if (!horizontalJson)
         return std::unexpected(std::move(horizontalJson.error()));
@@ -206,7 +206,7 @@ std::expected<void, StarException> TextBoxWidget::renderImpl() {
             context().drawInterfaceQuad(RectF::with_size(pos +
                                                              Vec2F(*prefixWidth - anchorOffset, 0),
                                                          Vec2F(*selectionWidth,
-                                                               m_textStyle.font_size)),
+                                                               m_textStyle.fontSize)),
                                         Vec4B(70, 100, 180, 160));
         if (!highlighted)
             return std::unexpected(std::move(highlighted.error()));
@@ -231,7 +231,7 @@ std::expected<void, StarException> TextBoxWidget::renderImpl() {
                                  .count()) /
                          300.0);
         auto cursorColor = Color::rgb_f(cc, cc, cc).to_rgba();
-        float fontSize = m_textStyle.font_size;
+        float fontSize = m_textStyle.fontSize;
         auto vertical =
             context().drawInterfaceLine(pos + Vec2F(cursorOffset, fontSize * m_cursorVert[0]),
                                         pos + Vec2F(cursorOffset, fontSize * m_cursorVert[1]),
@@ -249,7 +249,7 @@ std::expected<void, StarException> TextBoxWidget::renderImpl() {
     }
     if (m_drawBorder)
         return context().drawInterfacePolyLines(PolyF(screenBoundRect()),
-                                                Color::palette_white.to_rgba());
+                                                Color::PALETTE_WHITE.to_rgba());
     return {};
 }
 
@@ -439,7 +439,7 @@ void TextBoxWidget::setDirectives(String const& directives) {
 }
 
 void TextBoxWidget::setFontSize(int fontSize) {
-    m_textStyle.font_size = fontSize;
+    m_textStyle.fontSize = fontSize;
 }
 
 void TextBoxWidget::setFont(String const& font) {
@@ -448,7 +448,7 @@ void TextBoxWidget::setFont(String const& font) {
 
 void TextBoxWidget::setMaxWidth(int maxWidth) {
     m_maxWidth = maxWidth;
-    setSize({m_maxWidth + 6, m_textStyle.font_size + 2});
+    setSize({m_maxWidth + 6, m_textStyle.fontSize + 2});
 }
 
 void TextBoxWidget::setOverfillMode(bool overtype) {

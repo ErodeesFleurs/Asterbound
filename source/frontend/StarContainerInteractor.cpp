@@ -42,7 +42,7 @@ ContainerInteractor::openContainer(std::shared_ptr<ContainerEntity> containerEnt
     }
     m_openContainer = std::move(containerEntity);
     if (m_openContainer) {
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((m_openContainer->inWorld()));
         }
         auto opened = m_openContainer->containerOpen();

@@ -140,7 +140,7 @@ import star.image_metadata_database;
 import star.biome_database;
 import star.material_database;
 
-namespace Star::LuaBindings { namespace RootCallbacks {
+namespace Star::lua_bindings { namespace RootCallbacks {
 [[nodiscard]] std::expected<String, StarException> assetData(Root& root, String const& path,
                                                              std::optional<bool> allowRemote);
 [[nodiscard]] std::expected<Image, StarException> assetImage(Root& root, String const& path);
@@ -206,7 +206,7 @@ enum class MaterialSound { Mining, Footstep };
 [[nodiscard]] std::expected<std::optional<String>, StarException>
 material_sound(Root& root, String const& material_name, std::optional<String> const& mod_name,
                MaterialSound kind);
-}}  // namespace Star::LuaBindings::RootCallbacks
+}}  // namespace Star::lua_bindings::RootCallbacks
 
 namespace Star {
 
@@ -270,7 +270,7 @@ static auto mod_storage_callback(Root& root) {
     };
 }
 
-std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(
+std::expected<LuaCallbacks, StarException> lua_bindings::makeRootCallbacks(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) {
     LuaCallbacks callbacks;
 
@@ -1430,8 +1430,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(
 }
 
 std::expected<String, StarException>
-LuaBindings::RootCallbacks::assetData(Root& root, String const& path,
-                                      std::optional<bool> allowRemote) {
+lua_bindings::RootCallbacks::assetData(Root& root, String const& path,
+                                       std::optional<bool> allowRemote) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -1441,8 +1441,8 @@ LuaBindings::RootCallbacks::assetData(Root& root, String const& path,
     return String(std::string_view((*bytes)->span().data(), (*bytes)->span().size()));
 }
 
-std::expected<Image, StarException> LuaBindings::RootCallbacks::assetImage(Root& root,
-                                                                           String const& path) {
+std::expected<Image, StarException> lua_bindings::RootCallbacks::assetImage(Root& root,
+                                                                            String const& path) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -1452,8 +1452,8 @@ std::expected<Image, StarException> LuaBindings::RootCallbacks::assetImage(Root&
     return **image;
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::assetFrames(Root& root,
-                                                                           String const& path) {
+std::expected<Json, StarException> lua_bindings::RootCallbacks::assetFrames(Root& root,
+                                                                            String const& path) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -1465,8 +1465,8 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::assetFrames(Root&
     return Json();
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::assetJson(Root& root,
-                                                                         String const& path) {
+std::expected<Json, StarException> lua_bindings::RootCallbacks::assetJson(Root& root,
+                                                                          String const& path) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -1474,8 +1474,8 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::assetJson(Root& r
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::makeCurrentVersionedJson(Root& root, String const& identifier,
-                                                     Json const& content) {
+lua_bindings::RootCallbacks::makeCurrentVersionedJson(Root& root, String const& identifier,
+                                                      Json const& content) {
     auto database = root.versioningDatabase();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1485,7 +1485,7 @@ LuaBindings::RootCallbacks::makeCurrentVersionedJson(Root& root, String const& i
     return versioned->toJson();
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::loadVersionedJson(
+std::expected<Json, StarException> lua_bindings::RootCallbacks::loadVersionedJson(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
     Json const& versionedJson, String const& identifier) {
     auto database = root.versioningDatabase();
@@ -1498,7 +1498,7 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::loadVersionedJson
 }
 
 std::expected<double, StarException>
-LuaBindings::RootCallbacks::eval_function(Root& root, String const& name, double input) {
+lua_bindings::RootCallbacks::eval_function(Root& root, String const& name, double input) {
     auto database = root.function_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1506,15 +1506,15 @@ LuaBindings::RootCallbacks::eval_function(Root& root, String const& name, double
 }
 
 std::expected<double, StarException>
-LuaBindings::RootCallbacks::eval_function_2d(Root& root, String const& name, double x, double y) {
+lua_bindings::RootCallbacks::eval_function_2d(Root& root, String const& name, double x, double y) {
     auto database = root.function_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     return (*database)->evaluate_2d(name, x, y);
 }
 
-std::expected<Vec2U, StarException> LuaBindings::RootCallbacks::image_size(Root& root,
-                                                                           String const& arg1) {
+std::expected<Vec2U, StarException> lua_bindings::RootCallbacks::image_size(Root& root,
+                                                                            String const& arg1) {
     auto database = root.image_metadata_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1522,8 +1522,8 @@ std::expected<Vec2U, StarException> LuaBindings::RootCallbacks::image_size(Root&
 }
 
 std::expected<List<Vec2I>, StarException>
-LuaBindings::RootCallbacks::image_spaces(Root& root, String const& arg1, Vec2F const& arg2,
-                                         float arg3, bool arg4) {
+lua_bindings::RootCallbacks::image_spaces(Root& root, String const& arg1, Vec2F const& arg2,
+                                          float arg3, bool arg4) {
     auto database = root.image_metadata_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1531,15 +1531,15 @@ LuaBindings::RootCallbacks::image_spaces(Root& root, String const& arg1, Vec2F c
 }
 
 std::expected<RectU, StarException>
-LuaBindings::RootCallbacks::non_empty_region(Root& root, String const& arg1) {
+lua_bindings::RootCallbacks::non_empty_region(Root& root, String const& arg1) {
     auto database = root.image_metadata_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     return (*database)->non_empty_region(arg1);
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::npcConfig(Root& root,
-                                                                         String const& arg1) {
+std::expected<Json, StarException> lua_bindings::RootCallbacks::npcConfig(Root& root,
+                                                                          String const& arg1) {
     auto database = root.npc_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1547,7 +1547,7 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::npcConfig(Root& r
 }
 
 std::expected<float, StarException>
-LuaBindings::RootCallbacks::projectile_gravity_multiplier(Root& root, String const& arg1) {
+lua_bindings::RootCallbacks::projectile_gravity_multiplier(Root& root, String const& arg1) {
     auto database = root.projectile_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1555,7 +1555,7 @@ LuaBindings::RootCallbacks::projectile_gravity_multiplier(Root& root, String con
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::projectile_config(Root& root, String const& arg1) {
+lua_bindings::RootCallbacks::projectile_config(Root& root, String const& arg1) {
     auto database = root.projectile_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1563,7 +1563,7 @@ LuaBindings::RootCallbacks::projectile_config(Root& root, String const& arg1) {
 }
 
 std::expected<JsonArray, StarException>
-LuaBindings::RootCallbacks::recipesForItem(ItemDatabase const& database, String const& arg1) {
+lua_bindings::RootCallbacks::recipesForItem(ItemDatabase const& database, String const& arg1) {
     auto recipes = database.recipes_for_output_item(arg1);
     JsonArray result;
     result.reserve(recipes.size());
@@ -1577,8 +1577,8 @@ LuaBindings::RootCallbacks::recipesForItem(ItemDatabase const& database, String 
 }
 
 std::expected<JsonArray, StarException>
-LuaBindings::RootCallbacks::allRecipes(ItemDatabase const& database,
-                                       std::optional<StringSet> filter) {
+lua_bindings::RootCallbacks::allRecipes(ItemDatabase const& database,
+                                        std::optional<StringSet> filter) {
     HashSet<ItemRecipe> filtered;
     auto recipes = std::cref(database.all_recipes());
     if (filter) {
@@ -1597,7 +1597,7 @@ LuaBindings::RootCallbacks::allRecipes(ItemDatabase const& database,
 }
 
 std::expected<String, StarException>
-LuaBindings::RootCallbacks::itemType(ItemDatabase const& database, String const& itemName) {
+lua_bindings::RootCallbacks::itemType(ItemDatabase const& database, String const& itemName) {
     auto type = database.item_type(itemName);
     if (!type)
         return std::unexpected(std::move(type.error()));
@@ -1608,7 +1608,7 @@ LuaBindings::RootCallbacks::itemType(ItemDatabase const& database, String const&
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::itemTags(ItemDatabase const& database, String const& itemName) {
+lua_bindings::RootCallbacks::itemTags(ItemDatabase const& database, String const& itemName) {
     auto tags = database.item_tags(itemName);
     if (!tags)
         return std::unexpected(std::move(tags.error()));
@@ -1616,8 +1616,8 @@ LuaBindings::RootCallbacks::itemTags(ItemDatabase const& database, String const&
 }
 
 std::expected<bool, StarException>
-LuaBindings::RootCallbacks::itemHasTag(ItemDatabase const& database, String const& itemName,
-                                       String const& itemTag) {
+lua_bindings::RootCallbacks::itemHasTag(ItemDatabase const& database, String const& itemName,
+                                        String const& itemTag) {
     auto tags = database.item_tags(itemName);
     if (!tags)
         return std::unexpected(std::move(tags.error()));
@@ -1625,9 +1625,9 @@ LuaBindings::RootCallbacks::itemHasTag(ItemDatabase const& database, String cons
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::itemConfig(ItemDatabase const& database, Json const& descJson,
-                                       std::optional<float> const& level,
-                                       std::optional<std::uint64_t> const& seed) {
+lua_bindings::RootCallbacks::itemConfig(ItemDatabase const& database, Json const& descJson,
+                                        std::optional<float> const& level,
+                                        std::optional<std::uint64_t> const& seed) {
     auto descriptor = ItemDescriptor::create(descJson);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
@@ -1642,9 +1642,9 @@ LuaBindings::RootCallbacks::itemConfig(ItemDatabase const& database, Json const&
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::createItem(ItemDatabase const& database, Json const& descriptor,
-                                       std::optional<float> const& level,
-                                       std::optional<std::uint64_t> const& seed) {
+lua_bindings::RootCallbacks::createItem(ItemDatabase const& database, Json const& descriptor,
+                                        std::optional<float> const& level,
+                                        std::optional<std::uint64_t> const& seed) {
     auto parsed = ItemDescriptor::create(descriptor);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
@@ -1655,7 +1655,7 @@ LuaBindings::RootCallbacks::createItem(ItemDatabase const& database, Json const&
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::tenantConfig(Root& root, String const& tenantName) {
+lua_bindings::RootCallbacks::tenantConfig(Root& root, String const& tenantName) {
     auto database = root.tenantDatabase();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1666,7 +1666,7 @@ LuaBindings::RootCallbacks::tenantConfig(Root& root, String const& tenantName) {
 }
 
 std::expected<JsonArray, StarException>
-LuaBindings::RootCallbacks::getMatchingTenants(Root& root, StringMap<unsigned> const& colonyTags) {
+lua_bindings::RootCallbacks::getMatchingTenants(Root& root, StringMap<unsigned> const& colonyTags) {
     auto database = root.tenantDatabase();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1678,7 +1678,7 @@ LuaBindings::RootCallbacks::getMatchingTenants(Root& root, StringMap<unsigned> c
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::liquid_status_effects(Root& root, LiquidId liquid_id) {
+lua_bindings::RootCallbacks::liquid_status_effects(Root& root, LiquidId liquid_id) {
     auto database = root.liquids_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1688,8 +1688,8 @@ LuaBindings::RootCallbacks::liquid_status_effects(Root& root, LiquidId liquid_id
 }
 
 std::expected<String, StarException>
-LuaBindings::RootCallbacks::generate_name(Root& root, String const& rules_asset,
-                                          std::optional<std::uint64_t> seed) {
+lua_bindings::RootCallbacks::generate_name(Root& root, String const& rules_asset,
+                                           std::optional<std::uint64_t> seed) {
     auto generator = root.name_generator();
     if (!generator)
         return std::unexpected(std::move(generator.error()));
@@ -1699,7 +1699,7 @@ LuaBindings::RootCallbacks::generate_name(Root& root, String const& rules_asset,
 }
 
 std::expected<Json, StarException>
-LuaBindings::RootCallbacks::quest_config(Root& root, String const& template_id) {
+lua_bindings::RootCallbacks::quest_config(Root& root, String const& template_id) {
     auto database = root.quest_template_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1712,7 +1712,7 @@ LuaBindings::RootCallbacks::quest_config(Root& root, String const& template_id) 
         StarException::format("No quest template found for id '{}'", template_id));
 }
 
-std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::npcPortrait(
+std::expected<JsonArray, StarException> lua_bindings::RootCallbacks::npcPortrait(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
     String const& portraitMode, String const& species, String const& typeName, float level,
     std::optional<std::uint64_t> seed, std::optional<JsonObject> const& parameters) {
@@ -1742,7 +1742,7 @@ std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::npcPortrait(
     return result;
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::npcVariant(
+std::expected<Json, StarException> lua_bindings::RootCallbacks::npcVariant(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
     String const& species, String const& typeName, float level, std::optional<std::uint64_t> seed,
     std::optional<JsonObject> const& parameters) {
@@ -1759,8 +1759,8 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::npcVariant(
 }
 
 std::expected<JsonArray, StarException>
-LuaBindings::RootCallbacks::monster_portrait(Root& root, String const& type_name,
-                                             std::optional<JsonObject> const& parameters) {
+lua_bindings::RootCallbacks::monster_portrait(Root& root, String const& type_name,
+                                              std::optional<JsonObject> const& parameters) {
     auto database = root.monster_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1782,15 +1782,15 @@ LuaBindings::RootCallbacks::monster_portrait(Root& root, String const& type_name
     return result;
 }
 
-std::expected<bool, StarException> LuaBindings::RootCallbacks::isTreasurePool(Root& root,
-                                                                              String const& pool) {
+std::expected<bool, StarException> lua_bindings::RootCallbacks::isTreasurePool(Root& root,
+                                                                               String const& pool) {
     auto database = root.treasureDatabase();
     if (!database)
         return std::unexpected(std::move(database.error()));
     return (*database)->isTreasurePool(pool);
 }
 
-std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::createTreasure(
+std::expected<JsonArray, StarException> lua_bindings::RootCallbacks::createTreasure(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
     String const& pool, float level, std::optional<std::uint64_t> seed) {
     auto database = root.treasureDatabase();
@@ -1806,9 +1806,9 @@ std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::createTreasu
 }
 
 std::expected<std::optional<String>, StarException>
-LuaBindings::RootCallbacks::material_sound(Root& root, String const& material_name,
-                                           std::optional<String> const& mod_name,
-                                           MaterialSound kind) {
+lua_bindings::RootCallbacks::material_sound(Root& root, String const& material_name,
+                                            std::optional<String> const& mod_name,
+                                            MaterialSound kind) {
     auto database = root.material_database();
     if (!database)
         return std::unexpected(std::move(database.error()));

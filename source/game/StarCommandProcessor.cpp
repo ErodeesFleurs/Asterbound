@@ -276,10 +276,10 @@ CommandProcessor::create(Root& root, UniverseServer& universe) {
     if (!step)
         return std::unexpected(std::move(step.error()));
     processor->m_lua_root->tune_auto_garbage_collection(*pause, *step);
-    auto universe_callbacks = LuaBindings::makeUniverseServerCallbacks(root, universe);
+    auto universe_callbacks = lua_bindings::makeUniverseServerCallbacks(root, universe);
     if (!universe_callbacks)
         return std::unexpected(std::move(universe_callbacks.error()));
-    auto celestial_callbacks = LuaBindings::make_celestial_callbacks(root, universe);
+    auto celestial_callbacks = lua_bindings::make_celestial_callbacks(root, universe);
     if (!celestial_callbacks)
         return std::unexpected(std::move(celestial_callbacks.error()));
     auto universe_added =

@@ -22,8 +22,8 @@ struct PoolBase {
 
 // Copies and rebinds share a non-thread-safe family, with one pool per type.
 // Only single-element requests use the pool; arrays use std::allocator.
-template <allocator_value T, std::size_t block_size>
-requires allocator_block_size<block_size>
+template <allocator_value T, std::size_t blockSize>
+requires allocator_block_size<blockSize>
 class BlockAllocator {
 public:
     using value_type = T;
@@ -35,17 +35,17 @@ public:
 
     template <allocator_value U>
     struct Rebind {
-        using other = BlockAllocator<U, block_size>;
+        using other = BlockAllocator<U, blockSize>;
     };
     template <allocator_value U>
     using rebind = Rebind<U>;
 
     BlockAllocator() = default;
     BlockAllocator(BlockAllocator const& other) noexcept
-        : m_family(other.get_family()),
-          m_data(other.m_data) {
-        if (!m_data)
-            inherit_data(other);
+        : family_(other.get_family_()),
+          data_(other.data_) {
+        if (!data_)
+            inherit_data_(other);
     }
     BlockAllocator& operator=(BlockAllocator const& other) noexcept {
         if (this != &other)
@@ -55,27 +55,27 @@ public:
 
     // Reset the borrowed cache too; a moved source lazily obtains a fresh family.
     BlockAllocator(BlockAllocator&& other) noexcept
-        : m_family(std::move(other.m_family)),
-          m_data(std::exchange(other.m_data, std::nullopt)) {}
+        : family_(std::move(other.family_)),
+          data_(std::exchange(other.data_, std::nullopt)) {}
     BlockAllocator& operator=(BlockAllocator&& other) noexcept {
         if (this != &other) {
-            m_family = std::move(other.m_family);
-            m_data = std::exchange(other.m_data, std::nullopt);
+            family_ = std::move(other.family_);
+            data_ = std::exchange(other.data_, std::nullopt);
         }
         return *this;
     }
 
     template <allocator_value U>
-    BlockAllocator(BlockAllocator<U, block_size> const& other) noexcept
-        : m_family(other.get_family()) {}
+    BlockAllocator(BlockAllocator<U, blockSize> const& other) noexcept
+        : family_(other.get_family_()) {}
 
     [[nodiscard]] value_type* allocate(size_type count) {
         if (count != 1)
             return std::allocator<value_type>{}.allocate(count);
 
-        auto& data = get_data();
+        auto& data = get_data_();
         if (!data.available)
-            find_available(data);
+            find_available_(data);
 
         auto& selected = data.available->get();
         auto index = selected.allocate();
@@ -90,8 +90,8 @@ public:
             return;
         }
 
-        auto& data = get_data();
-        if constexpr (debug_enabled)
+        auto& data = get_data_();
+        if constexpr (DEBUG_ENABLED)
             star_assert_failed(address);
         auto position =
             std::upper_bound(data.blocks.begin(), data.blocks.end(), address,
@@ -99,16 +99,16 @@ public:
                                  return std::less<void const*>{}(allocated,
                                                                  std::addressof(owner->at(0)));
                              });
-        if constexpr (debug_enabled)
+        if constexpr (DEBUG_ENABLED)
             star_assert_failed(position != data.blocks.begin());
         --position;
         auto& owner = **position;
         // Slots contain storage, not an array of T; use their byte stride.
         auto offset = reinterpret_cast<std::uintptr_t>(address) -
                       reinterpret_cast<std::uintptr_t>(std::addressof(owner.at(0)));
-        if constexpr (debug_enabled)
+        if constexpr (DEBUG_ENABLED)
             star_assert_failed(offset < sizeof(owner.slots) && offset % sizeof(Slot) == 0);
-        owner.deallocate(static_cast<index_type>(offset / sizeof(Slot)));
+        owner.deallocate(static_cast<IndexType>(offset / sizeof(Slot)));
 
         if (!data.available)
             data.available = std::ref(owner);
@@ -117,24 +117,24 @@ public:
     }
 
     template <allocator_value U>
-    bool operator==(BlockAllocator<U, block_size> const& other) const noexcept {
-        return get_family() == other.get_family();
+    bool operator==(BlockAllocator<U, blockSize> const& other) const noexcept {
+        return get_family_() == other.get_family_();
     }
 private:
     template <allocator_value U, std::size_t size>
     requires allocator_block_size<size>
     friend class BlockAllocator;
 
-    using index_type = std::conditional_t<
-        block_size <= std::numeric_limits<std::uint8_t>::max(), std::uint8_t,
+    using IndexType = std::conditional_t<
+        blockSize <= std::numeric_limits<std::uint8_t>::max(), std::uint8_t,
         std::conditional_t<
-            block_size <= std::numeric_limits<std::uint16_t>::max(), std::uint16_t,
-            std::conditional_t<block_size <= std::numeric_limits<std::uint32_t>::max(),
+            blockSize <= std::numeric_limits<std::uint16_t>::max(), std::uint16_t,
+            std::conditional_t<blockSize <= std::numeric_limits<std::uint32_t>::max(),
                                std::uint32_t, std::uintmax_t>>>;
-    static constexpr index_type null_index = std::numeric_limits<index_type>::max();
+    static constexpr IndexType NULL_INDEX = std::numeric_limits<IndexType>::max();
 
     struct FreeNode {
-        index_type next;
+        IndexType next;
     };
 
     struct alignas(value_type) alignas(FreeNode) Slot {
@@ -146,54 +146,54 @@ private:
     };
 
     struct Block {
-        index_type allocate() {
-            if constexpr (debug_enabled)
+        IndexType allocate() {
+            if constexpr (DEBUG_ENABLED)
                 star_assert_failed(!full());
-            auto index = first_free == null_index ? allocated : first_free;
-            if (first_free != null_index) {
+            auto index = firstFree == NULL_INDEX ? allocated : firstFree;
+            if (firstFree != NULL_INDEX) {
                 auto& entry = at(index).free_entry();
-                first_free = entry.next;
+                firstFree = entry.next;
                 std::destroy_at(std::addressof(entry));
             }
             ++allocated;
             return index;
         }
 
-        void deallocate(index_type index) {
-            if constexpr (debug_enabled)
+        void deallocate(IndexType index) {
+            if constexpr (DEBUG_ENABLED)
                 star_assert_failed(!empty());
             std::construct_at(reinterpret_cast<FreeNode*>(std::addressof(at(index))),
-                              FreeNode{first_free});
-            first_free = index;
+                              FreeNode{firstFree});
+            firstFree = index;
             --allocated;
         }
 
         bool full() const {
-            return allocated == block_size;
+            return allocated == blockSize;
         }
         bool empty() const {
             return allocated == 0;
         }
-        Slot& at(index_type index) {
-            if constexpr (debug_enabled)
-                star_assert_failed(index < block_size);
+        Slot& at(IndexType index) {
+            if constexpr (DEBUG_ENABLED)
+                star_assert_failed(index < blockSize);
             return slots.data()[index];
         }
 
-        std::array<Slot, block_size> slots;
-        index_type first_free = null_index;
-        index_type allocated = 0;
+        std::array<Slot, blockSize> slots;
+        IndexType firstFree = NULL_INDEX;
+        IndexType allocated = 0;
     };
 
     struct PoolData : block_allocator_detail::PoolBase {
         std::vector<std::unique_ptr<Block>> blocks;
         std::optional<std::reference_wrapper<Block>> available;
     };
-    using family_type =
+    using FamilyType =
         std::unordered_map<TypeKey, std::unique_ptr<block_allocator_detail::PoolBase>,
                            TypeKey::Hash>;
 
-    [[gnu::noinline]] void find_available(PoolData& data) {
+    [[gnu::noinline]] void find_available_(PoolData& data) {
         auto found = std::ranges::find_if(data.blocks, [](std::unique_ptr<Block> const& owner) {
             return !owner->full();
         });
@@ -215,35 +215,35 @@ private:
         data.available = std::ref(added);
     }
 
-    PoolData& get_data() {
-        if (!m_data)
-            initialize_data();
-        return m_data->get();
+    PoolData& get_data_() {
+        if (!data_)
+            initialize_data_();
+        return data_->get();
     }
-    [[gnu::noinline]] void initialize_data() {
-        auto& owner = (*get_family())[type_key<PoolData>()];
+    [[gnu::noinline]] void initialize_data_() {
+        auto& owner = (*get_family_())[type_key<PoolData>()];
         if (!owner)
             owner = std::make_unique<PoolData>();
         // The family owns this type-erased state; the cached handle only borrows.
-        m_data = std::ref(static_cast<PoolData&>(*owner));
+        data_ = std::ref(static_cast<PoolData&>(*owner));
     }
 
-    std::shared_ptr<family_type> const& get_family() const noexcept {
-        if (!m_family)
-            initialize_family();
-        return m_family;
+    std::shared_ptr<FamilyType> const& get_family_() const noexcept {
+        if (!family_)
+            initialize_family_();
+        return family_;
     }
-    [[gnu::noinline]] void initialize_family() const noexcept {
-        m_family = std::make_shared<family_type>();
+    [[gnu::noinline]] void initialize_family_() const noexcept {
+        family_ = std::make_shared<FamilyType>();
     }
-    [[gnu::noinline]] void inherit_data(BlockAllocator const& other) noexcept {
-        auto found = m_family->find(type_key<PoolData>());
-        if (found != m_family->end())
-            m_data = other.m_data = std::ref(static_cast<PoolData&>(*found->second));
+    [[gnu::noinline]] void inherit_data_(BlockAllocator const& other) noexcept {
+        auto found = family_->find(type_key<PoolData>());
+        if (found != family_->end())
+            data_ = other.data_ = std::ref(static_cast<PoolData&>(*found->second));
     }
 
-    mutable std::shared_ptr<family_type> m_family;
-    mutable std::optional<std::reference_wrapper<PoolData>> m_data;
+    mutable std::shared_ptr<FamilyType> family_;
+    mutable std::optional<std::reference_wrapper<PoolData>> data_;
 };
 
 }  // namespace Star

@@ -17,7 +17,7 @@ import star.behavior_state;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorState>>& list) {
+lua_bindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorState>>& list) {
     LuaCallbacks callbacks;
 
     auto registration =

@@ -51,7 +51,7 @@ constexpr T to_little_endian(T value) noexcept {
     return to_byte_order(ByteOrder::LittleEndian, value);
 }
 
-namespace Detail {
+namespace detail {
 template <std::unsigned_integral T>
 requires std::has_unique_object_representations_v<T>
 inline void reverse_bytes_copy_fixed(std::span<std::byte, sizeof(T)> dest,
@@ -61,7 +61,7 @@ inline void reverse_bytes_copy_fixed(std::span<std::byte, sizeof(T)> dest,
     auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(std::byteswap(value));
     std::ranges::copy(bytes, dest.begin());
 }
-}  // namespace Detail
+}  // namespace detail
 
 // Copy src.size() bytes. The destination must be large enough; the copied
 // ranges may be unaligned and must be either disjoint or identical.
@@ -71,22 +71,22 @@ inline void reverse_bytes_copy(std::span<std::byte> dest, std::span<std::byte co
         case 0:
             return;
         case 2:
-            return Detail::reverse_bytes_copy_fixed<std::uint16_t>(dest.first<2>(), src.first<2>());
+            return detail::reverse_bytes_copy_fixed<std::uint16_t>(dest.first<2>(), src.first<2>());
         case 4:
-            return Detail::reverse_bytes_copy_fixed<std::uint32_t>(dest.first<4>(), src.first<4>());
+            return detail::reverse_bytes_copy_fixed<std::uint32_t>(dest.first<4>(), src.first<4>());
         case 8:
-            return Detail::reverse_bytes_copy_fixed<std::uint64_t>(dest.first<8>(), src.first<8>());
+            return detail::reverse_bytes_copy_fixed<std::uint64_t>(dest.first<8>(), src.first<8>());
         default:
             if (dest.data() == src.data()) {
                 std::ranges::reverse(dest);
                 return;
             }
-            constexpr auto width = sizeof(std::uint64_t);
-            while (src.size() >= width) {
-                Detail::reverse_bytes_copy_fixed<std::uint64_t>(dest.first<width>(),
-                                                                src.last<width>());
-                dest = dest.subspan(width);
-                src = src.first(src.size() - width);
+            constexpr auto WIDTH = sizeof(std::uint64_t);
+            while (src.size() >= WIDTH) {
+                detail::reverse_bytes_copy_fixed<std::uint64_t>(dest.first<WIDTH>(),
+                                                                src.last<WIDTH>());
+                dest = dest.subspan(WIDTH);
+                src = src.first(src.size() - WIDTH);
             }
             std::ranges::reverse_copy(src, dest.begin());
     }

@@ -93,11 +93,11 @@ public:
     }
 
     ByteOrder byte_order() const;
-    void set_byte_order(ByteOrder byte_order);
+    void set_byte_order(ByteOrder byteOrder);
     bool null_terminated_strings() const;
-    void set_null_terminated_strings(bool null_terminated_strings);
+    void set_null_terminated_strings(bool nullTerminatedStrings);
     unsigned stream_compatibility_version() const;
-    void set_stream_compatibility_version(unsigned stream_compatibility_version);
+    void set_stream_compatibility_version(unsigned streamCompatibilityVersion);
     void set_stream_compatibility_version(NetCompatibilityRules const& rules);
 
     [[nodiscard]] virtual std::expected<void, StarException> read_data(std::span<char> data) = 0;
@@ -298,10 +298,10 @@ public:
              stream_readable<typename Container::mapped_type>)
     [[nodiscard]] std::expected<void, StarException> read_map_container(Container& container);
 private:
-    [[nodiscard]] std::expected<void, StarException> write_string_data(std::span<char const> data);
-    ByteOrder m_byte_order;
-    bool m_null_terminated_strings;
-    unsigned m_stream_compatibility_version;
+    [[nodiscard]] std::expected<void, StarException> write_string_data_(std::span<char const> data);
+    ByteOrder byteOrder_;
+    bool nullTerminatedStrings_;
+    unsigned streamCompatibilityVersion_;
 };
 
 namespace detail {
@@ -319,14 +319,14 @@ template <typename Container, typename Function, typename Decode, typename Commi
 requires stream_element_decoder<Container, Decode, Commit>
 std::expected<void, StarException>
 read_stream_elements(DataStream& stream, Container& container, Function const& function,
-                     std::string_view missing_callback, Decode decode, Commit commit) {
+                     std::string_view missingCallback, Decode decode, Commit commit) {
     container.clear();
     auto count = stream.read_vlq_u();
     if (!count)
         return std::unexpected(std::move(count.error()));
     if constexpr (requires { static_cast<bool>(function); }) {
         if (*count && !function)
-            return std::unexpected(DataStreamException(std::string(missing_callback)));
+            return std::unexpected(DataStreamException(std::string(missingCallback)));
     }
     for (std::uint64_t i = 0; i < *count; ++i) {
         auto element = decode();

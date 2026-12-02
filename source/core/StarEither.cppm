@@ -65,36 +65,36 @@ class Either {
     using Storage = std::variant<Left, Right>;
     template <std::size_t index>
     using Side = std::variant_alternative_t<index, Storage>;
-    static constexpr bool resets_source =
+    static constexpr bool RESETS_SOURCE =
         either_resettable_payload<Left> || either_resettable_payload<Right>;
-    static constexpr bool nothrow_reset = either_nothrow_reset<Left> && either_nothrow_reset<Right>;
-    static constexpr bool trivial_move_assignment =
-        !resets_source && std::is_trivially_move_assignable_v<Storage>;
+    static constexpr bool NOTHROW_RESET = either_nothrow_reset<Left> && either_nothrow_reset<Right>;
+    static constexpr bool TRIVIAL_MOVE_ASSIGNMENT =
+        !RESETS_SOURCE && std::is_trivially_move_assignable_v<Storage>;
 public:
     Either() = default;
     Either(Either const&) = default;
     Either& operator=(Either const&) = default;
 
     Either(Either&&)
-    requires(!resets_source)
+    requires(!RESETS_SOURCE)
     = default;
-    Either(Either&& source) noexcept(std::is_nothrow_move_constructible_v<Storage> && nothrow_reset)
-    requires(resets_source && std::is_move_constructible_v<Storage>)
-        : m_value(std::move(source.m_value)) {
-        source.reset_payload();
+    Either(Either&& source) noexcept(std::is_nothrow_move_constructible_v<Storage> && NOTHROW_RESET)
+    requires(RESETS_SOURCE && std::is_move_constructible_v<Storage>)
+        : value_(std::move(source.value_)) {
+        source.reset_payload_();
     }
 
     Either& operator=(Either&&)
-    requires trivial_move_assignment
+    requires TRIVIAL_MOVE_ASSIGNMENT
     = default;
     Either& operator=(Either&& source) noexcept(std::is_nothrow_move_assignable_v<Storage> &&
-                                                nothrow_reset)
-    requires(!trivial_move_assignment && std::is_move_assignable_v<Storage>)
+                                                NOTHROW_RESET)
+    requires(!TRIVIAL_MOVE_ASSIGNMENT && std::is_move_assignable_v<Storage>)
     {
         if (this != std::addressof(source)) {
-            m_value = std::move(source.m_value);
-            if constexpr (resets_source)
-                source.reset_payload();
+            value_ = std::move(source.value_);
+            if constexpr (RESETS_SOURCE)
+                source.reset_payload_();
         }
         return *this;
     }
@@ -102,26 +102,26 @@ public:
     template <std::size_t index, typename T>
     requires either_payload_from<Side<index>, T const&>
     constexpr Either(EitherTag<index, T> const& tag)
-        : m_value(std::in_place_index<index>, tag.value) {}
+        : value_(std::in_place_index<index>, tag.value) {}
 
     template <std::size_t index, typename T>
     requires either_payload_from<Side<index>, T>
     constexpr Either(EitherTag<index, T>&& tag)
-        : m_value(std::in_place_index<index>, std::move(tag.value)) {}
+        : value_(std::in_place_index<index>, std::move(tag.value)) {}
 
     // Capture the tag first: it may itself be a member of the active payload.
     template <std::size_t index, typename T>
     requires either_payload_from<Side<index>, T>
     constexpr Either& operator=(EitherTag<index, T> tag) {
-        m_value.template emplace<index>(std::move(tag.value));
+        value_.template emplace<index>(std::move(tag.value));
         return *this;
     }
 
     [[nodiscard]] constexpr bool is_left() const noexcept {
-        return m_value.index() == 0;
+        return value_.index() == 0;
     }
     [[nodiscard]] constexpr bool is_right() const noexcept {
-        return m_value.index() == 1;
+        return value_.index() == 1;
     }
 
     // Own the replacement before destroying a side: value may alias its payload.
@@ -137,47 +137,47 @@ public:
     }
 
     [[nodiscard]] constexpr Left& left_ref() & {
-        return std::get<0>(m_value);
+        return std::get<0>(value_);
     }
     [[nodiscard]] constexpr Left const& left_ref() const& {
-        return std::get<0>(m_value);
+        return std::get<0>(value_);
     }
     void left_ref() const&& = delete;
     [[nodiscard]] constexpr Right& right_ref() & {
-        return std::get<1>(m_value);
+        return std::get<1>(value_);
     }
     [[nodiscard]] constexpr Right const& right_ref() const& {
-        return std::get<1>(m_value);
+        return std::get<1>(value_);
     }
     void right_ref() const&& = delete;
 
     [[nodiscard]] constexpr auto maybe_left_ref() & {
-        return borrow<0>(*this);
+        return borrow_<0>(*this);
     }
     [[nodiscard]] constexpr auto maybe_left_ref() const& {
-        return borrow<0>(*this);
+        return borrow_<0>(*this);
     }
     void maybe_left_ref() const&& = delete;
     [[nodiscard]] constexpr auto maybe_right_ref() & {
-        return borrow<1>(*this);
+        return borrow_<1>(*this);
     }
     [[nodiscard]] constexpr auto maybe_right_ref() const& {
-        return borrow<1>(*this);
+        return borrow_<1>(*this);
     }
     void maybe_right_ref() const&& = delete;
 
     [[nodiscard]] auto left() & {
-        return checked<0>(*this);
+        return checked_<0>(*this);
     }
     [[nodiscard]] auto left() const& {
-        return checked<0>(*this);
+        return checked_<0>(*this);
     }
     void left() const&& = delete;
     [[nodiscard]] auto right() & {
-        return checked<1>(*this);
+        return checked_<1>(*this);
     }
     [[nodiscard]] auto right() const& {
-        return checked<1>(*this);
+        return checked_<1>(*this);
     }
     void right() const&& = delete;
 
@@ -196,8 +196,8 @@ public:
         return {};
     }
 private:
-    void reset_payload() noexcept(nothrow_reset)
-    requires resets_source
+    void reset_payload_() noexcept(NOTHROW_RESET)
+    requires RESETS_SOURCE
     {
         if constexpr (either_resettable_payload<Left>)
             if (is_left())
@@ -209,26 +209,26 @@ private:
 
     template <std::size_t index, either_lvalue Self>
     requires(index < 2)
-    static constexpr auto borrow(Self&& self) {
-        using Result = std::optional<decltype(std::ref(std::get<index>(self.m_value)))>;
-        if (self.m_value.index() == index)
-            return Result(std::ref(std::get<index>(self.m_value)));
+    static constexpr auto borrow_(Self&& self) {
+        using Result = std::optional<decltype(std::ref(std::get<index>(self.value_)))>;
+        if (self.value_.index() == index)
+            return Result(std::ref(std::get<index>(self.value_)));
         return Result{};
     }
 
     template <std::size_t index, either_lvalue Self>
     requires(index < 2)
-    static auto checked(Self&& self) {
+    static auto checked_(Self&& self) {
         using Result =
-            std::expected<decltype(std::ref(std::get<index>(self.m_value))), StarException>;
-        if (auto ref = borrow<index>(self))
+            std::expected<decltype(std::ref(std::get<index>(self.value_))), StarException>;
+        if (auto ref = borrow_<index>(self))
             return Result(*ref);
         return Result(std::unexpect,
                       EitherException(index == 0 ? "Improper access of left side of Either"
                                                  : "Improper access of right side of Either"));
     }
 
-    Storage m_value;
+    Storage value_;
 };
 
 }  // namespace Star

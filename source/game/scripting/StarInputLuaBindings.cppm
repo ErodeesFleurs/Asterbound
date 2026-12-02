@@ -10,6 +10,6 @@ class Input;
 
 export module star.input_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_input_callbacks(Input& input);
 }

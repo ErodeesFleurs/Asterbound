@@ -7,7 +7,7 @@ import star.format;
 
 using namespace Star;
 namespace {
-using namespace Star::Curve25519;
+using namespace Star::curve25519;
 
 template <std::size_t extent>
 std::array<std::uint8_t, extent> fixed_hex(std::string_view text) {
@@ -31,24 +31,24 @@ constexpr std::string_view signature_hex =
 }  // namespace
 
 TEST(Curve25519Test, StandardSeedAndEmptyMessageMatchRfc8032) {
-    auto key = Curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
+    auto key = curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
     ASSERT_TRUE(key) << key.error().what();
     auto expected_public = fixed_hex<32>(public_hex);
     auto expected_signature = fixed_hex<64>(signature_hex);
     EXPECT_EQ(key->public_key(), expected_public);
     EXPECT_EQ(key->sign({}), expected_signature);
-    EXPECT_TRUE(Curve25519::verify(expected_signature, expected_public, {}));
-    auto verifier = Curve25519::Verifier::create(expected_public);
+    EXPECT_TRUE(curve25519::verify(expected_signature, expected_public, {}));
+    auto verifier = curve25519::Verifier::create(expected_public);
     ASSERT_TRUE(verifier) << verifier.error().what();
     EXPECT_TRUE(verifier->verify(expected_signature, {}));
     EXPECT_FALSE(verifier->verify(expected_signature, std::span<char const>("x", 1)));
 }
 
 TEST(Curve25519Test, OwnershipTransfersPreserveSigningIdentity) {
-    static_assert(!std::copy_constructible<Curve25519::KeySet>);
-    static_assert(std::is_nothrow_move_constructible_v<Curve25519::KeySet>);
-    auto first = Curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
-    auto second = Curve25519::KeySet::from_seed(SecretKey{});
+    static_assert(!std::copy_constructible<curve25519::KeySet>);
+    static_assert(std::is_nothrow_move_constructible_v<curve25519::KeySet>);
+    auto first = curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
+    auto second = curve25519::KeySet::from_seed(SecretKey{});
     ASSERT_TRUE(first);
     ASSERT_TRUE(second);
     auto moved = std::move(*first);
@@ -58,9 +58,9 @@ TEST(Curve25519Test, OwnershipTransfersPreserveSigningIdentity) {
 }
 
 TEST(Curve25519Test, ArbitraryMessageBytesAndRepeatedVerificationRetainBoundaries) {
-    auto key = Curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
+    auto key = curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
     ASSERT_TRUE(key);
-    auto verifier = Curve25519::Verifier::create(key->public_key());
+    auto verifier = curve25519::Verifier::create(key->public_key());
     ASSERT_TRUE(verifier);
     std::array<char, 4096> message;
     for (std::size_t index = 0; index < message.size(); ++index)
@@ -79,21 +79,21 @@ TEST(Curve25519Test, ArbitraryMessageBytesAndRepeatedVerificationRetainBoundarie
 TEST(Curve25519Test, ShortAndOversizedInputsFailBeforeFixedExtentReads) {
     auto public_key = fixed_hex<32>(public_hex);
     auto signature = fixed_hex<64>(signature_hex);
-    auto verifier = Curve25519::Verifier::create(public_key);
+    auto verifier = curve25519::Verifier::create(public_key);
     ASSERT_TRUE(verifier);
     for (std::size_t size = 0; size < public_key.size(); ++size) {
-        EXPECT_FALSE(Curve25519::verify(signature, std::span(public_key).first(size), {}));
-        EXPECT_FALSE(Curve25519::Verifier::create(std::span(public_key).first(size)));
+        EXPECT_FALSE(curve25519::verify(signature, std::span(public_key).first(size), {}));
+        EXPECT_FALSE(curve25519::Verifier::create(std::span(public_key).first(size)));
     }
     for (std::size_t size = 0; size < signature.size(); ++size) {
-        EXPECT_FALSE(Curve25519::verify(std::span(signature).first(size), public_key, {}));
+        EXPECT_FALSE(curve25519::verify(std::span(signature).first(size), public_key, {}));
         EXPECT_FALSE(verifier->verify(std::span(signature).first(size), {}));
     }
     std::array<std::uint8_t, 65> oversized_signature{};
     std::array<std::uint8_t, 33> oversized_key{};
-    EXPECT_FALSE(Curve25519::verify(oversized_signature, public_key, {}));
+    EXPECT_FALSE(curve25519::verify(oversized_signature, public_key, {}));
     EXPECT_FALSE(verifier->verify(oversized_signature, {}));
-    EXPECT_FALSE(Curve25519::Verifier::create(oversized_key));
+    EXPECT_FALSE(curve25519::Verifier::create(oversized_key));
 }
 
 TEST(Curve25519Test, RejectsMalleableScalarAndIdentityKeyForgery) {
@@ -106,8 +106,8 @@ TEST(Curve25519Test, RejectsMalleableScalarAndIdentityKeyForgery) {
         signature[32 + index] = static_cast<std::uint8_t>(sum);
         carry = sum >> 8;
     }
-    EXPECT_FALSE(Curve25519::verify(signature, public_key, {}));
-    auto verifier = Curve25519::Verifier::create(public_key);
+    EXPECT_FALSE(curve25519::verify(signature, public_key, {}));
+    auto verifier = curve25519::Verifier::create(public_key);
     ASSERT_TRUE(verifier);
     EXPECT_FALSE(verifier->verify(signature, {}));
     PublicKey identity{};
@@ -117,9 +117,9 @@ TEST(Curve25519Test, RejectsMalleableScalarAndIdentityKeyForgery) {
         fixed_hex<32>("5866666666666666666666666666666666666666666666666666666666666666");
     std::ranges::copy(base_point, forged.begin());
     forged[32] = 1;
-    EXPECT_FALSE(Curve25519::Verifier::create(identity));
-    EXPECT_FALSE(Curve25519::verify(forged, identity, {}));
-    EXPECT_FALSE(Curve25519::Verifier::create(
+    EXPECT_FALSE(curve25519::Verifier::create(identity));
+    EXPECT_FALSE(curve25519::verify(forged, identity, {}));
+    EXPECT_FALSE(curve25519::Verifier::create(
         fixed_hex<32>("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")));
 }
 
@@ -132,9 +132,9 @@ TEST(Curve25519Test, NonemptyRfc8032VectorRetainsPureEd25519Encoding) {
     auto signature =
         fixed_hex<64>("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589"
                       "09351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704");
-    auto key = Curve25519::KeySet::from_seed(seed);
+    auto key = curve25519::KeySet::from_seed(seed);
     ASSERT_TRUE(key);
     EXPECT_EQ(key->public_key(), public_key);
     EXPECT_EQ(key->sign(message.span()), signature);
-    EXPECT_TRUE(Curve25519::verify(signature, public_key, message.span()));
+    EXPECT_TRUE(curve25519::verify(signature, public_key, message.span()));
 }

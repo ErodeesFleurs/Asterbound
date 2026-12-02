@@ -7,7 +7,7 @@ export module star.vlq;
 export namespace Star {
 
 // Each octet carries seven payload bits, most significant group first.
-inline constexpr std::size_t max_vlq_bytes = 10;
+inline constexpr std::size_t MAX_VLQ_BYTES = 10;
 
 template <typename T>
 concept vlq_byte = std::same_as<T, char> || std::same_as<T, unsigned char>;
@@ -27,7 +27,7 @@ concept vlq_byte = std::same_as<T, char> || std::same_as<T, unsigned char>;
 
 template <vlq_byte Byte>
 [[nodiscard]] constexpr std::size_t write_vlq_u(std::uint64_t value,
-                                                std::span<Byte, max_vlq_bytes> output) noexcept {
+                                                std::span<Byte, MAX_VLQ_BYTES> output) noexcept {
     auto count = vlq_u_size(value);
     for (std::size_t i = count; i != 0; --i) {
         output[i - 1] = static_cast<Byte>((value & 0x7f) | (i == count ? 0 : 0x80));
@@ -38,7 +38,7 @@ template <vlq_byte Byte>
 
 template <vlq_byte Byte>
 [[nodiscard]] constexpr std::size_t write_vlq_i(std::int64_t value,
-                                                std::span<Byte, max_vlq_bytes> output) noexcept {
+                                                std::span<Byte, MAX_VLQ_BYTES> output) noexcept {
     return write_vlq_u(zigzag_encode(value), output);
 }
 
@@ -47,7 +47,7 @@ template <typename Byte, std::size_t extent>
 requires vlq_byte<std::remove_const_t<Byte>>
 [[nodiscard]] constexpr std::size_t read_vlq_u(std::uint64_t& value,
                                                std::span<Byte, extent> input) noexcept {
-    auto limit = std::min(input.size(), max_vlq_bytes);
+    auto limit = std::min(input.size(), MAX_VLQ_BYTES);
     std::uint64_t decoded = 0;
     for (std::size_t i = 0; i < limit; ++i) {
         auto byte = static_cast<unsigned char>(input[i]);

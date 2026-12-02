@@ -18,7 +18,7 @@ struct UuidExceptionTag {
 };
 using UuidException = StarError<UuidExceptionTag, StarException>;
 
-inline constexpr std::size_t uuid_size = 16;
+inline constexpr std::size_t UUID_SIZE = 16;
 
 class Uuid;
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -45,19 +45,19 @@ public:
     [[nodiscard]] static std::expected<Uuid, StarException> from_bytes(std::span<char const> bytes);
     [[nodiscard]] static std::expected<Uuid, StarException> from_hex(std::string_view hex);
 
-    std::span<char const, uuid_size> span() const& {
-        return std::span<char const, uuid_size>(storage);
+    std::span<char const, UUID_SIZE> span() const& {
+        return std::span<char const, UUID_SIZE>(storage_);
     }
-    std::span<char const, uuid_size> span() const&& = delete;
+    std::span<char const, UUID_SIZE> span() const&& = delete;
     String hex() const;
 
     bool operator==(Uuid const&) const = default;
     std::weak_ordering operator<=>(Uuid const&) const = default;
 private:
     struct NilTag {};
-    explicit Uuid(NilTag) : storage() {}
+    explicit Uuid(NilTag) : storage_() {}
 
-    Array<char, uuid_size> storage;
+    Array<char, UUID_SIZE> storage_;
 };
 
 template <>
@@ -90,6 +90,6 @@ export extern "C++" {
 export namespace Star {
 using ::Star::UuidExceptionTag;
 using ::Star::UuidException;
-using ::Star::uuid_size;
+using ::Star::UUID_SIZE;
 using ::Star::Uuid;
 }  // namespace Star

@@ -1903,7 +1903,7 @@ const GameTestRegistration filtered_lua_consumption(
         auto context = (*lua)->create_context(StringList{});
         if (!fixture.check(bool(context), "create Lua context"))
             return;
-        auto callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto callbacks = lua_bindings::make_player_callbacks(root, **player);
         if (!fixture.check(bool(callbacks), "create real player callbacks"))
             return;
         if (!fixture.check(bool(context->set_callbacks("player", *callbacks)),
@@ -1992,7 +1992,7 @@ const GameTestRegistration universe_map_lua_bindings(
         auto context = (*lua)->create_context(StringList{});
         if (!fixture.check(bool(context), "create Lua context"))
             return;
-        auto callbacks = LuaBindings::make_player_callbacks(root, **player);
+        auto callbacks = lua_bindings::make_player_callbacks(root, **player);
         if (!fixture.check(bool(callbacks), "create production player callbacks"))
             return;
         if (!fixture.check(bool(context->set_callbacks("player", *callbacks)),
@@ -2371,7 +2371,7 @@ const GameTestRegistration liquid_collection_overflow(
                 return;
 
         constexpr auto client_id = min_client_connection_id;
-        NetCompatibilityRules const rules(open_protocol_version);
+        NetCompatibilityRules const rules(OPEN_PROTOCOL_VERSION);
         auto state = WorldClientState::create(**root);
         if (!fixture.check(bool(state), "create fixture client state"))
             return;
@@ -3093,7 +3093,7 @@ const GameTestRegistration inventory_delta_visibility(
             auto source = NetElementTop<PlayerInventory>::create(root);
             ASSERT_TRUE(source);
             (*source)->set_player(std::ref(**player));
-            NetCompatibilityRules privileged(open_protocol_version, true);
+            NetCompatibilityRules privileged(OPEN_PROTOCOL_VERSION, true);
             auto initial = (*source)->write_net_state(0, privileged);
             ASSERT_TRUE(initial);
             auto item = inventory_test_item(**database, "perfectlygenericitem", 2);
@@ -3103,7 +3103,7 @@ const GameTestRegistration inventory_delta_visibility(
             // One entity and one starting cursor: only recipient policy may differ.
             HashMap<NetCompatibilityRules, ByteArray> deltas;
             for (bool admin : {admin_first, !admin_first}) {
-                NetCompatibilityRules rules(open_protocol_version, admin);
+                NetCompatibilityRules rules(OPEN_PROTOCOL_VERSION, admin);
                 if (!deltas.contains(rules)) {
                     auto delta = (*source)->write_net_state(initial->second, rules);
                     ASSERT_TRUE(delta);
@@ -5272,7 +5272,7 @@ const GameTestRegistration item_drop_reentrant_callbacks(
             return;
         slot = std::move(initial);
         std::weak_ptr<Item> original = slot;
-        auto callbacks = LuaBindings::make_item_slot_callbacks(std::cref(slot));
+        auto callbacks = lua_bindings::make_item_slot_callbacks(std::cref(slot));
         if (!fixture.check(callbacks && lua->set_callbacks("item", *callbacks),
                            "install the actual live item Lua callbacks"))
             return;

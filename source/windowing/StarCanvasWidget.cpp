@@ -171,10 +171,10 @@ void CanvasWidget::drawText(String s, TextPositioning position, unsigned fontSiz
                             Vec4B const& color, FontMode mode, float lineSpacing, String font,
                             String processingDirectives) {
     TextStyle style;
-    style.font_size = fontSize;
+    style.fontSize = fontSize;
     style.color = color;
     style.shadow = fontModeToColor(mode).to_rgba();
-    style.line_spacing = lineSpacing;
+    style.lineSpacing = lineSpacing;
     style.font = std::move(font);
     style.directives = processingDirectives;
     m_renderOps.push_back(std::make_tuple(std::move(s), std::move(position), std::move(style)));
@@ -225,7 +225,7 @@ std::expected<bool, StarException> CanvasWidget::sendEvent(InputEvent const& eve
         if (inMember(*context.mousePosition(event, interfaceScale)) && m_captureMouse) {
             m_clickEvents.push_back(
                 {.position = *context.mousePosition(event, interfaceScale) - screenPosition(),
-                 .button = mouseButtonDown.mouse_button,
+                 .button = mouseButtonDown.mouseButton,
                  .buttonDown = true});
             m_clickEvents.truncate_back(MaximumEventBuffer);
             return true;
@@ -235,7 +235,7 @@ std::expected<bool, StarException> CanvasWidget::sendEvent(InputEvent const& eve
         if (m_captureMouse) {
             m_clickEvents.push_back(
                 {.position = *context.mousePosition(event, interfaceScale) - screenPosition(),
-                 .button = mouseButtonUp.mouse_button,
+                 .button = mouseButtonUp.mouseButton,
                  .buttonDown = false});
             m_clickEvents.truncate_back(MaximumEventBuffer);
             return true;

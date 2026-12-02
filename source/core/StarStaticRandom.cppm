@@ -51,8 +51,8 @@ struct StaticRandomPack {
         size += sizeof(representation);
     }
 
-    template <std::size_t size_n>
-    void append(char const (&text)[size_n]) {
+    template <std::size_t sizeN>
+    void append(char const (&text)[sizeN]) {
         auto prefix = bounded_array_text(text);
         std::ranges::copy(prefix, std::span(bytes).subspan(size).begin());
         size += prefix.size();
@@ -62,9 +62,9 @@ struct StaticRandomPack {
 template <typename T, typename... TL>
 requires static_random_inputs<XXHash32, T, TL...>
 std::uint32_t static_random_hash32(T const& value, TL const&... rest) {
-    constexpr auto capacity = static_random_pack_capacity<T, TL...>();
-    if constexpr (capacity <= 64) {
-        StaticRandomPack<capacity> pack;
+    constexpr auto CAPACITY = static_random_pack_capacity<T, TL...>();
+    if constexpr (CAPACITY <= 64) {
+        StaticRandomPack<CAPACITY> pack;
         pack.append(value);
         (pack.append(rest), ...);
         return xx_hash32(std::span(pack.bytes).first(pack.size), 2938728349u);
@@ -79,9 +79,9 @@ std::uint32_t static_random_hash32(T const& value, TL const&... rest) {
 template <typename T, typename... TL>
 requires static_random_inputs<XXHash64, T, TL...>
 std::uint64_t static_random_hash64(T const& value, TL const&... rest) {
-    constexpr auto capacity = static_random_pack_capacity<T, TL...>();
-    if constexpr (capacity <= 64) {
-        StaticRandomPack<capacity> pack;
+    constexpr auto CAPACITY = static_random_pack_capacity<T, TL...>();
+    if constexpr (CAPACITY <= 64) {
+        StaticRandomPack<CAPACITY> pack;
         pack.append(value);
         (pack.append(rest), ...);
         return xx_hash64(std::span(pack.bytes).first(pack.size), 1997293021376312589);
@@ -230,40 +230,39 @@ concept static_random_advance_iterator =
      });
 
 template <typename Container>
-using static_random_container_iterator =
+using StaticRandomContainerIterator =
     std::remove_cvref_t<decltype(std::declval<Container&>().begin())>;
 
 template <typename Container>
-using static_random_container_reference =
-    decltype(*std::declval<static_random_container_iterator<Container>&>());
+using StaticRandomContainerReference =
+    decltype(*std::declval<StaticRandomContainerIterator<Container>&>());
 
 template <typename Container>
-using static_random_container_value =
-    std::iter_value_t<static_random_container_iterator<Container>>;
+using StaticRandomContainerValue = std::iter_value_t<StaticRandomContainerIterator<Container>>;
 
 template <typename Container>
 concept static_random_sized_container = requires(Container& container) {
     container.empty() ? true : false;
     requires std::integral<std::remove_cvref_t<decltype(container.size())>>;
-    requires std::integral<typename std::iterator_traits<
-        static_random_container_iterator<Container>>::difference_type>;
-    static_random_container_iterator<Container>(container.begin());
+    requires std::integral<
+        typename std::iterator_traits<StaticRandomContainerIterator<Container>>::difference_type>;
+    StaticRandomContainerIterator<Container>(container.begin());
 };
 
 template <typename Container>
 concept static_random_container =
     static_random_sized_container<Container> &&
-    static_random_advance_iterator<static_random_container_iterator<Container>>;
+    static_random_advance_iterator<StaticRandomContainerIterator<Container>>;
 
 template <typename Container>
 concept static_random_reference_container =
     static_random_container<Container> &&
-    std::is_lvalue_reference_v<static_random_container_reference<Container>> &&
+    std::is_lvalue_reference_v<StaticRandomContainerReference<Container>> &&
     (std::is_lvalue_reference_v<Container> || std::ranges::borrowed_range<Container>);
 
 template <typename Container>
-using static_random_reference =
-    std::reference_wrapper<std::remove_reference_t<static_random_container_reference<Container>>>;
+using StaticRandomReference =
+    std::reference_wrapper<std::remove_reference_t<StaticRandomContainerReference<Container>>>;
 
 [[gnu::cold, gnu::noinline]] inline std::unexpected<StarException>
 static_random_selection_error(std::string_view message) {
@@ -271,19 +270,19 @@ static_random_selection_error(std::string_view message) {
 }
 
 template <typename Result, static_random_container Container, typename T, typename... TL>
-requires std::is_constructible_v<Result, static_random_container_reference<Container>> &&
+requires std::is_constructible_v<Result, StaticRandomContainerReference<Container>> &&
          static_random_inputs<XXHash64, T, TL...>
 std::expected<Result, StarException>
 static_random_select_nonempty(Container& container, T const& data, TL const&... rest) {
     using Difference =
-        typename std::iterator_traits<static_random_container_iterator<Container>>::difference_type;
-    auto max_index = container.size() - 1;
-    if (std::cmp_greater(max_index, std::numeric_limits<std::int32_t>::max()))
+        typename std::iterator_traits<StaticRandomContainerIterator<Container>>::difference_type;
+    auto maxIndex = container.size() - 1;
+    if (std::cmp_greater(maxIndex, std::numeric_limits<std::int32_t>::max()))
         return static_random_selection_error("Static selection index exceeds int32 range");
-    if (std::cmp_greater(max_index, +std::numeric_limits<Difference>::max()))
+    if (std::cmp_greater(maxIndex, +std::numeric_limits<Difference>::max()))
         return static_random_selection_error(
             "Static selection index exceeds iterator difference range");
-    auto index = static_random_i32_range(0, static_cast<std::int32_t>(max_index), data, rest...);
+    auto index = static_random_i32_range(0, static_cast<std::int32_t>(maxIndex), data, rest...);
     if (!index)
         return std::unexpected(std::move(index.error()));
     auto iterator(container.begin());
@@ -293,25 +292,25 @@ static_random_select_nonempty(Container& container, T const& data, TL const&... 
 
 template <typename Container, typename T, typename... TL>
 requires static_random_reference_container<Container> && static_random_inputs<XXHash64, T, TL...>
-[[nodiscard]] std::expected<static_random_reference<Container>, StarException>
+[[nodiscard]] std::expected<StaticRandomReference<Container>, StarException>
 static_random_from(Container&& container, T const& data, TL const&... rest) {
     if (container.empty())
         return static_random_selection_error("static_random_from called on an empty container");
-    return static_random_select_nonempty<static_random_reference<Container>>(container, data,
-                                                                             rest...);
+    return static_random_select_nonempty<StaticRandomReference<Container>>(container, data,
+                                                                           rest...);
 }
 
 template <typename Container>
 concept static_random_value_container =
     static_random_container<Container const> &&
-    std::is_constructible_v<static_random_container_value<Container>,
-                            static_random_container_reference<Container const>>;
+    std::is_constructible_v<StaticRandomContainerValue<Container>,
+                            StaticRandomContainerReference<Container const>>;
 
 template <typename Container, typename T, typename... TL>
 requires static_random_value_container<Container> && static_random_inputs<XXHash64, T, TL...>
-[[nodiscard]] std::expected<static_random_container_value<Container>, StarException>
+[[nodiscard]] std::expected<StaticRandomContainerValue<Container>, StarException>
 static_random_value_from(Container const& container, T const& data, TL const&... rest) {
-    using Value = static_random_container_value<Container>;
+    using Value = StaticRandomContainerValue<Container>;
     if (container.empty()) {
         if constexpr (std::is_default_constructible_v<Value>)
             return std::expected<Value, StarException>(std::in_place);
@@ -325,14 +324,14 @@ static_random_value_from(Container const& container, T const& data, TL const&...
 template <typename Container>
 concept static_random_shuffle_container =
     static_random_sized_container<Container> &&
-    requires(Container& container, static_random_container_iterator<Container>& iterator,
+    requires(Container& container, StaticRandomContainerIterator<Container>& iterator,
              std::uint32_t& offset) {
         container.end();
         ++iterator != container.end() ? true : false;
         std::swap(*iterator, *(iterator + offset));
     } &&
-    std::is_constructible_v<static_random_container_iterator<Container>,
-                            static_random_container_iterator<Container>&>;
+    std::is_constructible_v<StaticRandomContainerIterator<Container>,
+                            StaticRandomContainerIterator<Container>&>;
 
 template <typename Container, typename T, typename... TL>
 requires static_random_shuffle_container<Container> && static_random_inputs<XXHash64, int, T, TL...>
@@ -341,12 +340,12 @@ static_random_shuffle(Container& container, T const& data, TL const&... rest) {
     if (container.empty())
         return {};
     // The historical mix input is an int, including its hash encoding.
-    auto max_index = container.size() - 1;
-    if (std::cmp_greater(max_index, std::numeric_limits<int>::max()))
+    auto maxIndex = container.size() - 1;
+    if (std::cmp_greater(maxIndex, std::numeric_limits<int>::max()))
         return static_random_selection_error("Static shuffle index exceeds int range");
     using Difference =
-        typename std::iterator_traits<static_random_container_iterator<Container>>::difference_type;
-    if (std::cmp_greater(max_index, +std::numeric_limits<Difference>::max()))
+        typename std::iterator_traits<StaticRandomContainerIterator<Container>>::difference_type;
+    if (std::cmp_greater(maxIndex, +std::numeric_limits<Difference>::max()))
         return static_random_selection_error(
             "Static shuffle index exceeds iterator difference range");
     auto begin(container.begin());
@@ -384,11 +383,11 @@ using ::Star::static_random_u64;
 using ::Star::static_random_value_from;
 using ::Star::static_random_bounded;
 using ::Star::static_random_container;
-using ::Star::static_random_container_iterator;
-using ::Star::static_random_container_reference;
-using ::Star::static_random_container_value;
+using ::Star::StaticRandomContainerIterator;
+using ::Star::StaticRandomContainerReference;
+using ::Star::StaticRandomContainerValue;
 using ::Star::static_random_reference_container;
-using ::Star::static_random_reference;
+using ::Star::StaticRandomReference;
 using ::Star::static_random_value_container;
 using ::Star::static_random_shuffle_container;
 }  // namespace Star

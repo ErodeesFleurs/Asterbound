@@ -132,7 +132,7 @@ std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer
         std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, "Persistence Test", "human",
                                               WorldChunks{}, ShipUpgrades{}, true, "",
                                               JsonObject{
-                                                  {"openProtocolVersion", open_protocol_version}}));
+                                                  {"openProtocolVersion", OPEN_PROTOCOL_VERSION}}));
     if (!response)
         return std::unexpected(std::move(response.error()));
     if (auto registered = accepted.get(); !registered)

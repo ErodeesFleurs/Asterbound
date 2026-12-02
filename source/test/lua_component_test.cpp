@@ -802,7 +802,7 @@ const GameTestRegistration npc_appearance_transaction(
         auto disk = npc.disk_store();
         ASSERT_TRUE(disk) << disk.error().what();
 
-        NetCompatibilityRules rules(open_protocol_version);
+        NetCompatibilityRules rules(OPEN_PROTOCOL_VERSION);
         auto initial = npc.net_store(rules);
         ASSERT_TRUE(initial) << initial.error().what();
         auto replica = Npc::create(fixture.root(), *initial, rules);
@@ -1846,7 +1846,7 @@ const GameTestRegistration luaEntityIdentifiers(
                 ASSERT_TRUE((*luaRoot)->restart());
             auto context = (*luaRoot)->lua_engine().create_context();
             ASSERT_TRUE(context);
-            auto callbacks = LuaBindings::makeWorldCallbacks(fixture.root(), **world);
+            auto callbacks = lua_bindings::makeWorldCallbacks(fixture.root(), **world);
             ASSERT_TRUE(callbacks);
             ASSERT_TRUE(context->set_callbacks("world", *callbacks));
             ASSERT_TRUE(context->set("id", (*npc)->entityId()));
@@ -2456,7 +2456,7 @@ const GameTestRegistration
                      auto context = (*lua)->create_context();
                      ASSERT_TRUE(context);
                      List<std::shared_ptr<BehaviorState>> states;
-                     auto callbacks = LuaBindings::make_behavior_callbacks(fixture.root(), states);
+                     auto callbacks = lua_bindings::make_behavior_callbacks(fixture.root(), states);
                      ASSERT_TRUE(callbacks);
                      ASSERT_TRUE(context->set_callbacks("behavior", std::move(*callbacks)));
                      auto result = context->eval<bool>(R"(
@@ -2659,8 +2659,8 @@ const GameTestRegistration behavior_ephemeral(
         EXPECT_FALSE((*state)->run(0));
         ASSERT_TRUE(context->set("mode", 3));
         EXPECT_EQ((*state)->run(0), NodeStatus::Success);
-        EXPECT_EQ(board->get(NodeParameterType::Number, "old"), LuaValue(lua_nil));
-        EXPECT_EQ(board->get(NodeParameterType::Number, "renewed"), LuaValue(lua_nil));
+        EXPECT_EQ(board->get(NodeParameterType::Number, "old"), LuaValue(LUA_NIL));
+        EXPECT_EQ(board->get(NodeParameterType::Number, "renewed"), LuaValue(LUA_NIL));
     });
 
 const GameTestRegistration

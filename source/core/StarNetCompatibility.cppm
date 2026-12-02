@@ -5,44 +5,44 @@ import star.version;
 
 namespace Star {
 
-inline constexpr VersionNumber open_protocol_version = 18;
-inline constexpr char status_effect_names_capability[] = "asterboundStatusEffectNames";
+inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 18;
+inline constexpr char STATUS_EFFECT_NAMES_CAPABILITY[] = "asterboundStatusEffectNames";
 
-inline constexpr VersionNumber any_version = 0xFFFFFFFF;
-inline constexpr VersionNumber legacy_version = 0;
+inline constexpr VersionNumber ANY_VERSION = 0xFFFFFFFF;
+inline constexpr VersionNumber LEGACY_VERSION = 0;
 
 class NetCompatibilityRules {
 public:
     constexpr NetCompatibilityRules() = default;
     NetCompatibilityRules(std::uint64_t, bool = false) = delete;
     constexpr NetCompatibilityRules(VersionNumber version, bool admin = false)
-        : m_version(version),
-          m_admin(admin) {}
+        : version_(version),
+          admin_(admin) {}
 
     constexpr VersionNumber version() const {
-        return m_version;
+        return version_;
     }
     constexpr bool is_admin() const {
-        return m_admin;
+        return admin_;
     }
     constexpr bool is_legacy() const {
-        return m_version == legacy_version;
+        return version_ == LEGACY_VERSION;
     }
     constexpr bool supports_status_effect_names() const {
-        return m_status_effect_names;
+        return statusEffectNames_;
     }
 
     constexpr NetCompatibilityRules with_status_effect_names(bool enabled) const {
         auto rules = *this;
-        rules.m_status_effect_names = enabled && !is_legacy();
+        rules.statusEffectNames_ = enabled && !is_legacy();
         return rules;
     }
 
     bool operator==(NetCompatibilityRules const&) const = default;
 private:
-    VersionNumber m_version = open_protocol_version;
-    bool m_admin = false;
-    bool m_status_effect_names = false;
+    VersionNumber version_ = OPEN_PROTOCOL_VERSION;
+    bool admin_ = false;
+    bool statusEffectNames_ = false;
 };
 
 template <>
@@ -64,10 +64,10 @@ struct ValueHash<NetCompatibilityRules>;
 }
 
 export namespace Star {
-using ::Star::open_protocol_version;
-using ::Star::status_effect_names_capability;
-using ::Star::any_version;
-using ::Star::legacy_version;
+using ::Star::OPEN_PROTOCOL_VERSION;
+using ::Star::STATUS_EFFECT_NAMES_CAPABILITY;
+using ::Star::ANY_VERSION;
+using ::Star::LEGACY_VERSION;
 using ::Star::NetCompatibilityRules;
 using ::Star::ValueHash;
 }  // namespace Star

@@ -80,10 +80,10 @@ public:
     using const_iterator = iterator;
 
     BiMap() = default;
-    BiMap(BiMap const& other) : m_indices(other.m_indices) {
-        for (auto& [left, right_link] : m_indices.left) {
-            auto right = m_indices.right.find(right_link->get());
-            right_link = std::cref(right->first);
+    BiMap(BiMap const& other) : indices_(other.indices_) {
+        for (auto& [left, rightLink] : indices_.left) {
+            auto right = indices_.right.find(rightLink->get());
+            rightLink = std::cref(right->first);
             right->second = std::cref(left);
         }
     }
@@ -93,8 +93,8 @@ public:
         if (this != std::addressof(other)) {
             // Move *construct* both indices, never move-assign their containers:
             // unequal non-propagating allocators could otherwise relocate keys.
-            std::destroy_at(std::addressof(m_indices));
-            std::construct_at(std::addressof(m_indices), std::move(other.m_indices));
+            std::destroy_at(std::addressof(indices_));
+            std::construct_at(std::addressof(indices_), std::move(other.indices_));
         }
         return *this;
     }
@@ -139,10 +139,10 @@ public:
     }
 
     List<Left> left_values() const {
-        return m_indices.left.keys();
+        return indices_.left.keys();
     }
     List<Right> right_values() const {
-        return m_indices.right.keys();
+        return indices_.right.keys();
     }
     List<value_type> pairs() const {
         List<value_type> result;
@@ -154,20 +154,20 @@ public:
 
     template <bimap_query<LeftMap> Key = Left>
     bool contains_left(Key const& key) const {
-        return m_indices.left.contains(key);
+        return indices_.left.contains(key);
     }
     template <bimap_query<RightMap> Key = Right>
     bool contains_right(Key const& key) const {
-        return m_indices.right.contains(key);
+        return indices_.right.contains(key);
     }
 
     template <bimap_query<LeftMap> Key = Left>
     [[nodiscard]] auto get_right(Key const& key) const& {
-        return m_indices.left.get(key).transform([](auto slot) { return *slot.get(); });
+        return indices_.left.get(key).transform([](auto slot) { return *slot.get(); });
     }
     template <bimap_query<RightMap> Key = Right>
     [[nodiscard]] auto get_left(Key const& key) const& {
-        return m_indices.right.get(key).transform([](auto slot) { return *slot.get(); });
+        return indices_.right.get(key).transform([](auto slot) { return *slot.get(); });
     }
     template <typename Key = Left>
     void get_right(Key const&) const&& = delete;
@@ -176,11 +176,11 @@ public:
 
     template <bimap_query<LeftMap> Key = Left>
     BiMapLink<Right> find_right_ref(Key const& key) const& {
-        return lookup(m_indices.left, key);
+        return lookup_(indices_.left, key);
     }
     template <bimap_query<RightMap> Key = Right>
     BiMapLink<Left> find_left_ref(Key const& key) const& {
-        return lookup(m_indices.right, key);
+        return lookup_(indices_.right, key);
     }
     template <typename Key = Left>
     void find_right_ref(Key const&) const&& = delete;
@@ -208,11 +208,11 @@ public:
 
     template <bimap_query<LeftMap> Key = Left>
     std::optional<Right> try_extract_right(Key const& key) {
-        return extract_pair(m_indices.left, m_indices.right, key);
+        return extract_pair_(indices_.left, indices_.right, key);
     }
     template <bimap_query<RightMap> Key = Right>
     std::optional<Left> try_extract_left(Key const& key) {
-        return extract_pair(m_indices.right, m_indices.left, key);
+        return extract_pair_(indices_.right, indices_.left, key);
     }
 
     template <bimap_query<LeftMap> Key = Left>
@@ -235,38 +235,38 @@ public:
     }
 
     std::pair<iterator, bool> insert(value_type const& pair) & {
-        return insert_position(pair.first, pair.second);
+        return insert_position_(pair.first, pair.second);
     }
     std::pair<iterator, bool> insert(value_type&& pair) & {
-        return insert_position(std::move(pair.first), std::move(pair.second));
+        return insert_position_(std::move(pair.first), std::move(pair.second));
     }
     template <typename L = Left, typename R = Right>
     requires std::constructible_from<Left, L&&> && std::constructible_from<Right, R&&>
     bool insert(L&& left, R&& right) {
-        return insert_impl<InsertUse::Flag>(as_key<Left>(std::forward<L>(left)),
-                                            as_key<Right>(std::forward<R>(right)))
+        return insert_impl_<InsertUse::Flag>(as_key_<Left>(std::forward<L>(left)),
+                                             as_key_<Right>(std::forward<R>(right)))
                    .status == InsertStatus::Inserted;
     }
 
     template <typename L = Left, typename R = Right>
     requires std::constructible_from<Left, L&&> && std::constructible_from<Right, R&&>
     [[nodiscard]] std::expected<void, StarException> add(L&& left, R&& right) {
-        auto&& left_key = as_key<Left>(std::forward<L>(left));
-        auto&& right_key = as_key<Right>(std::forward<R>(right));
-        auto result = insert_impl<InsertUse::Checked>(std::forward<decltype(left_key)>(left_key),
-                                                      std::forward<decltype(right_key)>(right_key));
+        auto&& leftKey = as_key_<Left>(std::forward<L>(left));
+        auto&& rightKey = as_key_<Right>(std::forward<R>(right));
+        auto result = insert_impl_<InsertUse::Checked>(std::forward<decltype(leftKey)>(leftKey),
+                                                       std::forward<decltype(rightKey)>(rightKey));
         if (result.status == InsertStatus::LeftConflict)
             return std::unexpected(
                 map_diagnostic_error("BiMap already contains left side value '{}'",
                                      "BiMap::add: left side value already present while rendering "
                                      "its diagnostic",
-                                     left_key));
+                                     leftKey));
         if (result.status == InsertStatus::RightConflict)
             return std::unexpected(
                 map_diagnostic_error("BiMap already contains right side value '{}'",
                                      "BiMap::add: right side value already present while rendering "
                                      "its diagnostic",
-                                     right_key));
+                                     rightKey));
         return {};
     }
     [[nodiscard]] auto add(value_type const& pair) {
@@ -281,19 +281,19 @@ public:
     void overwrite(L&& left, R&& right) {
         // Insert before erasing: the inputs can themselves borrow indexed keys.
         // Keep references, not iterators, to keys across a possible hash rehash.
-        auto [r, new_right] = m_indices.right.try_emplace(as_key<Right>(std::forward<R>(right)));
+        auto [r, newRight] = indices_.right.try_emplace(as_key_<Right>(std::forward<R>(right)));
         auto rollback = make_scope_exit([&] {
-            if (new_right)
-                m_indices.right.erase(r);
+            if (newRight)
+                indices_.right.erase(r);
         });
-        auto [l, new_left] = m_indices.left.try_emplace(as_key<Left>(std::forward<L>(left)));
+        auto [l, newLeft] = indices_.left.try_emplace(as_key_<Left>(std::forward<L>(left)));
         rollback.release();
-        if (!new_left && !new_right && std::addressof(l->second->get()) == std::addressof(r->first))
+        if (!newLeft && !newRight && std::addressof(l->second->get()) == std::addressof(r->first))
             return;
-        if (!new_left)
-            m_indices.right.erase(l->second->get());
-        if (!new_right)
-            m_indices.left.erase(r->second->get());
+        if (!newLeft)
+            indices_.right.erase(l->second->get());
+        if (!newRight)
+            indices_.left.erase(r->second->get());
         l->second = std::cref(r->first);
         r->second = std::cref(l->first);
     }
@@ -306,36 +306,36 @@ public:
 
     template <bimap_query<LeftMap> Key = Left>
     bool erase_left(Key const& key) {
-        return erase_pair(m_indices.left, m_indices.right, key);
+        return erase_pair_(indices_.left, indices_.right, key);
     }
     template <bimap_query<RightMap> Key = Right>
     bool erase_right(Key const& key) {
-        return erase_pair(m_indices.right, m_indices.left, key);
+        return erase_pair_(indices_.right, indices_.left, key);
     }
 
     const_iterator begin() const& {
-        return {m_indices.left.begin()};
+        return {indices_.left.begin()};
     }
     const_iterator end() const& {
-        return {m_indices.left.end()};
+        return {indices_.left.end()};
     }
     const_iterator begin() const&& = delete;
     const_iterator end() const&& = delete;
     std::size_t size() const {
-        return m_indices.left.size();
+        return indices_.left.size();
     }
     bool empty() const {
-        return m_indices.left.empty();
+        return indices_.left.empty();
     }
     void clear() {
-        m_indices.left.clear();
-        m_indices.right.clear();
+        indices_.left.clear();
+        indices_.right.clear();
     }
     void reserve(std::size_t capacity) {
-        if constexpr (requires { m_indices.left.reserve(capacity); })
-            m_indices.left.reserve(capacity);
-        if constexpr (requires { m_indices.right.reserve(capacity); })
-            m_indices.right.reserve(capacity);
+        if constexpr (requires { indices_.left.reserve(capacity); })
+            indices_.left.reserve(capacity);
+        if constexpr (requires { indices_.right.reserve(capacity); })
+            indices_.right.reserve(capacity);
     }
 
     bool operator==(BiMap const& other) const {
@@ -353,7 +353,7 @@ public:
 private:
     template <typename Key, typename T>
     requires std::constructible_from<Key, T&&>
-    static decltype(auto) as_key(T&& value) {
+    static decltype(auto) as_key_(T&& value) {
         if constexpr (std::same_as<Key, std::remove_cvref_t<T>>)
             return std::forward<T>(value);
         else
@@ -369,28 +369,28 @@ private:
     template <InsertUse use, typename L, typename R>
     requires std::same_as<std::remove_cvref_t<L>, Left> &&
              std::same_as<std::remove_cvref_t<R>, Right>
-    InsertResult insert_impl(L&& left, R&& right) {
+    InsertResult insert_impl_(L&& left, R&& right) {
         // The iterator overload must return the existing left node on a conflict.
         // Probe it before allocating a tentative right node that would be discarded.
         if constexpr (use == InsertUse::Position) {
-            auto existing = m_indices.left.find(left);
-            if (existing != m_indices.left.end())
+            auto existing = indices_.left.find(left);
+            if (existing != indices_.left.end())
                 return {existing, InsertStatus::LeftConflict};
         }
-        auto [r, new_right] = m_indices.right.try_emplace(std::forward<R>(right));
-        if (!new_right) {
+        auto [r, newRight] = indices_.right.try_emplace(std::forward<R>(right));
+        if (!newRight) {
             if constexpr (use == InsertUse::Checked) {
-                auto l = m_indices.left.find(left);
-                if (l != m_indices.left.end())
+                auto l = indices_.left.find(left);
+                if (l != indices_.left.end())
                     return {l, InsertStatus::LeftConflict};
             }
             if constexpr (use == InsertUse::Position)
-                return {m_indices.left.find(r->second->get()), InsertStatus::RightConflict};
-            return {m_indices.left.end(), InsertStatus::RightConflict};
+                return {indices_.left.find(r->second->get()), InsertStatus::RightConflict};
+            return {indices_.left.end(), InsertStatus::RightConflict};
         }
-        auto rollback = make_scope_exit([&] { m_indices.right.erase(r); });
-        auto [l, new_left] = m_indices.left.try_emplace(std::forward<L>(left), std::cref(r->first));
-        if (!new_left)
+        auto rollback = make_scope_exit([&] { indices_.right.erase(r); });
+        auto [l, newLeft] = indices_.left.try_emplace(std::forward<L>(left), std::cref(r->first));
+        if (!newLeft)
             return {l, InsertStatus::LeftConflict};
         r->second = std::cref(l->first);
         rollback.release();
@@ -399,21 +399,21 @@ private:
     template <typename L, typename R>
     requires std::same_as<std::remove_cvref_t<L>, Left> &&
              std::same_as<std::remove_cvref_t<R>, Right>
-    std::pair<iterator, bool> insert_position(L&& left, R&& right) {
+    std::pair<iterator, bool> insert_position_(L&& left, R&& right) {
         auto result =
-            insert_impl<InsertUse::Position>(std::forward<L>(left), std::forward<R>(right));
+            insert_impl_<InsertUse::Position>(std::forward<L>(left), std::forward<R>(right));
         return {iterator{result.position}, result.status == InsertStatus::Inserted};
     }
 
     template <typename Index, bimap_query<Index> Key>
-    static auto lookup(Index const& index, Key const& key) -> typename Index::mapped_type {
+    static auto lookup_(Index const& index, Key const& key) -> typename Index::mapped_type {
         auto position = index.find(key);
         if (position == index.end())
             return std::nullopt;
         return position->second;
     }
     template <typename Index, typename Other, bimap_query<Index> Key>
-    static bool erase_pair(Index& index, Other& other, Key const& key) {
+    static bool erase_pair_(Index& index, Other& other, Key const& key) {
         auto position = index.find(key);
         if (position == index.end())
             return false;
@@ -422,7 +422,7 @@ private:
         return true;
     }
     template <typename Index, typename Other, bimap_query<Index> Key>
-    static auto extract_pair(Index& index, Other& other, Key const& key)
+    static auto extract_pair_(Index& index, Other& other, Key const& key)
         -> std::optional<typename Other::key_type> {
         auto position = index.find(key);
         if (position == index.end())
@@ -436,7 +436,7 @@ private:
         LeftMap left;
         RightMap right;
     };
-    Indices m_indices;
+    Indices indices_;
 };
 
 template <typename Left, typename Right, typename LeftHash = Star::ValueHash<Left>,
@@ -524,7 +524,7 @@ requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
             return std::unexpected(std::move(length.error()));
         return std::nullopt;
     }
-    static constexpr auto indices = [] {
+    static constexpr auto INDICES = [] {
         std::array<std::size_t, names.size()> result{};
         for (std::size_t i = 0; i < result.size(); ++i)
             result[i] = i;
@@ -534,10 +534,10 @@ requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
         return result;
     }();
     auto position = std::ranges::lower_bound(
-        indices, bytes,
+        INDICES, bytes,
         [](std::string_view a, std::string_view b) { return compare_enum_name_bytes(a, b) < 0; },
         [](std::size_t index) { return names[index].second; });
-    if (position == indices.end() || compare_enum_name_bytes(names[*position].second, bytes) != 0)
+    if (position == INDICES.end() || compare_enum_name_bytes(names[*position].second, bytes) != 0)
         return std::nullopt;
     return names[*position].first;
 }
@@ -603,7 +603,7 @@ public:
     [[nodiscard]] static std::expected<EnumMap, StarException>
     create(std::initializer_list<value_type> values) {
         EnumMap result;
-        result.m_storage.reserve(values.size());
+        result.storage_.reserve(values.size());
         for (auto const& value : values) {
             auto added = result.add(value);
             if (!added)
@@ -617,7 +617,7 @@ public:
     [[nodiscard]] static std::expected<EnumMap, StarException> from(Collection const& values) {
         EnumMap result;
         if constexpr (std::ranges::sized_range<Collection const>)
-            result.m_storage.reserve(std::ranges::size(values));
+            result.storage_.reserve(std::ranges::size(values));
         for (auto&& value : values) {
             auto inserted = result.insert(std::forward<decltype(value)>(value).first,
                                           Right(std::forward<decltype(value)>(value).second));
@@ -628,7 +628,7 @@ public:
     }
 
     List<Left> left_values() const {
-        return m_storage.left_values();
+        return storage_.left_values();
     }
     List<Right> right_values() const {
         List<Right> result;
@@ -646,16 +646,16 @@ public:
     }
 
     bool contains_left(Left const& left) const {
-        return m_storage.contains_left(left);
+        return storage_.contains_left(left);
     }
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<bool, StarException> contains_right(Query const& right) const {
-        return validated_name(right).transform(
-            [this](auto const& key) { return m_storage.contains_right(key); });
+        return validated_name_(right).transform(
+            [this](auto const& key) { return storage_.contains_right(key); });
     }
     [[nodiscard]] std::expected<std::reference_wrapper<Right const>, StarException>
     get_right(Left const& left) const& {
-        return m_storage.get_right(left).transform(
+        return storage_.get_right(left).transform(
             [](auto const& stored) { return std::cref(stored.get().string()); });
     }
     void get_right(Left const&) const&& = delete;
@@ -663,8 +663,8 @@ public:
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<std::reference_wrapper<Left const>, StarException>
     get_left(Query const& right) const& {
-        return validated_name(right).and_then(
-            [this](auto const& key) { return m_storage.get_left(key); });
+        return validated_name_(right).and_then(
+            [this](auto const& key) { return storage_.get_left(key); });
     }
     template <enum_name_query Query = Right>
     void get_left(Query const&) const&& = delete;
@@ -676,8 +676,8 @@ public:
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<Left, StarException>
     value_left(Query const& right, Left const& fallback = Left()) const {
-        return validated_name(right).transform(
-            [&](auto const& key) { return m_storage.value_left(key, fallback); });
+        return validated_name_(right).transform(
+            [&](auto const& key) { return storage_.value_left(key, fallback); });
     }
     std::optional<Right> maybe_right(Left const& left) const {
         if (auto value = find_right_ref(left))
@@ -687,33 +687,33 @@ public:
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<std::optional<Left>, StarException>
     maybe_left(Query const& right) const {
-        return validated_name(right).transform(
-            [this](auto const& key) { return m_storage.maybe_left(key); });
+        return validated_name_(right).transform(
+            [this](auto const& key) { return storage_.maybe_left(key); });
     }
     [[nodiscard]] std::expected<Right, StarException> extract_right(Left const& left) {
-        auto value = m_storage.extract_right(left);
+        auto value = storage_.extract_right(left);
         if (!value)
             return std::unexpected(std::move(value.error()));
         return std::move(*value).take_string();
     }
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<Left, StarException> extract_left(Query const& right) {
-        return validated_name(right).and_then(
-            [this](auto const& key) { return m_storage.extract_left(key); });
+        return validated_name_(right).and_then(
+            [this](auto const& key) { return storage_.extract_left(key); });
     }
     std::optional<Right> try_extract_right(Left const& left) {
-        if (auto value = m_storage.try_extract_right(left))
+        if (auto value = storage_.try_extract_right(left))
             return std::move(*value).take_string();
         return {};
     }
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<std::optional<Left>, StarException>
     try_extract_left(Query const& right) {
-        return validated_name(right).transform(
-            [this](auto const& key) { return m_storage.try_extract_left(key); });
+        return validated_name_(right).transform(
+            [this](auto const& key) { return storage_.try_extract_left(key); });
     }
     std::optional<std::reference_wrapper<Right const>> find_right_ref(Left const& left) const& {
-        auto value = m_storage.find_right_ref(left);
+        auto value = storage_.find_right_ref(left);
         if (value)
             return std::cref(value->get().string());
         return std::nullopt;
@@ -723,8 +723,8 @@ public:
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Left const>>, StarException>
     find_left_ref(Query const& right) const& {
-        return validated_name(right).transform(
-            [this](auto const& key) { return m_storage.find_left_ref(key); });
+        return validated_name_(right).transform(
+            [this](auto const& key) { return storage_.find_left_ref(key); });
     }
     template <enum_name_query Query = Right>
     void find_left_ref(Query const&) const&& = delete;
@@ -735,7 +735,7 @@ public:
         if (!key)
             return std::unexpected(std::move(key.error()));
         auto result =
-            m_storage.insert(typename Storage::value_type(std::move(value.first), std::move(*key)));
+            storage_.insert(typename Storage::value_type(std::move(value.first), std::move(*key)));
         return std::pair<iterator, bool>{iterator{result.first}, result.second};
     }
     template <typename Key = Left>
@@ -744,7 +744,7 @@ public:
         auto key = CaseInsensitiveString::create(std::move(right));
         if (!key)
             return std::unexpected(std::move(key.error()));
-        return m_storage.insert(std::forward<Key>(left), std::move(*key));
+        return storage_.insert(std::forward<Key>(left), std::move(*key));
     }
     template <typename Key = Left>
     requires std::constructible_from<Left, Key&&>
@@ -752,7 +752,7 @@ public:
         auto key = CaseInsensitiveString::create(std::move(right));
         if (!key)
             return std::unexpected(std::move(key.error()));
-        return m_storage.add(std::forward<Key>(left), std::move(*key));
+        return storage_.add(std::forward<Key>(left), std::move(*key));
     }
     [[nodiscard]] std::expected<void, StarException> add(value_type const& value) {
         return add(value.first, value.second);
@@ -766,7 +766,7 @@ public:
         auto key = CaseInsensitiveString::create(std::move(right));
         if (!key)
             return std::unexpected(std::move(key.error()));
-        m_storage.overwrite(std::forward<Key>(left), std::move(*key));
+        storage_.overwrite(std::forward<Key>(left), std::move(*key));
         return {};
     }
     [[nodiscard]] std::expected<void, StarException> overwrite(value_type const& value) {
@@ -776,37 +776,37 @@ public:
         return overwrite(std::move(value.first), std::move(value.second));
     }
     bool erase_left(Left const& left) {
-        return m_storage.erase_left(left);
+        return storage_.erase_left(left);
     }
     template <enum_name_query Query = Right>
     [[nodiscard]] std::expected<bool, StarException> erase_right(Query const& right) {
-        return validated_name(right).transform(
-            [this](auto const& key) { return m_storage.erase_right(key); });
+        return validated_name_(right).transform(
+            [this](auto const& key) { return storage_.erase_right(key); });
     }
     iterator begin() const& {
-        return {m_storage.begin()};
+        return {storage_.begin()};
     }
     iterator begin() const&& = delete;
     iterator end() const& {
-        return {m_storage.end()};
+        return {storage_.end()};
     }
     iterator end() const&& = delete;
     std::size_t size() const {
-        return m_storage.size();
+        return storage_.size();
     }
     bool empty() const {
-        return m_storage.empty();
+        return storage_.empty();
     }
     void clear() {
-        m_storage.clear();
+        storage_.clear();
     }
     bool operator==(EnumMap const& rhs) const {
-        return m_storage == rhs.m_storage;
+        return storage_ == rhs.storage_;
     }
 private:
     template <enum_name_query Query>
     static std::expected<CaseInsensitiveStringView, StarException>
-    validated_name(Query const& name) {
+    validated_name_(Query const& name) {
         if constexpr (std::same_as<Query, CaseInsensitiveStringView>)
             return name;
         else if constexpr (std::same_as<Query, CaseInsensitiveString>)
@@ -819,7 +819,7 @@ private:
             return CaseInsensitiveStringView::create(std::string_view(name));
     }
 
-    Storage m_storage;
+    Storage storage_;
 };
 
 }  // namespace Star

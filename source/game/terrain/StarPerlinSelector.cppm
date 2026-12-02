@@ -50,7 +50,7 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
     auto function_name = config.get_string("function");
     if (!function_name)
         return std::unexpected(std::move(function_name.error()));
-    auto type = enum_value<perlin_type_names>(StringView(*function_name));
+    auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*function_name));
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto octaves = config.get_double("octaves");

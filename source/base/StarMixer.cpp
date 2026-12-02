@@ -78,7 +78,7 @@ void AudioInstance::set_range_multiplier(float rangeMultiplier) {
 }
 
 void AudioInstance::set_volume(float targetValue, float rampTime) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((targetValue >= 0));
     std::lock_guard locker(mutex_);
     if (stopping_)
@@ -92,7 +92,7 @@ void AudioInstance::set_volume(float targetValue, float rampTime) {
 }
 
 void AudioInstance::set_pitch_multiplier(float targetValue, float rampTime) {
-    if constexpr (Star::debug_enabled)
+    if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((targetValue >= 0));
     std::lock_guard locker(mutex_);
     if (stopping_)
@@ -273,7 +273,7 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
         }
     }
 
-    auto const sampleStartTime = Time::milliseconds_since_epoch();
+    auto const sampleStartTime = time::milliseconds_since_epoch();
     // Wall-clock scheduling and all ramps continue while global speed is zero.
     long double const sampleEndTime =
         sampleStartTime + std::floor(static_cast<long double>(frameCount) * 1000 / sampleRate_);

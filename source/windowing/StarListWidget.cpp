@@ -106,7 +106,7 @@ std::expected<bool, StarException> ListWidget::sendEvent(InputEvent const& event
             return std::unexpected(std::move(handled.error()));
         if (*handled || (std::holds_alternative<MouseButtonDownEvent>(event) &&
                          child->inMember(*context().mousePosition(event)) &&
-                         std::get<MouseButtonDownEvent>(event).mouse_button == MouseButton::Left)) {
+                         std::get<MouseButtonDownEvent>(event).mouseButton == MouseButton::Left)) {
             auto selected = setSelected(i - 1);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));

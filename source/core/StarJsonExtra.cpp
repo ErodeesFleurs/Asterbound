@@ -124,23 +124,23 @@ std::expected<Rect, StarException> json_rect(Json const& v, Getter getter, Conve
         return std::unexpected(
             JsonException(Star::format("Json not an array of proper size in {}", name)));
     if (size == 4) {
-        Vec lower_left, upper_right;
+        Vec lowerLeft, upperRight;
         for (std::size_t i = 0; i < 4; ++i) {
             auto value = getter(components[i], i);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            (i < 2 ? lower_left : upper_right)[i % 2] = *value;
+            (i < 2 ? lowerLeft : upperRight)[i % 2] = *value;
         }
-        return Rect(lower_left, upper_right);
+        return Rect(lowerLeft, upperRight);
     }
     auto inner = [&]() -> std::expected<Rect, StarException> {
-        auto lower_left = converter(components[0]);
-        if (!lower_left)
-            return std::unexpected(std::move(lower_left.error()));
-        auto upper_right = converter(components[1]);
-        if (!upper_right)
-            return std::unexpected(std::move(upper_right.error()));
-        return Rect(*lower_left, *upper_right);
+        auto lowerLeft = converter(components[0]);
+        if (!lowerLeft)
+            return std::unexpected(std::move(lowerLeft.error()));
+        auto upperRight = converter(components[1]);
+        if (!upperRight)
+            return std::unexpected(std::move(upperRight.error()));
+        return Rect(*lowerLeft, *upperRight);
     }();
     if (!inner && inner.error().template is<JsonException>())
         return std::unexpected(JsonException(
@@ -375,17 +375,17 @@ Json json_from_directives_list(List<Directives> const& v) {
 }
 
 std::expected<Json, StarException>
-weighted_choice_from_json(RandomService& random, Json const& source, Json const& default_) {
+weighted_choice_from_json(RandomService& random, Json const& source, Json const& defaultValue) {
     if (source.is_null())
-        return default_;
+        return defaultValue;
     if (source.type() != Json::Type::Array)
         return std::unexpected(StarException("Json of array type expected."));
     auto const& entries = source.array_ref()->get();
     if (entries.empty())
-        return default_;
+        return defaultValue;
 
     // A numeric prefix is a weight; the following payload can itself be numeric.
-    auto read_weight = [&](std::size_t& index) -> float {
+    auto readWeight = [&](std::size_t& index) -> float {
         auto const& entry = entries[index];
         auto type = entry.type();
         if (type != Json::Type::Int && type != Json::Type::Float)
@@ -395,7 +395,7 @@ weighted_choice_from_json(RandomService& random, Json const& source, Json const&
     };
     float sum = 0;
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        float weight = read_weight(i);
+        float weight = readWeight(i);
         if (i == entries.size())
             return std::unexpected(StarException("Weighted companion cube cannot cry."));
         sum += weight;
@@ -403,7 +403,7 @@ weighted_choice_from_json(RandomService& random, Json const& source, Json const&
 
     float choice = random.uniform_float() * sum;
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        float weight = read_weight(i);
+        float weight = readWeight(i);
         if (weight >= choice)
             return entries[i];
         choice -= weight;

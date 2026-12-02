@@ -14,7 +14,7 @@ import star.memory;
 using namespace Star;
 
 TEST(VlqTest, All) {
-    std::array<char, max_vlq_bytes> buffer;
+    std::array<char, MAX_VLQ_BYTES> buffer;
     std::int64_t result;
 
     EXPECT_EQ(write_vlq_i(-1, std::span(buffer)), 1u);
@@ -39,7 +39,7 @@ TEST(VlqTest, All) {
 }
 
 TEST(VlqTest, BoundedFailureRetainsBothDestinations) {
-    std::array<unsigned char, max_vlq_bytes + 1> input;
+    std::array<unsigned char, MAX_VLQ_BYTES + 1> input;
     input.fill(0x81);
     input.back() = 0;
     for (std::size_t length = 0; length <= input.size(); ++length) {
@@ -56,11 +56,11 @@ TEST(VlqTest, BoundedFailureRetainsBothDestinations) {
 TEST(VlqTest, SignedExtremesMatchWireBytes) {
     using Limits = std::numeric_limits<std::int64_t>;
     for (auto value : {Limits::min(), Limits::max()}) {
-        std::array<unsigned char, max_vlq_bytes> expected;
+        std::array<unsigned char, MAX_VLQ_BYTES> expected;
         expected.fill(0xff);
         expected.front() = 0x81;
         expected.back() = value == Limits::min() ? 0x7f : 0x7e;
-        std::array<unsigned char, max_vlq_bytes> encoded;
+        std::array<unsigned char, MAX_VLQ_BYTES> encoded;
         ASSERT_EQ(write_vlq_i(value, std::span(encoded)), expected.size());
         EXPECT_EQ(encoded, expected);
     }
@@ -83,7 +83,7 @@ TEST(VlqTest, UnsignedGroupBoundariesPreserveWireBytesAndFollowingByte) {
         SCOPED_TRACE(test.value);
         std::array<unsigned char, 11> buffer;
         buffer.fill(0xa5);
-        auto written = write_vlq_u(test.value, std::span(buffer).first<max_vlq_bytes>());
+        auto written = write_vlq_u(test.value, std::span(buffer).first<MAX_VLQ_BYTES>());
         ASSERT_EQ(written, test.bytes.size());
         EXPECT_EQ(vlq_u_size(test.value), test.bytes.size());
         EXPECT_TRUE(std::equal(test.bytes.begin(), test.bytes.end(), buffer.begin()));

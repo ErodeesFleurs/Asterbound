@@ -86,8 +86,8 @@ protected:
     [[nodiscard]] virtual std::expected<void, StarException> run() = 0;
 private:
     friend struct ThreadImpl;
-    static void sleep_tail(std::chrono::steady_clock::duration remaining);
-    std::unique_ptr<ThreadImpl> m_impl;
+    static void sleep_tail_(std::chrono::steady_clock::duration remaining);
+    std::unique_ptr<ThreadImpl> impl_;
 };
 
 // A one-shot thread whose owning diagnostic is returned by finish().
@@ -99,7 +99,7 @@ public:
     template <thread_task_for<void> Function = std::nullptr_t>
     [[nodiscard]] static std::expected<ThreadFunction, StarException> create(Function&& function,
                                                                              String const& name) {
-        return create_erased(std::forward<Function>(function), name);
+        return create_erased_(std::forward<Function>(function), name);
     }
     // Destruction joins and reports any unobserved failure to the emergency log.
     ~ThreadFunction();
@@ -116,9 +116,9 @@ public:
     String name() const;
 private:
     [[nodiscard]] static std::expected<ThreadFunction, StarException>
-    create_erased(UniqueFunction<std::expected<void, StarException>()> function,
-                  String const& name);
-    std::shared_ptr<ThreadFunctionImpl> m_impl;
+    create_erased_(UniqueFunction<std::expected<void, StarException>()> function,
+                   String const& name);
+    std::shared_ptr<ThreadFunctionImpl> impl_;
 };
 
 template <thread_value Return>
@@ -134,13 +134,13 @@ public:
     // The native entry also owns the task. Withdraw this owner's access before
     // joining and running capture destructors that may reenter this handle.
     ~ThreadFunction() {
-        m_result.reset();
+        result_.reset();
     }
     ThreadFunction& operator=(ThreadFunction&& other) {
         if (this != std::addressof(other)) {
             // Defer old target destruction until both incoming fields are installed.
-            auto previous = std::exchange(m_result, std::move(other.m_result));
-            m_function = std::move(other.m_function);
+            auto previous = std::exchange(result_, std::move(other.result_));
+            function_ = std::move(other.function_);
         }
         return *this;
     }
@@ -148,16 +148,16 @@ public:
     // A single consumer moves out the result. Later calls return a diagnostic.
     [[nodiscard]] std::expected<Return, StarException> finish();
     bool is_finished() const noexcept {
-        return m_function.is_finished();
+        return function_.is_finished();
     }
     bool is_running() const noexcept {
-        return m_function.is_running();
+        return function_.is_running();
     }
     explicit operator bool() const noexcept {
-        return static_cast<bool>(m_function);
+        return static_cast<bool>(function_);
     }
     String name() const {
-        return m_function.name();
+        return function_.name();
     }
 private:
     struct ResultState {
@@ -170,20 +170,20 @@ private:
     };
 
     static std::expected<ThreadFunction, StarException>
-    attach(std::expected<ThreadFunction<void>, StarException>&& native,
-           std::shared_ptr<ResultState> result) {
+    attach_(std::expected<ThreadFunction<void>, StarException>&& native,
+            std::shared_ptr<ResultState> result) {
         if (!native)
             return std::unexpected(std::move(native.error()));
         return ThreadFunction(std::move(*native), std::move(result));
     }
 
     ThreadFunction(ThreadFunction<void>&& native, std::shared_ptr<ResultState>&& result)
-        : m_result(std::move(result)),
-          m_function(std::move(native)) {}
+        : result_(std::move(result)),
+          function_(std::move(native)) {}
 
     // Keep the (withdrawn) result member alive during native destruction.
-    std::shared_ptr<ResultState> m_result;
-    ThreadFunction<void> m_function;
+    std::shared_ptr<ResultState> result_;
+    ThreadFunction<void> function_;
 };
 
 // Acquire an unlocked standard guard, retaining the native long-wait stack
@@ -203,13 +203,13 @@ public:
     bool try_lock();
     void unlock();
 private:
-    std::mutex m_mutex;
-    std::condition_variable m_read_cond;
-    std::condition_variable m_write_cond;
-    unsigned m_readers = 0;
-    unsigned m_waiting_readers = 0;
-    unsigned m_waiting_writers = 0;
-    bool m_writing = false;
+    std::mutex mutex_;
+    std::condition_variable readCond_;
+    std::condition_variable writeCond_;
+    unsigned readers_ = 0;
+    unsigned waitingReaders_ = 0;
+    unsigned waitingWriters_ = 0;
+    bool writing_ = false;
 };
 
 class SpinLock {
@@ -218,7 +218,7 @@ public:
     bool try_lock();
     void unlock();
 private:
-    std::atomic_flag m_lock;
+    std::atomic_flag lock_;
 };
 
 template <typename Function, typename... Args>
@@ -246,7 +246,7 @@ template <thread_task_for<Return> Function>
 std::expected<ThreadFunction<Return>, StarException>
 ThreadFunction<Return>::create(Function&& function, String const& name) {
     if constexpr (std::is_null_pointer_v<std::remove_cvref_t<Function>>) {
-        return attach(ThreadFunction<void>::create(nullptr, name), {});
+        return attach_(ThreadFunction<void>::create(nullptr, name), {});
     } else {
         if constexpr (std::is_pointer_v<std::remove_reference_t<Function>>) {
             if (function == nullptr)
@@ -269,20 +269,20 @@ ThreadFunction<Return>::create(Function&& function, String const& name) {
                 return {};
             },
             name);
-        return attach(std::move(native), std::move(task));
+        return attach_(std::move(native), std::move(task));
     }
 }
 
 template <thread_value Return>
 std::expected<Return, StarException> ThreadFunction<Return>::finish() {
-    auto finished = m_function.finish();
+    auto finished = function_.finish();
     if (!finished) {
-        if (m_function.is_finished())  // Task error, not a retryable native join error.
-            m_result.reset();
+        if (function_.is_finished())  // Task error, not a retryable native join error.
+            result_.reset();
         return std::unexpected(std::move(finished.error()));
     }
     // Claim before user-defined value moves or capture destructors can reenter.
-    auto result = std::move(m_result);
+    auto result = std::move(result_);
     if (!result || !result->stored)
         return std::unexpected(StarException("Thread function has no unconsumed result"));
     return std::expected<Return, StarException>(std::in_place, std::move(result->stored->value));
@@ -294,11 +294,11 @@ inline void SpinLock::lock() {
 }
 
 inline void SpinLock::unlock() {
-    m_lock.clear(std::memory_order_release);
+    lock_.clear(std::memory_order_release);
 }
 
 inline bool SpinLock::try_lock() {
-    return !m_lock.test_and_set(std::memory_order_acquire);
+    return !lock_.test_and_set(std::memory_order_acquire);
 }
 
 }  // namespace Star

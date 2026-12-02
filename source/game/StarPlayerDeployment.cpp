@@ -61,18 +61,18 @@ std::expected<void, StarException> PlayerDeployment::init(Player& player, World&
                 return std::unexpected(std::move(callbacks.error()));
             return m_script_component.add_callbacks(std::move(name), std::move(*callbacks));
         };
-        if (auto result = add("entity", LuaBindings::makeEntityCallbacks(player)); !result)
+        if (auto result = add("entity", lua_bindings::makeEntityCallbacks(player)); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 add("player",
-                    LuaBindings::make_player_callbacks(m_script_component.root(), player));
+                    lua_bindings::make_player_callbacks(m_script_component.root(), player));
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = add("status", LuaBindings::make_status_controller_callbacks(
+        if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                             player.status_controller()));
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = add("config", LuaBindings::makeConfigCallbacks(
+        if (auto result = add("config", lua_bindings::makeConfigCallbacks(
                                             [this](String const& name, Json const& default_value) {
                                                 return m_config.raw_config().query(name,
                                                                                    default_value);

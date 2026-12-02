@@ -399,7 +399,7 @@ std::expected<void, StarException> ProtocolResponsePacket::read(DataStream& ds) 
 std::expected<void, StarException> ProtocolResponsePacket::write(DataStream& ds) const {
     if (auto result = ds.write(allowed); !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(info);
     return {};
 }
@@ -544,7 +544,7 @@ PausePacket::PausePacket(bool pause, float timescale) : pause(pause), timescale(
 std::expected<void, StarException> PausePacket::read(DataStream& ds) {
     if (auto result = ds.read(pause); !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.read(timescale);
     timescale = 1.0f;
     return {};
@@ -553,7 +553,7 @@ std::expected<void, StarException> PausePacket::read(DataStream& ds) {
 std::expected<void, StarException> PausePacket::write(DataStream& ds) const {
     if (auto result = ds.write(pause); !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(timescale);
     return {};
 }
@@ -635,7 +635,7 @@ std::expected<void, StarException> ClientConnectPacket::read(DataStream& ds) {
                                ship_species, ship_chunks, ship_upgrades, intro_complete, account);
         !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.read(info);
     return {};
 }
@@ -646,7 +646,7 @@ std::expected<void, StarException> ClientConnectPacket::write(DataStream& ds) co
                                 ship_species, ship_chunks, ship_upgrades, intro_complete, account);
         !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(info);
     return {};
 }
@@ -1265,7 +1265,7 @@ PingPacket::PingPacket() = default;
 PingPacket::PingPacket(std::int64_t time) : time(time) {}
 
 std::expected<void, StarException> PingPacket::read(DataStream& ds) {
-    if (ds.stream_compatibility_version() == legacy_version) {
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, read the trash data
         if (auto result = ds.read<bool>(); !result)
             return std::unexpected(std::move(result.error()));
@@ -1278,7 +1278,7 @@ std::expected<void, StarException> PingPacket::read(DataStream& ds) {
 }
 
 std::expected<void, StarException> PingPacket::write(DataStream& ds) const {
-    if (ds.stream_compatibility_version() == legacy_version) {
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, write some trash data
         if (auto result = ds.write<bool>(false); !result)
             return std::unexpected(std::move(result.error()));
@@ -1689,7 +1689,7 @@ PongPacket::PongPacket() = default;
 PongPacket::PongPacket(std::int64_t time) : time(time) {}
 
 std::expected<void, StarException> PongPacket::read(DataStream& ds) {
-    if (ds.stream_compatibility_version() == legacy_version) {
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, read the trash data
         if (auto result = ds.read<bool>(); !result)
             return std::unexpected(std::move(result.error()));
@@ -1703,7 +1703,7 @@ std::expected<void, StarException> PongPacket::read(DataStream& ds) {
 }
 
 std::expected<void, StarException> PongPacket::write(DataStream& ds) const {
-    if (ds.stream_compatibility_version() == legacy_version) {
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, write some trash data
         if (auto result = ds.write<bool>(false); !result)
             return std::unexpected(std::move(result.error()));
@@ -1721,7 +1721,7 @@ constexpr double legacy_steps_per_second = 60.0;
 StepUpdatePacket::StepUpdatePacket(double remote_time) : remote_time(remote_time) {}
 
 std::expected<void, StarException> StepUpdatePacket::read(DataStream& ds) {
-    if (ds.stream_compatibility_version() == legacy_version) {
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         auto steps = ds.read_vlq_u();
         if (!steps)
             return std::unexpected(std::move(steps.error()));
@@ -1740,7 +1740,7 @@ std::expected<void, StarException> StepUpdatePacket::read(DataStream& ds) {
 std::expected<void, StarException> StepUpdatePacket::write(DataStream& ds) const {
     if (!is_finite(remote_time))
         return std::unexpected(StarPacketException("StepUpdate time must be finite"));
-    if (ds.stream_compatibility_version() != legacy_version)
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(remote_time);
 
     // This binary64 boundary scales to 2^64, while its predecessor scales

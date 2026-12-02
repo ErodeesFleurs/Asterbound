@@ -275,7 +275,7 @@ EnvironmentPainter::render_debris_fields(float pixel_ratio, Vec2F const& screen_
             return std::unexpected(std::move(points.error()));
         for (auto const& [point, debris] : *points) {
             Vec2F position = rotation.transform_point(Vec2F(point - position_offset));
-            double phase = Constants::degrees_to_radians * debris.second * sky.epoch_time;
+            double phase = constants::DEGREES_TO_RADIANS * debris.second * sky.epoch_time;
             if (!is_finite(phase))
                 return std::unexpected(SkyException("Debris rotation overflow"));
             float angle = std::fmod(phase, std::numbers::pi * 2) + sky.star_rotation;
@@ -424,7 +424,7 @@ EnvironmentPainter::render_parallax_layers(Vec2F world_position, WorldCamera con
         first_path.directives += layer.directives;
         bool animated = layer.frame_number > 1;
         if (animated)
-            first_path.sub_path.emplace("0");
+            first_path.subPath.emplace("0");
         // Frame zero determines tiling geometry regardless of the displayed frame.
         auto sizing_texture = m_texture_group->loadTexture(first_path);
         if (!sizing_texture)
@@ -523,7 +523,7 @@ EnvironmentPainter::render_parallax_layers(Vec2F world_position, WorldCamera con
             if (!first)
                 path.directives += layer.directives;
             if (animated)
-                path.sub_path.emplace(frame_name);
+                path.subPath.emplace(frame_name);
             auto texture = m_texture_group->tryTexture(path);
             if (!texture)
                 return std::unexpected(std::move(texture.error()));

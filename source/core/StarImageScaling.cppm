@@ -18,30 +18,30 @@ enum class ImageScaleExtent { Exact, LegacyDirective };
 // Half-up extents, with a minimum of one pixel per axis. This validates
 // coordinates, not the full image's storage.
 [[nodiscard]] std::expected<Vec2U, StarException>
-scaled_image_size(Vec2U const& source_size, Vec2F const& scale,
+scaled_image_size(Vec2U const& sourceSize, Vec2F const& scale,
                   ImageScaleExtent extent = ImageScaleExtent::Exact);
 // Sample at the absolute destination coordinate divided by scale. Nearest
 // rounds half up; interpolated channels clamp and truncate, independently of
 // alpha. Zero scale samples coordinate zero.
 [[nodiscard]] std::expected<Image, StarException>
-scale_nearest(Image const& src_image, Vec2F const& scale,
+scale_nearest(Image const& srcImage, Vec2F const& scale,
               ImageScaleExtent extent = ImageScaleExtent::Exact);
 [[nodiscard]] std::expected<Image, StarException>
-scale_bilinear(Image const& src_image, Vec2F const& scale,
+scale_bilinear(Image const& srcImage, Vec2F const& scale,
                ImageScaleExtent extent = ImageScaleExtent::Exact);
 [[nodiscard]] std::expected<Image, StarException>
-scale_bicubic(Image const& src_image, Vec2F const& scale,
+scale_bicubic(Image const& srcImage, Vec2F const& scale,
               ImageScaleExtent extent = ImageScaleExtent::Exact);
 
 // Compute only a window of the scaled image, byte-equivalent to scaling then
 // sub_image(). Empty windows are allowed; invalid windows return an error.
-bool scaled_crop_fits(Image const& src_image, Vec2F const& scale, RectI const& window,
+bool scaled_crop_fits(Image const& srcImage, Vec2F const& scale, RectI const& window,
                       ImageScaleExtent extent = ImageScaleExtent::Exact);
 [[nodiscard]] std::expected<Image, StarException>
-scale_nearest_cropped(Image const& src_image, Vec2F const& scale, RectI const& window,
+scale_nearest_cropped(Image const& srcImage, Vec2F const& scale, RectI const& window,
                       ImageScaleExtent extent = ImageScaleExtent::Exact);
 [[nodiscard]] std::expected<Image, StarException>
-scale_bilinear_cropped(Image const& src_image, Vec2F const& scale, RectI const& window,
+scale_bilinear_cropped(Image const& srcImage, Vec2F const& scale, RectI const& window,
                        ImageScaleExtent extent = ImageScaleExtent::Exact);
 }  // namespace Star
 
@@ -58,19 +58,19 @@ struct BinaryImageScale {
         auto biased = static_cast<int>(bits >> 23);
         significand = (bits & 0x007fffffu) | (biased == 0 ? 0u : 0x00800000u);
         if (significand != 0) {
-            auto trailing_zeros = std::countr_zero(significand);
-            significand >>= trailing_zeros;
-            exponent = std::max(biased, 1) - 150 + trailing_zeros;
+            auto trailingZeros = std::countr_zero(significand);
+            significand >>= trailingZeros;
+            exponent = std::max(biased, 1) - 150 + trailingZeros;
         }
     }
 };
 
 // Below this bound binary32 still has at least half-pixel resolution.
-static constexpr unsigned legacy_extent_limit = 1u << 23;
+static constexpr unsigned LEGACY_EXTENT_LIMIT = 1u << 23;
 
-std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& source_size, Vec2F const& scale,
+std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& sourceSize, Vec2F const& scale,
                                                       ImageScaleExtent extent) {
-    constexpr auto max_extent = std::numeric_limits<unsigned>::max();
+    constexpr auto MAX_EXTENT = std::numeric_limits<unsigned>::max();
     static_assert(std::numeric_limits<unsigned>::digits == 32);
     Vec2U size;
     for (unsigned axis = 0; axis < 2; ++axis) {
@@ -78,10 +78,9 @@ std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& source_size, 
         if ((bits & 0x7fffffffu) >= 0x7f800000u || bits > 0x80000000u)
             return std::unexpected(ImageException("image scale must be finite and nonnegative"));
 
-        if (extent == ImageScaleExtent::LegacyDirective &&
-            source_size[axis] < legacy_extent_limit) {
-            float product = static_cast<float>(source_size[axis]) * scale[axis];
-            if (product < legacy_extent_limit) {
+        if (extent == ImageScaleExtent::LegacyDirective && sourceSize[axis] < LEGACY_EXTENT_LIMIT) {
+            float product = static_cast<float>(sourceSize[axis]) * scale[axis];
+            if (product < LEGACY_EXTENT_LIMIT) {
                 size[axis] = std::max(static_cast<unsigned>(std::round(product)), 1u);
                 continue;
             }
@@ -90,11 +89,11 @@ std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& source_size, 
         BinaryImageScale factor(scale[axis]);
         // Up to 56 significant bits: binary64 multiplication alone can round
         // across a half-integer before the requested half-up rounding.
-        auto product = std::uint64_t(source_size[axis]) * factor.significand;
+        auto product = std::uint64_t(sourceSize[axis]) * factor.significand;
         std::uint64_t rounded = 0;
         if (product != 0) {
             if (factor.exponent >= 0) {
-                if (factor.exponent >= 32 || product > (max_extent >> factor.exponent))
+                if (factor.exponent >= 32 || product > (MAX_EXTENT >> factor.exponent))
                     return std::unexpected(
                         ImageException("scaled image extent exceeds the coordinate range"));
                 rounded = product << factor.exponent;
@@ -104,7 +103,7 @@ std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& source_size, 
                     rounded = (product + (std::uint64_t{1} << (shift - 1))) >> shift;
             }
         }
-        if (rounded > max_extent)
+        if (rounded > MAX_EXTENT)
             return std::unexpected(
                 ImageException("scaled image extent exceeds the coordinate range"));
         size[axis] = std::max(static_cast<unsigned>(rounded), 1u);
@@ -112,13 +111,13 @@ std::expected<Vec2U, StarException> scaled_image_size(Vec2U const& source_size, 
     return size;
 }
 
-static bool legacy_sampling(ImageScaleExtent extent, Vec2U const& source_size,
-                            Vec2U const& scaled_size) {
+static bool legacy_sampling(ImageScaleExtent extent, Vec2U const& sourceSize,
+                            Vec2U const& scaledSize) {
     // Base the choice on the full scaled layout, not on a particular window,
     // so a fused crop cannot change the sampling arithmetic.
-    return extent == ImageScaleExtent::LegacyDirective && source_size[0] < legacy_extent_limit &&
-           source_size[1] < legacy_extent_limit && scaled_size[0] < legacy_extent_limit &&
-           scaled_size[1] < legacy_extent_limit;
+    return extent == ImageScaleExtent::LegacyDirective && sourceSize[0] < LEGACY_EXTENT_LIMIT &&
+           sourceSize[1] < LEGACY_EXTENT_LIMIT && scaledSize[0] < LEGACY_EXTENT_LIMIT &&
+           scaledSize[1] < LEGACY_EXTENT_LIMIT;
 }
 
 static bool crop_fits(Vec2U const& size, RectI const& window) {
@@ -139,22 +138,22 @@ struct SamplePosition {
 class SamplingAxis {
 public:
     // Nonempty source axis with a factor accepted by scaled_image_size().
-    SamplingAxis(float scale, unsigned extent) : m_last(extent - 1) {
+    SamplingAxis(float scale, unsigned extent) : last_(extent - 1) {
         BinaryImageScale factor(scale);
         if (factor.significand == 0)
             return;
         // Coordinate = (destination position << shift) / denominator.
         // A positive exponent fits here because even a one-pixel source must
         // have a representable scaled extent.
-        m_denominator =
+        denominator_ =
             factor.exponent < 0 ? factor.significand : factor.significand << factor.exponent;
-        m_shift = std::max(-factor.exponent, 0);
-        auto limit = std::uint64_t(m_last) * m_denominator;
-        m_last_position = m_shift < 64 ? limit >> m_shift : 0;
+        shift_ = std::max(-factor.exponent, 0);
+        auto limit = std::uint64_t(last_) * denominator_;
+        lastPosition_ = shift_ < 64 ? limit >> shift_ : 0;
     }
 
     unsigned denominator() const {
-        return m_denominator;
+        return denominator_;
     }
 
     SamplePosition sample(unsigned position) const {
@@ -162,22 +161,22 @@ public:
             return {};
         // All taps at or beyond the last source index equal that edge. Check
         // the boundary before shifting; the remaining numerator fits uint64_t.
-        if (position > m_last_position)
-            return {m_last, 0};
-        auto numerator = std::uint64_t(position) << m_shift;
-        return {static_cast<unsigned>(numerator / m_denominator),
-                static_cast<unsigned>(numerator % m_denominator)};
+        if (position > lastPosition_)
+            return {last_, 0};
+        auto numerator = std::uint64_t(position) << shift_;
+        return {static_cast<unsigned>(numerator / denominator_),
+                static_cast<unsigned>(numerator % denominator_)};
     }
 
     unsigned nearest(unsigned position) const {
         auto [index, remainder] = sample(position);
-        return index + (std::uint64_t(remainder) * 2 >= m_denominator);
+        return index + (std::uint64_t(remainder) * 2 >= denominator_);
     }
 private:
-    unsigned m_last;
-    unsigned m_denominator = 1;
-    int m_shift = 0;
-    std::uint64_t m_last_position = 0;
+    unsigned last_;
+    unsigned denominator_ = 1;
+    int shift_ = 0;
+    std::uint64_t lastPosition_ = 0;
 };
 
 static float directive_coordinate(unsigned position, float scale) {
@@ -186,78 +185,76 @@ static float directive_coordinate(unsigned position, float scale) {
     return position == 0 || scale == 0.0f ? 0.0f : static_cast<float>(position) / scale;
 }
 
-static std::expected<Image, StarException> nearest_window(Image const& src_image,
-                                                          Vec2F const& scale, Vec2U const& offset,
-                                                          Vec2U const& dest_size, bool legacy) {
-    auto bytes = Image::size_bytes(dest_size, src_image.pixel_format());
+static std::expected<Image, StarException> nearest_window(Image const& srcImage, Vec2F const& scale,
+                                                          Vec2U const& offset,
+                                                          Vec2U const& destSize, bool legacy) {
+    auto bytes = Image::size_bytes(destSize, srcImage.pixel_format());
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
-    auto src_size = src_image.size();
-    auto bpp = src_image.bytes_per_pixel();
+    auto srcSize = srcImage.size();
+    auto bpp = srcImage.bytes_per_pixel();
     // Empty sources and float formats retain the zeroed result of the legacy
     // byte setter (a no-op for float storage); do not sample or copy them.
-    if (bpp > 4 || src_image.empty() || dest_size[0] == 0 || dest_size[1] == 0)
-        return Image(dest_size, src_image.pixel_format());
+    if (bpp > 4 || srcImage.empty() || destSize[0] == 0 || destSize[1] == 0)
+        return Image(destSize, srcImage.pixel_format());
 
-    auto sample_window = [&](auto nearest) {
-        auto dest_image = Image::for_overwrite(dest_size, src_image.pixel_format());
-        std::vector<std::size_t> columns(dest_size[0]);
-        for (unsigned x = 0; x < dest_size[0]; ++x)
+    auto sampleWindow = [&](auto nearest) {
+        auto destImage = Image::for_overwrite(destSize, srcImage.pixel_format());
+        std::vector<std::size_t> columns(destSize[0]);
+        for (unsigned x = 0; x < destSize[0]; ++x)
             columns[x] = std::size_t(nearest(0, offset[0] + x)) * bpp;
 
-        auto source = src_image.span();
-        auto destination = dest_image.span();
-        std::size_t source_stride = std::size_t(src_size[0]) * bpp;
-        std::size_t destination_stride = std::size_t(dest_size[0]) * bpp;
-        for (unsigned y = 0; y < dest_size[1]; ++y) {
-            auto source_row =
-                source.subspan(nearest(1, offset[1] + y) * source_stride, source_stride);
-            auto destination_row =
-                destination.subspan(std::size_t(y) * destination_stride, destination_stride);
-            auto output = destination_row.begin();
+        auto source = srcImage.span();
+        auto destination = destImage.span();
+        std::size_t sourceStride = std::size_t(srcSize[0]) * bpp;
+        std::size_t destinationStride = std::size_t(destSize[0]) * bpp;
+        for (unsigned y = 0; y < destSize[1]; ++y) {
+            auto sourceRow = source.subspan(nearest(1, offset[1] + y) * sourceStride, sourceStride);
+            auto destinationRow =
+                destination.subspan(std::size_t(y) * destinationStride, destinationStride);
+            auto output = destinationRow.begin();
             for (auto column : columns)
-                output =
-                    std::ranges::copy_n(std::next(source_row.begin(), column), bpp, output).out;
+                output = std::ranges::copy_n(std::next(sourceRow.begin(), column), bpp, output).out;
         }
-        return dest_image;
+        return destImage;
     };
 
     if (legacy) {
-        return sample_window([&](unsigned axis, unsigned position) {
+        return sampleWindow([&](unsigned axis, unsigned position) {
             return static_cast<unsigned>(
                 std::min(std::round(directive_coordinate(position, scale[axis])),
-                         static_cast<float>(src_size[axis] - 1)));
+                         static_cast<float>(srcSize[axis] - 1)));
         });
     }
-    std::array axes{SamplingAxis(scale[0], src_size[0]), SamplingAxis(scale[1], src_size[1])};
-    return sample_window(
+    std::array axes{SamplingAxis(scale[0], srcSize[0]), SamplingAxis(scale[1], srcSize[1])};
+    return sampleWindow(
         [&](unsigned axis, unsigned position) { return axes[axis].nearest(position); });
 }
 
-template <std::size_t sample_count>
-concept interpolation_samples = sample_count == 2 || sample_count == 4;
+template <std::size_t sampleCount>
+concept interpolation_samples = sampleCount == 2 || sampleCount == 4;
 
-template <std::size_t sample_count>
-requires interpolation_samples<sample_count>
+template <std::size_t sampleCount>
+requires interpolation_samples<sampleCount>
 struct AxisSamples {
-    std::array<std::size_t, sample_count> indices;
-    std::array<double, sample_count> weights;
+    std::array<std::size_t, sampleCount> indices;
+    std::array<double, sampleCount> weights;
 };
 
-template <std::size_t sample_count>
-requires interpolation_samples<sample_count>
-static AxisSamples<sample_count> interpolation_axis(SamplingAxis const& axis, unsigned position,
-                                                    unsigned extent, std::size_t stride) {
+template <std::size_t sampleCount>
+requires interpolation_samples<sampleCount>
+static AxisSamples<sampleCount> interpolation_axis(SamplingAxis const& axis, unsigned position,
+                                                   unsigned extent, std::size_t stride) {
     auto [index, remainder] = axis.sample(position);
-    AxisSamples<sample_count> samples;
-    for (std::size_t tap = 0; tap < sample_count; ++tap)
+    AxisSamples<sampleCount> samples;
+    for (std::size_t tap = 0; tap < sampleCount; ++tap)
         samples.indices[tap] = (index + std::min(tap, std::size_t(extent - 1 - index))) * stride;
 
     // Keep the weights unnormalized until both axes have been evaluated. With
     // small denominators their products and sums stay exact even when the
     // normalized weights would be repeating binary fractions.
     double d = axis.denominator(), n = remainder, rest = d - n;
-    if constexpr (sample_count == 2) {
+    if constexpr (sampleCount == 2) {
         samples.weights = {rest, n};
     } else {
         // Catmull–Rom, evaluated on floor..floor+3, divided by 2*d^3.
@@ -268,10 +265,10 @@ static AxisSamples<sample_count> interpolation_axis(SamplingAxis const& axis, un
     return samples;
 }
 
-template <std::size_t sample_count>
+template <std::size_t sampleCount>
 static double interpolation_divisor(unsigned denominator) {
     double d = denominator;
-    if constexpr (sample_count == 2)
+    if constexpr (sampleCount == 2)
         return d;
     else
         return 2 * (d * d) * d;
@@ -282,69 +279,69 @@ concept pixel_sampler = requires(Sampler& sample, std::size_t x, std::size_t y) 
     { sample(x, y) } -> std::same_as<Vec4D>;
 };
 
-template <std::size_t sample_count, pixel_sampler Sampler>
-requires interpolation_samples<sample_count>
-static Vec4B interpolate_pixel(AxisSamples<sample_count> const& column,
-                               AxisSamples<sample_count> const& row, double divisor,
+template <std::size_t sampleCount, pixel_sampler Sampler>
+requires interpolation_samples<sampleCount>
+static Vec4B interpolate_pixel(AxisSamples<sampleCount> const& column,
+                               AxisSamples<sampleCount> const& row, double divisor,
                                Sampler&& sample) {
-    constexpr std::size_t center = sample_count == 2 ? 0 : 1;
-    auto anchor = sample(center, center);
+    constexpr std::size_t CENTER = sampleCount == 2 ? 0 : 1;
+    auto anchor = sample(CENTER, CENTER);
     if (column.weights.back() == 0.0 && row.weights.back() == 0.0)
         return Vec4B(anchor);
-    Vec4D weighted_delta;
-    if constexpr (sample_count == 2) {
+    Vec4D weightedDelta;
+    if constexpr (sampleCount == 2) {
         auto lower = (sample(1, 0) - anchor) * column.weights[1];
         auto upper = (sample(0, 1) - anchor) * column.weights[0] +
                      (sample(1, 1) - anchor) * column.weights[1];
-        weighted_delta = lower * row.weights[0] + upper * row.weights[1];
+        weightedDelta = lower * row.weights[0] + upper * row.weights[1];
     } else {
-        for (std::size_t y = 0; y < sample_count; ++y) {
+        for (std::size_t y = 0; y < sampleCount; ++y) {
             Vec4D horizontal;
-            for (std::size_t x = 0; x < sample_count; ++x) {
-                if (x != center || y != center)
+            for (std::size_t x = 0; x < sampleCount; ++x) {
+                if (x != CENTER || y != CENTER)
                     horizontal += (sample(x, y) - anchor) * column.weights[x];
             }
-            weighted_delta += horizontal * row.weights[y];
+            weightedDelta += horizontal * row.weights[y];
         }
     }
     // The integer anchor preserves constants. Floor before adding it back so
     // even a tiny negative delta still truncates to the preceding byte.
     Vec4B result;
     for (std::size_t channel = 0; channel < 4; ++channel) {
-        double value = anchor[channel] + std::floor(weighted_delta[channel] / divisor);
+        double value = anchor[channel] + std::floor(weightedDelta[channel] / divisor);
         result[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0));
     }
     return result;
 }
 
-template <std::size_t sample_count>
+template <std::size_t sampleCount>
 struct LegacyAxisSamples {
-    std::array<std::size_t, sample_count> indices;
+    std::array<std::size_t, sampleCount> indices;
     float fraction;
 };
 
-template <std::size_t sample_count>
-static LegacyAxisSamples<sample_count> legacy_interpolation_axis(float coordinate, unsigned extent,
-                                                                 std::size_t stride) {
-    LegacyAxisSamples<sample_count> samples;
+template <std::size_t sampleCount>
+static LegacyAxisSamples<sampleCount> legacy_interpolation_axis(float coordinate, unsigned extent,
+                                                                std::size_t stride) {
+    LegacyAxisSamples<sampleCount> samples;
     // Keep the fractional phase even at the edge: the historical binary32
     // interpolation of identical taps can still change the truncated byte.
-    if (!std::isfinite(coordinate) || coordinate < 0 || coordinate >= legacy_extent_limit) {
+    if (!std::isfinite(coordinate) || coordinate < 0 || coordinate >= LEGACY_EXTENT_LIMIT) {
         samples.indices.fill(std::size_t(extent - 1) * stride);
         samples.fraction = 0;
         return samples;
     }
     auto integral = static_cast<unsigned>(coordinate);
     samples.fraction = coordinate - static_cast<float>(integral);
-    for (std::size_t tap = 0; tap < sample_count; ++tap)
+    for (std::size_t tap = 0; tap < sampleCount; ++tap)
         samples.indices[tap] =
             std::min(std::size_t(integral) + tap, std::size_t(extent - 1)) * stride;
     return samples;
 }
 
-template <std::size_t sample_count, typename Sampler>
+template <std::size_t sampleCount, typename Sampler>
 static Vec4B legacy_interpolate_pixel(float x, float y, Sampler&& sample) {
-    if constexpr (sample_count == 2) {
+    if constexpr (sampleCount == 2) {
         return Vec4B(
             lerp(y, lerp(x, sample(0, 0), sample(1, 0)), lerp(x, sample(0, 1), sample(1, 1))));
     } else {
@@ -358,27 +355,26 @@ static Vec4B legacy_interpolate_pixel(float x, float y, Sampler&& sample) {
     }
 }
 
-template <std::size_t sample_count, typename Channel, typename MakeSamples, typename Interpolate>
-static Image interpolate_byte_window(Image const& src_image, Vec2U const& dest_size,
-                                     std::size_t bpp, MakeSamples make_samples,
-                                     Interpolate interpolate) {
-    auto dest_image = Image::for_overwrite(dest_size, src_image.pixel_format());
-    using Samples = decltype(make_samples(0, 0, bpp));
-    std::vector<Samples> columns(dest_size[0]);
-    for (unsigned x = 0; x < dest_size[0]; ++x)
-        columns[x] = make_samples(0, x, bpp);
+template <std::size_t sampleCount, typename Channel, typename MakeSamples, typename Interpolate>
+static Image interpolate_byte_window(Image const& srcImage, Vec2U const& destSize, std::size_t bpp,
+                                     MakeSamples makeSamples, Interpolate interpolate) {
+    auto destImage = Image::for_overwrite(destSize, srcImage.pixel_format());
+    using Samples = decltype(makeSamples(0, 0, bpp));
+    std::vector<Samples> columns(destSize[0]);
+    for (unsigned x = 0; x < destSize[0]; ++x)
+        columns[x] = makeSamples(0, x, bpp);
 
-    auto source = src_image.span();
-    auto destination = dest_image.span();
-    std::size_t source_stride = std::size_t(src_image.width()) * bpp;
-    std::size_t destination_stride = std::size_t(dest_size[0]) * bpp;
-    for (unsigned y = 0; y < dest_size[1]; ++y) {
-        auto row = make_samples(1, y, source_stride);
-        std::array<std::span<std::uint8_t const>, sample_count> rows;
-        for (std::size_t tap = 0; tap < sample_count; ++tap)
-            rows[tap] = source.subspan(row.indices[tap], source_stride);
-        auto output = destination.subspan(std::size_t(y) * destination_stride, destination_stride);
-        auto destination_pixel = output.begin();
+    auto source = srcImage.span();
+    auto destination = destImage.span();
+    std::size_t sourceStride = std::size_t(srcImage.width()) * bpp;
+    std::size_t destinationStride = std::size_t(destSize[0]) * bpp;
+    for (unsigned y = 0; y < destSize[1]; ++y) {
+        auto row = makeSamples(1, y, sourceStride);
+        std::array<std::span<std::uint8_t const>, sampleCount> rows;
+        for (std::size_t tap = 0; tap < sampleCount; ++tap)
+            rows[tap] = source.subspan(row.indices[tap], sourceStride);
+        auto output = destination.subspan(std::size_t(y) * destinationStride, destinationStride);
+        auto destinationPixel = output.begin();
         for (auto const& column : columns) {
             auto pixel = interpolate(column, row, [&](std::size_t sx, std::size_t sy) {
                 auto p = std::next(rows[sy].begin(), column.indices[sx]);
@@ -386,117 +382,116 @@ static Image interpolate_byte_window(Image const& src_image, Vec2U const& dest_s
                                           bpp == 4 ? p[3]
                                                    : (std::same_as<Channel, float> ? 255 : 0));
             });
-            destination_pixel[0] = pixel[0];
-            destination_pixel[1] = pixel[1];
-            destination_pixel[2] = pixel[2];
+            destinationPixel[0] = pixel[0];
+            destinationPixel[1] = pixel[1];
+            destinationPixel[2] = pixel[2];
             if (bpp == 4)
-                destination_pixel[3] = pixel[3];
-            std::advance(destination_pixel, bpp);
+                destinationPixel[3] = pixel[3];
+            std::advance(destinationPixel, bpp);
         }
     }
-    return dest_image;
+    return destImage;
 }
 
-template <std::size_t sample_count>
-requires interpolation_samples<sample_count>
+template <std::size_t sampleCount>
+requires interpolation_samples<sampleCount>
 static std::expected<Image, StarException>
-interpolated_window(Image const& src_image, Vec2F const& scale, Vec2U const& offset,
-                    Vec2U const& dest_size, bool legacy) {
-    auto bytes = Image::size_bytes(dest_size, src_image.pixel_format());
+interpolated_window(Image const& srcImage, Vec2F const& scale, Vec2U const& offset,
+                    Vec2U const& destSize, bool legacy) {
+    auto bytes = Image::size_bytes(destSize, srcImage.pixel_format());
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
-    auto bpp = src_image.bytes_per_pixel();
-    if (bpp > 4 || src_image.empty() || dest_size[0] == 0 || dest_size[1] == 0)
-        return Image(dest_size, src_image.pixel_format());
+    auto bpp = srcImage.bytes_per_pixel();
+    if (bpp > 4 || srcImage.empty() || destSize[0] == 0 || destSize[1] == 0)
+        return Image(destSize, srcImage.pixel_format());
 
-    auto src_size = src_image.size();
+    auto srcSize = srcImage.size();
     if (legacy) {
-        return interpolate_byte_window<sample_count, float>(
-            src_image, dest_size, bpp,
+        return interpolate_byte_window<sampleCount, float>(
+            srcImage, destSize, bpp,
             [&](unsigned axis, unsigned position, std::size_t stride) {
-                return legacy_interpolation_axis<sample_count>(directive_coordinate(offset[axis] +
-                                                                                        position,
-                                                                                    scale[axis]),
-                                                               src_size[axis], stride);
+                return legacy_interpolation_axis<sampleCount>(directive_coordinate(offset[axis] +
+                                                                                       position,
+                                                                                   scale[axis]),
+                                                              srcSize[axis], stride);
             },
             [](auto const& column, auto const& row, auto const& sample) {
-                return legacy_interpolate_pixel<sample_count>(column.fraction, row.fraction,
-                                                              sample);
+                return legacy_interpolate_pixel<sampleCount>(column.fraction, row.fraction, sample);
             });
     }
 
-    std::array axes{SamplingAxis(scale[0], src_size[0]), SamplingAxis(scale[1], src_size[1])};
-    auto divisor = interpolation_divisor<sample_count>(axes[0].denominator()) *
-                   interpolation_divisor<sample_count>(axes[1].denominator());
-    return interpolate_byte_window<sample_count, double>(
-        src_image, dest_size, bpp,
+    std::array axes{SamplingAxis(scale[0], srcSize[0]), SamplingAxis(scale[1], srcSize[1])};
+    auto divisor = interpolation_divisor<sampleCount>(axes[0].denominator()) *
+                   interpolation_divisor<sampleCount>(axes[1].denominator());
+    return interpolate_byte_window<sampleCount, double>(
+        srcImage, destSize, bpp,
         [&](unsigned axis, unsigned position, std::size_t stride) {
-            return interpolation_axis<sample_count>(axes[axis], offset[axis] + position,
-                                                    src_size[axis], stride);
+            return interpolation_axis<sampleCount>(axes[axis], offset[axis] + position,
+                                                   srcSize[axis], stride);
         },
         [&](auto const& column, auto const& row, auto const& sample) {
-            return interpolate_pixel<sample_count>(column, row, divisor, sample);
+            return interpolate_pixel<sampleCount>(column, row, divisor, sample);
         });
 }
 
-std::expected<Image, StarException> scale_nearest(Image const& src_image, Vec2F const& scale,
+std::expected<Image, StarException> scale_nearest(Image const& srcImage, Vec2F const& scale,
                                                   ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size)
         return std::unexpected(std::move(size.error()));
-    return nearest_window(src_image, scale, Vec2U(), *size,
-                          legacy_sampling(extent, src_image.size(), *size));
+    return nearest_window(srcImage, scale, Vec2U(), *size,
+                          legacy_sampling(extent, srcImage.size(), *size));
 }
 
-std::expected<Image, StarException> scale_bilinear(Image const& src_image, Vec2F const& scale,
+std::expected<Image, StarException> scale_bilinear(Image const& srcImage, Vec2F const& scale,
                                                    ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size)
         return std::unexpected(std::move(size.error()));
-    return interpolated_window<2>(src_image, scale, Vec2U(), *size,
-                                  legacy_sampling(extent, src_image.size(), *size));
+    return interpolated_window<2>(srcImage, scale, Vec2U(), *size,
+                                  legacy_sampling(extent, srcImage.size(), *size));
 }
 
-std::expected<Image, StarException> scale_bicubic(Image const& src_image, Vec2F const& scale,
+std::expected<Image, StarException> scale_bicubic(Image const& srcImage, Vec2F const& scale,
                                                   ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size)
         return std::unexpected(std::move(size.error()));
-    return interpolated_window<4>(src_image, scale, Vec2U(), *size,
-                                  legacy_sampling(extent, src_image.size(), *size));
+    return interpolated_window<4>(srcImage, scale, Vec2U(), *size,
+                                  legacy_sampling(extent, srcImage.size(), *size));
 }
 
-bool scaled_crop_fits(Image const& src_image, Vec2F const& scale, RectI const& window,
+bool scaled_crop_fits(Image const& srcImage, Vec2F const& scale, RectI const& window,
                       ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size || !crop_fits(*size, window))
         return false;
-    return Image::size_bytes(Vec2U(window.size()), src_image.pixel_format()).has_value();
+    return Image::size_bytes(Vec2U(window.size()), srcImage.pixel_format()).has_value();
 }
 
-std::expected<Image, StarException> scale_nearest_cropped(Image const& src_image,
-                                                          Vec2F const& scale, RectI const& window,
+std::expected<Image, StarException> scale_nearest_cropped(Image const& srcImage, Vec2F const& scale,
+                                                          RectI const& window,
                                                           ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (!crop_fits(*size, window))
         return std::unexpected(
             ImageException(Star::format("crop window {} out of scaled image bounds", window)));
-    return nearest_window(src_image, scale, Vec2U(window.min()), Vec2U(window.size()),
-                          legacy_sampling(extent, src_image.size(), *size));
+    return nearest_window(srcImage, scale, Vec2U(window.min()), Vec2U(window.size()),
+                          legacy_sampling(extent, srcImage.size(), *size));
 }
 
-std::expected<Image, StarException> scale_bilinear_cropped(Image const& src_image,
+std::expected<Image, StarException> scale_bilinear_cropped(Image const& srcImage,
                                                            Vec2F const& scale, RectI const& window,
                                                            ImageScaleExtent extent) {
-    auto size = scaled_image_size(src_image.size(), scale, extent);
+    auto size = scaled_image_size(srcImage.size(), scale, extent);
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (!crop_fits(*size, window))
         return std::unexpected(
             ImageException(Star::format("crop window {} out of scaled image bounds", window)));
-    return interpolated_window<2>(src_image, scale, Vec2U(window.min()), Vec2U(window.size()),
-                                  legacy_sampling(extent, src_image.size(), *size));
+    return interpolated_window<2>(srcImage, scale, Vec2U(window.min()), Vec2U(window.size()),
+                                  legacy_sampling(extent, srcImage.size(), *size));
 }
 }  // namespace Star

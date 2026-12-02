@@ -772,7 +772,7 @@ std::expected<String, StarException> ClientCommandProcessor::clear_scanned_objec
 
 std::expected<String, StarException> ClientCommandProcessor::play_time() {
     return Star::format("Total play time: {}",
-                        Time::print_duration(m_universeClient->mainPlayer()->log().play_time()));
+                        time::print_duration(m_universeClient->mainPlayer()->log().play_time()));
 }
 
 std::expected<String, StarException> ClientCommandProcessor::death_count() {
@@ -1020,7 +1020,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
         outputSheet = true;
         outputName = first;
         if (first == "hat") {
-            assetPath.base_path = humanoid->head_armor_frameset();
+            assetPath.basePath = humanoid->head_armor_frameset();
             assetPath.directives += humanoid->head_armor_directives();
         } else if (first == "chest") {
             if (args.size() <= 1) {
@@ -1035,13 +1035,13 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
             String sheet = std::move(*loweredSheet);
             outputName += " " + sheet;
             if (sheet == "torso") {
-                assetPath.base_path = humanoid->chest_armor_frameset();
+                assetPath.basePath = humanoid->chest_armor_frameset();
                 assetPath.directives += humanoid->chest_armor_directives();
             } else if (sheet == "front") {
-                assetPath.base_path = humanoid->front_sleeve_frameset();
+                assetPath.basePath = humanoid->front_sleeve_frameset();
                 assetPath.directives += humanoid->chest_armor_directives();
             } else if (sheet == "back") {
-                assetPath.base_path = humanoid->back_sleeve_frameset();
+                assetPath.basePath = humanoid->back_sleeve_frameset();
                 assetPath.directives += humanoid->chest_armor_directives();
             } else {
                 return Star::format("^red;Invalid chest sheet type '{}'^reset;", sheet);
@@ -1052,56 +1052,56 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
                 if (!old)
                     return std::unexpected(std::move(old.error()));
                 if (*old == "old") {
-                    auto prefix = assetPath.base_path.starts_with(
-                        "/items/armors/avian/avian-tier6separator/");
+                    auto prefix =
+                        assetPath.basePath.starts_with("/items/armors/avian/avian-tier6separator/");
                     if (!prefix)
                         return std::unexpected(std::move(prefix.error()));
                     if (*prefix) {
-                        auto suffix = assetPath.base_path.substr(41);
+                        auto suffix = assetPath.basePath.substr(41);
                         if (!suffix)
                             return std::unexpected(std::move(suffix.error()));
-                        assetPath.base_path =
+                        assetPath.basePath =
                             "/items/armors/avian/avian-tier6separator/old/" + *suffix;
                     }
                 }
             }
         } else if (first == "legs") {
-            assetPath.base_path = humanoid->legs_armor_frameset();
+            assetPath.basePath = humanoid->legs_armor_frameset();
             assetPath.directives += humanoid->legs_armor_directives();
         } else if (first == "back") {
-            assetPath.base_path = humanoid->back_armor_frameset();
+            assetPath.basePath = humanoid->back_armor_frameset();
             assetPath.directives += humanoid->back_armor_directives();
         } else if (first == "body") {
-            assetPath.base_path = humanoid->get_body_from_identity();
+            assetPath.basePath = humanoid->get_body_from_identity();
             assetPath.directives += identity.body_directives;
         } else if (first == "head") {
             outputSheet = false;
-            assetPath.base_path = humanoid->get_head_from_identity();
-            assetPath.sub_path = String("normal");
+            assetPath.basePath = humanoid->get_head_from_identity();
+            assetPath.subPath = String("normal");
             assetPath.directives += identity.body_directives;
         } else if (first == "hair") {
             outputSheet = false;
-            assetPath.base_path = humanoid->get_hair_from_identity();
-            assetPath.sub_path = String("normal");
+            assetPath.basePath = humanoid->get_hair_from_identity();
+            assetPath.subPath = String("normal");
             assetPath.directives += identity.hair_directives;
         } else if (first == "facialhair") {
             outputSheet = false;
-            assetPath.base_path = humanoid->get_facial_hair_from_identity();
-            assetPath.sub_path = String("normal");
+            assetPath.basePath = humanoid->get_facial_hair_from_identity();
+            assetPath.subPath = String("normal");
             assetPath.directives += identity.facial_hair_directives;
         } else if (first == "facialmask") {
             outputSheet = false;
-            assetPath.base_path = humanoid->get_facial_mask_from_identity();
-            assetPath.sub_path = String("normal");
+            assetPath.basePath = humanoid->get_facial_mask_from_identity();
+            assetPath.subPath = String("normal");
             assetPath.directives += identity.facial_mask_directives;
         } else if (first == "frontarm") {
-            assetPath.base_path = humanoid->get_front_arm_from_identity();
+            assetPath.basePath = humanoid->get_front_arm_from_identity();
             assetPath.directives += identity.body_directives;
         } else if (first == "backarm") {
-            assetPath.base_path = humanoid->get_back_arm_from_identity();
+            assetPath.basePath = humanoid->get_back_arm_from_identity();
             assetPath.directives += identity.body_directives;
         } else if (first == "emote") {
-            assetPath.base_path = humanoid->get_facial_emotes_from_identity();
+            assetPath.basePath = humanoid->get_facial_emotes_from_identity();
             assetPath.directives += identity.emote_directives;
         } else {
             outputSheet = false;
@@ -1110,18 +1110,18 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
     }
     if (assetPath == AssetPath()) {
         assetPath = AssetPath::split(path);
-        auto absolute = assetPath.base_path.starts_with("/");
+        auto absolute = assetPath.basePath.starts_with("/");
         if (!absolute)
             return std::unexpected(std::move(absolute.error()));
         if (!*absolute)
-            assetPath.base_path = "/assetmissing.png" + assetPath.base_path;
+            assetPath.basePath = "/assetmissing.png" + assetPath.basePath;
     }
     auto assets = m_context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     std::shared_ptr<Image const> image;
     if (outputSheet) {
-        auto original = (*assets)->image(assetPath.base_path);
+        auto original = (*assets)->image(assetPath.basePath);
         if (!original)
             return std::unexpected(std::move(original.error()));
         auto sheet = std::make_shared<Image>(**original);
@@ -1129,7 +1129,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
         AssetPath framePath = assetPath;
 
         StringMap<std::pair<RectU, std::shared_ptr<Image const>>> frames;
-        auto imageFrames = (*assets)->image_frames(assetPath.base_path);
+        auto imageFrames = (*assets)->image_frames(assetPath.basePath);
         if (!imageFrames)
             return std::unexpected(std::move(imageFrames.error()));
         if (*imageFrames)
@@ -1140,7 +1140,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
             return "^red;Failed to save image^reset;";
 
         for (auto&& entry : frames) {
-            framePath.sub_path = entry.first;
+            framePath.subPath = entry.first;
             auto frame = (*assets)->image(framePath);
             if (!frame)
                 return std::unexpected(std::move(frame.error()));

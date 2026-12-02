@@ -11,26 +11,26 @@ import star.encode;
 namespace Star {
 
 Uuid::Uuid(RandomService& random) {
-    random.fill_bytes(storage);
+    random.fill_bytes(storage_);
 }
 
 std::expected<Uuid, StarException> Uuid::from_bytes(std::span<char const> bytes) {
-    if (bytes.size() != uuid_size)
+    if (bytes.size() != UUID_SIZE)
         return std::unexpected(
             UuidException(Star::format("Size mismatch in reading Uuid from bytes: {} vs {}",
-                                       bytes.size(), uuid_size)));
+                                       bytes.size(), UUID_SIZE)));
     auto uuid = nil();
-    std::ranges::copy(bytes, uuid.storage.begin());
+    std::ranges::copy(bytes, uuid.storage_.begin());
     return uuid;
 }
 
 std::expected<Uuid, StarException> Uuid::from_hex(std::string_view hex) {
     auto size = hex.size() / 2;
-    if (size != uuid_size)
+    if (size != UUID_SIZE)
         return std::unexpected(UuidException(
-            Star::format("Size mismatch in reading Uuid from hex: {} vs {}", size, uuid_size)));
+            Star::format("Size mismatch in reading Uuid from hex: {} vs {}", size, UUID_SIZE)));
     auto uuid = nil();
-    (void)hex_decode(std::span<char const>(hex), std::span(uuid.storage));
+    (void)hex_decode(std::span<char const>(hex), std::span(uuid.storage_));
     return uuid;
 }
 
@@ -57,7 +57,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 template <>
 std::expected<Uuid, StarException> DataStream::read<Uuid>() {
     auto uuid = Uuid::nil();
-    auto result = read_data(uuid.storage);
+    auto result = read_data(uuid.storage_);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return uuid;

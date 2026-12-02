@@ -401,7 +401,7 @@ const GameTestRegistration
         keys.reserve(16);
         std::array<bool, 4096> keep{};
         for (std::size_t candidate = 0; candidate < keep.size() && keys.size() < 16; ++candidate) {
-            std::array<char, uuid_size> bytes{};
+            std::array<char, UUID_SIZE> bytes{};
             bytes[0] = static_cast<char>(candidate / 128);
             bytes[1] = static_cast<char>(candidate % 128);
             auto key = Uuid::from_bytes(bytes);

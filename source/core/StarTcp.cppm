@@ -18,8 +18,8 @@ class TcpSocket : public Socket {
         explicit ConstructionKey() = default;
     };
 public:
-    TcpSocket(ConstructionKey, NetworkMode network_mode);
-    TcpSocket(ConstructionKey, NetworkMode network_mode, std::shared_ptr<SocketImpl> impl);
+    TcpSocket(ConstructionKey, NetworkMode networkMode);
+    TcpSocket(ConstructionKey, NetworkMode networkMode, std::shared_ptr<SocketImpl> impl);
 
     [[nodiscard]] static std::expected<std::shared_ptr<TcpSocket>, StarException>
     connect_to(HostAddressWithPort const& address);
@@ -29,7 +29,7 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<TcpSocket>, StarException> accept(Logger& logger);
 
     // Must be called after connect.  Sets TCP_NODELAY option.
-    [[nodiscard]] std::expected<void, StarException> set_no_delay(bool no_delay);
+    [[nodiscard]] std::expected<void, StarException> set_no_delay(bool noDelay);
 
     [[nodiscard]] std::expected<std::size_t, StarException> receive(std::span<char> data);
     [[nodiscard]] std::expected<std::size_t, StarException> send(std::span<char const> data);
@@ -38,10 +38,10 @@ public:
     HostAddressWithPort remote_address() const;
 private:
     [[nodiscard]] std::expected<void, StarException>
-    initialize_listener(Logger& logger, HostAddressWithPort const& address);
-    [[nodiscard]] std::expected<void, StarException> connect(HostAddressWithPort const& address);
+    initialize_listener_(Logger& logger, HostAddressWithPort const& address);
+    [[nodiscard]] std::expected<void, StarException> connect_(HostAddressWithPort const& address);
 
-    HostAddressWithPort m_remote_address;
+    HostAddressWithPort remoteAddress_;
 };
 
 // Simple class to listen for and open TcpSocket instances.
@@ -53,7 +53,7 @@ public:
     using AcceptCallback =
         std::function<std::expected<void, StarException>(std::shared_ptr<TcpSocket> socket)>;
 
-    TcpServer(ConstructionKey, Logger& logger, NetworkMode network_mode);
+    TcpServer(ConstructionKey, Logger& logger, NetworkMode networkMode);
     [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException>
     create(Logger& logger, HostAddressWithPort const& address);
     [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException>
@@ -74,12 +74,12 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_accept_callback(AcceptCallback callback,
                                                                          unsigned timeout = 20);
 private:
-    Logger& m_logger;
-    mutable std::mutex m_mutex;
-    TcpSocket m_listen_socket;
+    Logger& logger_;
+    mutable std::mutex mutex_;
+    TcpSocket listenSocket_;
 
-    AcceptCallback m_callback;
-    ThreadFunction<void> m_callback_thread;
+    AcceptCallback callback_;
+    ThreadFunction<void> callbackThread_;
 };
 
 }  // namespace Star

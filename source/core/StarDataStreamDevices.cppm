@@ -28,8 +28,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     write_data(std::span<char const> data) override;
 private:
-    std::function<std::expected<std::size_t, StarException>(std::span<char>)> m_reader;
-    std::function<std::expected<std::size_t, StarException>(std::span<char const>)> m_writer;
+    std::function<std::expected<std::size_t, StarException>(std::span<char>)> reader_;
+    std::function<std::expected<std::size_t, StarException>(std::span<char const>)> writer_;
 };
 
 class DataStreamIODevice : public DataStream {
@@ -52,7 +52,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     write_data(std::span<char const> data) override;
 private:
-    IODevice& m_device;
+    IODevice& device_;
 };
 
 class DataStreamBuffer : public DataStream {
@@ -79,7 +79,7 @@ public:
         stream.write_container(value, function);
     })
     [[nodiscard]] static std::expected<ByteArray, StarException>
-    serialize_container(T const& t, WriteFunction write_function);
+    serialize_container(T const& t, WriteFunction writeFunction);
 
     template <typename T>
     requires(requires(DataStream& stream, T const& value) { stream.write_map_container(value); })
@@ -91,7 +91,7 @@ public:
         stream.write_map_container(value, function);
     })
     [[nodiscard]] static std::expected<ByteArray, StarException>
-    serialize_map_container(T const& t, WriteFunction write_function);
+    serialize_map_container(T const& t, WriteFunction writeFunction);
 
     template <typename T>
     requires(requires(DataStream& stream, T& value) { stream.read(value); })
@@ -108,7 +108,7 @@ public:
         stream.read_container(value, function);
     })
     [[nodiscard]] static std::expected<void, StarException>
-    deserialize_container(T& t, std::span<char const> data, ReadFunction read_function);
+    deserialize_container(T& t, std::span<char const> data, ReadFunction readFunction);
 
     template <typename T>
     requires(requires(DataStream& stream, T& value) { stream.read_map_container(value); })
@@ -120,7 +120,7 @@ public:
         stream.read_map_container(value, function);
     })
     [[nodiscard]] static std::expected<void, StarException>
-    deserialize_map_container(T& t, std::span<char const> data, ReadFunction read_function);
+    deserialize_map_container(T& t, std::span<char const> data, ReadFunction readFunction);
 
     template <typename T>
     requires(std::default_initializable<T> &&
@@ -139,7 +139,7 @@ public:
                  stream.read_container(value, function);
              })
     [[nodiscard]] static std::expected<T, StarException>
-    deserialize_container(std::span<char const> data, ReadFunction read_function);
+    deserialize_container(std::span<char const> data, ReadFunction readFunction);
 
     template <typename T>
     requires(std::default_initializable<T> &&
@@ -153,10 +153,10 @@ public:
                  stream.read_map_container(value, function);
              })
     [[nodiscard]] static std::expected<T, StarException>
-    deserialize_map_container(std::span<char const> data, ReadFunction read_function);
+    deserialize_map_container(std::span<char const> data, ReadFunction readFunction);
 
     DataStreamBuffer();
-    DataStreamBuffer(std::size_t initial_size);
+    DataStreamBuffer(std::size_t initialSize);
     DataStreamBuffer(ByteArray b);
 
     // A stream owns its bytes and cursor; transfer explicitly rather than aliasing them.
@@ -186,14 +186,14 @@ public:
     [[nodiscard]] std::expected<std::size_t, StarException> pos();
 
     // Set new buffer.
-    void reset(std::size_t new_size);
+    void reset(std::size_t newSize);
     void reset(ByteArray b);
 
     [[nodiscard]] std::expected<void, StarException> read_data(std::span<char> data) override;
     [[nodiscard]] std::expected<void, StarException>
     write_data(std::span<char const> data) override;
 private:
-    Buffer m_buffer;
+    Buffer buffer_;
 };
 
 class DataStreamExternalBuffer : public DataStream {
@@ -206,7 +206,7 @@ public:
     }
     DataStreamExternalBuffer();
     // Borrows read-only storage; it must remain valid and unmoved until reset or destruction.
-    explicit DataStreamExternalBuffer(std::span<char const> external_data);
+    explicit DataStreamExternalBuffer(std::span<char const> externalData);
 
     DataStreamExternalBuffer(DataStreamExternalBuffer const& buffer) = default;
 
@@ -221,14 +221,14 @@ public:
     [[nodiscard]] std::expected<std::size_t, StarException> pos();
     [[nodiscard]] std::expected<std::size_t, StarException> remaining();
 
-    void reset(std::span<char const> external_data);
+    void reset(std::span<char const> externalData);
 
     [[nodiscard]] std::expected<void, StarException> read_data(std::span<char> data) override;
     [[nodiscard]] std::expected<void, StarException>
     write_data(std::span<char const> data) override;
 private:
     friend class DataStreamReader;
-    ExternalBuffer m_buffer;
+    ExternalBuffer buffer_;
 };
 
 // A final read-only adapter can decode contiguous bytes without bypassing
@@ -275,9 +275,9 @@ requires(requires(DataStream& stream, T const& value, WriteFunction& function) {
     stream.write_container(value, function);
 })
 [[nodiscard]] std::expected<ByteArray, StarException>
-DataStreamBuffer::serialize_container(T const& t, WriteFunction write_function) {
+DataStreamBuffer::serialize_container(T const& t, WriteFunction writeFunction) {
     DataStreamBuffer ds;
-    auto result = ds.write_container(t, write_function);
+    auto result = ds.write_container(t, writeFunction);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return ds.take_data();
@@ -299,9 +299,9 @@ requires(requires(DataStream& stream, T const& value, WriteFunction& function) {
     stream.write_map_container(value, function);
 })
 [[nodiscard]] std::expected<ByteArray, StarException>
-DataStreamBuffer::serialize_map_container(T const& t, WriteFunction write_function) {
+DataStreamBuffer::serialize_map_container(T const& t, WriteFunction writeFunction) {
     DataStreamBuffer ds;
-    auto result = ds.write_map_container(t, write_function);
+    auto result = ds.write_map_container(t, writeFunction);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return ds.take_data();
@@ -329,9 +329,9 @@ requires(requires(DataStream& stream, T& value, ReadFunction& function) {
 })
 [[nodiscard]] std::expected<void, StarException>
 DataStreamBuffer::deserialize_container(T& t, std::span<char const> data,
-                                        ReadFunction read_function) {
+                                        ReadFunction readFunction) {
     DataStreamReader ds(data);
-    return ds.read_container(t, read_function);
+    return ds.read_container(t, readFunction);
 }
 
 template <typename T>
@@ -348,9 +348,9 @@ requires(requires(DataStream& stream, T& value, ReadFunction& function) {
 })
 [[nodiscard]] std::expected<void, StarException>
 DataStreamBuffer::deserialize_map_container(T& t, std::span<char const> data,
-                                            ReadFunction read_function) {
+                                            ReadFunction readFunction) {
     DataStreamReader ds(data);
-    return ds.read_map_container(t, read_function);
+    return ds.read_map_container(t, readFunction);
 }
 
 template <typename T>
@@ -383,9 +383,9 @@ requires(std::default_initializable<T> &&
              stream.read_container(value, function);
          })
 [[nodiscard]] std::expected<T, StarException>
-DataStreamBuffer::deserialize_container(std::span<char const> data, ReadFunction read_function) {
+DataStreamBuffer::deserialize_container(std::span<char const> data, ReadFunction readFunction) {
     T t;
-    auto result = deserialize_container(t, data, read_function);
+    auto result = deserialize_container(t, data, readFunction);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return t;
@@ -409,10 +409,9 @@ requires(std::default_initializable<T> &&
              stream.read_map_container(value, function);
          })
 [[nodiscard]] std::expected<T, StarException>
-DataStreamBuffer::deserialize_map_container(std::span<char const> data,
-                                            ReadFunction read_function) {
+DataStreamBuffer::deserialize_map_container(std::span<char const> data, ReadFunction readFunction) {
     T t;
-    auto result = deserialize_map_container(t, data, read_function);
+    auto result = deserialize_map_container(t, data, readFunction);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return t;

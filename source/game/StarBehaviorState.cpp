@@ -77,7 +77,7 @@ std::expected<LuaValue, StarException> Blackboard::get(NodeParameterType type,
     auto index = std::to_underlying(type);
     if (index >= m_buckets.size())
         return std::unexpected(invalid_parameter_type(type));
-    return m_buckets[index].values.value(key, lua_nil);
+    return m_buckets[index].values.value(key, LUA_NIL);
 }
 
 std::expected<LuaTable, StarException>
@@ -102,7 +102,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
             return std::unexpected(invalid_parameter_type(type));
         if (std::holds_alternative<String>(binding)) {
             auto const& key = std::get<String>(binding);
-            auto updated = table.set(field, m_buckets[index].values.value(key, lua_nil));
+            auto updated = table.set(field, m_buckets[index].values.value(key, LUA_NIL));
             if (!updated)
                 return std::unexpected(std::move(updated.error()));
             pending.push_back({{type, key}, table, field});
@@ -136,7 +136,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
                     return std::unexpected(std::move(key.error()));
                 auto const& numbers =
                     m_buckets[std::to_underlying(NodeParameterType::Number)].values;
-                auto updated = component_table->set(i + 1, numbers.value(*key, lua_nil));
+                auto updated = component_table->set(i + 1, numbers.value(*key, LUA_NIL));
                 if (!updated)
                     return std::unexpected(std::move(updated.error()));
                 pending.push_back(
@@ -234,7 +234,7 @@ std::expected<void, StarException> Blackboard::clear_ephemerals() {
         auto old = m_pending_ephemeral.extract(m_pending_ephemeral.begin());
         if (m_ephemeral.contains(old.value()))
             continue;
-        auto cleared = set(old.value().first, old.value().second, lua_nil);
+        auto cleared = set(old.value().first, old.value().second, LUA_NIL);
         if (!cleared) {
             m_pending_ephemeral.insert(std::move(old));
             return std::unexpected(std::move(cleared.error()));

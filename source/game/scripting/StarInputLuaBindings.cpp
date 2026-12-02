@@ -27,7 +27,7 @@ static std::optional<List<Vec2F>> snapshot_positions(std::span<Vec2F const> posi
     return List<Vec2F>(positions.begin(), positions.end());
 }
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Input& input) {
+std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(Input& input) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -73,14 +73,14 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
                                    [&input](String const& key_name,
                                             std::optional<StringList> const& mod_names)
                                        -> std::expected<std::optional<unsigned>, StarException> {
-                                       auto key = enum_value<key_names>(key_name);
+                                       auto key = enum_value<KEY_NAMES>(key_name);
                                        if (!key)
                                            return std::unexpected(std::move(key.error()));
                                        std::optional<KeyMod> mod;
                                        if (mod_names) {
                                            mod = KeyMod::NoMod;
                                            for (auto& mod_name : *mod_names) {
-                                               auto modifier = enum_value<key_mod_names>(mod_name);
+                                               auto modifier = enum_value<KEY_MOD_NAMES>(mod_name);
                                                if (!modifier)
                                                    return std::unexpected(
                                                        std::move(modifier.error()));
@@ -92,7 +92,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
         !registration)
         return std::unexpected(std::move(registration.error()));
     auto key_held = [&input](String const& key_name) -> std::expected<bool, StarException> {
-        auto key = enum_value<key_names>(key_name);
+        auto key = enum_value<KEY_NAMES>(key_name);
         if (!key)
             return std::unexpected(std::move(key.error()));
         return input.key_held(*key);
@@ -106,7 +106,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
                 .register_callback("keyUp",
                                    [&input](String const& key_name)
                                        -> std::expected<std::optional<unsigned>, StarException> {
-                                       auto key = enum_value<key_names>(key_name);
+                                       auto key = enum_value<KEY_NAMES>(key_name);
                                        if (!key)
                                            return std::unexpected(std::move(key.error()));
                                        return input.key_up(*key);
@@ -119,7 +119,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
                 .register_callback("mouseDown",
                                    [&input](String const& button_name)
                                        -> std::expected<std::optional<List<Vec2F>>, StarException> {
-                                       auto button = enum_value<mouse_button_names>(button_name);
+                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
                                        if (!button)
                                            return std::unexpected(std::move(button.error()));
                                        return snapshot_positions(input.mouse_down(*button));
@@ -128,7 +128,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
         return std::unexpected(std::move(registration.error()));
 
     auto mouse_held = [&input](String const& button_name) -> std::expected<bool, StarException> {
-        auto button = enum_value<mouse_button_names>(button_name);
+        auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
         if (!button)
             return std::unexpected(std::move(button.error()));
         return input.mouse_held(*button);
@@ -142,7 +142,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_input_callbacks(Inp
                 .register_callback("mouseUp",
                                    [&input](String const& button_name)
                                        -> std::expected<std::optional<List<Vec2F>>, StarException> {
-                                       auto button = enum_value<mouse_button_names>(button_name);
+                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
                                        if (!button)
                                            return std::unexpected(std::move(button.error()));
                                        return snapshot_positions(input.mouse_up(*button));

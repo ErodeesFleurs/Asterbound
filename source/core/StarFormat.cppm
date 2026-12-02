@@ -8,9 +8,9 @@ import star.text_formatter;
 namespace Star {
 struct OutputProxy;
 #ifndef NDEBUG
-inline constexpr bool debug_enabled = true;
+inline constexpr bool DEBUG_ENABLED = true;
 #else
-inline constexpr bool debug_enabled = false;
+inline constexpr bool DEBUG_ENABLED = false;
 #endif
 
 // Formatting reads the same const lvalue arguments used by make_format_args.
@@ -51,29 +51,29 @@ public:
           summary(std::move(summary)) {}
     virtual ~ExceptionPayload() noexcept = default;
 
-    virtual void emit(TextBuffer& buffer, bool full_stacktrace) const = 0;
+    virtual void emit(TextBuffer& buffer, bool fullStacktrace) const = 0;
 
-    std::string const& rendered(bool full_stacktrace) const {
-        auto index = full_stacktrace ? 1u : 0u;
-        std::call_once(m_render_once[index], [this, index, full_stacktrace] {
+    std::string const& rendered(bool fullStacktrace) const {
+        auto index = fullStacktrace ? 1u : 0u;
+        std::call_once(renderOnce_[index], [this, index, fullStacktrace] {
             TextBuffer buffer;
-            emit(buffer, full_stacktrace);
-            m_rendered[index] = std::move(buffer).str();
+            emit(buffer, fullStacktrace);
+            rendered_[index] = std::move(buffer).str();
         });
-        return m_rendered[index];
+        return rendered_[index];
     }
 
     ExceptionMatcher& matcher;
     std::shared_ptr<ExceptionSummary const> const summary;
 private:
-    mutable std::array<std::once_flag, 2> m_render_once;
-    mutable std::array<std::string, 2> m_rendered;
+    mutable std::array<std::once_flag, 2> renderOnce_;
+    mutable std::array<std::string, 2> rendered_;
 };
 
 template <typename Printer>
 concept exception_printer = requires(Printer const& printer, TextBuffer& buffer,
-                                     bool full_stacktrace, ExceptionSummary const& summary) {
-    { printer(buffer, full_stacktrace, summary) } -> std::same_as<void>;
+                                     bool fullStacktrace, ExceptionSummary const& summary) {
+    { printer(buffer, fullStacktrace, summary) } -> std::same_as<void>;
 };
 
 // Keep the concrete closure in the same allocation as its immutable metadata
@@ -86,13 +86,13 @@ public:
     PrintedExceptionPayload(Source&& printer, ExceptionMatcher& matcher,
                             std::shared_ptr<ExceptionSummary const> summary)
         : ExceptionPayload(matcher, std::move(summary)),
-          m_printer(std::forward<Source>(printer)) {}
+          printer_(std::forward<Source>(printer)) {}
 
-    void emit(TextBuffer& buffer, bool full_stacktrace) const override {
-        m_printer(buffer, full_stacktrace, *summary);
+    void emit(TextBuffer& buffer, bool fullStacktrace) const override {
+        printer_(buffer, fullStacktrace, *summary);
     }
 private:
-    Printer const m_printer;
+    Printer const printer_;
 };
 
 template <typename Printer>
@@ -127,9 +127,9 @@ struct ExceptionSummary {
     std::string operation;
     std::vector<Location> locations;
     std::string asset;
-    std::string asset_provider;
+    std::string assetProvider;
     std::string patch;
-    std::string patch_provider;
+    std::string patchProvider;
 };
 
 // Owning diagnostics remain valid after the originating error value is gone.
@@ -137,19 +137,19 @@ class ExceptionDiagnostic {
 public:
     ExceptionDiagnostic(StarException const& exception);
     std::shared_ptr<ExceptionSummary const> const& diagnostic_summary() const& noexcept {
-        return m_payload->summary;
+        return payload_->summary;
     }
     std::shared_ptr<ExceptionSummary const> diagnostic_summary() const&& noexcept {
-        return m_payload->summary;
+        return payload_->summary;
     }
 
     friend void print_exception(TextBuffer& buffer, ExceptionDiagnostic const& e,
-                                bool full_stacktrace);
-    friend std::string print_exception(ExceptionDiagnostic const& e, bool full_stacktrace);
-    friend OutputProxy output_exception(ExceptionDiagnostic const& e, bool full_stacktrace);
+                                bool fullStacktrace);
+    friend std::string print_exception(ExceptionDiagnostic const& e, bool fullStacktrace);
+    friend OutputProxy output_exception(ExceptionDiagnostic const& e, bool fullStacktrace);
 private:
     friend class StarException;
-    std::shared_ptr<ExceptionPayload const> m_payload;
+    std::shared_ptr<ExceptionPayload const> payload_;
 };
 
 class StarException {
@@ -165,23 +165,23 @@ public:
     StarException(StarException&&) noexcept = default;
     StarException& operator=(StarException&&) noexcept = default;
 
-    explicit StarException(std::string message, bool gen_stack_trace = true) noexcept
-        : StarException("StarException", std::move(message), gen_stack_trace) {}
+    explicit StarException(std::string message, bool genStackTrace = true) noexcept
+        : StarException("StarException", std::move(message), genStackTrace) {}
     explicit StarException(ExceptionDiagnostic cause) noexcept
         : StarException("StarException", std::string(), std::move(cause)) {}
     StarException(std::string message, ExceptionDiagnostic cause) noexcept
         : StarException("StarException", std::move(message), std::move(cause)) {}
 
     std::string const& what() const& noexcept {
-        return m_payload->rendered(false);
+        return payload_->rendered(false);
     }
     std::string what() const&& {
-        return m_payload->rendered(false);
+        return payload_->rendered(false);
     }
 
     template <error_category Error>
     bool is() const noexcept {
-        return m_payload->matcher(type_key<Error>());
+        return payload_->matcher(type_key<Error>());
     }
 
     static bool matches_error_type(TypeKey key) noexcept {
@@ -189,53 +189,53 @@ public:
     }
 
     std::shared_ptr<ExceptionSummary const> const& diagnostic_summary() const& noexcept {
-        return m_payload->summary;
+        return payload_->summary;
     }
     std::shared_ptr<ExceptionSummary const> diagnostic_summary() const&& noexcept {
-        return m_payload->summary;
+        return payload_->summary;
     }
 
     StarException with_summary(ExceptionSummary summary) const& {
-        return make_summary(m_payload, std::move(summary));
+        return make_summary_(payload_, std::move(summary));
     }
 
     StarException with_summary(ExceptionSummary summary) && {
-        return make_summary(std::move(m_payload), std::move(summary));
+        return make_summary_(std::move(payload_), std::move(summary));
     }
 
     StarException with_context(std::string context) const& {
-        return make_context(m_payload, std::move(context));
+        return make_context_(payload_, std::move(context));
     }
 
     StarException with_context(std::string context) && {
-        return make_context(std::move(m_payload), std::move(context));
+        return make_context_(std::move(payload_), std::move(context));
     }
 
     StarException with_related(StarException const& secondary, std::string context) const& {
-        return make_related(m_payload, secondary.m_payload, std::move(context));
+        return make_related_(payload_, secondary.payload_, std::move(context));
     }
 
     StarException with_related(StarException const& secondary, std::string context) && {
         // Retain the secondary before moving the primary: they may be the same object.
-        auto related = secondary.m_payload;
-        return make_related(std::move(m_payload), std::move(related), std::move(context));
+        auto related = secondary.payload_;
+        return make_related_(std::move(payload_), std::move(related), std::move(context));
     }
 
     friend class ExceptionDiagnostic;
 protected:
-    StarException(std::string_view type, std::string message, bool gen_stack_trace = true,
+    StarException(std::string_view type, std::string message, bool genStackTrace = true,
                   ExceptionMatcher& matcher = StarException::matches_error_type) noexcept
-        : StarException(type, std::move(message), gen_stack_trace, matcher, {}) {}
+        : StarException(type, std::move(message), genStackTrace, matcher, {}) {}
     StarException(std::string_view type, std::string message, ExceptionDiagnostic cause,
                   ExceptionMatcher& matcher = StarException::matches_error_type) noexcept
-        : StarException(type, std::move(message), true, matcher, std::move(cause.m_payload)) {}
+        : StarException(type, std::move(message), true, matcher, std::move(cause.payload_)) {}
 private:
     using PayloadHandle = std::shared_ptr<ExceptionPayload const>;
     struct CapturedOriginStack;
 
-    static void append_native_error(TextBuffer& buffer, std::string_view type,
-                                    std::string_view message, bool full_stacktrace,
-                                    std::shared_ptr<CapturedOriginStack const> const& stack) {
+    static void append_native_error_(TextBuffer& buffer, std::string_view type,
+                                     std::string_view message, bool fullStacktrace,
+                                     std::shared_ptr<CapturedOriginStack const> const& stack) {
         buffer.push_back('(');
         buffer.append(type);
         buffer.push_back(')');
@@ -243,105 +243,102 @@ private:
             buffer.push_back(' ');
             buffer.append(message);
         }
-        if (full_stacktrace && stack) {
+        if (fullStacktrace && stack) {
             buffer.push_back('\n');
-            buffer.append(rendered_origin_stack(*stack));
+            buffer.append(rendered_origin_stack_(*stack));
         }
     }
 
-    StarException(std::string_view type, std::string&& message, bool gen_stack_trace,
+    StarException(std::string_view type, std::string&& message, bool genStackTrace,
                   ExceptionMatcher& matcher, PayloadHandle cause) noexcept {
-        auto stack = gen_stack_trace ? capture_origin_stack() : nullptr;
+        auto stack = genStackTrace ? capture_origin_stack_() : nullptr;
         if (!cause) {
             auto summary =
                 std::make_shared<ExceptionSummary const>(ExceptionSummaryKind::Native,
                                                          std::string(type), std::move(message));
-            m_payload = make_exception_payload(
-                [stack = std::move(stack)](TextBuffer& buffer, bool full_stacktrace,
+            payload_ = make_exception_payload(
+                [stack = std::move(stack)](TextBuffer& buffer, bool fullStacktrace,
                                            ExceptionSummary const& origin) {
-                    append_native_error(buffer, origin.category, origin.reason, full_stacktrace,
-                                        stack);
+                    append_native_error_(buffer, origin.category, origin.reason, fullStacktrace,
+                                         stack);
                 },
                 matcher, std::move(summary));
             return;
         }
         auto summary = cause->summary;
-        m_payload = make_exception_payload(
+        payload_ = make_exception_payload(
             [type = std::string(type), message = std::move(message), stack = std::move(stack),
-             cause = std::move(cause)](TextBuffer& buffer, bool full_stacktrace,
+             cause = std::move(cause)](TextBuffer& buffer, bool fullStacktrace,
                                        ExceptionSummary const&) {
-                append_native_error(buffer, type, message, full_stacktrace, stack);
+                append_native_error_(buffer, type, message, fullStacktrace, stack);
                 buffer.append("\nCaused by: ");
-                cause->emit(buffer, full_stacktrace);
+                cause->emit(buffer, fullStacktrace);
             },
             matcher, std::move(summary));
     }
 
-    static StarException make_summary(PayloadHandle source, ExceptionSummary&& summary) {
+    static StarException make_summary_(PayloadHandle source, ExceptionSummary&& summary) {
         auto& matcher = source->matcher;
-        return StarException(
-            [source = std::move(source)](TextBuffer& buffer, bool full_stacktrace,
-                                         ExceptionSummary const&) {
-                source->emit(buffer, full_stacktrace);
-            },
-            matcher, std::make_shared<ExceptionSummary const>(std::move(summary)));
+        return StarException([source = std::move(source)](
+                                 TextBuffer& buffer, bool fullStacktrace,
+                                 ExceptionSummary const&) { source->emit(buffer, fullStacktrace); },
+                             matcher, std::make_shared<ExceptionSummary const>(std::move(summary)));
     }
 
-    static StarException make_context(PayloadHandle cause, std::string&& context) {
+    static StarException make_context_(PayloadHandle cause, std::string&& context) {
         auto& matcher = cause->matcher;
         auto summary = cause->summary;
         return StarException(
             [context = std::move(context), cause = std::move(cause)](TextBuffer& buffer,
-                                                                     bool full_stacktrace,
+                                                                     bool fullStacktrace,
                                                                      ExceptionSummary const&) {
                 buffer.append(context);
                 buffer.append("\nCaused by: ");
-                cause->emit(buffer, full_stacktrace);
+                cause->emit(buffer, fullStacktrace);
             },
             matcher, std::move(summary));
     }
 
-    static StarException make_related(PayloadHandle primary, PayloadHandle secondary,
-                                      std::string&& context) {
+    static StarException make_related_(PayloadHandle primary, PayloadHandle secondary,
+                                       std::string&& context) {
         auto& matcher = primary->matcher;
         auto summary = primary->summary;
         return StarException(
             [primary = std::move(primary), secondary = std::move(secondary),
-             context = std::move(context)](TextBuffer& buffer, bool full_stacktrace,
+             context = std::move(context)](TextBuffer& buffer, bool fullStacktrace,
                                            ExceptionSummary const&) {
-                primary->emit(buffer, full_stacktrace);
+                primary->emit(buffer, fullStacktrace);
                 buffer.push_back('\n');
                 buffer.append(context);
                 buffer.append("\nRelated error: ");
-                secondary->emit(buffer, full_stacktrace);
+                secondary->emit(buffer, fullStacktrace);
             },
             matcher, std::move(summary));
     }
 
-    static std::shared_ptr<CapturedOriginStack const> capture_origin_stack();
-    static std::string const& rendered_origin_stack(CapturedOriginStack const& stack);
+    static std::shared_ptr<CapturedOriginStack const> capture_origin_stack_();
+    static std::string const& rendered_origin_stack_(CapturedOriginStack const& stack);
     template <typename Printer>
     requires exception_printer<std::remove_cvref_t<Printer>> &&
              std::constructible_from<std::remove_cvref_t<Printer>, Printer>
     StarException(Printer&& printer, ExceptionMatcher& matcher,
                   std::shared_ptr<ExceptionSummary const> summary) noexcept
-        : m_payload(make_exception_payload(std::forward<Printer>(printer), matcher,
-                                           std::move(summary))) {}
-    PayloadHandle m_payload;
+        : payload_(make_exception_payload(std::forward<Printer>(printer), matcher,
+                                          std::move(summary))) {}
+    PayloadHandle payload_;
 };
 
 inline ExceptionDiagnostic::ExceptionDiagnostic(StarException const& exception)
-    : m_payload(exception.m_payload) {}
+    : payload_(exception.payload_) {}
 
-inline void print_exception(TextBuffer& buffer, ExceptionDiagnostic const& e,
-                            bool full_stacktrace) {
-    buffer.append(e.m_payload->rendered(full_stacktrace));
+inline void print_exception(TextBuffer& buffer, ExceptionDiagnostic const& e, bool fullStacktrace) {
+    buffer.append(e.payload_->rendered(fullStacktrace));
 }
 
-inline std::string print_exception(ExceptionDiagnostic const& e, bool full_stacktrace) {
-    return e.m_payload->rendered(full_stacktrace);
+inline std::string print_exception(ExceptionDiagnostic const& e, bool fullStacktrace) {
+    return e.payload_->rendered(fullStacktrace);
 }
-OutputProxy output_exception(ExceptionDiagnostic const& e, bool full_stacktrace);
+OutputProxy output_exception(ExceptionDiagnostic const& e, bool fullStacktrace);
 
 inline void append_exception_summary(TextBuffer& buffer,
                                      std::shared_ptr<ExceptionSummary const> const& summary) {
@@ -372,19 +369,19 @@ inline void append_exception_summary(TextBuffer& buffer,
     buffer.append(category);
     auto reason = std::string_view(summary->reason);
     reason = reason.substr(0, reason.find_first_of("\r\n"));
-    auto append_field = [&](std::string_view prefix, std::string_view value) {
+    auto appendField = [&](std::string_view prefix, std::string_view value) {
         if (!value.empty()) {
             buffer.append(prefix);
             buffer.append(value);
         }
     };
-    append_field(": ", reason);
-    append_field("\n  Operation: ", summary->operation);
-    append_field("\n  Asset: ", summary->asset);
-    if (summary->asset_provider != summary->patch_provider)
-        append_field("\n  Asset provider: ", summary->asset_provider);
-    append_field("\n  Patch: ", summary->patch);
-    append_field("\n  Patch provider: ", summary->patch_provider);
+    appendField(": ", reason);
+    appendField("\n  Operation: ", summary->operation);
+    appendField("\n  Asset: ", summary->asset);
+    if (summary->assetProvider != summary->patchProvider)
+        appendField("\n  Asset provider: ", summary->assetProvider);
+    appendField("\n  Patch: ", summary->patch);
+    appendField("\n  Patch provider: ", summary->patchProvider);
     for (std::size_t i = 0; i < summary->locations.size(); ++i) {
         auto const& location = summary->locations[i];
         buffer.append(i == 0 ? "\n  Script: " : "\n  Called from: ");
@@ -393,8 +390,8 @@ inline void append_exception_summary(TextBuffer& buffer,
             buffer.push_back(':');
             append_text(buffer, location.line);
         }
-        if (!location.provider.empty() && location.provider != summary->patch_provider &&
-            location.provider != summary->asset_provider &&
+        if (!location.provider.empty() && location.provider != summary->patchProvider &&
+            location.provider != summary->assetProvider &&
             std::none_of(summary->locations.begin(), summary->locations.begin() + i,
                          [&](auto const& previous) {
                              return previous.provider == location.provider;
@@ -429,18 +426,18 @@ inline std::string exception_report(ExceptionDiagnostic const& error) {
 void print_stack(std::string_view message);
 
 // Write an emergency diagnostic and abort without waiting for interaction.
-void fatal_error(std::string_view message, bool show_stack_trace);
+void fatal_error(std::string_view message, bool showStackTrace);
 
 // The file and line of an assertion are a language construct now
 // (std::source_location) instead of __FILE__/__LINE__ stringification.
-// Callers guard this function with `if constexpr (Star::debug_enabled)` so a
+// Callers guard this function with `if constexpr (Star::DEBUG_ENABLED)` so a
 // release build never evaluates the assertion operand.
 // The condition is a forwarding reference, not a bool: it has to go through the
 // same contextual conversion the old macro's `if (COND)` performed, otherwise
 // types with an explicit operator bool (std::unique_ptr, for instance) stop
 // compiling.
 template <typename T>
-requires(!debug_enabled || requires(T& value) { value ? true : false; })
+requires(!DEBUG_ENABLED || requires(T& value) { value ? true : false; })
 inline void star_assert_failed(T&& condition,
                                std::source_location location = std::source_location::current()) {
 #ifndef NDEBUG
@@ -485,8 +482,8 @@ public:
     }
 
     StarError() : StarError(Tag::name(), std::string(), true) {}
-    explicit StarError(std::string message, bool gen_stack_trace = true)
-        : StarError(Tag::name(), std::move(message), gen_stack_trace) {}
+    explicit StarError(std::string message, bool genStackTrace = true)
+        : StarError(Tag::name(), std::move(message), genStackTrace) {}
     explicit StarError(ExceptionDiagnostic cause)
         : StarError(Tag::name(), std::string(), std::move(cause)) {}
     StarError(std::string message, ExceptionDiagnostic cause)
@@ -494,9 +491,9 @@ public:
 protected:
     // Each base forwards the final matcher unchanged. No published node is
     // subsequently rewritten while a more-derived category is constructed.
-    StarError(std::string_view type, std::string message, bool gen_stack_trace = true,
+    StarError(std::string_view type, std::string message, bool genStackTrace = true,
               ExceptionMatcher& matcher = StarError::matches_error_type)
-        : Base(type, std::move(message), gen_stack_trace, matcher) {}
+        : Base(type, std::move(message), genStackTrace, matcher) {}
     StarError(std::string_view type, std::string message, ExceptionDiagnostic cause,
               ExceptionMatcher& matcher = StarError::matches_error_type)
         : Base(type, std::move(message), std::move(cause), matcher) {}
@@ -603,18 +600,18 @@ concept console_format_arguments =
         std::format_to(std::back_inserter(buffer), fmt, std::forward<T>(args)...);
     };
 
-inline std::mutex console_mutex;
+inline std::mutex gConsoleMutex;
 
-// The caller owns console_mutex through writing and flushing, so concurrent
+// The caller owns gConsoleMutex through writing and flushing, so concurrent
 // messages cannot interleave and the original automatic flush is preserved.
 [[nodiscard]] inline std::expected<void, StarException> write_console(std::FILE& file,
                                                                       std::string_view text) {
     auto written = text.empty() ? 0 : std::fwrite(text.data(), 1, text.size(), &file);
-    bool write_failed = written != text.size() || std::ferror(&file);
-    auto flush_status = std::fflush(&file);
-    if (write_failed)
+    bool writeFailed = written != text.size() || std::ferror(&file);
+    auto flushStatus = std::fflush(&file);
+    if (writeFailed)
         return std::unexpected(IOException("Failed to write console output"));
-    if (flush_status != 0)
+    if (flushStatus != 0)
         return std::unexpected(IOException("Failed to flush console output"));
     return {};
 }
@@ -640,7 +637,7 @@ requires format_detail::console_format_arguments<T...>
                                                        std::format_string<T...> fmt, T&&... args) {
     TextBuffer buffer;
     std::format_to(std::back_inserter(buffer), fmt, std::forward<T>(args)...);
-    std::lock_guard lock(format_detail::console_mutex);
+    std::lock_guard lock(format_detail::gConsoleMutex);
     return format_detail::write_console(file, buffer.view());
 }
 
@@ -657,7 +654,7 @@ println(std::FILE& file, std::format_string<T...> fmt, T&&... args) {
     TextBuffer buffer;
     std::format_to(std::back_inserter(buffer), fmt, std::forward<T>(args)...);
     buffer.push_back('\n');
-    std::lock_guard lock(format_detail::console_mutex);
+    std::lock_guard lock(format_detail::gConsoleMutex);
     return format_detail::write_console(file, buffer.view());
 }
 
@@ -669,7 +666,7 @@ requires format_detail::console_format_arguments<T...>
 }
 
 [[nodiscard]] inline std::expected<void, StarException> flush(std::FILE& file) {
-    std::lock_guard lock(format_detail::console_mutex);
+    std::lock_guard lock(format_detail::gConsoleMutex);
     if (std::fflush(&file) != 0 || std::ferror(&file))
         return std::unexpected(IOException("Failed to flush console output"));
     return {};
@@ -691,7 +688,7 @@ export module star.format;
 
 export namespace Star {
 using ::Star::format_argument;
-using ::Star::debug_enabled;
+using ::Star::DEBUG_ENABLED;
 using ::Star::ExceptionDiagnostic;
 using ::Star::ExceptionSummaryKind;
 using ::Star::ExceptionSummary;

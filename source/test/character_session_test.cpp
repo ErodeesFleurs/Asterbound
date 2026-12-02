@@ -230,7 +230,7 @@ const GameTestRegistration create_temporary(
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = LuaBindings::make_client_character_callbacks(*client);
+        auto callbacks = lua_bindings::make_client_character_callbacks(*client);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("client", *callbacks));
         ASSERT_TRUE(context->set_path("appearance", *identity));
@@ -658,7 +658,7 @@ const GameTestRegistration lua_requests(
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = LuaBindings::make_client_character_callbacks(*client);
+        auto callbacks = lua_bindings::make_client_character_callbacks(*client);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("client", *callbacks));
         ASSERT_TRUE(context->set_path("candidate", candidate->hex()));

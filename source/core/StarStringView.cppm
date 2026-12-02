@@ -41,22 +41,22 @@ public:
 
     // Character arrays use bounded C-text semantics; sized views retain every byte.
     template <std::size_t extent>
-    constexpr StringView(char const (&s)[extent]) noexcept : m_view(bounded_array_text(s)) {}
-    constexpr StringView(std::string_view s) noexcept : m_view(s) {}
-    constexpr StringView(std::string const& s) noexcept : m_view(s) {}
+    constexpr StringView(char const (&s)[extent]) noexcept : view_(bounded_array_text(s)) {}
+    constexpr StringView(std::string_view s) noexcept : view_(s) {}
+    constexpr StringView(std::string const& s) noexcept : view_(s) {}
     StringView(std::string&&) = delete;
     StringView(std::string const&&) = delete;
 
     // The descriptor is a value; its bytes remain borrowed from the owner.
     constexpr std::string_view utf8() const noexcept {
-        return m_view;
+        return view_;
     }
     constexpr std::string_view take_utf8() noexcept {
-        return std::exchange(m_view, {});
+        return std::exchange(view_, {});
     }
     ByteArray utf8_bytes() const;
     constexpr std::size_t utf8_size() const noexcept {
-        return m_view.size();
+        return view_.size();
     }
 
     [[nodiscard]] std::expected<const_iterator, StarException> begin() const;
@@ -66,7 +66,7 @@ public:
     [[nodiscard]] std::expected<std::size_t, StarException> length() const;
 
     constexpr bool empty() const noexcept {
-        return m_view.empty();
+        return view_.empty();
     }
 
     [[nodiscard]] std::expected<Char, StarException> operator[](std::size_t index) const;
@@ -86,12 +86,12 @@ public:
     template <split_view_callback Callback>
     [[nodiscard]] std::expected<void, StarException> for_each_split_any(StringView pattern,
                                                                         Callback&& callback) const {
-        return for_each_split_view(pattern, callback, true);
+        return for_each_split_view_(pattern, callback, true);
     }
     template <split_view_callback Callback>
     [[nodiscard]] std::expected<void, StarException> for_each_split(StringView pattern,
                                                                     Callback&& callback) const {
-        return for_each_split_view(pattern, callback, false);
+        return for_each_split_view_(pattern, callback, false);
     }
     [[nodiscard]] std::expected<void, StarException> for_each_split_any(StringView pattern,
                                                                         std::nullptr_t) const {
@@ -149,7 +149,7 @@ public:
     friend bool operator==(StringView s1, std::string_view s2);
     template <std::size_t extent>
     friend bool operator==(StringView s, char const (&text)[extent]) {
-        return s.m_view == bounded_array_text(text);
+        return s.view_ == bounded_array_text(text);
     }
     friend bool operator==(StringView s1, std::string const& s2);
     friend bool operator==(StringView s1, String const& s2);
@@ -160,7 +160,7 @@ public:
     friend void write_text(TextBuffer& output, StringView const& text);
 private:
     template <split_view_callback Callback>
-    static bool split_callback_present(Callback const& callback) {
+    static bool split_callback_present_(Callback const& callback) {
         if constexpr (std::is_pointer_v<Callback> || std::is_member_pointer_v<Callback>)
             return callback != nullptr;
         else
@@ -168,48 +168,48 @@ private:
     }
     template <class Signature>
     requires split_view_callback<std::function<Signature>>
-    static bool split_callback_present(std::function<Signature> const& callback) {
+    static bool split_callback_present_(std::function<Signature> const& callback) {
         return static_cast<bool>(callback);
     }
     template <class Signature>
     requires split_view_callback<UniqueFunction<Signature>>
-    static bool split_callback_present(UniqueFunction<Signature> const& callback) {
+    static bool split_callback_present_(UniqueFunction<Signature> const& callback) {
         return static_cast<bool>(callback);
     }
 #if defined(__cpp_lib_move_only_function)
     template <class Signature>
     requires split_view_callback<std::move_only_function<Signature>>
-    static bool split_callback_present(std::move_only_function<Signature> const& callback) {
+    static bool split_callback_present_(std::move_only_function<Signature> const& callback) {
         return static_cast<bool>(callback);
     }
 #endif
     template <split_view_callback Callback>
-    static bool split_callback_present(std::reference_wrapper<Callback> callback) {
-        return split_callback_present(callback.get());
+    static bool split_callback_present_(std::reference_wrapper<Callback> callback) {
+        return split_callback_present_(callback.get());
     }
     template <split_view_callback Callback>
     [[nodiscard]] std::expected<void, StarException>
-    for_each_split_view(StringView pattern, Callback& callback, bool any) const {
+    for_each_split_view_(StringView pattern, Callback& callback, bool any) const {
         if (pattern.empty())
             return {};
-        if (!split_callback_present(callback))
+        if (!split_callback_present_(callback))
             return std::unexpected(StringException("Split callback is empty"));
         std::size_t start = 0;
         for (;;) {
-            auto stop = any ? m_view.find_first_of(pattern.m_view, start)
-                            : m_view.find(pattern.m_view, start);
-            auto count = stop == npos ? m_view.size() - start : stop - start;
-            auto result = std::invoke(callback, StringView(m_view.substr(start, count)),
+            auto stop =
+                any ? view_.find_first_of(pattern.view_, start) : view_.find(pattern.view_, start);
+            auto count = stop == npos ? view_.size() - start : stop - start;
+            auto result = std::invoke(callback, StringView(view_.substr(start, count)),
                                       std::size_t{start}, std::size_t{count});
             if (!result)
                 return std::unexpected(std::move(result.error()));
             if (stop == npos)
                 return {};
-            start = stop + (any ? 1 : pattern.m_view.size());
+            start = stop + (any ? 1 : pattern.view_.size());
         }
     }
 
-    std::string_view m_view;
+    std::string_view view_;
 };
 
 }  // namespace Star

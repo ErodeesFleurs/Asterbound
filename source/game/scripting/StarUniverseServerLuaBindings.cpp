@@ -134,7 +134,7 @@ import star.root;
 
 module star.universe_server_lua_bindings;
 
-namespace Star::LuaBindings::UniverseServerCallbacks {
+namespace Star::lua_bindings::UniverseServerCallbacks {
 [[nodiscard]] std::expected<std::optional<String>, StarException>
 uuidForClient(UniverseServer& universe, ConnectionId arg1);
 [[nodiscard]] std::expected<List<ConnectionId>, StarException> clientIds(UniverseServer& universe);
@@ -176,12 +176,12 @@ disconnectClient(UniverseServer& universe, ConnectionId clientId,
 [[nodiscard]] std::expected<void, StarException>
 banClient(UniverseServer& universe, ConnectionId clientId, std::optional<String> const& reason,
           bool banIp, bool banUuid, std::optional<int> timeout);
-}  // namespace Star::LuaBindings::UniverseServerCallbacks
+}  // namespace Star::lua_bindings::UniverseServerCallbacks
 
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeUniverseServerCallbacks(Root& root, UniverseServer& universe) {
+lua_bindings::makeUniverseServerCallbacks(Root& root, UniverseServer& universe) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -601,7 +601,7 @@ LuaBindings::makeUniverseServerCallbacks(Root& root, UniverseServer& universe) {
 //
 // @return A list of numerical client IDs.
 std::expected<std::optional<String>, StarException>
-LuaBindings::UniverseServerCallbacks::uuidForClient(UniverseServer& universe, ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::uuidForClient(UniverseServer& universe, ConnectionId arg1) {
     return universe.uuidForClient(arg1).transform([](Uuid const& str) { return str.hex(); });
 }
 
@@ -609,7 +609,7 @@ LuaBindings::UniverseServerCallbacks::uuidForClient(UniverseServer& universe, Co
 //
 // @return A list of numerical client IDs.
 std::expected<List<ConnectionId>, StarException>
-LuaBindings::UniverseServerCallbacks::clientIds(UniverseServer& universe) {
+lua_bindings::UniverseServerCallbacks::clientIds(UniverseServer& universe) {
     return universe.clientIds();
 }
 
@@ -617,7 +617,7 @@ LuaBindings::UniverseServerCallbacks::clientIds(UniverseServer& universe) {
 //
 // @return An integer containing the number of logged in clients
 std::expected<std::size_t, StarException>
-LuaBindings::UniverseServerCallbacks::numberOfClients(UniverseServer& universe) {
+lua_bindings::UniverseServerCallbacks::numberOfClients(UniverseServer& universe) {
     return universe.numberOfClients();
 }
 
@@ -626,8 +626,8 @@ LuaBindings::UniverseServerCallbacks::numberOfClients(UniverseServer& universe) 
 // @param clientId the client ID in question
 // @return A bool that is true if the client is connected and false otherwise
 std::expected<bool, StarException>
-LuaBindings::UniverseServerCallbacks::isConnectedClient(UniverseServer& universe,
-                                                        ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::isConnectedClient(UniverseServer& universe,
+                                                         ConnectionId arg1) {
     return universe.isConnectedClient(arg1);
 }
 
@@ -636,7 +636,7 @@ LuaBindings::UniverseServerCallbacks::isConnectedClient(UniverseServer& universe
 // @param clientId the client ID in question
 // @return A string containing the nickname of the given client
 std::expected<String, StarException>
-LuaBindings::UniverseServerCallbacks::client_nick(UniverseServer& universe, ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::client_nick(UniverseServer& universe, ConnectionId arg1) {
     return universe.client_nick(arg1);
 }
 
@@ -645,7 +645,7 @@ LuaBindings::UniverseServerCallbacks::client_nick(UniverseServer& universe, Conn
 // @param nick the nickname of the client to search for
 // @return An integer containing the clientID of the nick in question
 std::expected<std::optional<ConnectionId>, StarException>
-LuaBindings::UniverseServerCallbacks::find_nick(UniverseServer& universe, String const& arg1) {
+lua_bindings::UniverseServerCallbacks::find_nick(UniverseServer& universe, String const& arg1) {
     return universe.find_nick(arg1);
 }
 
@@ -654,13 +654,13 @@ LuaBindings::UniverseServerCallbacks::find_nick(UniverseServer& universe, String
 // @param message the message to broadcast
 // @return nil
 std::expected<void, StarException>
-LuaBindings::UniverseServerCallbacks::admin_broadcast(UniverseServer& universe,
-                                                      String const& arg1) {
+lua_bindings::UniverseServerCallbacks::admin_broadcast(UniverseServer& universe,
+                                                       String const& arg1) {
     return universe.admin_broadcast(arg1);
 }
 
 std::expected<String, StarException>
-LuaBindings::UniverseServerCallbacks::clientAccount(UniverseServer& universe, ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::clientAccount(UniverseServer& universe, ConnectionId arg1) {
     return universe.clientAccount(arg1);
 }
 
@@ -670,8 +670,8 @@ LuaBindings::UniverseServerCallbacks::clientAccount(UniverseServer& universe, Co
 // @param message the message to whisper
 // @return nil
 std::expected<void, StarException>
-LuaBindings::UniverseServerCallbacks::admin_whisper(UniverseServer& universe, ConnectionId arg1,
-                                                    String const& arg2) {
+lua_bindings::UniverseServerCallbacks::admin_whisper(UniverseServer& universe, ConnectionId arg1,
+                                                     String const& arg2) {
     ConnectionId client = arg1;
     String const& message = arg2;
     return universe.admin_whisper(client, message);
@@ -682,7 +682,7 @@ LuaBindings::UniverseServerCallbacks::admin_whisper(UniverseServer& universe, Co
 // @param clientId the client id to check
 // @return a boolean containing true if the client is an admin, false otherwise
 std::expected<bool, StarException>
-LuaBindings::UniverseServerCallbacks::isAdmin(UniverseServer& universe, ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::isAdmin(UniverseServer& universe, ConnectionId arg1) {
     return universe.isAdmin(arg1);
 }
 
@@ -692,8 +692,8 @@ LuaBindings::UniverseServerCallbacks::isAdmin(UniverseServer& universe, Connecti
 // @param setAdminTo set admin status to this bool, defaults to true
 // @return nil
 std::expected<void, StarException>
-LuaBindings::UniverseServerCallbacks::setAdmin(UniverseServer& universe, ConnectionId arg1,
-                                               std::optional<bool> arg2) {
+lua_bindings::UniverseServerCallbacks::setAdmin(UniverseServer& universe, ConnectionId arg1,
+                                                std::optional<bool> arg2) {
     ConnectionId client = arg1;
     bool setAdminTo = arg2.value_or(true);
     return universe.setAdmin(client, setAdminTo);
@@ -705,7 +705,7 @@ LuaBindings::UniverseServerCallbacks::setAdmin(UniverseServer& universe, Connect
 // @return a boolean containing true if the client is flagged as pvp, false
 // otherwise
 std::expected<bool, StarException>
-LuaBindings::UniverseServerCallbacks::isPvp(UniverseServer& universe, ConnectionId arg1) {
+lua_bindings::UniverseServerCallbacks::isPvp(UniverseServer& universe, ConnectionId arg1) {
     return universe.isPvp(arg1);
 }
 
@@ -715,16 +715,16 @@ LuaBindings::UniverseServerCallbacks::isPvp(UniverseServer& universe, Connection
 // @param setPvp set pvp status to this bool, defaults to true
 // @return nil
 std::expected<void, StarException>
-LuaBindings::UniverseServerCallbacks::setPvp(UniverseServer& universe, ConnectionId arg1,
-                                             std::optional<bool> arg2) {
+lua_bindings::UniverseServerCallbacks::setPvp(UniverseServer& universe, ConnectionId arg1,
+                                              std::optional<bool> arg2) {
     ConnectionId client = arg1;
     bool setPvpTo = arg2.value_or(true);
     return universe.setPvp(client, setPvpTo);
 }
 
 std::expected<bool, StarException>
-LuaBindings::UniverseServerCallbacks::isWorldActive(UniverseServer& universe,
-                                                    String const& worldId) {
+lua_bindings::UniverseServerCallbacks::isWorldActive(UniverseServer& universe,
+                                                     String const& worldId) {
     auto id = parseWorldId(worldId);
     if (!id)
         return std::unexpected(std::move(id.error()));
@@ -732,7 +732,7 @@ LuaBindings::UniverseServerCallbacks::isWorldActive(UniverseServer& universe,
 }
 
 std::expected<StringList, StarException>
-LuaBindings::UniverseServerCallbacks::activeWorlds(UniverseServer& universe) {
+lua_bindings::UniverseServerCallbacks::activeWorlds(UniverseServer& universe) {
     auto worlds = universe.activeWorlds();
     if (!worlds)
         return std::unexpected(std::move(worlds.error()));
@@ -747,9 +747,10 @@ LuaBindings::UniverseServerCallbacks::activeWorlds(UniverseServer& universe) {
 }
 
 std::expected<RpcPromise<Json>, StarException>
-LuaBindings::UniverseServerCallbacks::sendWorldMessage(UniverseServer& universe,
-                                                       String const& worldId, String const& message,
-                                                       LuaVariadic<Json> args) {
+lua_bindings::UniverseServerCallbacks::sendWorldMessage(UniverseServer& universe,
+                                                        String const& worldId,
+                                                        String const& message,
+                                                        LuaVariadic<Json> args) {
     auto id = parseWorldId(worldId);
     if (!id)
         return std::unexpected(std::move(id.error()));
@@ -757,8 +758,8 @@ LuaBindings::UniverseServerCallbacks::sendWorldMessage(UniverseServer& universe,
 }
 
 std::expected<bool, StarException>
-LuaBindings::UniverseServerCallbacks::sendPacket(UniverseServer& universe, ConnectionId clientId,
-                                                 String const& packetTypeName, Json const& args) {
+lua_bindings::UniverseServerCallbacks::sendPacket(UniverseServer& universe, ConnectionId clientId,
+                                                  String const& packetTypeName, Json const& args) {
     auto packet_type = packet_type_from_name(packetTypeName);
     if (!packet_type)
         return std::unexpected(std::move(packet_type.error()));
@@ -769,22 +770,23 @@ LuaBindings::UniverseServerCallbacks::sendPacket(UniverseServer& universe, Conne
 }
 
 std::expected<String, StarException>
-LuaBindings::UniverseServerCallbacks::clientWorld(UniverseServer& universe, ConnectionId clientId) {
+lua_bindings::UniverseServerCallbacks::clientWorld(UniverseServer& universe,
+                                                   ConnectionId clientId) {
     auto world = universe.clientWorld(clientId);
     if (!world)
         return std::unexpected(std::move(world.error()));
     return Star::print_world_id(*world);
 }
 
-std::expected<void, StarException> LuaBindings::UniverseServerCallbacks::disconnectClient(
+std::expected<void, StarException> lua_bindings::UniverseServerCallbacks::disconnectClient(
     UniverseServer& universe, ConnectionId clientId, std::optional<String> const& reason) {
     return universe.disconnectClient(clientId, reason.value_or(String{}));
 }
 
 std::expected<void, StarException>
-LuaBindings::UniverseServerCallbacks::banClient(UniverseServer& universe, ConnectionId clientId,
-                                                std::optional<String> const& reason, bool banIp,
-                                                bool banUuid, std::optional<int> timeout) {
+lua_bindings::UniverseServerCallbacks::banClient(UniverseServer& universe, ConnectionId clientId,
+                                                 std::optional<String> const& reason, bool banIp,
+                                                 bool banUuid, std::optional<int> timeout) {
     return universe.banUser(clientId, reason.value_or(String{}), std::make_pair(banIp, banUuid),
                             timeout);
 }

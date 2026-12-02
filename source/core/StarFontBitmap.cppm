@@ -15,8 +15,8 @@ export namespace Star {
 
 // FT owns the bitmap and its storage until the next glyph load.
 [[nodiscard]] std::expected<RenderedGlyph, StarException>
-render_font_bitmap(FT_Bitmap const& bitmap, int left, int top, unsigned pixel_size,
-                   std::uint8_t alpha_threshold) {
+render_font_bitmap(FT_Bitmap const& bitmap, int left, int top, unsigned pixelSize,
+                   std::uint8_t alphaThreshold) {
     if (!bitmap.width || !bitmap.rows)
         return RenderedGlyph{};
     if (!bitmap.buffer)
@@ -32,17 +32,17 @@ render_font_bitmap(FT_Bitmap const& bitmap, int left, int top, unsigned pixel_si
     Vec2U const size(bitmap.width + 2, bitmap.rows + 2);
     if (auto bytes = Image::size_bytes(size, PixelFormat::BGRA32); !bytes)
         return std::unexpected(std::move(bytes.error()));
-    auto const offset_x = std::int64_t(left) - 1;
-    auto const offset_y = std::int64_t(top) - bitmap.rows + pixel_size / 4 - 1;
-    if (!std::in_range<int>(offset_x) || !std::in_range<int>(offset_y))
+    auto const offsetX = std::int64_t(left) - 1;
+    auto const offsetY = std::int64_t(top) - bitmap.rows + pixelSize / 4 - 1;
+    if (!std::in_range<int>(offsetX) || !std::in_range<int>(offsetY))
         return std::unexpected(FontException("Font bitmap offset out of range"));
 
     // FT_Bitmap::buffer is the lowest address for either flow. Negative pitch
     // stores the bottom row there, not a top-row pointer into the allocation.
     auto const stride = static_cast<std::uint64_t>(std::abs(std::int64_t(bitmap.pitch)));
-    auto const row_bytes = std::uint64_t(bitmap.width) * (colored ? 4 : 1);
-    auto const extent = (bitmap.rows - 1) * stride + row_bytes;
-    if (stride < row_bytes || std::cmp_greater(extent, std::numeric_limits<std::ptrdiff_t>::max()))
+    auto const rowBytes = std::uint64_t(bitmap.width) * (colored ? 4 : 1);
+    auto const extent = (bitmap.rows - 1) * stride + rowBytes;
+    if (stride < rowBytes || std::cmp_greater(extent, std::numeric_limits<std::ptrdiff_t>::max()))
         return std::unexpected(FontException("Invalid font bitmap pitch"));
     std::span<std::uint8_t const> const pixels(bitmap.buffer, static_cast<std::size_t>(extent));
 
@@ -53,9 +53,9 @@ render_font_bitmap(FT_Bitmap const& bitmap, int left, int top, unsigned pixel_si
         image.set32(x, size[1] - 1, border);
     }
     for (unsigned y = 1; y <= bitmap.rows; ++y) {
-        auto const source_y = bitmap.pitch < 0 ? y - 1 : bitmap.rows - y;
-        auto const row = pixels.subspan(static_cast<std::size_t>(source_y * stride),
-                                        static_cast<std::size_t>(row_bytes));
+        auto const sourceY = bitmap.pitch < 0 ? y - 1 : bitmap.rows - y;
+        auto const row = pixels.subspan(static_cast<std::size_t>(sourceY * stride),
+                                        static_cast<std::size_t>(rowBytes));
         image.set32(0, y, border);
         image.set32(size[0] - 1, y, border);
         if (colored) {
@@ -73,13 +73,13 @@ render_font_bitmap(FT_Bitmap const& bitmap, int left, int top, unsigned pixel_si
                 auto const coverage = row[x];
                 image.set32(x + 1, y,
                             {255, 255, 255,
-                             alpha_threshold ? std::uint8_t(coverage >= alpha_threshold ? 255 : 0)
-                                             : coverage});
+                             alphaThreshold ? std::uint8_t(coverage >= alphaThreshold ? 255 : 0)
+                                            : coverage});
             }
         }
     }
     return RenderedGlyph{std::move(image),
-                         Vec2I(static_cast<int>(offset_x), static_cast<int>(offset_y)), colored};
+                         Vec2I(static_cast<int>(offsetX), static_cast<int>(offsetY)), colored};
 }
 
 }  // namespace Star

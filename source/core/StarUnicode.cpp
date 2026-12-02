@@ -23,53 +23,53 @@ StarException decode_exception(DecodeError error) {
 }
 }  // namespace unicode_detail
 
-unicode_detail::DecodeError Utf8Cursor::decode() const {
+unicode_detail::DecodeError Utf8Cursor::decode_() const {
     if (at_end())
         return unicode_detail::DecodeError::past_end;
-    if (m_width != 0)
+    if (width_ != 0)
         return unicode_detail::DecodeError::none;
-    auto width = unicode_detail::decode_char(m_bytes.substr(m_offset), m_point);
+    auto width = unicode_detail::decode_char(bytes_.substr(offset_), point_);
     if (!width)
         return width.error();
-    m_width = *width;
+    width_ = *width;
     return unicode_detail::DecodeError::none;
 }
 std::expected<Utf32Type, StarException> Utf8Cursor::read() const {
-    auto error = decode();
+    auto error = decode_();
     if (error != unicode_detail::DecodeError::none)
         return std::unexpected(unicode_detail::decode_exception(error));
-    return m_point;
+    return point_;
 }
 std::expected<void, StarException> Utf8Cursor::advance() {
-    auto error = decode();
+    auto error = decode_();
     if (error != unicode_detail::DecodeError::none)
         return std::unexpected(unicode_detail::decode_exception(error));
-    m_offset += m_width;
-    m_width = 0;
+    offset_ += width_;
+    width_ = 0;
     return {};
 }
 std::expected<void, StarException> Utf8Cursor::retreat() {
-    if (m_offset == 0)
+    if (offset_ == 0)
         return std::unexpected(UnicodeException("Cannot move before beginning of UTF-8 range"));
-    auto offset = m_offset - 1;
-    auto lower = m_offset > 4 ? m_offset - 4 : 0;
-    while (offset != lower && (static_cast<unsigned char>(m_bytes[offset]) & 0xc0) == 0x80)
+    auto offset = offset_ - 1;
+    auto lower = offset_ > 4 ? offset_ - 4 : 0;
+    while (offset != lower && (static_cast<unsigned char>(bytes_[offset]) & 0xc0) == 0x80)
         --offset;
     // A valid predecessor needs at most four bytes. Malformed continuation tails
     // retain the old unbounded search and its precise decoder error precedence.
-    if ((static_cast<unsigned char>(m_bytes[offset]) & 0xc0) == 0x80) {
-        while (offset != 0 && (static_cast<unsigned char>(m_bytes[offset]) & 0xc0) == 0x80)
+    if ((static_cast<unsigned char>(bytes_[offset]) & 0xc0) == 0x80) {
+        while (offset != 0 && (static_cast<unsigned char>(bytes_[offset]) & 0xc0) == 0x80)
             --offset;
     }
     Utf32Type point;
-    auto width = unicode_detail::decode_char(m_bytes.substr(offset, m_offset - offset), point);
+    auto width = unicode_detail::decode_char(bytes_.substr(offset, offset_ - offset), point);
     if (!width)
         return std::unexpected(unicode_detail::decode_exception(width.error()));
-    if (*width != m_offset - offset)
+    if (*width != offset_ - offset)
         return std::unexpected(UnicodeException("Invalid UTF-8 boundary"));
-    m_offset = offset;
-    m_width = *width;
-    m_point = point;
+    offset_ = offset;
+    width_ = *width;
+    point_ = point;
     return {};
 }
 
@@ -186,11 +186,11 @@ std::expected<std::string, StarException> hex_string_from_utf32(Utf32Type point)
     auto pair = utf32_to_utf16_surrogate_pair(point);
     if (!pair)
         return std::unexpected(std::move(pair.error()));
-    constexpr char digits[] = "0123456789abcdef";
+    constexpr char DIGITS[] = "0123456789abcdef";
     std::string result;
     auto append = [&](Utf32Type unit) {
         for (int shift = 12; shift >= 0; shift -= 4)
-            result.push_back(digits[(unit >> shift) & 0xf]);
+            result.push_back(DIGITS[(unit >> shift) & 0xf]);
     };
     append(pair->first);
     if (pair->second)

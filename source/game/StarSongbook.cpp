@@ -364,7 +364,7 @@ std::expected<void, StarException> Songbook::update(EntityMode mode, World& worl
     if (m_server_mode || (m_state == PlaybackState::Idle && mode != EntityMode::Master))
         return {};
 
-    auto now_ms = Time::milliseconds_since_epoch();
+    auto now_ms = time::milliseconds_since_epoch();
     // A master can publish play() between ticks. Replicas need the world clock
     // only when translating a new epoch.
     if (mode == EntityMode::Master || m_pending_wire_epoch) {
@@ -402,7 +402,7 @@ std::expected<void, StarException> Songbook::update(EntityMode mode, World& worl
         m_track = std::move(*parsed);
         m_state = PlaybackState::Playing;
         // Compiling a cold or long score can span the scheduling window.
-        now_ms = Time::milliseconds_since_epoch();
+        now_ms = time::milliseconds_since_epoch();
     }
     if (mode == EntityMode::Master && --m_active_cooldown <= 0) {
         stop();
@@ -1136,7 +1136,7 @@ void Songbook::play(Json const& song, String const& time_source) {
     stop();
     m_song = song;
     m_time_source = time_source;
-    auto const now_ms = Time::milliseconds_since_epoch();
+    auto const now_ms = time::milliseconds_since_epoch();
     if (m_time_source.empty()) {
         m_time_source = Star::to_string(m_root.random().next_u64());
         m_time_source_instance = m_synchronization.acquire_anonymous(m_time_source, now_ms, now_ms);
@@ -1156,7 +1156,7 @@ bool Songbook::instrument_playing() const {
     if (!active() || m_held_notes.empty())
         return false;
     auto const now =
-        seconds_since_epoch(Time::milliseconds_since_epoch(), m_time_source_instance->epoch);
+        seconds_since_epoch(time::milliseconds_since_epoch(), m_time_source_instance->epoch);
     return std::ranges::any_of(m_held_notes, [now](HeldNote const& note) {
         return note.start <= now && now <= note.end;
     });

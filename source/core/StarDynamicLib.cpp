@@ -45,10 +45,10 @@ std::expected<DynamicLib, StarException> DynamicLib::open(String const& path) {
         return std::unexpected(
             DynamicLibException("Cannot load dynamic library: path contains an embedded NUL"));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    auto wide_name = path.to_wstring();
-    if (!wide_name)
-        return std::unexpected(std::move(wide_name.error()));
-    auto handle = LoadLibraryW(wide_name->c_str());
+    auto wideName = path.to_wstring();
+    if (!wideName)
+        return std::unexpected(std::move(wideName.error()));
+    auto handle = LoadLibraryW(wideName->c_str());
     if (!handle) {
         auto status = GetLastError();
         return std::unexpected(
@@ -67,8 +67,8 @@ std::expected<DynamicLib, StarException> DynamicLib::open(String const& path) {
     return DynamicLib(std::shared_ptr<void>(handle, CloseModule{}));
 }
 
-std::expected<DynamicLib, StarException> DynamicLib::open_base(String const& base_name) {
-    auto const& base = base_name.utf8();
+std::expected<DynamicLib, StarException> DynamicLib::open_base(String const& baseName) {
+    auto const& base = baseName.utf8();
     std::string path;
     path.reserve(base.size() + extension().size());
     path.append(base).append(extension());
@@ -100,8 +100,8 @@ std::expected<DynamicLib, StarException> DynamicLib::open_current() {
 }
 
 std::expected<std::shared_ptr<DynamicLib::ErasedFunction>, StarException>
-DynamicLib::lookup(String const& name) const {
-    if (!m_handle)
+DynamicLib::lookup_(String const& name) const {
+    if (!handle_)
         return std::unexpected(
             DynamicLibException::
                 format("Cannot find dynamic library symbol '{}': library is not open", name));
@@ -109,7 +109,7 @@ DynamicLib::lookup(String const& name) const {
         return std::unexpected(DynamicLibException(
             "Cannot find dynamic library symbol: name contains an embedded NUL"));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    auto symbol = GetProcAddress(static_cast<HMODULE>(m_handle.get()), name.utf8().c_str());
+    auto symbol = GetProcAddress(static_cast<HMODULE>(handle_.get()), name.utf8().c_str());
     if (!symbol) {
         auto status = GetLastError();
         return std::unexpected(
@@ -120,7 +120,7 @@ DynamicLib::lookup(String const& name) const {
     // A null address is legal for dlsym. Distinguish a loader failure from a
     // successful resolution which cannot yield a callable function.
     dlerror();
-    auto symbol = dlsym(m_handle.get(), name.utf8().c_str());
+    auto symbol = dlsym(handle_.get(), name.utf8().c_str());
     if (auto detail = dlerror())
         return std::unexpected(
             DynamicLibException::format("Cannot find dynamic library symbol '{}': {}", name,
@@ -130,7 +130,7 @@ DynamicLib::lookup(String const& name) const {
             DynamicLibException::format("Dynamic library symbol '{}' resolved to a null address",
                                         name));
 #endif
-    return std::shared_ptr<ErasedFunction>(m_handle, reinterpret_cast<ErasedFunction*>(symbol));
+    return std::shared_ptr<ErasedFunction>(handle_, reinterpret_cast<ErasedFunction*>(symbol));
 }
 
 }  // namespace Star

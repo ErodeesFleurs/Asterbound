@@ -114,7 +114,7 @@ std::expected<void, StarException> LuaConverter<InventorySlot>::from(LuaStack st
     } else if (std::holds_alternative<TrashSlot>(k)) {
         return stack.push("trash");
     }
-    return stack.push(lua_nil);
+    return stack.push(LUA_NIL);
 }
 
 std::expected<std::optional<InventorySlot>, StarException>
@@ -715,7 +715,7 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
         if (!*readWidth)
             return std::nullopt;
         drawable =
-            Drawable::make_line(std::move(*line), width, color.value_or(Color::palette_white));
+            Drawable::make_line(std::move(*line), width, color.value_or(Color::PALETTE_WHITE));
     } else {
         std::optional<PolyF> poly;
         auto readPoly = readFields(table, "poly", poly);
@@ -724,7 +724,7 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
         if (!*readPoly)
             return std::nullopt;
         if (poly) {
-            drawable = Drawable::make_poly(std::move(*poly), color.value_or(Color::palette_white));
+            drawable = Drawable::make_poly(std::move(*poly), color.value_or(Color::PALETTE_WHITE));
         } else {
             std::optional<String> image;
             auto readImage = readFields(table, "image", image);
@@ -746,7 +746,7 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
                 return std::unexpected(std::move(metadata.error()));
             auto converted = Drawable::make_image(**metadata, std::move(*image), 1.0f,
                                                   !transformation && centered.value_or(true),
-                                                  Vec2F(), color.value_or(Color::palette_white));
+                                                  Vec2F(), color.value_or(Color::PALETTE_WHITE));
             if (!converted)
                 return std::unexpected(std::move(converted.error()));
             drawable = std::move(*converted);
@@ -930,7 +930,7 @@ std::expected<void, StarException> LuaConverter<NodeStatus>::from(LuaStack stack
         return stack.push(true);
     else if (status == NodeStatus::Failure)
         return stack.push(false);
-    return stack.push(lua_nil);
+    return stack.push(LUA_NIL);
 }
 
 std::expected<NodeStatus, StarException> LuaConverter<NodeStatus>::to(LuaStackValue v) {

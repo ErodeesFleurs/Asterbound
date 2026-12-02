@@ -10,7 +10,7 @@ class Player;
 
 export module star.player_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_player_callbacks(Root& root,
                                                                                Player& player);
 }

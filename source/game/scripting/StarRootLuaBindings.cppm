@@ -10,10 +10,10 @@ class ItemDatabase;
 
 export module star.root_lua_bindings;
 
-export namespace Star::LuaBindings {
+export namespace Star::lua_bindings {
 // Root and an optional ready builder catalog are borrowed by the callbacks.
 // The override breaks ItemDatabase construction cycles and must outlive them.
 [[nodiscard]] std::expected<LuaCallbacks, StarException> makeRootCallbacks(
     Root& root,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt);
-}  // namespace Star::LuaBindings
+}  // namespace Star::lua_bindings

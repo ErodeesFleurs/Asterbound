@@ -68,9 +68,9 @@ apply_animator_json_drawables(LuaEngine& engine, JsonArray const& drawables_conf
 }  // namespace
 
 std::expected<void, StarException>
-LuaBindings::Detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
-                                                       NetworkedAnimator& networked_animator,
-                                                       AnimatorStateCallbackOrder order) {
+lua_bindings::Detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
+                                                        NetworkedAnimator& networked_animator,
+                                                        AnimatorStateCallbackOrder order) {
     // Preserve each table's historical order for these shared callbacks.
     if (auto result =
             callbacks.register_callback_with_signature<
@@ -174,7 +174,7 @@ LuaBindings::Detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
 }
 
 std::expected<void, StarException>
-LuaBindings::Detail::register_animator_local_transformation_callbacks(
+lua_bindings::Detail::register_animator_local_transformation_callbacks(
     LuaCallbacks& callbacks, NetworkedAnimator& networked_animator) {
     if (auto result =
             callbacks.register_callback_with_signature<
@@ -272,9 +272,8 @@ LuaBindings::Detail::register_animator_local_transformation_callbacks(
     return {};
 }
 
-std::expected<void, StarException>
-LuaBindings::Detail::register_animator_part_query_callbacks(LuaCallbacks& callbacks,
-                                                            NetworkedAnimator& networked_animator) {
+std::expected<void, StarException> lua_bindings::Detail::register_animator_part_query_callbacks(
+    LuaCallbacks& callbacks, NetworkedAnimator& networked_animator) {
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Vec2F>, String,
                       String>("partPoint", std::bind_front(&NetworkedAnimator::part_point,
@@ -333,7 +332,7 @@ LuaBindings::Detail::register_animator_part_query_callbacks(LuaCallbacks& callba
     return {};
 }
 
-std::expected<void, StarException> LuaBindings::Detail::register_animator_playback_query_callbacks(
+std::expected<void, StarException> lua_bindings::Detail::register_animator_playback_query_callbacks(
     LuaCallbacks& callbacks, NetworkedAnimator& networked_animator) {
     if (auto result = callbacks.register_callback("flipped",
                                                   [&networked_animator]() -> bool {
@@ -358,8 +357,8 @@ std::expected<void, StarException> LuaBindings::Detail::register_animator_playba
 }
 
 std::expected<void, StarException>
-LuaBindings::Detail::register_animator_drawable_callbacks(LuaCallbacks& callbacks,
-                                                          NetworkedAnimator& networked_animator) {
+lua_bindings::Detail::register_animator_drawable_callbacks(LuaCallbacks& callbacks,
+                                                           NetworkedAnimator& networked_animator) {
     if (auto result = callbacks.register_callback_with_signature<
                       void, String,
                       List<Drawable>>("addPartDrawables",
@@ -420,7 +419,7 @@ LuaBindings::Detail::register_animator_drawable_callbacks(LuaCallbacks& callback
 }
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_networked_animator_callbacks(NetworkedAnimator& networked_animator) {
+lua_bindings::make_networked_animator_callbacks(NetworkedAnimator& networked_animator) {
     LuaCallbacks callbacks;
 
     if (auto result = callbacks.register_callback_with_signature<

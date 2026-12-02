@@ -330,7 +330,7 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool force_legacy,
     if (!server_version)
         return std::unexpected(std::move(server_version.error()));
     auto client_version = context->net_compatibility_rules().version();
-    auto expected_version = force_legacy ? legacy_version : open_protocol_version;
+    auto expected_version = force_legacy ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION;
     if (*server_version != expected_version || client_version != expected_version)
         return std::unexpected(
             TestUniverseException::

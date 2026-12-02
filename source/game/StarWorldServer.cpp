@@ -448,11 +448,11 @@ void WorldServer::setPause(bool pause) {
 }
 
 std::expected<void, StarException> WorldServer::initLua(UniverseServer& universe) {
-    auto result5 = LuaBindings::makeUniverseServerCallbacks(this->root(), universe);
+    auto result5 = lua_bindings::makeUniverseServerCallbacks(this->root(), universe);
     if (!result5)
         return std::unexpected(std::move(result5.error()));
     m_luaThreadCallbacks["universe"] = std::move(*result5);
-    auto result6 = LuaBindings::make_celestial_callbacks(this->root(), universe);
+    auto result6 = lua_bindings::make_celestial_callbacks(this->root(), universe);
     if (!result6)
         return std::unexpected(std::move(result6.error()));
     m_luaThreadCallbacks["celestial"] = std::move(*result6);
@@ -1263,7 +1263,7 @@ WorldServer::handleIncomingPackets(ConnectionId clientId,
                     auto const entity_id = entity->entityId();
                     if (connection_for_entity(entity_id) != clientId)
                         return {};
-                    if constexpr (Star::debug_enabled)
+                    if constexpr (Star::DEBUG_ENABLED)
                         Star::star_assert_failed((entity->isSlave()));
                     auto const delta = deltas.find_ref(entity_id);
                     return entity->read_net_state(delta ? delta->get() : empty_delta,

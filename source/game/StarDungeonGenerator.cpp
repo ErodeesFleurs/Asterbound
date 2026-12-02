@@ -1322,7 +1322,7 @@ Vec2I Connector::position_adjustment() const {
         return Vec2I(1, 0);
     if (direction_ == Direction::Up)
         return Vec2I(0, 1);
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((direction_ == Direction::Down));
     }
     return Vec2I(0, -1);

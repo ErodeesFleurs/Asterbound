@@ -4,22 +4,22 @@ import star.format;
 
 export module star.curve25519;
 
-export namespace Star::Curve25519 {
+export namespace Star::curve25519 {
 
-inline constexpr std::size_t public_key_size = 32;
-inline constexpr std::size_t secret_key_size = 32;
-inline constexpr std::size_t signature_size = 64;
+inline constexpr std::size_t PUBLIC_KEY_SIZE = 32;
+inline constexpr std::size_t SECRET_KEY_SIZE = 32;
+inline constexpr std::size_t SIGNATURE_SIZE = 64;
 
-using PublicKey = std::array<std::uint8_t, public_key_size>;
-using SecretKey = std::array<std::uint8_t, secret_key_size>;
-using Signature = std::array<std::uint8_t, signature_size>;
+using PublicKey = std::array<std::uint8_t, PUBLIC_KEY_SIZE>;
+using SecretKey = std::array<std::uint8_t, SECRET_KEY_SIZE>;
+using Signature = std::array<std::uint8_t, SIGNATURE_SIZE>;
 
 // An initialized application identity, with exclusive ownership of its secret.
 class KeySet {
 public:
     [[nodiscard]] static std::expected<KeySet, StarException> create();
     [[nodiscard]] static std::expected<KeySet, StarException>
-    from_seed(std::span<std::uint8_t const, secret_key_size> seed);
+    from_seed(std::span<std::uint8_t const, SECRET_KEY_SIZE> seed);
 
     KeySet(KeySet const&) = delete;
     KeySet& operator=(KeySet const&) = delete;
@@ -33,27 +33,27 @@ public:
 private:
     KeySet() = default;
 
-    PublicKey m_public_key_bytes{};
+    PublicKey publicKeyBytes_{};
     // libsodium's signing key is the seed followed by its public key.
-    std::array<std::uint8_t, secret_key_size + public_key_size> m_private_key_bytes{};
-    bool m_initialized = false;
+    std::array<std::uint8_t, SECRET_KEY_SIZE + PUBLIC_KEY_SIZE> privateKeyBytes_{};
+    bool initialized_ = false;
 };
 
 // Reuses validated public-key bytes, not an undocumented native point cache.
 class Verifier {
 public:
     [[nodiscard]] static std::expected<Verifier, StarException>
-    create(std::span<std::uint8_t const> public_key);
+    create(std::span<std::uint8_t const> publicKey);
     [[nodiscard]] bool verify(std::span<std::uint8_t const> signature,
                               std::span<char const> message) const;
     [[nodiscard]] bool verify(std::span<char const> signature, std::span<char const> message) const;
 private:
-    explicit Verifier(std::span<std::uint8_t const, public_key_size> public_key) noexcept;
+    explicit Verifier(std::span<std::uint8_t const, PUBLIC_KEY_SIZE> publicKey) noexcept;
 
-    PublicKey m_public_key_bytes;
+    PublicKey publicKeyBytes_;
 };
 
 [[nodiscard]] bool verify(std::span<std::uint8_t const> signature,
-                          std::span<std::uint8_t const> public_key, std::span<char const> message);
+                          std::span<std::uint8_t const> publicKey, std::span<char const> message);
 
-}  // namespace Star::Curve25519
+}  // namespace Star::curve25519

@@ -13,8 +13,8 @@ namespace Star {
 
 String VersionOptionParser::version_string() const {
     return Star::format("Asterbound{}{} v{} for v{} ({}) Source ID: {}",
-                        versionName_.empty() ? "" : " ", versionName_, product_version,
-                        base_game_version, target_architecture, source_identifier);
+                        versionName_.empty() ? "" : " ", versionName_, PRODUCT_VERSION,
+                        BASE_GAME_VERSION, TARGET_ARCHITECTURE, SOURCE_IDENTIFIER);
 }
 
 void VersionOptionParser::set_version_name(String name) {

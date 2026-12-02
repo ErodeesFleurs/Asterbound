@@ -233,15 +233,15 @@ TEST(HostAddressWithPort, TcpIPv4Loopback) {
 TEST(HostAddressWithPort, TcpIPv6Loopback) {
     // Probe the OS independently; a conversion regression must never cause a skip.
     SocketImpl probe;
-    probe.socket_desc = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    probe.socketDesc = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in6 address{};
 #if defined(STAR_SYSTEM_MACOS) || defined(STAR_SYSTEM_FREEBSD)
     address.sin6_len = sizeof(address);
 #endif
     address.sin6_family = AF_INET6;
     address.sin6_addr = in6addr_loopback;
-    if (invalid_socket_descriptor(probe.socket_desc) ||
-        ::bind(probe.socket_desc, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+    if (invalid_socket_descriptor(probe.socketDesc) ||
+        ::bind(probe.socketDesc, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
         auto error = WSAGetLastError();
         if (error == WSAEAFNOSUPPORT || error == WSAEPROTONOSUPPORT || error == WSAEADDRNOTAVAIL)
@@ -257,18 +257,17 @@ TEST(HostAddressWithPort, TcpIPv6Loopback) {
 
 TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestruction) {
     auto bind_exclusive = [](SocketImpl& socket, HostAddressWithPort const& address) {
-        socket.socket_desc = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        ASSERT_FALSE(invalid_socket_descriptor(socket.socket_desc));
+        socket.socketDesc = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ASSERT_FALSE(invalid_socket_descriptor(socket.socketDesc));
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
         // SO_REUSEADDR on the server must not allow it to steal the probe's port.
         ASSERT_TRUE(socket.set_option(SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1));
 #endif
         sockaddr_storage storage{};
         auto length = native_from_address(address, storage);
-        ASSERT_EQ(::bind(socket.socket_desc, reinterpret_cast<sockaddr const*>(&storage), length),
-                  0)
+        ASSERT_EQ(::bind(socket.socketDesc, reinterpret_cast<sockaddr const*>(&storage), length), 0)
             << last_socket_error();
-        ASSERT_EQ(::listen(socket.socket_desc, 1), 0) << last_socket_error();
+        ASSERT_EQ(::listen(socket.socketDesc, 1), 0) << last_socket_error();
     };
 
     Logger logger;
@@ -278,7 +277,7 @@ TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestructio
         ASSERT_NO_FATAL_FAILURE(bind_exclusive(occupied, {HostAddress::localhost(), 0}));
         sockaddr_storage storage{};
         socklen_t length = sizeof(storage);
-        ASSERT_EQ(::getsockname(occupied.socket_desc, reinterpret_cast<sockaddr*>(&storage),
+        ASSERT_EQ(::getsockname(occupied.socketDesc, reinterpret_cast<sockaddr*>(&storage),
                                 &length),
                   0);
         auto bound = address_from_native(storage, length, AF_INET);
@@ -329,13 +328,13 @@ TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestructio
 class NativeUdpLoopbackPeer {
 public:
     void bind() {
-        m_socket.socket_desc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        ASSERT_FALSE(invalid_socket_descriptor(m_socket.socket_desc));
+        m_socket.socketDesc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        ASSERT_FALSE(invalid_socket_descriptor(m_socket.socketDesc));
         sockaddr_storage bound{};
         auto length = native_from_address({HostAddress::localhost(), 0}, bound);
-        ASSERT_EQ(::bind(m_socket.socket_desc, reinterpret_cast<sockaddr const*>(&bound), length),
+        ASSERT_EQ(::bind(m_socket.socketDesc, reinterpret_cast<sockaddr const*>(&bound), length),
                   0);
-        ASSERT_EQ(::getsockname(m_socket.socket_desc, reinterpret_cast<sockaddr*>(&bound), &length),
+        ASSERT_EQ(::getsockname(m_socket.socketDesc, reinterpret_cast<sockaddr*>(&bound), &length),
                   0);
         auto endpoint = address_from_native(bound, length, AF_INET);
         ASSERT_TRUE(endpoint);
@@ -354,11 +353,11 @@ public:
         sockaddr_storage sender{};
         socklen_t sender_length = sizeof(sender);
         std::array<char, 3> buffer{};
-        ASSERT_EQ(::recvfrom(m_socket.socket_desc, buffer.data(), buffer.size(), 0,
+        ASSERT_EQ(::recvfrom(m_socket.socketDesc, buffer.data(), buffer.size(), 0,
                              reinterpret_cast<sockaddr*>(&sender), &sender_length),
                   3);
         ASSERT_EQ(buffer, payload);
-        ASSERT_EQ(::sendto(m_socket.socket_desc, buffer.data(), buffer.size(), 0,
+        ASSERT_EQ(::sendto(m_socket.socketDesc, buffer.data(), buffer.size(), 0,
                            reinterpret_cast<sockaddr const*>(&sender), sender_length),
                   3);
     }

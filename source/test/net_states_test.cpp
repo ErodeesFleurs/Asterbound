@@ -38,7 +38,7 @@ TEST(NetElements, FilteredFloatDeltaLeavesValueAndCursorUntouched) {
     DataStreamBuffer wire;
     ASSERT_TRUE(wire.write(5.0f));
     ASSERT_TRUE(wire.seek(0));
-    ASSERT_TRUE(field.read_net_delta(wire, 0.0f, legacy_version));
+    ASSERT_TRUE(field.read_net_delta(wire, 0.0f, LEGACY_VERSION));
     EXPECT_EQ(field.get(), 2.0f);
     EXPECT_EQ(wire.pos(), 0u);
     ASSERT_TRUE(field.read_net_delta(wire, 0.0f));
@@ -225,7 +225,7 @@ TEST(NetElements, DeltaSize) {
 }
 
 TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {
-    for (auto protocol : {legacy_version, open_protocol_version + 1}) {
+    for (auto protocol : {LEGACY_VERSION, OPEN_PROTOCOL_VERSION + 1}) {
         SCOPED_TRACE(protocol);
         NetCompatibilityRules rules(protocol);
         NetElementVersion version;
@@ -233,7 +233,7 @@ TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {
         NetElementGroup sender, receiver;
         sender.init_net_version(std::cref(version));
         auto set_visible = [&](std::size_t index, bool visible) {
-            auto minimum = visible ? any_version : protocol + 1;
+            auto minimum = visible ? ANY_VERSION : protocol + 1;
             sent[index].set_compatibility_version(minimum);
             received[index].set_compatibility_version(minimum);
         };
@@ -397,7 +397,7 @@ class SharedStateBorrowTest : public testing::Test {
     };
 
     void TestBody() override {
-        for (auto version : {legacy_version, open_protocol_version}) {
+        for (auto version : {LEGACY_VERSION, OPEN_PROTOCOL_VERSION}) {
             NetCompatibilityRules const rules(version);
             NetElementTop<NetElementInt> sender;
             sender.set(4);
@@ -1578,12 +1578,12 @@ TEST(NetElements, DynamicGroupForwardsNestedFieldsWithPeerProtocol) {
         VersionedField()
             : NetElementCustomData(
                   [](DataStream& stream, std::uint32_t& value) {
-                      return stream.stream_compatibility_version() == legacy_version
+                      return stream.stream_compatibility_version() == LEGACY_VERSION
                                  ? stream.cread<std::uint8_t>(value)
                                  : stream.read(value);
                   },
                   [](DataStream& stream, std::uint32_t const& value) {
-                      return stream.stream_compatibility_version() == legacy_version
+                      return stream.stream_compatibility_version() == LEGACY_VERSION
                                  ? stream.cwrite<std::uint8_t>(value)
                                  : stream.write(value);
                   }) {}
@@ -1591,7 +1591,7 @@ TEST(NetElements, DynamicGroupForwardsNestedFieldsWithPeerProtocol) {
     static_assert(dynamic_net_element<VersionedField> &&
                   !dynamic_net_element<VersionedField const>);
     NetElementTop<NetElementDynamicGroup<VersionedField>> sender, relay, receiver;
-    NetCompatibilityRules legacy(legacy_version);
+    NetCompatibilityRules legacy(LEGACY_VERSION);
 
     auto first = std::make_shared<VersionedField>();
     first->set(41);

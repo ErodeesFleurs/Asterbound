@@ -84,34 +84,34 @@ public:
     Image& operator=(Image&& image) noexcept;
 
     std::uint8_t bits_per_pixel() const noexcept {
-        return Star::bits_per_pixel(m_pixel_format);
+        return Star::bits_per_pixel(pixelFormat_);
     }
     std::uint8_t bytes_per_pixel() const noexcept {
-        return Star::bytes_per_pixel(m_pixel_format);
+        return Star::bytes_per_pixel(pixelFormat_);
     }
     unsigned width() const noexcept {
-        return m_width;
+        return width_;
     }
     unsigned height() const noexcept {
-        return m_height;
+        return height_;
     }
     Vec2U size() const noexcept {
-        return {m_width, m_height};
+        return {width_, height_};
     }
     bool empty() const noexcept {
-        return m_width == 0 || m_height == 0;
+        return width_ == 0 || height_ == 0;
     }
     PixelFormat pixel_format() const noexcept {
-        return m_pixel_format;
+        return pixelFormat_;
     }
     std::size_t size_bytes() const noexcept {
-        return std::size_t(m_width) * m_height * bytes_per_pixel();
+        return std::size_t(width_) * height_ * bytes_per_pixel();
     }
     std::span<std::uint8_t const> span() const noexcept {
-        return {m_data.get(), size_bytes()};
+        return {data_.get(), size_bytes()};
     }
     std::span<std::uint8_t> span() noexcept {
-        return {m_data.get(), size_bytes()};
+        return {data_.get(), size_bytes()};
     }
 
     // Changed layouts are zeroed. An unchanged extent/format preserves pixels.
@@ -179,11 +179,11 @@ public:
     // Callbacks are borrowed lvalues. A failed mutable pixel is not committed.
     template <pixel_reader Callback>
     [[nodiscard]] auto for_each_pixel(Callback&& callback) const {
-        return for_each_pixel_impl<false>(*this, callback);
+        return for_each_pixel_impl_<false>(*this, callback);
     }
     template <pixel_writer Callback>
     [[nodiscard]] auto for_each_pixel(Callback&& callback) {
-        return for_each_pixel_impl<true>(*this, callback);
+        return for_each_pixel_impl_<true>(*this, callback);
     }
 
     [[nodiscard]] std::expected<Image, StarException> sub_image(Vec2U const& pos,
@@ -197,65 +197,65 @@ public:
     [[nodiscard]] std::expected<void, StarException> write_png(Logger& logger,
                                                                IODevice& device) const;
 private:
-    void reallocate(Vec2U size, PixelFormat format, bool initialize);
+    void reallocate_(Vec2U size, PixelFormat format, bool initialize);
 
     template <bool writable, typename Callback>
     requires(writable ? pixel_writer<Callback> : pixel_reader<Callback>)
-    static auto for_each_pixel_impl(std::conditional_t<writable, Image, Image const>& image,
-                                    Callback& callback);
+    static auto for_each_pixel_impl_(std::conditional_t<writable, Image, Image const>& image,
+                                     Callback& callback);
 
-    std::unique_ptr<std::uint8_t[]> m_data;
-    unsigned m_width;
-    unsigned m_height;
-    PixelFormat m_pixel_format;
+    std::unique_ptr<std::uint8_t[]> data_;
+    unsigned width_;
+    unsigned height_;
+    PixelFormat pixelFormat_;
 };
 
 inline void Image::set32(unsigned x, unsigned y, Vec4B const& color) noexcept {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed(m_data && x < m_width && y < m_height);
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 4);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * m_width + x) * 4);
+    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 4);
     for (unsigned channel = 0; channel != 4; ++channel)
         pixel[channel] = color[channel];
 }
 
 inline Vec4B Image::get32(unsigned x, unsigned y) const noexcept {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed(m_data && x < m_width && y < m_height);
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 4);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * m_width + x) * 4);
+    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 4);
     return {pixel[0], pixel[1], pixel[2], pixel[3]};
 }
 
 inline void Image::set24(unsigned x, unsigned y, Vec3B const& color) noexcept {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed(m_data && x < m_width && y < m_height);
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 3);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * m_width + x) * 3);
+    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 3);
     for (unsigned channel = 0; channel != 3; ++channel)
         pixel[channel] = color[channel];
 }
 
 inline Vec3B Image::get24(unsigned x, unsigned y) const noexcept {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed(m_data && x < m_width && y < m_height);
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 3);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * m_width + x) * 3);
+    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 3);
     return {pixel[0], pixel[1], pixel[2]};
 }
 
 template <bool writable, typename Callback>
 requires(writable ? pixel_writer<Callback> : pixel_reader<Callback>)
-auto Image::for_each_pixel_impl(std::conditional_t<writable, Image, Image const>& image,
-                                Callback& callback) {
+auto Image::for_each_pixel_impl_(std::conditional_t<writable, Image, Image const>& image,
+                                 Callback& callback) {
     using Pixel = std::conditional_t<writable, Vec4B&, Vec4B const&>;
     using Result = std::invoke_result_t<Callback&, unsigned, unsigned, Pixel>;
-    for (unsigned y = 0; y < image.m_height; ++y) {
-        for (unsigned x = 0; x < image.m_width; ++x) {
+    for (unsigned y = 0; y < image.height_; ++y) {
+        for (unsigned x = 0; x < image.width_; ++x) {
             Vec4B pixel =
                 image.bytes_per_pixel() == 4 ? image.get32(x, y) : Vec4B(image.get24(x, y), 255);
             Pixel argument = pixel;

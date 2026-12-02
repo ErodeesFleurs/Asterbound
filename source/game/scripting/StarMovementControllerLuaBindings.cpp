@@ -42,7 +42,7 @@ import star.rect;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_movement_controller_callbacks(MovementController& movement_controller) {
+lua_bindings::make_movement_controller_callbacks(MovementController& movement_controller) {
     LuaCallbacks callbacks;
 
     if (auto registration =

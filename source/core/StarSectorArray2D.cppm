@@ -12,9 +12,9 @@ import std;
 
 namespace Star {
 
-template <std::size_t sector_size>
-concept valid_sector_size = sector_size > 0 &&
-                            sector_size <= std::numeric_limits<std::size_t>::max() / sector_size;
+template <std::size_t sectorSize>
+concept valid_sector_size = sectorSize > 0 &&
+                            sectorSize <= std::numeric_limits<std::size_t>::max() / sectorSize;
 
 template <typename Function, typename Element>
 concept sector_element_visitor = requires(Function& function, std::size_t x,
@@ -33,8 +33,8 @@ concept sector_column_visitor = requires(Function& function) {
 };
 
 // Dense slots provide coordinate lookup. Only loaded blocks own elements.
-template <typename ElementT, std::size_t sector_size>
-requires valid_sector_size<sector_size>
+template <typename ElementT, std::size_t sectorSize>
+requires valid_sector_size<sectorSize>
 class SectorArray2D {
 public:
     using Element = ElementT;
@@ -61,75 +61,73 @@ public:
         template <typename Self>
         requires std::is_lvalue_reference_v<Self&&>
         decltype(auto) operator()(this Self&& self, std::size_t x, std::size_t y) {
-            if constexpr (Star::debug_enabled)
-                Star::star_assert_failed(x < sector_size && y < sector_size);
-            return self.elements[x * sector_size + y];
+            if constexpr (Star::DEBUG_ENABLED)
+                Star::star_assert_failed(x < sectorSize && y < sectorSize);
+            return self.elements[x * sectorSize + y];
         }
 
-        std::array<Element, sector_size * sector_size> elements;
+        std::array<Element, sectorSize * sectorSize> elements;
     };
 
     SectorArray2D() = default;
-    SectorArray2D(std::size_t sectors_wide, std::size_t sectors_high) {
-        init(sectors_wide, sectors_high);
+    SectorArray2D(std::size_t sectorsWide, std::size_t sectorsHigh) {
+        init(sectorsWide, sectorsHigh);
     }
 
-    void init(std::size_t sectors_wide, std::size_t sectors_high) {
-        constexpr auto max_sectors = std::numeric_limits<std::size_t>::max() / sector_size;
-        if (sectors_wide > max_sectors || sectors_high > max_sectors)
+    void init(std::size_t sectorsWide, std::size_t sectorsHigh) {
+        constexpr auto MAX_SECTORS = std::numeric_limits<std::size_t>::max() / sectorSize;
+        if (sectorsWide > MAX_SECTORS || sectorsHigh > MAX_SECTORS)
             Star::fatal_error("SectorArray2D element extent overflows", false);
-        m_sectors.clear();
-        auto resized = m_sectors.set_size(sectors_wide, sectors_high);
+        sectors_.clear();
+        auto resized = sectors_.set_size(sectorsWide, sectorsHigh);
         if (!resized)
             Star::fatal_error(resized.error().what(), false);
-        m_loaded_sectors.clear();
+        loadedSectors_.clear();
     }
 
     std::size_t width() const {
-        return m_sectors.extent(0) * sector_size;
+        return sectors_.extent(0) * sectorSize;
     }
     std::size_t height() const {
-        return m_sectors.extent(1) * sector_size;
+        return sectors_.extent(1) * sectorSize;
     }
 
     bool sector_valid(Sector const& id) const {
-        return id[0] < m_sectors.extent(0) && id[1] < m_sectors.extent(1);
+        return id[0] < sectors_.extent(0) && id[1] < sectors_.extent(1);
     }
 
     static Sector sector_for(std::size_t x, std::size_t y) {
-        return {x / sector_size, y / sector_size};
+        return {x / sectorSize, y / sectorSize};
     }
 
     // Empty rectangles visit nothing, regardless of origin. Nonempty rectangles
     // must fit entirely in this grid; do not wrap or clip at this layer.
-    [[nodiscard]] std::expected<SectorRange, StarException> sector_range(std::size_t min_x,
-                                                                         std::size_t min_y,
-                                                                         std::size_t width,
-                                                                         std::size_t height) const {
-        auto first = sector_for(min_x, min_y);
+    [[nodiscard]] std::expected<SectorRange, StarException>
+    sector_range(std::size_t minX, std::size_t minY, std::size_t width, std::size_t height) const {
+        auto first = sector_for(minX, minY);
         if (!width || !height)
             return SectorRange{first, first};
-        if (min_x > this->width() || width > this->width() - min_x || min_y > this->height() ||
-            height > this->height() - min_y)
+        if (minX > this->width() || width > this->width() - minX || minY > this->height() ||
+            height > this->height() - minY)
             return std::unexpected(OutOfRangeException("SectorArray2D rectangle outside grid"));
-        auto last = sector_for(min_x + width - 1, min_y + height - 1);
+        auto last = sector_for(minX + width - 1, minY + height - 1);
         return SectorRange{first, {last[0] + 1, last[1] + 1}};
     }
 
     static Vec2S sector_corner(Sector const& id) {
-        return {id[0] * sector_size, id[1] * sector_size};
+        return {id[0] * sectorSize, id[1] * sectorSize};
     }
 
     bool is_sector_loaded(Sector const& id) const {
-        return sector_valid(id) && m_sectors(id[0], id[1]);
+        return sector_valid(id) && sectors_(id[0], id[1]);
     }
 
     // Owning snapshot: safe to iterate while unloading sectors.
     List<Sector> loaded_sectors() const {
-        return m_loaded_sectors.values();
+        return loadedSectors_.values();
     }
     std::size_t loaded_sector_count() const {
-        return m_loaded_sectors.size();
+        return loadedSectors_.size();
     }
 
     // All borrows expire when the block is destroyed, replaced, or reinitialized.
@@ -140,7 +138,7 @@ public:
             std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, Array const, Array>;
         using Borrow = std::optional<std::reference_wrapper<Block>>;
         if (self.sector_valid(id)) {
-            if (auto const& slot = self.m_sectors(id[0], id[1]))
+            if (auto const& slot = self.sectors_(id[0], id[1]))
                 return Borrow(*slot);
         }
         return Borrow{};
@@ -148,7 +146,7 @@ public:
 
     // Mutators require a valid sector id; passing an empty block unloads it.
     void load_sector(Sector const& id, std::unique_ptr<Array> array) {
-        exchange_sector(id, std::move(array));
+        exchange_sector_(id, std::move(array));
     }
 
     std::unique_ptr<Array> copy_sector(Sector const& id) const
@@ -160,7 +158,7 @@ public:
     }
 
     std::unique_ptr<Array> take_sector(Sector const& id) {
-        return exchange_sector(id, {});
+        return exchange_sector_(id, {});
     }
 
     void discard_sector(Sector const& id) {
@@ -174,7 +172,7 @@ public:
         using Cell = decltype(block->get()(x, y));
         using Borrow = std::optional<std::reference_wrapper<std::remove_reference_t<Cell>>>;
         if (block)
-            return Borrow(std::in_place, block->get()(x % sector_size, y % sector_size));
+            return Borrow(std::in_place, block->get()(x % sectorSize, y % sectorSize));
         return Borrow{};
     }
 private:
@@ -182,16 +180,16 @@ private:
     using VisitElement = std::conditional_t<std::is_const_v<Self>, Element const, Element>;
 public:
     // Visits sector x, sector y, local column, then row. An unloaded cell is
-    // skipped unless eval_empty is set. The visitor borrows storage only for
+    // skipped unless evalEmpty is set. The visitor borrows storage only for
     // the call; do not replace sectors or resize the grid during traversal.
     template <typename Self, typename Function>
     requires(std::same_as<std::remove_const_t<Self>, SectorArray2D> &&
              sector_element_visitor<Function, VisitElement<Self>>)
     [[nodiscard]] std::expected<bool, StarException>
-    eval(this Self& self, std::size_t min_x, std::size_t min_y, std::size_t width,
-         std::size_t height, Function&& function, bool eval_empty = false) {
+    eval(this Self& self, std::size_t minX, std::size_t minY, std::size_t width, std::size_t height,
+         Function&& function, bool evalEmpty = false) {
         return self.eval_columns(
-            min_x, min_y, width, height,
+            minX, minY, width, height,
             [&](std::size_t x, std::size_t y, std::optional<std::span<VisitElement<Self>>> column,
                 std::size_t count) -> std::expected<bool, StarException> {
                 for (std::size_t i = 0; i < count; ++i) {
@@ -204,7 +202,7 @@ public:
                 }
                 return true;
             },
-            eval_empty);
+            evalEmpty);
     }
 
     // Each span is a contiguous column clipped to one sector. Empty columns
@@ -213,9 +211,9 @@ public:
     requires(std::same_as<std::remove_const_t<Self>, SectorArray2D> &&
              sector_column_visitor<Function, VisitElement<Self>>)
     [[nodiscard]] std::expected<bool, StarException>
-    eval_columns(this Self& self, std::size_t min_x, std::size_t min_y, std::size_t width,
-                 std::size_t height, Function&& function, bool eval_empty = false) {
-        return self.eval_columns_impl({}, min_x, min_y, width, height, function, eval_empty);
+    eval_columns(this Self& self, std::size_t minX, std::size_t minY, std::size_t width,
+                 std::size_t height, Function&& function, bool evalEmpty = false) {
+        return self.eval_columns_impl_({}, minX, minY, width, height, function, evalEmpty);
     }
 
     // Parallel jobs share the named visitor: concurrent invocations must be
@@ -225,11 +223,11 @@ public:
     requires(std::same_as<std::remove_const_t<Self>, SectorArray2D> &&
              sector_column_visitor<Function, VisitElement<Self>>)
     [[nodiscard]] std::expected<bool, StarException>
-    eval_columns_parallel(this Self& self, WorkerPool& workers, std::size_t min_x,
-                          std::size_t min_y, std::size_t width, std::size_t height,
-                          Function&& function, bool eval_empty = false) {
-        return self.eval_columns_impl(std::ref(workers), min_x, min_y, width, height, function,
-                                      eval_empty);
+    eval_columns_parallel(this Self& self, WorkerPool& workers, std::size_t minX, std::size_t minY,
+                          std::size_t width, std::size_t height, Function&& function,
+                          bool evalEmpty = false) {
+        return self.eval_columns_impl_(std::ref(workers), minX, minY, width, height, function,
+                                       evalEmpty);
     }
 private:
     using SectorArray = MultiArray<std::unique_ptr<Array>, 2>;
@@ -238,47 +236,47 @@ private:
     requires(std::same_as<std::remove_const_t<Self>, SectorArray2D> &&
              sector_column_visitor<Function, VisitElement<Self>>)
     [[nodiscard]] std::expected<bool, StarException>
-    eval_columns_impl(this Self& self, std::optional<std::reference_wrapper<WorkerPool>> workers,
-                      std::size_t min_x, std::size_t min_y, std::size_t width, std::size_t height,
-                      Function& function, bool eval_empty) {
-        auto range = self.sector_range(min_x, min_y, width, height);
+    eval_columns_impl_(this Self& self, std::optional<std::reference_wrapper<WorkerPool>> workers,
+                       std::size_t minX, std::size_t minY, std::size_t width, std::size_t height,
+                       Function& function, bool evalEmpty) {
+        auto range = self.sector_range(minX, minY, width, height);
         if (!range)
             return std::unexpected(std::move(range.error()));
         if (range->min[0] == range->max[0])
             return true;
 
-        auto const max_x = min_x + width;
-        auto const max_y = min_y + height;
-        auto visit_strip = [&](std::size_t sector_x) -> std::expected<bool, StarException> {
-            auto const x_origin = sector_x * sector_size;
-            auto const first_x = std::max(min_x, x_origin) - x_origin;
-            auto const end_x = std::min(max_x - x_origin, sector_size);
-            for (auto sector_y = range->min[1]; sector_y != range->max[1]; ++sector_y) {
-                auto const& array = self.m_sectors(sector_x, sector_y);
-                if (!array && !eval_empty)
+        auto const maxX = minX + width;
+        auto const maxY = minY + height;
+        auto visitStrip = [&](std::size_t sectorX) -> std::expected<bool, StarException> {
+            auto const xOrigin = sectorX * sectorSize;
+            auto const firstX = std::max(minX, xOrigin) - xOrigin;
+            auto const endX = std::min(maxX - xOrigin, sectorSize);
+            for (auto sectorY = range->min[1]; sectorY != range->max[1]; ++sectorY) {
+                auto const& array = self.sectors_(sectorX, sectorY);
+                if (!array && !evalEmpty)
                     continue;
 
-                auto const y_origin = sector_y * sector_size;
-                auto const first_y = std::max(min_y, y_origin) - y_origin;
-                auto const end_y = std::min(max_y - y_origin, sector_size);
-                auto const count = end_y - first_y;
+                auto const yOrigin = sectorY * sectorSize;
+                auto const firstY = std::max(minY, yOrigin) - yOrigin;
+                auto const endY = std::min(maxY - yOrigin, sectorSize);
+                auto const count = endY - firstY;
                 using Column = std::optional<std::span<VisitElement<Self>>>;
-                auto visit_columns = [&](std::invocable<std::size_t&> auto&& column_at)
+                auto visitColumns = [&](std::invocable<std::size_t&> auto&& columnAt)
                     -> std::expected<bool, StarException> {
-                    for (auto x = first_x; x != end_x; ++x) {
-                        auto result = std::invoke(function, x_origin + x, y_origin + first_y,
-                                                  column_at(x), std::size_t(count));
+                    for (auto x = firstX; x != endX; ++x) {
+                        auto result = std::invoke(function, xOrigin + x, yOrigin + firstY,
+                                                  columnAt(x), std::size_t(count));
                         if (!result || !*result)
                             return result;
                     }
                     return true;
                 };
                 // Choose loaded/unloaded once per sector, outside the hot column loop.
-                auto result = array ? visit_columns([&](std::size_t x) -> Column {
+                auto result = array ? visitColumns([&](std::size_t x) -> Column {
                     return std::span<VisitElement<Self>>(array->elements)
-                        .subspan(x * sector_size + first_y, count);
+                        .subspan(x * sectorSize + firstY, count);
                 })
-                                    : visit_columns([](std::size_t) -> Column { return {}; });
+                                    : visitColumns([](std::size_t) -> Column { return {}; });
                 if (!result || !*result)
                     return result;
             }
@@ -287,7 +285,7 @@ private:
 
         if (!workers || !workers->get().can_parallelize()) {
             for (auto x = range->min[0]; x != range->max[0]; ++x) {
-                auto result = visit_strip(x);
+                auto result = visitStrip(x);
                 if (!result || !*result)
                     return result;
             }
@@ -298,7 +296,7 @@ private:
         jobs.reserve(range->max[0] - range->min[0]);
         for (auto x = range->min[0]; x != range->max[0]; ++x)
             jobs.push_back(
-                workers->get().add_producer<bool>([&visit_strip, x] { return visit_strip(x); }));
+                workers->get().add_producer<bool>([&visitStrip, x] { return visitStrip(x); }));
 
         // Every job borrows the visitor and region. Drain even rejected jobs and
         // callback failures before any of those borrows leave scope.
@@ -317,17 +315,17 @@ private:
 
     // A slot is indexed exactly when occupied. Replacing an occupied slot
     // does not touch the sparse index.
-    std::unique_ptr<Array> exchange_sector(Sector const& id, std::unique_ptr<Array> replacement) {
-        auto& slot = m_sectors(id[0], id[1]);
+    std::unique_ptr<Array> exchange_sector_(Sector const& id, std::unique_ptr<Array> replacement) {
+        auto& slot = sectors_(id[0], id[1]);
         if (replacement && !slot)
-            m_loaded_sectors.add(id);
+            loadedSectors_.add(id);
         else if (!replacement && slot)
-            m_loaded_sectors.remove(id);
+            loadedSectors_.remove(id);
         return std::exchange(slot, std::move(replacement));
     }
 
-    SectorArray m_sectors;
-    HashSet<Sector> m_loaded_sectors;
+    SectorArray sectors_;
+    HashSet<Sector> loadedSectors_;
 };
 
 }  // namespace Star

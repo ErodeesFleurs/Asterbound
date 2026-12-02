@@ -634,7 +634,7 @@ TEST(FlatHashMap, BorrowedLookupPreservesBytesAndCaseRules) {
     auto insensitiveValue = insensitive.get(*insensitiveQuery);
     ASSERT_TRUE(insensitiveValue);
     EXPECT_EQ(insensitiveValue->get(), 10);
-    EXPECT_EQ(Color::create(StringView("RED")), Color::palette_red);
+    EXPECT_EQ(Color::create(StringView("RED")), Color::PALETTE_RED);
 }
 
 TEST(StringSet, BorrowedLookupPreservesFullByteExtent) {

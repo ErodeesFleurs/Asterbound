@@ -29,14 +29,14 @@ public:
              (!std::same_as<std::remove_cvref_t<Params>, NetElementTop> && ...) &&
              std::constructible_from<BaseNetElement, Params...>)
     explicit NetElementTop(Params&&... params) : BaseNetElement(std::forward<Params>(params)...) {
-        BaseNetElement::init_net_version(std::cref(m_net_version));
+        BaseNetElement::init_net_version(std::cref(netVersion_));
     }
 
     // The private tag lets make_shared construct a checked publisher in place.
     template <typename... Params>
     requires requires(Params&&... args) { BaseNetElement(std::forward<Params>(args)...); }
     NetElementTop(InitializeTag, Params&&... args) : BaseNetElement(std::forward<Params>(args)...) {
-        BaseNetElement::init_net_version(std::cref(m_net_version));
+        BaseNetElement::init_net_version(std::cref(netVersion_));
     }
 
     template <typename... Params>
@@ -56,10 +56,10 @@ public:
 
     // Writes the state update to the given DataStream then returns the version
     // code that should be passed to the next call to write_net_state.  If
-    // 'from_version' is 0, then this is a full write for an initial read of a
+    // fromVersion is 0, then this is a full write for an initial read of a
     // slave NetElementTop.
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {});
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
 
     // Uses the same full-state wire record as write_net_state(0), without advancing
     // the publisher's version or consuming a delta. The version is observational.
@@ -73,7 +73,7 @@ public:
     // enabled, reading a blank update calls 'blank_net_delta' which is necessary
     // to not improperly extrapolate past the end of incoming deltas.
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {});
 private:
     using BaseNetElement::init_net_version;
@@ -84,23 +84,23 @@ private:
     using BaseNetElement::blank_net_delta;
     using BaseNetElement::check_with_rules;
 
-    NetElementVersion m_net_version;
+    NetElementVersion netVersion_;
 };
 
 template <std::derived_from<NetElement> BaseNetElement>
 NetElementTop<BaseNetElement>::NetElementTop()
 requires std::default_initializable<BaseNetElement>
 {
-    BaseNetElement::init_net_version(std::cref(m_net_version));
+    BaseNetElement::init_net_version(std::cref(netVersion_));
 }
 
 template <std::derived_from<NetElement> BaseNetElement>
 [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-NetElementTop<BaseNetElement>::write_net_state(std::uint64_t from_version,
+NetElementTop<BaseNetElement>::write_net_state(std::uint64_t fromVersion,
                                                NetCompatibilityRules rules) {
     DataStreamBuffer ds;
     ds.set_stream_compatibility_version(rules);
-    if (from_version == 0) {
+    if (fromVersion == 0) {
         {
             auto result = ds.write<bool>(true);
             if (!result)
@@ -111,19 +111,19 @@ NetElementTop<BaseNetElement>::write_net_state(std::uint64_t from_version,
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        return std::pair<ByteArray, std::uint64_t>{ds.take_data(), m_net_version.increment()};
+        return std::pair<ByteArray, std::uint64_t>{ds.take_data(), netVersion_.increment()};
     }
     {
         auto result = ds.write<bool>(false);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    auto written = BaseNetElement::write_net_delta(ds, from_version, rules);
+    auto written = BaseNetElement::write_net_delta(ds, fromVersion, rules);
     if (!written)
         return std::unexpected(std::move(written.error()));
     if (!*written)
-        return std::pair<ByteArray, std::uint64_t>{ByteArray(), m_net_version.current()};
-    return std::pair<ByteArray, std::uint64_t>{ds.take_data(), m_net_version.increment()};
+        return std::pair<ByteArray, std::uint64_t>{ByteArray(), netVersion_.current()};
+    return std::pair<ByteArray, std::uint64_t>{ds.take_data(), netVersion_.increment()};
 }
 
 template <std::derived_from<NetElement> BaseNetElement>
@@ -135,15 +135,15 @@ NetElementTop<BaseNetElement>::snapshot_net_state(NetCompatibilityRules rules) c
         return std::unexpected(std::move(result.error()));
     if (auto result = BaseNetElement::net_store(ds, rules); !result)
         return std::unexpected(std::move(result.error()));
-    return std::pair<ByteArray, std::uint64_t>{ds.take_data(), m_net_version.current()};
+    return std::pair<ByteArray, std::uint64_t>{ds.take_data(), netVersion_.current()};
 }
 
 template <std::derived_from<NetElement> BaseNetElement>
 [[nodiscard]] std::expected<void, StarException>
-NetElementTop<BaseNetElement>::read_net_state(ByteArray const& data, float interpolation_time,
+NetElementTop<BaseNetElement>::read_net_state(ByteArray const& data, float interpolationTime,
                                               NetCompatibilityRules rules) {
     if (data.empty())
-        return BaseNetElement::blank_net_delta(interpolation_time);
+        return BaseNetElement::blank_net_delta(interpolationTime);
     DataStreamReader ds(data.span());
     ds.set_stream_compatibility_version(rules);
     auto full = ds.read<bool>();
@@ -151,7 +151,7 @@ NetElementTop<BaseNetElement>::read_net_state(ByteArray const& data, float inter
         return std::unexpected(std::move(full.error()));
     if (*full)
         return BaseNetElement::net_load(ds, rules);
-    return BaseNetElement::read_net_delta(ds, interpolation_time, rules);
+    return BaseNetElement::read_net_delta(ds, interpolationTime, rules);
 }
 
 }  // namespace Star

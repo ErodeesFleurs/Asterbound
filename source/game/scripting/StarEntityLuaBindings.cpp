@@ -97,7 +97,7 @@ import star.world;
 
 module star.entity_lua_bindings;
 
-namespace Star::LuaBindings::EntityCallbacks {
+namespace Star::lua_bindings::EntityCallbacks {
 EntityId id(Entity const& entity);
 [[nodiscard]] std::expected<LuaTable, StarException> damageTeam(Entity const& entity,
                                                                 LuaEngine& engine);
@@ -107,11 +107,11 @@ EntityId id(Entity const& entity);
                                                                    EntityId entityId);
 [[nodiscard]] std::expected<bool, StarException> entityInSight(Entity const& entity,
                                                                EntityId entityId);
-}  // namespace Star::LuaBindings::EntityCallbacks
+}  // namespace Star::lua_bindings::EntityCallbacks
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> LuaBindings::makeEntityCallbacks(Entity const& entity) {
+std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Entity const& entity) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -184,12 +184,12 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeEntityCallbacks(Enti
     return callbacks;
 }
 
-EntityId LuaBindings::EntityCallbacks::id(Entity const& entity) {
+EntityId lua_bindings::EntityCallbacks::id(Entity const& entity) {
     return entity.entityId();
 }
 
 std::expected<LuaTable, StarException>
-LuaBindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine) {
+lua_bindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine) {
     auto table = engine.create_table();
     if (!table)
         return std::unexpected(std::move(table.error()));
@@ -204,8 +204,8 @@ LuaBindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine
     return table;
 }
 
-std::expected<bool, StarException> LuaBindings::EntityCallbacks::isValidTarget(Entity const& entity,
-                                                                               EntityId entityId) {
+std::expected<bool, StarException>
+lua_bindings::EntityCallbacks::isValidTarget(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -227,7 +227,7 @@ std::expected<bool, StarException> LuaBindings::EntityCallbacks::isValidTarget(E
 }
 
 std::expected<Vec2F, StarException>
-LuaBindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId entityId) {
+lua_bindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -237,8 +237,8 @@ LuaBindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId en
     return dist;
 }
 
-std::expected<bool, StarException> LuaBindings::EntityCallbacks::entityInSight(Entity const& entity,
-                                                                               EntityId entityId) {
+std::expected<bool, StarException>
+lua_bindings::EntityCallbacks::entityInSight(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));

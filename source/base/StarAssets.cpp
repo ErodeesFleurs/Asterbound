@@ -139,15 +139,15 @@ static std::optional<std::string_view> validate_base_path(std::string_view const
 
 [[nodiscard]] static std::expected<void, StarException>
 validate_path(AssetPath const& components, bool canContainSubPath, bool canContainDirectives) {
-    if (auto error = validate_base_path(components.base_path.utf8())) {
+    if (auto error = validate_base_path(components.basePath.utf8())) {
         std::array<std::pair<std::string_view, std::string_view>, 1> tags{
-            {{"path", components.base_path.utf8()}}};
+            {{"path", components.basePath.utf8()}}};
         auto text = Star::format_tags(*error, tags);
         if (!text)
             return std::unexpected(std::move(text.error()));
         return std::unexpected(AssetException(std::move(*text)));
     }
-    if (!canContainSubPath && components.sub_path)
+    if (!canContainSubPath && components.subPath)
         return std::unexpected(
             AssetException::format("Path '{}' cannot contain sub-path", components));
     if (!canContainDirectives && !components.directives.empty())
@@ -207,7 +207,7 @@ StarException Assets::with_asset_context(StarException error, String const& path
     auto const& current = *error.diagnostic_summary();
     bool addAsset = current.asset.empty();
     bool addOperation = current.operation.empty() && !operation.empty();
-    bool addProvider = current.asset_provider.empty() && (addAsset || current.asset == path.utf8());
+    bool addProvider = current.assetProvider.empty() && (addAsset || current.asset == path.utf8());
     if (!addAsset && !addOperation && !addProvider)
         return error;
     std::string provider;
@@ -236,7 +236,7 @@ StarException Assets::with_asset_context(StarException error, String const& path
         error = std::move(error).with_context(std::move(context));
     }
     if (!provider.empty())
-        summary.asset_provider = std::move(provider);
+        summary.assetProvider = std::move(provider);
     return std::move(error).with_summary(std::move(summary));
 }
 
@@ -244,7 +244,7 @@ StarException Assets::with_original_declaration(StarException error, String cons
                                                 std::string_view operation) const {
     auto original =
         with_asset_context(StarException("Original declaration", false), path, operation);
-    auto const& provider = original.diagnostic_summary()->asset_provider;
+    auto const& provider = original.diagnostic_summary()->assetProvider;
     if (!provider.empty()) {
         auto summary = *error.diagnostic_summary();
         summary.reason += "; first declaration provider: ";
@@ -315,7 +315,7 @@ lua_patch_failure(StarException error, String const& targetPath, String const& p
         if (changePatch) {
             summary.asset = targetPath.utf8();
             summary.patch = patchPath.utf8();
-            summary.patch_provider = provider;
+            summary.patchProvider = provider;
         }
         if (changeSource)
             add_summary_source(summary, patchBasePath.utf8(), provider);
@@ -440,13 +440,13 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
         std::string_view version =
             candidate.version ? std::string_view(candidate.version->utf8()) : std::string_view{};
         if (candidate.name && *candidate.name == "asterbound_base" &&
-            version != bundled_assets_version) {
+            version != BUNDLED_ASSETS_VERSION) {
             return std::unexpected(
                 AssetSourceException(Star::format("\n\nAsterbound bundled assets version "
                                                   "mismatch!\nAsterbound v{} requires "
                                                   "asterbound_base v{}, but the loaded assets are "
                                                   "v{}\n",
-                                                  product_version, bundled_assets_version, version),
+                                                  PRODUCT_VERSION, BUNDLED_ASSETS_VERSION, version),
                                      false));
         }
 
@@ -787,7 +787,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                                            auto summary = *error.diagnostic_summary();
                                            summary.kind = ExceptionSummaryKind::Resource;
                                            summary.asset = path.utf8();
-                                           summary.asset_provider = std::move(provider);
+                                           summary.assetProvider = std::move(provider);
                                            summary.operation = "Reading source asset bytes";
                                            return std::unexpected(
                                                std::move(error).with_summary(std::move(summary)));
@@ -838,7 +838,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         return callbacks;
     };
 
-    auto utilityCallbacks = LuaBindings::make_utility_callbacks(random, logger_, logMap);
+    auto utilityCallbacks = lua_bindings::make_utility_callbacks(random, logger_, logMap);
     if (!utilityCallbacks)
         return std::unexpected(std::move(utilityCallbacks.error()));
     auto pushedUtility = pushGlobalContext("sb", *utilityCallbacks);
@@ -1878,7 +1878,7 @@ std::expected<Assets::AssetId, StarException> Assets::prepare_queued_asset_(Asse
         !valid)
         return std::unexpected(std::move(valid.error()));
     if (type == AssetType::Json)
-        return AssetId{.type = type, .path = {std::move(components.base_path), {}, {}}};
+        return AssetId{.type = type, .path = {std::move(components.basePath), {}, {}}};
     return AssetId{.type = type, .path = std::move(components)};
 }
 
@@ -1905,7 +1905,7 @@ Assets::image_frames(String const& path) const {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    if (AssetPath::is_embedded(components.base_path)) {
+    if (AssetPath::is_embedded(components.basePath)) {
         auto image = get_asset_({.type = AssetType::Image, .path = std::move(components)});
         if (!image)
             return std::unexpected(std::move(image.error()));
@@ -1951,7 +1951,7 @@ std::expected<std::shared_ptr<Font const>, StarException> Assets::font(String co
 std::expected<std::shared_ptr<ByteArray const>, StarException>
 Assets::bytes(String const& path, bool allowRemote) const {
     auto components = AssetPath::split(path);
-    if (AssetPath::is_remote(components.base_path) && !allowRemote)
+    if (AssetPath::is_remote(components.basePath) && !allowRemote)
         return std::unexpected(
             AssetException("Reading embedded bytes requires explicit allowRemote permission"));
     if (auto valid = validate_path(components, false, false); !valid)
@@ -2036,7 +2036,7 @@ bool Assets::AssetId::operator==(AssetId const& assetId) const {
 }
 
 std::size_t Assets::AssetIdHash::operator()(AssetId const& id) const {
-    return hash_of(id.type, id.path.base_path, id.path.sub_path, id.path.directives);
+    return hash_of(id.type, id.path.basePath, id.path.subPath, id.path.directives);
 }
 
 bool Assets::JsonData::should_persist() const {
@@ -2691,7 +2691,7 @@ Assets::check_patch_array_(String const& path, std::shared_ptr<AssetSource> cons
                 }
             case Json::Type::Object:
                 {
-                    auto patched = JsonPatching::apply_operation(newResult, patch);
+                    auto patched = json_patching::apply_operation(newResult, patch);
                     if (!patched)
                         return std::unexpected(std::move(patched.error()));
                     newResult = std::move(*patched);
@@ -2755,7 +2755,7 @@ Assets::apply_json_patches_(Json const& input, String const& path,
     Json result = input;
     for (auto const& pair : patches) {
         auto patchAssetPath = AssetPath::split(pair.first);
-        auto& patchBasePath = patchAssetPath.base_path;
+        auto& patchBasePath = patchAssetPath.basePath;
         auto& patchSource = pair.second;
         auto patchStream = read_patch(*patchSource, patchBasePath, logger_);
         if (!patchStream)
@@ -2795,8 +2795,8 @@ Assets::apply_json_patches_(Json const& input, String const& path,
                 auto patchJson = input_utf8_json(bytes.begin(), bytes.end(), JsonParseType::Top);
                 if (!patchJson)
                     return std::unexpected(std::move(patchJson.error()));
-                if (patchAssetPath.sub_path) {
-                    auto selected = patchJson->query(*patchAssetPath.sub_path);
+                if (patchAssetPath.subPath) {
+                    auto selected = patchJson->query(*patchAssetPath.subPath);
                     if (!selected)
                         return std::unexpected(std::move(selected.error()));
                     *patchJson = std::move(*selected);
@@ -2861,7 +2861,7 @@ Assets::publish_post_(AssetId const& id, PostTask task,
     // Optional decompression failure retains the readable compressed original.
     std::expected<void, StarException> logged;
     if (!processed) {
-        auto error = resource_failure(std::move(processed.error()), id.path.base_path);
+        auto error = resource_failure(std::move(processed.error()), id.path.basePath);
         logged = logger_.error_exception(Star::format("Error post-processing asset: {}", id.path),
                                          ExceptionDiagnostic(error));
     } else {
@@ -2920,7 +2920,7 @@ Assets::load_asset_(AssetId const& id) const {
     if (task.epoch != loadEpoch_)
         return superseded_load();
     if (!loaded) {
-        loaded.error() = resource_failure(std::move(loaded.error()), id.path.base_path);
+        loaded.error() = resource_failure(std::move(loaded.error()), id.path.basePath);
         if (id.type == AssetType::Image && settings_.missingImage) {
             auto logged = logger_.error_exception(Star::format("Could not load image asset '{}', "
                                                                "using placeholder default.",
@@ -2980,13 +2980,13 @@ Assets::load_asset_(AssetId const& id) const {
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_json_(AssetPath const& path) const {
-    if (path.sub_path) {
-        auto top = load_asset_({.type = AssetType::Json, .path = {path.base_path, {}, {}}});
+    if (path.subPath) {
+        auto top = load_asset_({.type = AssetType::Json, .path = {path.basePath, {}, {}}});
         if (!top)
             return std::unexpected(std::move(top.error()));
         if (!*top)
             return std::shared_ptr<AssetData>{};
-        auto value = cached_data_ref<JsonData>(**top)->get().json.query(*path.sub_path);
+        auto value = cached_data_ref<JsonData>(**top)->get().json.query(*path.subPath);
         if (!value)
             return std::unexpected(
                 AssetException(Star::format("Could not read JSON value {}", path), value.error()));
@@ -2995,7 +2995,7 @@ Assets::load_json_(AssetPath const& path) const {
         return data;
     }
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-        auto value = read_json_(path.base_path);
+        auto value = read_json_(path.basePath);
         if (!value)
             return std::unexpected(
                 AssetException(Star::format("Could not read JSON asset {}", path), value.error()));
@@ -3011,7 +3011,7 @@ Assets::load_image_(AssetPath const& path) const {
         return std::unexpected(std::move(valid.error()));
     if (!path.directives.empty()) {
         auto loaded =
-            load_asset_({.type = AssetType::Image, .path = {path.base_path, path.sub_path, {}}});
+            load_asset_({.type = AssetType::Image, .path = {path.basePath, path.subPath, {}}});
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         if (!*loaded)
@@ -3058,8 +3058,8 @@ Assets::load_image_(AssetPath const& path) const {
             return data;
         });
     }
-    if (path.sub_path) {
-        auto loaded = load_asset_({.type = AssetType::Image, .path = {path.base_path, {}, {}}});
+    if (path.subPath) {
+        auto loaded = load_asset_({.type = AssetType::Image, .path = {path.basePath, {}, {}}});
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         if (!*loaded)
@@ -3069,10 +3069,10 @@ Assets::load_image_(AssetPath const& path) const {
             return std::unexpected(
                 AssetException::format("No associated frames file found for image '{}' while "
                                        "resolving image frame '{}'",
-                                       path.base_path, path));
-        if (auto alias = source.frames->aliases.find_ref(*path.sub_path)) {
-            auto target = load_asset_({.type = AssetType::Image,
-                                       .path = {path.base_path, alias->get(), path.directives}});
+                                       path.basePath, path));
+        if (auto alias = source.frames->aliases.find_ref(*path.subPath)) {
+            auto target = load_asset_(
+                {.type = AssetType::Image, .path = {path.basePath, alias->get(), path.directives}});
             if (!target)
                 return std::unexpected(std::move(target.error()));
             if (!*target)
@@ -3082,10 +3082,10 @@ Assets::load_image_(AssetPath const& path) const {
             data->alias = true;
             return data;
         }
-        auto frame = source.frames->frames.find_ref(*path.sub_path);
+        auto frame = source.frames->frames.find_ref(*path.subPath);
         if (!frame)
             return std::unexpected(
-                AssetException(Star::format("No such frame {} in frames spec {}", *path.sub_path,
+                AssetException(Star::format("No such frame {} in frames spec {}", *path.subPath,
                                             source.frames->framesFile)));
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
             auto image =
@@ -3099,9 +3099,9 @@ Assets::load_image_(AssetPath const& path) const {
             return data;
         });
     }
-    if (AssetPath::is_embedded(path.base_path)) {
+    if (AssetPath::is_embedded(path.basePath)) {
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
+            auto embedded = read_embedded(path.basePath, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary &&
@@ -3112,7 +3112,7 @@ Assets::load_image_(AssetPath const& path) const {
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto size = std::get<0>(*metadata);
-            if (std::uint64_t(size[0]) * size[1] > max_embedded_data_size / 4)
+            if (std::uint64_t(size[0]) * size[1] > MAX_EMBEDDED_DATA_SIZE / 4)
                 return std::unexpected(
                     AssetException("Embedded PNG exceeds the 64 MiB decoded pixel limit"));
             auto rewound = device.seek(0);
@@ -3125,16 +3125,16 @@ Assets::load_image_(AssetPath const& path) const {
             data->image = std::make_shared<Image>(std::move(*image));
             std::optional<Json> frameConfig;
             String frameName;
-            if (std::holds_alternative<ExternalFramesPath>(embedded->frame_source)) {
-                frameName = std::move(std::get<ExternalFramesPath>(embedded->frame_source).path);
+            if (std::holds_alternative<ExternalFramesPath>(embedded->frameSource)) {
+                frameName = std::move(std::get<ExternalFramesPath>(embedded->frameSource).path);
                 auto frames = json(frameName);
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
                 frameConfig = std::move(*frames);
-            } else if (std::holds_alternative<EmbeddedFramesPath>(embedded->frame_source)) {
+            } else if (std::holds_alternative<EmbeddedFramesPath>(embedded->frameSource)) {
                 frameName = "<embedded frames>";
                 auto frames =
-                    read_embedded(std::get<EmbeddedFramesPath>(embedded->frame_source).path,
+                    read_embedded(std::get<EmbeddedFramesPath>(embedded->frameSource).path,
                                   settings_.allowRemoteAssets);
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
@@ -3152,10 +3152,10 @@ Assets::load_image_(AssetPath const& path) const {
             return data;
         });
     }
-    auto image = unlock_during_([&]() { return read_image_(path.base_path); });
+    auto image = unlock_during_([&]() { return read_image_(path.basePath); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto frames = best_frames_specification_(path.base_path);
+    auto frames = best_frames_specification_(path.basePath);
     if (!frames)
         return std::unexpected(std::move(frames.error()));
     auto data = std::make_shared<ImageData>();
@@ -3168,9 +3168,9 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_audio_(AssetPath const& path) const {
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         auto device = [&]() -> std::expected<std::shared_ptr<IODevice>, StarException> {
-            if (!AssetPath::is_embedded(path.base_path))
-                return open_(path.base_path);
-            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
+            if (!AssetPath::is_embedded(path.basePath))
+                return open_(path.basePath);
+            auto embedded = read_embedded(path.basePath, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary)
@@ -3179,7 +3179,7 @@ Assets::load_audio_(AssetPath const& path) const {
         }();
         if (!device)
             return std::unexpected(std::move(device.error()));
-        auto audio = Audio::create(std::move(*device), path.base_path);
+        auto audio = Audio::create(std::move(*device), path.basePath);
         if (!audio)
             return std::unexpected(std::move(audio.error()));
         auto data = std::make_shared<AudioData>();
@@ -3193,9 +3193,9 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_font_(AssetPath const& path) const {
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         auto bytes = [&]() -> std::expected<ByteArray, StarException> {
-            if (!AssetPath::is_embedded(path.base_path))
-                return read_(path.base_path);
-            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
+            if (!AssetPath::is_embedded(path.basePath))
+                return read_(path.basePath);
+            auto embedded = read_embedded(path.basePath, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary)
@@ -3216,7 +3216,7 @@ Assets::load_font_(AssetPath const& path) const {
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_bytes_(AssetPath const& path) const {
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-        auto bytes = read_(path.base_path);
+        auto bytes = read_(path.basePath);
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
         auto data = std::make_shared<BytesData>();

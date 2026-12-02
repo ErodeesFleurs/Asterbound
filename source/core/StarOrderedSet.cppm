@@ -41,12 +41,12 @@ public:
     OrderedSetWrapper() = default;
 
     explicit OrderedSetWrapper(allocator_type const& alloc)
-        : m_order(make_order(alloc)),
-          m_map(typename MapType::allocator_type(alloc)) {}
+        : order_(make_order_(alloc)),
+          map_(typename MapType::allocator_type(alloc)) {}
 
     explicit OrderedSetWrapper(Args const&... policies, allocator_type const& alloc = {})
-        : m_order(make_order(alloc)),
-          m_map(make_map(alloc, policies...)) {}
+        : order_(make_order_(alloc)),
+          map_(make_map_(alloc, policies...)) {}
 
     OrderedSetWrapper(OrderedSetWrapper const& set)
     requires std::is_constructible_v<value_type, value_type const&>
@@ -55,9 +55,9 @@ public:
 
     OrderedSetWrapper(OrderedSetWrapper const& set, allocator_type const& alloc)
     requires std::is_constructible_v<value_type, value_type const&>
-        : m_order(make_order(alloc)),
-          m_map(empty_map(set.m_map, alloc)) {
-        reserve_index(set.size());
+        : order_(make_order_(alloc)),
+          map_(empty_map_(set.map_, alloc)) {
+        reserve_index_(set.size());
         for (auto const& value : set)
             emplace(value);
     }
@@ -65,16 +65,16 @@ public:
     OrderedSetWrapper(OrderedSetWrapper&&) = default;
 
     OrderedSetWrapper(OrderedSetWrapper&& set, allocator_type const& alloc)
-        : m_order(make_order(alloc)),
-          m_map(move_map(set, alloc)) {
+        : order_(make_order_(alloc)),
+          map_(move_map_(set, alloc)) {
         if (alloc == set.get_allocator()) {
-            m_order.splice(m_order.end(), set.m_order);
+            order_.splice(order_.end(), set.order_);
         } else {
             // The old index must stop observing keys before any key is moved.
-            set.m_map.clear();
-            for (auto& value : set.m_order)
-                add(transfer_reference(value));
-            set.m_order.clear();
+            set.map_.clear();
+            for (auto& value : set.order_)
+                add(transfer_reference_(value));
+            set.order_.clear();
         }
     }
 
@@ -82,9 +82,9 @@ public:
     requires std::is_constructible_v<value_type, std::iter_reference_t<Iterator>>
     OrderedSetWrapper(Iterator first, Sentinel last, allocator_type const& alloc = {})
         : OrderedSetWrapper(alloc) {
-        reserve_index(first, last);
+        reserve_index_(first, last);
         for (; first != last; ++first)
-            insert_reference(*first);
+            insert_reference_(*first);
     }
 
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel = Iterator>
@@ -92,16 +92,16 @@ public:
     OrderedSetWrapper(Iterator first, Sentinel last, Args const&... policies,
                       allocator_type const& alloc = {})
         : OrderedSetWrapper(policies..., alloc) {
-        reserve_index(first, last);
+        reserve_index_(first, last);
         for (; first != last; ++first)
-            insert_reference(*first);
+            insert_reference_(*first);
     }
 
     template <typename Range>
     requires ordered_set_source<Range, value_type>
     OrderedSetWrapper(std::from_range_t, Range&& range, allocator_type const& alloc = {})
         : OrderedSetWrapper(alloc) {
-        reserve_index(range);
+        reserve_index_(range);
         insert_range(std::forward<Range>(range));
     }
 
@@ -110,7 +110,7 @@ public:
     OrderedSetWrapper(std::from_range_t, Range&& range, Args const&... policies,
                       allocator_type const& alloc = {})
         : OrderedSetWrapper(policies..., alloc) {
-        reserve_index(range);
+        reserve_index_(range);
         insert_range(std::forward<Range>(range));
     }
 
@@ -137,7 +137,7 @@ public:
             if constexpr (std::allocator_traits<
                               allocator_type>::propagate_on_container_copy_assignment::value)
                 alloc = set.get_allocator();
-            adopt(OrderedSetWrapper(set, alloc));
+            adopt_(OrderedSetWrapper(set, alloc));
         }
         return *this;
     }
@@ -146,30 +146,30 @@ public:
         if (this != &set) {
             if constexpr (std::allocator_traits<
                               allocator_type>::propagate_on_container_move_assignment::value)
-                adopt(OrderedSetWrapper(std::move(set)));
+                adopt_(OrderedSetWrapper(std::move(set)));
             else
-                adopt(OrderedSetWrapper(std::move(set), get_allocator()));
+                adopt_(OrderedSetWrapper(std::move(set), get_allocator()));
         }
         return *this;
     }
 
     allocator_type get_allocator() const {
-        return allocator_type(m_order.get_allocator());
+        return allocator_type(order_.get_allocator());
     }
     auto key_comp() const
     requires requires(MapType const& map) { map.key_comp(); }
     {
-        return m_map.key_comp();
+        return map_.key_comp();
     }
     auto hash_function() const
     requires requires(MapType const& map) { map.hash_function(); }
     {
-        return m_map.hash_function();
+        return map_.hash_function();
     }
     auto key_eq() const
     requires requires(MapType const& map) { map.key_eq(); }
     {
-        return m_map.key_eq();
+        return map_.key_eq();
     }
 
     // Owning, insertion-order snapshot: do not replace with a borrowed range.
@@ -190,30 +190,30 @@ public:
     auto value_view() const&& = delete;
 
     bool contains(value_type const& value) const {
-        return m_map.find(value) != m_map.end();
+        return map_.find(value) != map_.end();
     }
 
     std::pair<iterator, bool> insert(value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return insert_value(value, m_order.end());
+        return insert_value_(value, order_.end());
     }
 
     std::pair<iterator, bool> insert(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return insert_value(std::move(value), m_order.end());
+        return insert_value_(std::move(value), order_.end());
     }
 
     template <typename... Parameters>
     requires std::is_constructible_v<value_type, Parameters...>
     std::pair<iterator, bool> emplace(Parameters&&... parameters) {
-        auto node = m_order.emplace(m_order.end(), std::forward<Parameters>(parameters)...);
+        auto node = order_.emplace(order_.end(), std::forward<Parameters>(parameters)...);
         auto [position, inserted] =
-            m_map.insert(typename MapType::value_type(const_reference(*node), node));
+            map_.insert(typename MapType::value_type(const_reference(*node), node));
         if (!inserted) {
             auto existing = position->second;
-            m_order.erase(node);
+            order_.erase(node);
             return {existing, false};
         }
         return {node, true};
@@ -236,20 +236,20 @@ public:
         // value may be a reference to the very node being erased.
         value_type owned(value);
         bool replaced = remove(value);
-        emplace(transfer_reference(owned));
+        emplace(transfer_reference_(owned));
         return replaced;
     }
 
     bool replace(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        auto position = m_map.find(value);
-        auto node = position == m_map.end() ? m_order.end() : position->second;
+        auto position = map_.find(value);
+        auto node = position == map_.end() ? order_.end() : position->second;
         value_type owned(std::move(value));
-        bool replaced = position != m_map.end();
+        bool replaced = position != map_.end();
         if (replaced) {
-            m_map.erase(position);
-            m_order.erase(node);
+            map_.erase(position);
+            order_.erase(node);
         }
         emplace(std::move(owned));
         return replaced;
@@ -258,22 +258,22 @@ public:
     bool add_back(value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return add_position(value, false);
+        return add_position_(value, false);
     }
     bool add_back(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return add_position(std::move(value), false);
+        return add_position_(std::move(value), false);
     }
     bool add_front(value_type const& value)
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        return add_position(value, true);
+        return add_position_(value, true);
     }
     bool add_front(value_type&& value)
     requires std::is_constructible_v<value_type, value_type&&>
     {
-        return add_position(std::move(value), true);
+        return add_position_(std::move(value), true);
     }
 
     template <typename Range>
@@ -290,7 +290,7 @@ public:
         // Opaque callback-produced borrowing and single-pass sources must not
         // overlap this set.
         if constexpr (std::ranges::forward_range<Range>) {
-            if (it != end && iterator_aliases(it)) {
+            if (it != end && iterator_aliases_(it)) {
                 List<value_type> snapshot;
                 if constexpr (std::ranges::sized_range<Range>)
                     snapshot.reserve(std::ranges::size(range));
@@ -301,36 +301,36 @@ public:
                         snapshot.emplace_back(*it);
                 }
                 for (auto& value : snapshot)
-                    insert_reference(transfer_reference(value));
+                    insert_reference_(transfer_reference_(value));
                 return;
             }
         }
         for (; it != end; ++it) {
             if constexpr (std::is_rvalue_reference_v<Range&&>)
-                insert_reference(std::ranges::iter_move(it));
+                insert_reference_(std::ranges::iter_move(it));
             else
-                insert_reference(*it);
+                insert_reference_(*it);
         }
     }
 
     iterator move_to_front(iterator position) {
-        m_order.splice(m_order.begin(), m_order, position);
-        return m_order.begin();
+        order_.splice(order_.begin(), order_, position);
+        return order_.begin();
     }
 
     iterator move_to_back(iterator position) {
-        if (std::next(position) != m_order.end())
-            m_order.splice(m_order.end(), m_order, position);
+        if (std::next(position) != order_.end())
+            order_.splice(order_.end(), order_, position);
         return position;
     }
 
     bool remove(value_type const& value) {
-        auto position = m_map.find(value);
-        if (position == m_map.end())
+        auto position = map_.find(value);
+        if (position == map_.end())
             return false;
         auto node = position->second;
-        m_map.erase(position);
-        m_order.erase(node);
+        map_.erase(position);
+        order_.erase(node);
         return true;
     }
 
@@ -347,11 +347,11 @@ public:
         }
         // Eagerly capture unique live nodes, not lazy borrowed values. This also
         // supports move-only keys and repeated references in aliased views.
-        auto selected = empty_map(m_map, get_allocator());
+        auto selected = empty_map_(map_, get_allocator());
         List<iterator> nodes;
         for (auto&& value : range) {
-            auto found = m_map.find(value);
-            if (found != m_map.end()) {
+            auto found = map_.find(value);
+            if (found != map_.end()) {
                 auto node = found->second;
                 if (selected.insert(typename MapType::value_type(const_reference(*node), node))
                         .second)
@@ -364,8 +364,8 @@ public:
     }
 
     void clear() {
-        m_map.clear();
-        m_order.clear();
+        map_.clear();
+        order_.clear();
     }
 
     [[nodiscard]] std::expected<const_reference, StarException> first() const& {
@@ -407,7 +407,7 @@ public:
         if (empty())
             return std::unexpected(
                 SetException("OrderedSet::take_first() called on empty OrderedSet"));
-        return take_node(m_order.begin());
+        return take_node_(order_.begin());
     }
 
     [[nodiscard]] std::expected<value_type, StarException> take_last()
@@ -417,7 +417,7 @@ public:
         if (empty())
             return std::unexpected(
                 SetException("OrderedSet::take_last() called on empty OrderedSet"));
-        return take_node(std::prev(m_order.end()));
+        return take_node_(std::prev(order_.end()));
     }
 
     template <typename Compare>
@@ -425,7 +425,7 @@ public:
         static_cast<bool>(std::invoke(compare, left, right));
     }
     void sort(Compare&& compare) {
-        m_order.sort([&](auto const& left, auto const& right) {
+        order_.sort([&](auto const& left, auto const& right) {
             return static_cast<bool>(std::invoke(compare, left, right));
         });
     }
@@ -439,27 +439,27 @@ public:
     }
 
     bool empty() const {
-        return m_order.empty();
+        return order_.empty();
     }
     std::size_t size() const {
-        return m_order.size();
+        return order_.size();
     }
     const_iterator begin() const {
-        return m_order.begin();
+        return order_.begin();
     }
     const_iterator end() const {
-        return m_order.end();
+        return order_.end();
     }
     const_reverse_iterator rbegin() const {
-        return m_order.rbegin();
+        return order_.rbegin();
     }
     const_reverse_iterator rend() const {
-        return m_order.rend();
+        return order_.rend();
     }
 
     std::optional<std::size_t> index_of(value_type const& value) const {
-        auto position = m_map.find(value);
-        if (position == m_map.end())
+        auto position = map_.find(value);
+        if (position == map_.end())
             return {};
         return std::distance(begin(), position->second);
     }
@@ -475,7 +475,7 @@ public:
     OrderedSetWrapper intersection(OrderedSetWrapper const& set) const
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        auto result = empty_like();
+        auto result = empty_like_();
         for (auto const& value : set) {
             if (contains(value))
                 result.add(value);
@@ -486,7 +486,7 @@ public:
     OrderedSetWrapper difference(OrderedSetWrapper const& set) const
     requires std::is_constructible_v<value_type, value_type const&>
     {
-        auto result = empty_like();
+        auto result = empty_like_();
         for (auto const& value : *this) {
             if (!set.contains(value))
                 result.add(value);
@@ -494,74 +494,74 @@ public:
         return result;
     }
 private:
-    void reserve_index(std::size_t count) {
-        if constexpr (requires { m_map.reserve(count); })
-            m_map.reserve(count);
+    void reserve_index_(std::size_t count) {
+        if constexpr (requires { map_.reserve(count); })
+            map_.reserve(count);
     }
 
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
-    void reserve_index(Iterator const& first, Sentinel const& last) {
-        if constexpr (requires { m_map.reserve(std::size_t{}); }) {
+    void reserve_index_(Iterator const& first, Sentinel const& last) {
+        if constexpr (requires { map_.reserve(std::size_t{}); }) {
             if constexpr (std::sized_sentinel_for<Sentinel, Iterator>)
-                reserve_index(static_cast<std::size_t>(last - first));
+                reserve_index_(static_cast<std::size_t>(last - first));
             else if constexpr (std::forward_iterator<Iterator>)
-                reserve_index(static_cast<std::size_t>(std::ranges::distance(first, last)));
+                reserve_index_(static_cast<std::size_t>(std::ranges::distance(first, last)));
         }
     }
 
     template <std::ranges::input_range Range>
-    void reserve_index(Range& range) {
-        if constexpr (requires { m_map.reserve(std::size_t{}); }) {
+    void reserve_index_(Range& range) {
+        if constexpr (requires { map_.reserve(std::size_t{}); }) {
             if constexpr (std::ranges::sized_range<Range>)
-                reserve_index(std::ranges::size(range));
+                reserve_index_(std::ranges::size(range));
             else if constexpr (std::ranges::forward_range<Range>)
-                reserve_index(std::ranges::begin(range), std::ranges::end(range));
+                reserve_index_(std::ranges::begin(range), std::ranges::end(range));
         }
     }
 
-    static OrderType make_order(allocator_type const& alloc) {
+    static OrderType make_order_(allocator_type const& alloc) {
         return OrderType(std::list<value_type, typename OrderType::allocator_type>(
             typename OrderType::allocator_type(alloc)));
     }
 
-    static MapType make_map(allocator_type const& alloc, Args const&... policies) {
+    static MapType make_map_(allocator_type const& alloc, Args const&... policies) {
         if constexpr (requires(MapType const& map) { map.key_comp(); })
             return MapType(policies..., typename MapType::allocator_type(alloc));
         else
             return MapType(0, policies..., typename MapType::allocator_type(alloc));
     }
 
-    static MapType empty_map(MapType const& map, allocator_type const& alloc) {
+    static MapType empty_map_(MapType const& map, allocator_type const& alloc) {
         if constexpr (requires { map.key_comp(); })
-            return make_map(alloc, map.key_comp());
+            return make_map_(alloc, map.key_comp());
         else
-            return make_map(alloc, map.hash_function(), map.key_eq());
+            return make_map_(alloc, map.hash_function(), map.key_eq());
     }
 
-    static MapType move_map(OrderedSetWrapper& set, allocator_type const& alloc) {
+    static MapType move_map_(OrderedSetWrapper& set, allocator_type const& alloc) {
         if (alloc == set.get_allocator())
-            return MapType(std::move(set.m_map), typename MapType::allocator_type(alloc));
-        return empty_map(set.m_map, alloc);
+            return MapType(std::move(set.map_), typename MapType::allocator_type(alloc));
+        return empty_map_(set.map_, alloc);
     }
 
-    OrderedSetWrapper empty_like() const {
-        if constexpr (requires { m_map.key_comp(); })
-            return OrderedSetWrapper(m_map.key_comp(), get_allocator());
+    OrderedSetWrapper empty_like_() const {
+        if constexpr (requires { map_.key_comp(); })
+            return OrderedSetWrapper(map_.key_comp(), get_allocator());
         else
-            return OrderedSetWrapper(m_map.hash_function(), m_map.key_eq(), get_allocator());
+            return OrderedSetWrapper(map_.hash_function(), map_.key_eq(), get_allocator());
     }
 
-    void adopt(OrderedSetWrapper&& replacement) {
+    void adopt_(OrderedSetWrapper&& replacement) {
         // Reconstruct members rather than assigning containers: allocator copy and
         // move propagation traits need not agree, even after rebinding.
-        std::destroy_at(std::addressof(m_map));
-        std::destroy_at(std::addressof(m_order));
-        std::construct_at(std::addressof(m_order), std::move(replacement.m_order));
-        std::construct_at(std::addressof(m_map), std::move(replacement.m_map));
+        std::destroy_at(std::addressof(map_));
+        std::destroy_at(std::addressof(order_));
+        std::construct_at(std::addressof(order_), std::move(replacement.order_));
+        std::construct_at(std::addressof(map_), std::move(replacement.map_));
     }
 
     template <typename Iterator>
-    bool iterator_aliases(Iterator const& position) const {
+    bool iterator_aliases_(Iterator const& position) const {
         if constexpr (std::same_as<Iterator, iterator> ||
                       std::same_as<Iterator, typename OrderType::iterator>) {
             for (auto node = begin(); node != end(); ++node) {
@@ -572,25 +572,25 @@ private:
         } else if constexpr (requires { position.base(); }) {
             using Base = std::remove_cvref_t<decltype(position.base())>;
             if constexpr (std::input_or_output_iterator<Base> && !std::same_as<Base, Iterator>)
-                return iterator_aliases(position.base());
+                return iterator_aliases_(position.base());
         }
         return false;
     }
 
     template <typename T>
-    std::pair<iterator, bool> insert_value(T&& value, iterator position) {
-        auto found = m_map.find(value);
-        if (found != m_map.end())
+    std::pair<iterator, bool> insert_value_(T&& value, iterator position) {
+        auto found = map_.find(value);
+        if (found != map_.end())
             return {found->second, false};
-        auto node = m_order.emplace(position, std::forward<T>(value));
-        m_map.insert(typename MapType::value_type(const_reference(*node), node));
+        auto node = order_.emplace(position, std::forward<T>(value));
+        map_.insert(typename MapType::value_type(const_reference(*node), node));
         return {node, true};
     }
 
     template <typename T>
-    bool add_position(T&& value, bool front) {
+    bool add_position_(T&& value, bool front) {
         auto [node, inserted] =
-            insert_value(std::forward<T>(value), front ? m_order.begin() : m_order.end());
+            insert_value_(std::forward<T>(value), front ? order_.begin() : order_.end());
         if (!inserted) {
             if (front)
                 move_to_front(node);
@@ -600,7 +600,7 @@ private:
         return inserted;
     }
 
-    static decltype(auto) transfer_reference(value_type& value) {
+    static decltype(auto) transfer_reference_(value_type& value) {
         if constexpr (std::is_constructible_v<value_type, value_type&&>)
             return std::move(value);
         else
@@ -608,22 +608,22 @@ private:
     }
 
     template <typename T>
-    std::pair<iterator, bool> insert_reference(T&& value) {
+    std::pair<iterator, bool> insert_reference_(T&& value) {
         if constexpr (std::same_as<std::remove_cvref_t<T>, value_type>)
             return insert(std::forward<T>(value));
         else
             return emplace(std::forward<T>(value));
     }
 
-    std::expected<value_type, StarException> take_node(typename OrderType::iterator node) {
-        m_map.erase(const_reference(*node));
-        std::expected<value_type, StarException> result(std::in_place, transfer_reference(*node));
-        m_order.erase(node);
+    std::expected<value_type, StarException> take_node_(typename OrderType::iterator node) {
+        map_.erase(const_reference(*node));
+        std::expected<value_type, StarException> result(std::in_place, transfer_reference_(*node));
+        order_.erase(node);
         return result;
     }
 
-    OrderType m_order;
-    MapType m_map;
+    OrderType order_;
+    MapType map_;
 };
 
 template <typename Value, typename Compare = std::less<Value>,
@@ -635,7 +635,7 @@ template <typename Value, typename Hash = Star::ValueHash<Value>,
 using OrderedHashSet = OrderedSetWrapper<FlatHashMap, Value, Allocator, Hash, Equals>;
 
 template <template <typename...> class Map, typename Value, typename Allocator, typename... Args>
-requires std::same_as<optional_diagnostic_result<Value>, void>
+requires std::same_as<OptionalDiagnosticResult<Value>, void>
 void write_text(TextBuffer& output, OrderedSetWrapper<Map, Value, Allocator, Args...> const& set) {
     output.push_back('(');
     for (auto position = set.begin(); position != set.end(); ++position) {
@@ -647,7 +647,7 @@ void write_text(TextBuffer& output, OrderedSetWrapper<Map, Value, Allocator, Arg
 }
 
 template <template <typename...> class Map, typename Value, typename Allocator, typename... Args>
-requires std::same_as<optional_diagnostic_result<Value>, std::expected<void, StarException>>
+requires std::same_as<OptionalDiagnosticResult<Value>, std::expected<void, StarException>>
 [[nodiscard]] std::expected<void, StarException>
 write_text(TextBuffer& output, OrderedSetWrapper<Map, Value, Allocator, Args...> const& set) {
     output.push_back('(');

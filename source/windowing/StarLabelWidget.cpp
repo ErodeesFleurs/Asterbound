@@ -81,7 +81,7 @@ LabelWidget::create(GuiContext& context, String text, Color const& color,
     widget->m_style = std::move(*style);
     widget->m_style.color = color.to_rgba();
     if (lineSpacing)
-        widget->m_style.line_spacing = *lineSpacing;
+        widget->m_style.lineSpacing = *lineSpacing;
     auto result = widget->setText(std::move(text));
     if (!result)
         return std::unexpected(std::move(result.error()));
@@ -102,7 +102,7 @@ std::expected<void, StarException> LabelWidget::setText(String newText) {
 }
 
 std::expected<void, StarException> LabelWidget::setFontSize(int fontSize) {
-    m_style.font_size = fontSize;
+    m_style.fontSize = fontSize;
     return updateTextRegion();
 }
 
@@ -132,7 +132,7 @@ std::expected<void, StarException> LabelWidget::setWrapWidth(std::optional<unsig
 }
 
 std::expected<void, StarException> LabelWidget::setLineSpacing(std::optional<float> lineSpacing) {
-    m_style.line_spacing = lineSpacing.value_or(default_line_spacing);
+    m_style.lineSpacing = lineSpacing.value_or(DEFAULT_LINE_SPACING);
     return updateTextRegion();
 }
 

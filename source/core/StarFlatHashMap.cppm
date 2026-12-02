@@ -36,7 +36,7 @@ public:
     using value_type = std::pair<key_type const, mapped_type>;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
-    using hasher = Hash;
+    using hasher = Hash;  // NOLINT(readability-identifier-naming): Unordered container alias.
     using key_equal = Equals;
     using allocator_type = Allocator;
     // References bind the genuine mutable-key storage without pretending it is
@@ -113,48 +113,47 @@ public:
     };
 
     FlatHashMap();
-    explicit FlatHashMap(std::size_t bucket_count, hasher const& hash = hasher(),
+    explicit FlatHashMap(std::size_t bucketCount, hasher const& hash = hasher(),
                          key_equal const& equal = key_equal(),
                          allocator_type const& alloc = allocator_type());
-    FlatHashMap(std::size_t bucket_count, allocator_type const& alloc);
-    FlatHashMap(std::size_t bucket_count, hasher const& hash, allocator_type const& alloc);
+    FlatHashMap(std::size_t bucketCount, allocator_type const& alloc);
+    FlatHashMap(std::size_t bucketCount, hasher const& hash, allocator_type const& alloc);
     explicit FlatHashMap(allocator_type const& alloc);
 
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
-    FlatHashMap(InputIt first, Sentinel last, std::size_t bucket_count = 0,
+    FlatHashMap(InputIt first, Sentinel last, std::size_t bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type());
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
-    FlatHashMap(InputIt first, Sentinel last, std::size_t bucket_count,
-                allocator_type const& alloc);
+    FlatHashMap(InputIt first, Sentinel last, std::size_t bucketCount, allocator_type const& alloc);
     template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel = InputIt>
     requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
-    FlatHashMap(InputIt first, Sentinel last, std::size_t bucket_count, hasher const& hash,
+    FlatHashMap(InputIt first, Sentinel last, std::size_t bucketCount, hasher const& hash,
                 allocator_type const& alloc);
 
     template <std::ranges::input_range Range>
     requires flat_map_value_constructible<Key, Mapped, std::ranges::range_reference_t<Range>>
-    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucket_count = 0,
+    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type())
-        : FlatHashMap(bucket_count, hash, equal, alloc) {
+        : FlatHashMap(bucketCount, hash, equal, alloc) {
         if constexpr (std::ranges::sized_range<Range>)
-            m_table.reserve(std::ranges::size(range));
+            table_.reserve(std::ranges::size(range));
         insert_range(std::forward<Range>(range));
     }
     template <std::ranges::input_range Range>
     requires flat_map_value_constructible<Key, Mapped, std::ranges::range_reference_t<Range>>
-    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucket_count,
+    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucketCount,
                 allocator_type const& alloc)
-        : FlatHashMap(std::from_range, std::forward<Range>(range), bucket_count, hasher(),
+        : FlatHashMap(std::from_range, std::forward<Range>(range), bucketCount, hasher(),
                       key_equal(), alloc) {}
     template <std::ranges::input_range Range>
     requires flat_map_value_constructible<Key, Mapped, std::ranges::range_reference_t<Range>>
-    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucket_count, hasher const& hash,
+    FlatHashMap(std::from_range_t, Range&& range, std::size_t bucketCount, hasher const& hash,
                 allocator_type const& alloc)
-        : FlatHashMap(std::from_range, std::forward<Range>(range), bucket_count, hash, key_equal(),
+        : FlatHashMap(std::from_range, std::forward<Range>(range), bucketCount, hash, key_equal(),
                       alloc) {}
 
     FlatHashMap(FlatHashMap const& other);
@@ -162,13 +161,13 @@ public:
     FlatHashMap(FlatHashMap&& other);
     FlatHashMap(FlatHashMap&& other, allocator_type const& alloc);
 
-    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucket_count = 0,
+    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucketCount = 0,
                 hasher const& hash = hasher(), key_equal const& equal = key_equal(),
                 allocator_type const& alloc = allocator_type());
-    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucket_count,
+    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucketCount,
                 allocator_type const& alloc);
-    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucket_count,
-                hasher const& hash, allocator_type const& alloc);
+    FlatHashMap(std::initializer_list<value_type> init, std::size_t bucketCount, hasher const& hash,
+                allocator_type const& alloc);
 
     FlatHashMap& operator=(FlatHashMap const& other);
     FlatHashMap& operator=(FlatHashMap&& other);
@@ -215,7 +214,7 @@ public:
              std::same_as<std::remove_cvref_t<KeyArg>, key_type> &&
              std::convertible_to<KeyArg &&, key_type const&>)
     std::pair<iterator, bool> emplace(KeyArg&& key, ValueArg&& value) {
-        auto result = m_table.insert_with(key, [&] {
+        auto result = table_.insert_with(key, [&] {
             return TableValue(std::forward<KeyArg>(key), std::forward<ValueArg>(value));
         });
         return {iterator{result.first}, result.second};
@@ -228,7 +227,7 @@ public:
     requires(flat_value_constructible<key_type, key_type const&> &&
              flat_value_constructible<mapped_type, Args && ...>)
     std::pair<iterator, bool> try_emplace(key_type const& key, Args&&... args) {
-        auto result = m_table.insert_with(key, [&] {
+        auto result = table_.insert_with(key, [&] {
             return TableValue(std::piecewise_construct, std::forward_as_tuple(key),
                               std::forward_as_tuple(std::forward<Args>(args)...));
         });
@@ -239,7 +238,7 @@ public:
     requires(flat_value_constructible<key_type, key_type &&> &&
              flat_value_constructible<mapped_type, Args && ...>)
     std::pair<iterator, bool> try_emplace(key_type&& key, Args&&... args) {
-        auto result = m_table.insert_with(key, [&] {
+        auto result = table_.insert_with(key, [&] {
             return TableValue(std::piecewise_construct, std::forward_as_tuple(std::move(key)),
                               std::forward_as_tuple(std::forward<Args>(args)...));
         });
@@ -287,32 +286,32 @@ public:
     template <typename LookupKey>
     requires transparent_hash_lookup<hasher, key_equal, key_type, LookupKey>
     const_iterator find(LookupKey const& key) const {
-        return const_iterator{m_table.find(key)};
+        return const_iterator{table_.find(key)};
     }
 
     template <typename LookupKey>
     requires transparent_hash_lookup<hasher, key_equal, key_type, LookupKey>
     iterator find(LookupKey const& key) {
-        return iterator{m_table.find(key)};
+        return iterator{table_.find(key)};
     }
     std::pair<iterator, iterator> equal_range(key_type const& key);
     std::pair<const_iterator, const_iterator> equal_range(key_type const& key) const;
 
     void reserve(std::size_t capacity);
     hasher hash_function() const noexcept(std::is_nothrow_copy_constructible_v<hasher>) {
-        return m_table.hash_function();
+        return table_.hash_function();
     }
     key_equal key_eq() const noexcept(std::is_nothrow_copy_constructible_v<key_equal>) {
-        return m_table.key_eq();
+        return table_.key_eq();
     }
     allocator_type get_allocator() const noexcept {
-        return m_table.get_allocator();
+        return table_.get_allocator();
     }
 
     bool operator==(FlatHashMap const& rhs) const;
     bool operator!=(FlatHashMap const& rhs) const;
 private:
-    Table m_table;
+    Table table_;
 };
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
@@ -405,22 +404,22 @@ template <typename Key, typename Mapped, typename Hash, typename Equals, typenam
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap() : FlatHashMap(0) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
-FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucket_count,
+FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucketCount,
                                                                hasher const& hash,
                                                                key_equal const& equal,
                                                                allocator_type const& alloc)
-    : m_table(bucket_count, GetKey(), hash, equal, alloc) {}
+    : table_(bucketCount, GetKey(), hash, equal, alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
-FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucket_count,
+FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucketCount,
                                                                allocator_type const& alloc)
-    : FlatHashMap(bucket_count, hasher(), key_equal(), alloc) {}
+    : FlatHashMap(bucketCount, hasher(), key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
-FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucket_count,
+FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(std::size_t bucketCount,
                                                                hasher const& hash,
                                                                allocator_type const& alloc)
-    : FlatHashMap(bucket_count, hash, key_equal(), alloc) {}
+    : FlatHashMap(bucketCount, hash, key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(allocator_type const& alloc)
@@ -430,15 +429,15 @@ template <typename Key, typename Mapped, typename Hash, typename Equals, typenam
 template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel>
 requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(InputIt first, Sentinel last,
-                                                               std::size_t bucket_count,
+                                                               std::size_t bucketCount,
                                                                hasher const& hash,
                                                                key_equal const& equal,
                                                                allocator_type const& alloc)
-    : FlatHashMap(bucket_count, hash, equal, alloc) {
+    : FlatHashMap(bucketCount, hash, equal, alloc) {
     // Only fresh owners may reserve ahead of insertion: a borrowed self-range
     // must remain valid when every input is already present.
     if constexpr (std::sized_sentinel_for<Sentinel, InputIt>)
-        m_table.reserve(static_cast<size_type>(last - first));
+        table_.reserve(static_cast<size_type>(last - first));
     insert(std::move(first), std::move(last));
 }
 
@@ -446,65 +445,65 @@ template <typename Key, typename Mapped, typename Hash, typename Equals, typenam
 template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel>
 requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(InputIt first, Sentinel last,
-                                                               std::size_t bucket_count,
+                                                               std::size_t bucketCount,
                                                                allocator_type const& alloc)
-    : FlatHashMap(std::move(first), std::move(last), bucket_count, hasher(), key_equal(), alloc) {}
+    : FlatHashMap(std::move(first), std::move(last), bucketCount, hasher(), key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 template <std::input_iterator InputIt, std::sentinel_for<InputIt> Sentinel>
 requires flat_map_value_constructible<Key, Mapped, std::iter_reference_t<InputIt>>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(InputIt first, Sentinel last,
-                                                               std::size_t bucket_count,
+                                                               std::size_t bucketCount,
                                                                hasher const& hash,
                                                                allocator_type const& alloc)
-    : FlatHashMap(std::move(first), std::move(last), bucket_count, hash, key_equal(), alloc) {}
+    : FlatHashMap(std::move(first), std::move(last), bucketCount, hash, key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(FlatHashMap const& other)
-    : m_table(other.m_table) {}
+    : table_(other.table_) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(FlatHashMap const& other,
                                                                allocator_type const& alloc)
-    : m_table(other.m_table, alloc) {}
+    : table_(other.table_, alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(FlatHashMap&& other)
-    : m_table(std::move(other.m_table)) {}
+    : table_(std::move(other.table_)) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(FlatHashMap&& other,
                                                                allocator_type const& alloc)
-    : m_table(std::move(other.m_table), alloc) {}
+    : table_(std::move(other.table_), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(
-    std::initializer_list<value_type> init, std::size_t bucket_count, hasher const& hash,
+    std::initializer_list<value_type> init, std::size_t bucketCount, hasher const& hash,
     key_equal const& equal, allocator_type const& alloc)
-    : FlatHashMap(init.begin(), init.end(), bucket_count, hash, equal, alloc) {}
+    : FlatHashMap(init.begin(), init.end(), bucketCount, hash, equal, alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(
-    std::initializer_list<value_type> init, std::size_t bucket_count, allocator_type const& alloc)
-    : FlatHashMap(init, bucket_count, hasher(), key_equal(), alloc) {}
+    std::initializer_list<value_type> init, std::size_t bucketCount, allocator_type const& alloc)
+    : FlatHashMap(init, bucketCount, hasher(), key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::FlatHashMap(
-    std::initializer_list<value_type> init, std::size_t bucket_count, hasher const& hash,
+    std::initializer_list<value_type> init, std::size_t bucketCount, hasher const& hash,
     allocator_type const& alloc)
-    : FlatHashMap(init, bucket_count, hash, key_equal(), alloc) {}
+    : FlatHashMap(init, bucketCount, hash, key_equal(), alloc) {}
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator=(FlatHashMap const& other)
     -> FlatHashMap& {
-    m_table = other.m_table;
+    table_ = other.table_;
     return *this;
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator=(FlatHashMap&& other)
     -> FlatHashMap& {
-    m_table = std::move(other.m_table);
+    table_ = std::move(other.table_);
     return *this;
 }
 
@@ -518,22 +517,22 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator=(
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::begin() -> iterator {
-    return iterator{m_table.begin()};
+    return iterator{table_.begin()};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::end() -> iterator {
-    return iterator{m_table.end()};
+    return iterator{table_.end()};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::begin() const -> const_iterator {
-    return const_iterator{m_table.begin()};
+    return const_iterator{table_.begin()};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::end() const -> const_iterator {
-    return const_iterator{m_table.end()};
+    return const_iterator{table_.end()};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
@@ -548,17 +547,17 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::cend() const -> const_it
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 bool FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::empty() const noexcept {
-    return m_table.empty();
+    return table_.empty();
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 std::size_t FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::size() const {
-    return m_table.size();
+    return table_.size();
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 void FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::clear() {
-    m_table.clear();
+    table_.clear();
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
@@ -566,7 +565,7 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::insert(value_type const&
     -> std::pair<iterator, bool>
 requires std::is_constructible_v<TableValue, value_type const&>
 {
-    auto result = m_table.insert_with(value.first, [&] { return TableValue(value); });
+    auto result = table_.insert_with(value.first, [&] { return TableValue(value); });
     return {iterator{result.first}, result.second};
 }
 
@@ -577,11 +576,11 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::insert(T&& value)
     -> std::pair<iterator, bool> {
     if constexpr (flat_map_exact_key_pair<T, key_type>) {
         auto result =
-            m_table.insert_with(value.first, [&] { return TableValue(std::forward<T>(value)); });
+            table_.insert_with(value.first, [&] { return TableValue(std::forward<T>(value)); });
         return {iterator{result.first}, result.second};
     } else {
         // Conversion may change the key or expose no pair members at all.
-        auto result = m_table.insert(TableValue(std::forward<T>(value)));
+        auto result = table_.insert(TableValue(std::forward<T>(value)));
         return {iterator{result.first}, result.second};
     }
 }
@@ -626,7 +625,7 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::emplace(Args&&... args)
     if constexpr (sizeof...(Args) == 1) {
         return insert(std::forward<Args>(args)...);
     } else {
-        auto result = m_table.insert(TableValue(std::forward<Args>(args)...));
+        auto result = table_.insert(TableValue(std::forward<Args>(args)...));
         return {iterator{result.first}, result.second};
     }
 }
@@ -641,20 +640,20 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::emplace_hint(const_itera
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::erase(const_iterator pos) -> iterator {
-    return iterator{m_table.erase(pos.inner)};
+    return iterator{table_.erase(pos.inner)};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::erase(const_iterator first,
                                                               const_iterator last) -> iterator {
-    return iterator{m_table.erase(first.inner, last.inner)};
+    return iterator{table_.erase(first.inner, last.inner)};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 std::size_t FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::erase(key_type const& key) {
-    auto i = m_table.find(key);
-    if (i != m_table.end()) {
-        m_table.erase(i);
+    auto i = table_.find(key);
+    if (i != table_.end()) {
+        table_.erase(i);
         return 1;
     }
     return 0;
@@ -663,8 +662,8 @@ std::size_t FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::erase(key_type co
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::at(key_type const& key)
     -> std::expected<std::reference_wrapper<mapped_type>, StarException> {
-    auto i = m_table.find(key);
-    if (i == m_table.end())
+    auto i = table_.find(key);
+    if (i == table_.end())
         return std::unexpected(StarException("no such key in FlatHashMap"));
     return std::reference_wrapper<Mapped>(i->second);
 }
@@ -672,8 +671,8 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::at(key_type const& key)
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::at(key_type const& key) const
     -> std::expected<std::reference_wrapper<mapped_type const>, StarException> {
-    auto i = m_table.find(key);
-    if (i == m_table.end())
+    auto i = table_.find(key);
+    if (i == table_.end())
         return std::unexpected(StarException("no such key in FlatHashMap"));
     return std::reference_wrapper<Mapped const>(i->second);
 }
@@ -691,7 +690,7 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator[](key_type&& ke
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 std::size_t FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::count(key_type const& key) const {
-    if (m_table.find(key) != m_table.end())
+    if (table_.find(key) != table_.end())
         return 1;
     else
         return 0;
@@ -700,12 +699,12 @@ std::size_t FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::count(key_type co
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::find(key_type const& key) const
     -> const_iterator {
-    return const_iterator{m_table.find(key)};
+    return const_iterator{table_.find(key)};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::find(key_type const& key) -> iterator {
-    return iterator{m_table.find(key)};
+    return iterator{table_.find(key)};
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
@@ -736,17 +735,17 @@ auto FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::equal_range(key_type con
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 void FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::reserve(std::size_t capacity) {
-    m_table.reserve(capacity);
+    table_.reserve(capacity);
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 bool FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator==(FlatHashMap const& rhs) const {
-    return m_table == rhs.m_table;
+    return table_ == rhs.table_;
 }
 
 template <typename Key, typename Mapped, typename Hash, typename Equals, typename Allocator>
 bool FlatHashMap<Key, Mapped, Hash, Equals, Allocator>::operator!=(FlatHashMap const& rhs) const {
-    return m_table != rhs.m_table;
+    return table_ != rhs.table_;
 }
 
 }  // namespace Star

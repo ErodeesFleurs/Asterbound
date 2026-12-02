@@ -50,19 +50,19 @@ struct LuaConverter<std::pair<T1, T2>> {
     }
 };
 
-template <typename T, std::size_t dimension_count>
-struct LuaConverter<Vector<T, dimension_count>> {
+template <typename T, std::size_t dimensionCount>
+struct LuaConverter<Vector<T, dimensionCount>> {
     [[nodiscard]] static std::expected<void, StarException>
-    from(LuaStack stack, Vector<T, dimension_count> const& v) {
+    from(LuaStack stack, Vector<T, dimensionCount> const& v) {
         return stack.push_array(v);
     }
 
-    [[nodiscard]] static std::expected<std::optional<Vector<T, dimension_count>>, StarException>
+    [[nodiscard]] static std::expected<std::optional<Vector<T, dimensionCount>>, StarException>
     to(LuaStackValue v) {
         if (!v.is<LuaTable>())
             return std::nullopt;
-        Vector<T, dimension_count> vec;
-        for (std::size_t i = 0; i < dimension_count; ++i) {
+        Vector<T, dimensionCount> vec;
+        for (std::size_t i = 0; i < dimensionCount; ++i) {
             auto converted = v.template maybe_get<T>(i + 1);
             if (!converted)
                 return std::unexpected(std::move(converted.error()));
@@ -126,7 +126,7 @@ template <typename T>
 struct LuaConverter<Rect<T>> {
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, Rect<T> const& v) {
         if (v.is_null())
-            return stack.push(lua_nil);
+            return stack.push(LUA_NIL);
         return stack.push_array(Vector<T, 4>(v.x_min(), v.y_min(), v.x_max(), v.y_max()));
     }
 
@@ -160,23 +160,23 @@ struct LuaConverter<Polygon<T>> {
     }
 };
 
-template <typename T, std::size_t dimension_count>
-struct LuaConverter<Line<T, dimension_count>> {
+template <typename T, std::size_t dimensionCount>
+struct LuaConverter<Line<T, dimensionCount>> {
     [[nodiscard]] static std::expected<void, StarException>
-    from(LuaStack stack, Line<T, dimension_count> const& line) {
-        return LuaConverter<std::pair<Vector<T, dimension_count>, Vector<T, dimension_count>>>::
+    from(LuaStack stack, Line<T, dimensionCount> const& line) {
+        return LuaConverter<std::pair<Vector<T, dimensionCount>, Vector<T, dimensionCount>>>::
             from(stack, std::pair(line.min(), line.max()));
     }
 
-    [[nodiscard]] static std::expected<std::optional<Line<T, dimension_count>>, StarException>
+    [[nodiscard]] static std::expected<std::optional<Line<T, dimensionCount>>, StarException>
     to(LuaStackValue v) {
         auto endpoints =
-            LuaConverter<std::pair<Vector<T, dimension_count>, Vector<T, dimension_count>>>::to(v);
+            LuaConverter<std::pair<Vector<T, dimensionCount>, Vector<T, dimensionCount>>>::to(v);
         if (!endpoints)
             return std::unexpected(std::move(endpoints.error()));
         if (!*endpoints)
             return std::nullopt;
-        return Line<T, dimension_count>((**endpoints).first, (**endpoints).second);
+        return Line<T, dimensionCount>((**endpoints).first, (**endpoints).second);
     }
 };
 
@@ -192,7 +192,7 @@ struct LuaConverter<std::variant<Types...>> {
             [stack](auto const& payload) mutable -> std::expected<void, StarException> {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(payload)>,
                                              std::monostate>)
-                    return stack.push(lua_nil);
+                    return stack.push(LUA_NIL);
                 else
                     return stack.push(payload);
             },
@@ -204,7 +204,7 @@ struct LuaConverter<std::variant<Types...>> {
             [stack](auto& payload) mutable -> std::expected<void, StarException> {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(payload)>,
                                              std::monostate>)
-                    return stack.push(lua_nil);
+                    return stack.push(LUA_NIL);
                 else
                     return stack.push(std::move(payload));
             },
@@ -394,16 +394,16 @@ using ::Star::LuaUserDataMethods;
 
 template <typename T1, typename T2>
 struct LuaConverter<std::pair<T1, T2>>;
-template <typename T, std::size_t dimension_count>
-struct LuaConverter<Vector<T, dimension_count>>;
+template <typename T, std::size_t dimensionCount>
+struct LuaConverter<Vector<T, dimensionCount>>;
 template <typename T>
 struct LuaConverter<Matrix3<T>>;
 template <typename T>
 struct LuaConverter<Rect<T>>;
 template <typename T>
 struct LuaConverter<Polygon<T>>;
-template <typename T, std::size_t dimension_count>
-struct LuaConverter<Line<T, dimension_count>>;
+template <typename T, std::size_t dimensionCount>
+struct LuaConverter<Line<T, dimensionCount>>;
 template <typename... Types>
 struct LuaConverter<std::variant<Types...>>;
 template <>

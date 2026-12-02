@@ -34,18 +34,18 @@ concept pl_hash_byte = requires(T& byte) { static_cast<std::size_t>(byte); };
 // Paul Larson hashing algorithm, very very *cheap* hashing function.
 class PLHasher {
 public:
-    constexpr PLHasher(std::size_t initial = 0) noexcept : m_hash(initial) {}
+    constexpr PLHasher(std::size_t initial = 0) noexcept : hash_(initial) {}
 
     template <pl_hash_byte T>
     constexpr void put(T b) noexcept(noexcept(static_cast<std::size_t>(b))) {
-        m_hash = m_hash * 101 + static_cast<std::size_t>(b);
+        hash_ = hash_ * 101 + static_cast<std::size_t>(b);
     }
 
     constexpr std::size_t hash() const noexcept {
-        return m_hash;
+        return hash_;
     }
 private:
-    std::size_t m_hash;
+    std::size_t hash_;
 };
 
 // Character bytes retain the platform's char signedness, as in PLHasher::put.
@@ -62,9 +62,9 @@ template <typename T>
 struct ValueHash<std::optional<T>> {
     constexpr std::size_t operator()(std::optional<T> const& value) const
         noexcept(noexcept(hash_combine(std::declval<std::size_t&>(), value ? hasher(*value) : 0)))
-    requires requires(std::size_t& seed, Star::ValueHash<T> const& payload_hasher,
+    requires requires(std::size_t& seed, Star::ValueHash<T> const& payloadHasher,
                       std::optional<T> const& optional) {
-        hash_combine(seed, optional ? payload_hasher(*optional) : 0);
+        hash_combine(seed, optional ? payloadHasher(*optional) : 0);
     }
     {
         return value ? hasher(*value) : 0;
@@ -72,23 +72,23 @@ struct ValueHash<std::optional<T>> {
     ValueHash<T> hasher;
 };
 
-template <typename first_t, typename second_t>
-class ValueHash<std::pair<first_t, second_t>> {
+template <typename FirstT, typename SecondT>
+class ValueHash<std::pair<FirstT, SecondT>> {
 private:
-    Star::ValueHash<first_t> first_hasher;
-    Star::ValueHash<second_t> second_hasher;
-    using Pair = std::pair<first_t, second_t>;
+    Star::ValueHash<FirstT> firstHasher_;
+    Star::ValueHash<SecondT> secondHasher_;
+    using Pair = std::pair<FirstT, SecondT>;
 public:
     constexpr std::size_t operator()(Pair const& a) const
-        noexcept(noexcept(hash_combine(std::declval<std::size_t&>(), first_hasher(a.first))) &&
-                 noexcept(hash_combine(std::declval<std::size_t&>(), second_hasher(a.second))))
+        noexcept(noexcept(hash_combine(std::declval<std::size_t&>(), firstHasher_(a.first))) &&
+                 noexcept(hash_combine(std::declval<std::size_t&>(), secondHasher_(a.second))))
     requires requires(std::size_t& seed) {
-        hash_combine(seed, first_hasher(a.first));
-        hash_combine(seed, second_hasher(a.second));
+        hash_combine(seed, firstHasher_(a.first));
+        hash_combine(seed, secondHasher_(a.second));
     }
     {
-        std::size_t hashval = first_hasher(a.first);
-        hash_combine(hashval, second_hasher(a.second));
+        std::size_t hashval = firstHasher_(a.first);
+        hash_combine(hashval, secondHasher_(a.second));
         return hashval;
     }
 };
@@ -98,7 +98,7 @@ class ValueHash<std::tuple<TTypes...>> {
 private:
     using Tuple = std::tuple<TTypes...>;
 
-    static constexpr bool tuple_hashable =
+    static constexpr bool TUPLE_HASHABLE =
         []<std::size_t... indices>(std::index_sequence<indices...>) {
             return (requires(std::size_t& seed) {
                 hash_combine(seed, Star::ValueHash<TTypes>()(
@@ -106,9 +106,9 @@ private:
             } && ...);
         }(std::index_sequence_for<TTypes...>{});
 
-    static constexpr bool tuple_nothrow_hashable = []<std::size_t... indices>(
+    static constexpr bool TUPLE_NOTHROW_HASHABLE = []<std::size_t... indices>(
                                                        std::index_sequence<indices...>) {
-        if constexpr (tuple_hashable)
+        if constexpr (TUPLE_HASHABLE)
             return (noexcept(hash_combine(std::declval<std::size_t&>(),
                                           Star::ValueHash<TTypes>()(
                                               std::get<indices>(std::declval<Tuple const&>())))) &&
@@ -123,7 +123,7 @@ private:
     }
 
     template <std::size_t arity, typename THead, typename... TTail>
-    constexpr std::size_t operator()(Tuple const& value) const noexcept(tuple_nothrow_hashable) {
+    constexpr std::size_t operator()(Tuple const& value) const noexcept(TUPLE_NOTHROW_HASHABLE) {
         // Keep each temporary hasher's lifetime within this full expression, before
         // evaluating the tail; the tuple includes a terminal zero unlike hash_of.
         std::size_t hash = Star::ValueHash<THead>()(std::get<arity - sizeof...(TTail) - 1>(value));
@@ -131,8 +131,8 @@ private:
         return hash;
     }
 public:
-    constexpr std::size_t operator()(Tuple const& value) const noexcept(tuple_nothrow_hashable)
-    requires tuple_hashable
+    constexpr std::size_t operator()(Tuple const& value) const noexcept(TUPLE_NOTHROW_HASHABLE)
+    requires TUPLE_HASHABLE
     {
         return operator()<sizeof...(TTypes), TTypes...>(value);
     }
@@ -162,8 +162,8 @@ export module star.hash;
 export namespace Star {
 template <typename T>
 struct ValueHash<std::optional<T>>;
-template <typename first_t, typename second_t>
-struct ValueHash<std::pair<first_t, second_t>>;
+template <typename FirstT, typename SecondT>
+struct ValueHash<std::pair<FirstT, SecondT>>;
 template <typename... TTypes>
 struct ValueHash<std::tuple<TTypes...>>;
 template <typename EnumType>

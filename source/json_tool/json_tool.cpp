@@ -134,7 +134,7 @@ std::expected<void, StarException> ArrayOutput::flush() {
 }
 
 std::expected<FormattedJson, StarException>
-Star::addOrSet(bool add, std::shared_ptr<::Star::JsonPath::Path> path, FormattedJson const& input,
+Star::addOrSet(bool add, std::shared_ptr<::Star::json_path::Path> path, FormattedJson const& input,
                InsertLocation insert_location, FormattedJson const& value) {
     auto empty_path_op =
         [&value,
@@ -253,7 +253,7 @@ std::expected<void, StarException> forEachChild(FormattedJson const& parent,
         }
     } else {
         return std::unexpected(
-            JsonPath::TraversalException::
+            json_path::TraversalException::
                 format("Cannot get the children of Json type {}, must be either Array or Object",
                        parent.type_name()));
     }
@@ -267,12 +267,12 @@ std::expected<void, StarException> process(JsonOutput const& output, Command con
         auto const& get = std::get<GetCommand>(command);
         auto value = get.path->get(input);
         if (!value) {
-            if (get.opt && value.error().is<JsonPath::TraversalException>())
+            if (get.opt && value.error().is<json_path::TraversalException>())
                 return {};
             return std::unexpected(std::move(value.error()));
         }
         auto emitted = get.children ? forEachChild(*value, output) : output(*value);
-        if (!emitted && get.opt && emitted.error().is<JsonPath::TraversalException>())
+        if (!emitted && get.opt && emitted.error().is<json_path::TraversalException>())
             return {};
         return emitted;
     }
@@ -343,13 +343,13 @@ std::expected<void, StarException> process(Logger& logger, JsonOutput output,
     return {};
 }
 
-std::shared_ptr<::Star::JsonPath::Path> parsePath(String const& path) {
+std::shared_ptr<::Star::json_path::Path> parsePath(String const& path) {
     if (path.utf8().starts_with("/"))
-        return std::make_shared<JsonPath::Pointer>(path);
-    return std::make_shared<JsonPath::QueryPath>(path);
+        return std::make_shared<json_path::Pointer>(path);
+    return std::make_shared<json_path::QueryPath>(path);
 }
 
-std::pair<std::shared_ptr<::Star::JsonPath::Path>, bool> parseGetPath(String const& path) {
+std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parseGetPath(String const& path) {
     auto text = path.utf8();
     bool children = false;
     if (text.ends_with("/*") || text.ends_with(".*")) {

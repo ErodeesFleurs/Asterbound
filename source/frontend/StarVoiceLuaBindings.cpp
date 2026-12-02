@@ -28,7 +28,7 @@ module star.voice_lua_bindings;
 namespace Star {
 
 using SpeakerId = Voice::SpeakerId;
-std::expected<LuaCallbacks, StarException> LuaBindings::makeVoiceCallbacks(Voice& voice) {
+std::expected<LuaCallbacks, StarException> lua_bindings::makeVoiceCallbacks(Voice& voice) {
     LuaCallbacks callbacks;
     if (auto r =
             callbacks.register_callback("devices", [&voice]() { return voice.availableDevices(); });

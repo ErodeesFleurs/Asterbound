@@ -59,7 +59,7 @@ import star.tool_user_item;
 
 module star.item_lua_bindings;
 
-namespace Star::LuaBindings::ItemCallbacks {
+namespace Star::lua_bindings::ItemCallbacks {
 String name(Item& item);
 std::size_t count(Item& item);
 std::size_t set_count(Item& item, std::size_t count);
@@ -86,7 +86,7 @@ float time_to_live(Item& item);
 [[nodiscard]] std::expected<Json, StarException> learn_blueprints_on_pickup(Item& item);
 [[nodiscard]] std::expected<bool, StarException> has_item_tag(Item& item, String const& item_tag);
 [[nodiscard]] std::expected<Json, StarException> pickup_quest_templates(Item& item);
-}  // namespace Star::LuaBindings::ItemCallbacks
+}  // namespace Star::lua_bindings::ItemCallbacks
 namespace Star {
 
 namespace {
@@ -96,7 +96,7 @@ requires std::invocable<Resolve const&> &&
          (std::same_as<std::invoke_result_t<Resolve const&>, Item&> ||
           std::same_as<std::invoke_result_t<Resolve const&>, std::shared_ptr<Item>>)
 std::expected<LuaCallbacks, StarException> bind_item_callbacks(Resolve resolve) {
-    using namespace LuaBindings::ItemCallbacks;
+    using namespace lua_bindings::ItemCallbacks;
     LuaCallbacks callbacks;
     auto bind = [&]<auto & callback, typename Return, typename... Args>(String name)
     requires std::invocable<decltype(callback), Item&, Args...>
@@ -174,11 +174,11 @@ std::expected<LuaCallbacks, StarException> bind_item_callbacks(Resolve resolve) 
 
 }  // namespace
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_item_callbacks(Item& item) {
+std::expected<LuaCallbacks, StarException> lua_bindings::make_item_callbacks(Item& item) {
     return bind_item_callbacks([&item]() -> Item& { return item; });
 }
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_item_slot_callbacks(
+std::expected<LuaCallbacks, StarException> lua_bindings::make_item_slot_callbacks(
     std::reference_wrapper<std::shared_ptr<Item> const> item_slot) {
     return bind_item_callbacks([item_slot] { return item_slot.get(); });
 }
@@ -187,14 +187,14 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_item_slot_callbacks
 //
 // @return A string containing the name of the item as specified in its
 // configuration
-String LuaBindings::ItemCallbacks::name(Item& item) {
+String lua_bindings::ItemCallbacks::name(Item& item) {
     return item.name();
 }
 
 // Returns the number of items in this stack
 //
 // @return An integer containing the number of items in this stack
-std::size_t LuaBindings::ItemCallbacks::count(Item& item) {
+std::size_t lua_bindings::ItemCallbacks::count(Item& item) {
     return item.count();
 }
 
@@ -202,7 +202,7 @@ std::size_t LuaBindings::ItemCallbacks::count(Item& item) {
 //
 // @param count The desired amount
 // @return An integer containing the number of items that overflowed
-std::size_t LuaBindings::ItemCallbacks::set_count(Item& item, std::size_t count) {
+std::size_t lua_bindings::ItemCallbacks::set_count(Item& item, std::size_t count) {
     return item.set_count(count);
 }
 
@@ -210,7 +210,7 @@ std::size_t LuaBindings::ItemCallbacks::set_count(Item& item, std::size_t count)
 //
 // @return An integer containing the number of items in this item's maximum
 // stack
-std::size_t LuaBindings::ItemCallbacks::max_stack(Item& item) {
+std::size_t lua_bindings::ItemCallbacks::max_stack(Item& item) {
     return item.max_stack();
 }
 
@@ -224,7 +224,8 @@ std::size_t LuaBindings::ItemCallbacks::max_stack(Item& item) {
 // @return A bool true if matches, false if not.
 //
 std::expected<bool, StarException>
-LuaBindings::ItemCallbacks::matches(Item& item, Json const& desc, std::optional<bool> exact_match) {
+lua_bindings::ItemCallbacks::matches(Item& item, Json const& desc,
+                                     std::optional<bool> exact_match) {
     auto item_desc = ItemDescriptor::create(desc);
     if (!item_desc)
         return std::unexpected(std::move(item_desc.error()));
@@ -237,35 +238,35 @@ LuaBindings::ItemCallbacks::matches(Item& item, Json const& desc, std::optional<
 //
 // @param count The number of items you'd like to consume from this stack
 // @return true if items were successfully consumed, false otherwise
-bool LuaBindings::ItemCallbacks::consume(Item& item, std::size_t count) {
+bool lua_bindings::ItemCallbacks::consume(Item& item, std::size_t count) {
     return item.consume(count);
 }
 
 // Returns the number of items in the stack is equal to 0
 //
 // @return true if stack is empty, false otherwise
-bool LuaBindings::ItemCallbacks::empty(Item& item) {
+bool lua_bindings::ItemCallbacks::empty(Item& item) {
     return item.empty();
 }
 
 // Returns the descriptor of this item
 //
 // @return a table containing a serialized item descriptor
-Json LuaBindings::ItemCallbacks::descriptor(Item& item) {
+Json lua_bindings::ItemCallbacks::descriptor(Item& item) {
     return item.descriptor().to_json();
 }
 
 // Returns the item description
 //
 // @return a string containing the item's description
-String LuaBindings::ItemCallbacks::description(Item& item) {
+String lua_bindings::ItemCallbacks::description(Item& item) {
     return item.description();
 }
 
 // Returns the friendly name of the item
 //
 // @return a string containing the friendly name of the item
-String LuaBindings::ItemCallbacks::friendly_name(Item& item) {
+String lua_bindings::ItemCallbacks::friendly_name(Item& item) {
     return item.friendly_name();
 }
 
@@ -277,14 +278,14 @@ String LuaBindings::ItemCallbacks::friendly_name(Item& item) {
 // Essential = 4
 //
 // @return an integer representing the rarity of the item
-int LuaBindings::ItemCallbacks::rarity(Item& item) {
+int lua_bindings::ItemCallbacks::rarity(Item& item) {
     return static_cast<int>(item.rarity());
 }
 
 // Returns the rarity of the item as a string
 //
 // @return a string representing the rarity of the item
-std::expected<String, StarException> LuaBindings::ItemCallbacks::rarity_string(Item& item) {
+std::expected<String, StarException> lua_bindings::ItemCallbacks::rarity_string(Item& item) {
     auto name = enum_name<rarity_names>(item.rarity());
     if (!name)
         return std::unexpected(std::move(name.error()));
@@ -295,14 +296,14 @@ std::expected<String, StarException> LuaBindings::ItemCallbacks::rarity_string(I
 //
 // @return an integer representing the shop price of the item in pixels (before
 // modifiers)
-std::size_t LuaBindings::ItemCallbacks::price(Item& item) {
+std::size_t lua_bindings::ItemCallbacks::price(Item& item) {
     return item.price();
 }
 
 // Returns the amount of fuel given for buring this item stack in an engine
 //
 // @return an integer representing the amount of fuel in the entire stack
-std::expected<unsigned, StarException> LuaBindings::ItemCallbacks::fuel_amount(Item& item) {
+std::expected<unsigned, StarException> lua_bindings::ItemCallbacks::fuel_amount(Item& item) {
     auto value = item.instance_value("fuelAmount", 0);
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -316,7 +317,7 @@ std::expected<unsigned, StarException> LuaBindings::ItemCallbacks::fuel_amount(I
 //
 // @return List of tables containing the serialized icon drawables for this
 // item.
-std::expected<Json, StarException> LuaBindings::ItemCallbacks::icon_drawables(Item& item) {
+std::expected<Json, StarException> lua_bindings::ItemCallbacks::icon_drawables(Item& item) {
     auto drawables = item.icon_drawables();
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
@@ -328,7 +329,7 @@ std::expected<Json, StarException> LuaBindings::ItemCallbacks::icon_drawables(It
 //
 // @return List of tables containing the serialized drop drawables for this
 // item.
-std::expected<Json, StarException> LuaBindings::ItemCallbacks::drop_drawables(Item& item) {
+std::expected<Json, StarException> lua_bindings::ItemCallbacks::drop_drawables(Item& item) {
     auto drawables = item.drop_drawables(std::nullopt);
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
@@ -340,7 +341,7 @@ std::expected<Json, StarException> LuaBindings::ItemCallbacks::drop_drawables(It
 // tooltip
 //
 // @return String containing a path to the largeImage for this item
-String LuaBindings::ItemCallbacks::large_image(Item& item) {
+String lua_bindings::ItemCallbacks::large_image(Item& item) {
     return item.large_image();
 }
 
@@ -348,35 +349,35 @@ String LuaBindings::ItemCallbacks::large_image(Item& item) {
 // to empty string)
 //
 // @return String containing the inspection kind
-String LuaBindings::ItemCallbacks::tooltip_kind(Item& item) {
+String lua_bindings::ItemCallbacks::tooltip_kind(Item& item) {
     return item.tooltip_kind();
 }
 
 // Returns the category of this item (as defined in item config)
 //
 // @return String containing the category
-String LuaBindings::ItemCallbacks::category(Item& item) {
+String lua_bindings::ItemCallbacks::category(Item& item) {
     return item.category();
 }
 
 // Returns the pickup sound for the item
 //
 // @return string containing the path to the pickup sound for this item
-std::expected<String, StarException> LuaBindings::ItemCallbacks::pickup_sound(Item& item) {
+std::expected<String, StarException> lua_bindings::ItemCallbacks::pickup_sound(Item& item) {
     return item.pickup_sound();
 }
 
 // Returns whether or not the item is two handed
 //
 // @return bool containing true if the item is twoHanded, false otherwise
-bool LuaBindings::ItemCallbacks::two_handed(Item& item) {
+bool lua_bindings::ItemCallbacks::two_handed(Item& item) {
     return item.two_handed();
 }
 
 // Returns the time to live for this item as an item drop
 //
 // @return float containing the time to live for this item
-float LuaBindings::ItemCallbacks::time_to_live(Item& item) {
+float lua_bindings::ItemCallbacks::time_to_live(Item& item) {
     return item.time_to_live();
 }
 
@@ -386,7 +387,7 @@ float LuaBindings::ItemCallbacks::time_to_live(Item& item) {
 //
 // @return a list of tables containing serialize item descriptors
 std::expected<Json, StarException>
-LuaBindings::ItemCallbacks::learn_blueprints_on_pickup(Item& item) {
+lua_bindings::ItemCallbacks::learn_blueprints_on_pickup(Item& item) {
     return json_from_list<ItemDescriptor>(item.learn_blueprints_on_pickup(),
                                           [](ItemDescriptor const& descriptor) {
                                               return descriptor.to_json();
@@ -398,7 +399,7 @@ LuaBindings::ItemCallbacks::learn_blueprints_on_pickup(Item& item) {
 // @param item_tag a string containing the tag value
 // @return a bool representing whether or not this item contains that tag
 std::expected<bool, StarException>
-LuaBindings::ItemCallbacks::has_item_tag(Item& item, String const& item_tag) {
+lua_bindings::ItemCallbacks::has_item_tag(Item& item, String const& item_tag) {
     return item.has_item_tag(item_tag);
 }
 
@@ -407,7 +408,7 @@ LuaBindings::ItemCallbacks::has_item_tag(Item& item, String const& item_tag) {
 // @return a list of string containing the different quest templates triggered
 // by this item on
 // pickup
-std::expected<Json, StarException> LuaBindings::ItemCallbacks::pickup_quest_templates(Item& item) {
+std::expected<Json, StarException> lua_bindings::ItemCallbacks::pickup_quest_templates(Item& item) {
     auto templates = item.pickup_quest_templates();
     if (!templates)
         return std::unexpected(std::move(templates.error()));

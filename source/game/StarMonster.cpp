@@ -422,7 +422,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
             return std::unexpected(std::move(result52.error()));
 
         auto result53 =
-            LuaBindings::makeConfigCallbacks([this](String const& name, Json const& def) {
+            lua_bindings::makeConfigCallbacks([this](String const& name, Json const& def) {
                 return m_monster_variant.parameters.query(name, def);
             });
         if (!result53)
@@ -431,28 +431,28 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         if (!result54)
             return std::unexpected(std::move(result54.error()));
 
-        auto result55 = LuaBindings::makeEntityCallbacks(*this);
+        auto result55 = lua_bindings::makeEntityCallbacks(*this);
         if (!result55)
             return std::unexpected(std::move(result55.error()));
         auto result56 = m_script_component.add_callbacks("entity", std::move(*result55));
         if (!result56)
             return std::unexpected(std::move(result56.error()));
 
-        auto result57 = LuaBindings::make_networked_animator_callbacks(*m_networked_animator);
+        auto result57 = lua_bindings::make_networked_animator_callbacks(*m_networked_animator);
         if (!result57)
             return std::unexpected(std::move(result57.error()));
         auto result58 = m_script_component.add_callbacks("animator", std::move(*result57));
         if (!result58)
             return std::unexpected(std::move(result58.error()));
 
-        auto result59 = LuaBindings::make_status_controller_callbacks(*m_status_controller);
+        auto result59 = lua_bindings::make_status_controller_callbacks(*m_status_controller);
         if (!result59)
             return std::unexpected(std::move(result59.error()));
         auto result60 = m_script_component.add_callbacks("status", std::move(*result59));
         if (!result60)
             return std::unexpected(std::move(result60.error()));
 
-        auto result61 = LuaBindings::make_behavior_callbacks(this->root(), m_behaviors);
+        auto result61 = lua_bindings::make_behavior_callbacks(this->root(), m_behaviors);
         if (!result61)
             return std::unexpected(std::move(result61.error()));
         auto result62 = m_script_component.add_callbacks("behavior", std::move(*result61));
@@ -473,13 +473,13 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         if (!result65)
             return std::unexpected(std::move(result65.error()));
 
-        auto result66 =
-            LuaBindings::make_scripted_animator_callbacks(*m_networked_animator,
-                                                          [this](String const& name,
-                                                                 Json const& defaultValue) -> Json {
-                                                              return m_scripted_animation_parameters
-                                                                  .value(name, defaultValue);
-                                                          });
+        auto result66 = lua_bindings::
+            make_scripted_animator_callbacks(*m_networked_animator,
+                                             [this](String const& name,
+                                                    Json const& defaultValue) -> Json {
+                                                 return m_scripted_animation_parameters
+                                                     .value(name, defaultValue);
+                                             });
         if (!result66)
             return std::unexpected(std::move(result66.error()));
         auto result67 = m_scripted_animator.add_callbacks("animationConfig", std::move(*result66));
@@ -487,7 +487,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
             return std::unexpected(std::move(result67.error()));
 
         auto result68 =
-            LuaBindings::makeConfigCallbacks([this](String const& name, Json const& def) {
+            lua_bindings::makeConfigCallbacks([this](String const& name, Json const& def) {
                 return m_monster_variant.parameters.query(name, def);
             });
         if (!result68)
@@ -496,7 +496,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         if (!result69)
             return std::unexpected(std::move(result69.error()));
 
-        auto result70 = LuaBindings::makeEntityCallbacks(*this);
+        auto result70 = lua_bindings::makeEntityCallbacks(*this);
         if (!result70)
             return std::unexpected(std::move(result70.error()));
         auto result71 = m_scripted_animator.add_callbacks("entity", std::move(*result70));

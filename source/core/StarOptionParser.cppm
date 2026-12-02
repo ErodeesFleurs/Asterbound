@@ -47,15 +47,15 @@ public:
         StringList errors;
     };
 
-    void set_command_name(String command_name);
+    void set_command_name(String commandName);
     void set_summary(String summary);
     void set_additional_help(String help);
 
     [[nodiscard]] std::expected<void, StarException> add_switch(String flag,
                                                                 String description = {});
     [[nodiscard]] std::expected<void, StarException>
-    add_parameter(String flag, String argument_name, RequirementMode mode, String description = {});
-    void add_argument(String argument_name, RequirementMode mode, String description = {});
+    add_parameter(String flag, String argumentName, RequirementMode mode, String description = {});
+    void add_argument(String argumentName, RequirementMode mode, String description = {});
 
     // Parse the given arguments into an options set, returns the options parsed
     // and a list of all the errors encountered while parsing.
@@ -70,25 +70,25 @@ private:
     };
 
     struct Parameter {
-        String argument_name;
+        String argumentName;
         RequirementMode mode;
         String description;
     };
 
     struct Argument {
-        String argument_name;
+        String argumentName;
         RequirementMode mode;
         String description;
     };
 
     using Option = std::variant<Switch, Parameter>;
 
-    String m_command_name;
-    String m_summary;
-    String m_additional_help;
+    String commandName_;
+    String summary_;
+    String additionalHelp_;
 
-    OrderedHashMap<String, Option> m_options;
-    List<Argument> m_arguments;
+    OrderedHashMap<String, Option> options_;
+    List<Argument> arguments_;
 };
 
 }  // namespace Star

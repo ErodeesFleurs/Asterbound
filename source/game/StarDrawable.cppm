@@ -71,7 +71,7 @@ struct Drawable {
     static Drawable make_poly(PolyF poly, Color const& color, Vec2F const& position = Vec2F());
     [[nodiscard]] static std::expected<Drawable, StarException>
     make_image(ImageMetadataDatabase const& image_metadata, AssetPath image, float pixel_size,
-               bool centered, Vec2F const& position, Color const& color = Color::palette_white);
+               bool centered, Vec2F const& position, Color const& color = Color::PALETTE_WHITE);
     [[nodiscard]] static std::expected<Drawable, StarException>
     make_animation_image(ImageMetadataDatabase const& image_metadata, AssetPath image,
                          float pixel_size, bool centered, Vec2F const& position,

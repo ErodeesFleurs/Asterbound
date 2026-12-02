@@ -11,7 +11,7 @@ struct UnicodeExceptionTag {
 using UnicodeException = StarError<UnicodeExceptionTag, StarException>;
 using Utf8Type = char;
 using Utf32Type = char32_t;
-inline constexpr long utf32_replacement_char = 0x000000b7L;
+inline constexpr long UTF32_REPLACEMENT_CHAR = 0x000000b7L;
 
 // Views preserve embedded NULs. Character arrays use the terminated convention.
 [[nodiscard]] std::expected<std::size_t, StarException> utf8_length(std::string_view);
@@ -178,14 +178,14 @@ requires codepoint_visitor<Visitor>
 // Lazy checked cursor for short-circuit algorithms over unvalidated bytes.
 class Utf8Cursor {
 public:
-    explicit Utf8Cursor(std::string_view bytes) : m_bytes(bytes) {}
+    explicit Utf8Cursor(std::string_view bytes) : bytes_(bytes) {}
     template <class Owner>
     requires std::same_as<std::remove_cvref_t<Owner>, std::string> &&
                  (!std::is_lvalue_reference_v<Owner>)
     Utf8Cursor(Owner&&) = delete;
     static Utf8Cursor end(std::string_view bytes) {
         Utf8Cursor cursor(bytes);
-        cursor.m_offset = bytes.size();
+        cursor.offset_ = bytes.size();
         return cursor;
     }
     template <class Owner>
@@ -193,20 +193,20 @@ public:
                  (!std::is_lvalue_reference_v<Owner>)
     static Utf8Cursor end(Owner&&) = delete;
     bool at_end() const {
-        return m_offset == m_bytes.size();
+        return offset_ == bytes_.size();
     }
     std::size_t offset() const {
-        return m_offset;
+        return offset_;
     }
     [[nodiscard]] std::expected<Utf32Type, StarException> read() const;
     [[nodiscard]] std::expected<void, StarException> advance();
     [[nodiscard]] std::expected<void, StarException> retreat();
 private:
-    [[nodiscard]] unicode_detail::DecodeError decode() const;
-    std::string_view m_bytes;
-    std::size_t m_offset = 0;
-    mutable std::size_t m_width = 0;
-    mutable Utf32Type m_point = 0;
+    [[nodiscard]] unicode_detail::DecodeError decode_() const;
+    std::string_view bytes_;
+    std::size_t offset_ = 0;
+    mutable std::size_t width_ = 0;
+    mutable Utf32Type point_ = 0;
 };
 
 template <class Iterator>
@@ -244,7 +244,7 @@ public:
     using iterator_category = std::input_iterator_tag;
     U8ToU32Iterator() noexcept(std::is_nothrow_default_constructible_v<BaseIterator>)
     requires std::default_initializable<BaseIterator>
-        : m_position{} {}
+        : position_{} {}
     [[nodiscard]] static std::expected<U8ToU32Iterator, StarException> create(BaseIterator first,
                                                                               BaseIterator last) {
         if constexpr (unicode_detail::contiguous_byte_iterator<BaseIterator>) {
@@ -277,10 +277,10 @@ public:
         return U8ToU32Iterator(last);
     }
     BaseIterator base() const {
-        return m_position;
+        return position_;
     }
     reference operator*() const {
-        auto next = m_position;
+        auto next = position_;
         auto first = static_cast<unsigned char>(*next);
         ++next;
         unsigned count = unicode_detail::byte_count(first);
@@ -292,9 +292,9 @@ public:
         return static_cast<U32Type>(point);
     }
     U8ToU32Iterator& operator++() {
-        auto count = unicode_detail::byte_count(static_cast<unsigned char>(*m_position));
+        auto count = unicode_detail::byte_count(static_cast<unsigned char>(*position_));
         for (unsigned i = 0; i != count; ++i)
-            ++m_position;
+            ++position_;
         return *this;
     }
     U8ToU32Iterator operator++(int) {
@@ -304,8 +304,8 @@ public:
     }
     U8ToU32Iterator& operator--() {
         do {
-            --m_position;
-        } while ((static_cast<unsigned char>(*m_position) & 0xc0u) == 0x80u);
+            --position_;
+        } while ((static_cast<unsigned char>(*position_) & 0xc0u) == 0x80u);
         return *this;
     }
     U8ToU32Iterator operator--(int) {
@@ -314,11 +314,11 @@ public:
         return old;
     }
     bool operator==(U8ToU32Iterator const& other) const {
-        return static_cast<bool>(m_position == other.m_position);
+        return static_cast<bool>(position_ == other.position_);
     }
 private:
-    explicit U8ToU32Iterator(BaseIterator position) : m_position(std::move(position)) {}
-    BaseIterator m_position;
+    explicit U8ToU32Iterator(BaseIterator position) : position_(std::move(position)) {}
+    BaseIterator position_;
 };
 
 // An explicit checked writer, rather than a standard output iterator whose
@@ -327,18 +327,18 @@ template <class BaseIterator, class U32Type = Utf32Type>
 requires utf8_byte_writer<BaseIterator, U32Type>
 class Utf8OutputIterator {
 public:
-    explicit Utf8OutputIterator(BaseIterator position) : m_position(std::move(position)) {}
+    explicit Utf8OutputIterator(BaseIterator position) : position_(std::move(position)) {}
     [[nodiscard]] std::expected<void, StarException> push(U32Type point) {
         char bytes[4];
         auto encoded = utf8_encode_char(bytes, static_cast<Utf32Type>(point));
         if (!encoded)
             return std::unexpected(std::move(encoded.error()));
         for (std::size_t i = 0; i != *encoded; ++i)
-            *m_position++ = bytes[i];
+            *position_++ = bytes[i];
         return {};
     }
 private:
-    BaseIterator m_position;
+    BaseIterator position_;
 };
 }  // namespace Star
 export module star.unicode;
@@ -347,7 +347,7 @@ using ::Star::UnicodeExceptionTag;
 using ::Star::UnicodeException;
 using ::Star::Utf8Type;
 using ::Star::Utf32Type;
-using ::Star::utf32_replacement_char;
+using ::Star::UTF32_REPLACEMENT_CHAR;
 using ::Star::utf8_length;
 using ::Star::utf8_decode_char;
 using ::Star::utf8_encode_char;

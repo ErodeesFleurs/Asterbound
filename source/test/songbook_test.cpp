@@ -261,9 +261,9 @@ bool check_wire_onset(Root& root, std::shared_ptr<AudioInstance> const& voice, E
     std::array<std::int16_t, 500> output;
     if (!checked(mixer.play(voice), "enqueue a scheduled voice in the real mixer"))
         return false;
-    auto before = Time::milliseconds_since_epoch();
+    auto before = time::milliseconds_since_epoch();
     auto mixed = mixer.read(output, output.size());
-    auto after = Time::milliseconds_since_epoch();
+    auto after = time::milliseconds_since_epoch();
     if (!checked(mixed, "read a window of scheduled PCM"))
         return false;
     auto non_silent = [](auto frame) { return frame != 0; };
@@ -322,7 +322,7 @@ bool check_note_window(SongbookFixture const& fixture, std::shared_ptr<AudioInst
 }
 
 std::int64_t prime_band(Root& root, String const& band, std::int64_t offset) {
-    auto now = Time::milliseconds_since_epoch();
+    auto now = time::milliseconds_since_epoch();
     return root.songbook_synchronization().acquire(band, now + offset, now)->epoch;
 }
 
@@ -490,7 +490,7 @@ const GameTestRegistration audio_asset_retry(
         if (!check(!tick() && pull_expiry() && expiry_sink.attempts == 0,
                    "permanent sample failure initially holds its suffix"))
             return;
-        auto remaining = old_epoch + 1020 - Time::milliseconds_since_epoch();
+        auto remaining = old_epoch + 1020 - time::milliseconds_since_epoch();
         if (remaining > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(remaining));
         if (!checked(tick(), "cross the one-second horizon without retrying the expired sample") ||
@@ -620,7 +620,7 @@ const GameTestRegistration legacy_and_delta(
             return;
         auto& slave = **made;
         master->init_net_version(std::cref(version));
-        constexpr NetCompatibilityRules legacy(legacy_version);
+        constexpr NetCompatibilityRules legacy(LEGACY_VERSION);
         auto const song = score("Q:150\nC");
         auto tick_master = [&] {
             return checked(master->update(EntityMode::Master, *fixture.world),
@@ -648,18 +648,18 @@ const GameTestRegistration legacy_and_delta(
         };
         auto replica_bounds = [](std::int64_t before, std::int64_t epoch) {
             auto offset = epoch - world_milliseconds;
-            return EpochBounds{before + offset, Time::milliseconds_since_epoch() + offset};
+            return EpochBounds{before + offset, time::milliseconds_since_epoch() + offset};
         };
 
         auto first_epoch = prime_band(*fixture.root, "wire-alpha", 225);
         master->play(song, "wire-alpha");
-        auto master_before = Time::milliseconds_since_epoch();
+        auto master_before = time::milliseconds_since_epoch();
         DataStreamBuffer full;
         full.set_stream_compatibility_version(legacy);
         if (!tick_master() ||
             !checked(master->net_store(full, legacy), "write complete legacy Songbook wire state"))
             return;
-        auto master_after = Time::milliseconds_since_epoch();
+        auto master_after = time::milliseconds_since_epoch();
         DataStreamReader fields(full.span());
         fields.set_stream_compatibility_version(legacy);
         Json body;
@@ -678,7 +678,7 @@ const GameTestRegistration legacy_and_delta(
             return;
         DataStreamReader replica(full.span());
         replica.set_stream_compatibility_version(legacy);
-        auto slave_before = Time::milliseconds_since_epoch();
+        auto slave_before = time::milliseconds_since_epoch();
         if (!checked(slave.net_load(replica, legacy), "read full legacy Songbook wire state") ||
             !tick_slave() ||
             !check(sink.accepted.size() == 1 && is_sample(sink.accepted.back(), base_frames),
@@ -705,7 +705,7 @@ const GameTestRegistration legacy_and_delta(
         constexpr std::uint64_t retime_seed = 0x524554494d45;
         (*remote_root)->random().seed(retime_seed);
         RandomService retime_control(retime_seed);
-        slave_before = Time::milliseconds_since_epoch();
+        slave_before = time::milliseconds_since_epoch();
         if (!read_delta(band_delta) || !tick_slave() ||
             !check(sink.accepted.size() == 2 && sink.accepted[1] != sink.accepted[0],
                    "band-only score identity change replaces the voice") ||
@@ -736,7 +736,7 @@ const GameTestRegistration legacy_and_delta(
 
         // Advance only the registry's idle-check argument, not the test wall clock.
         // A new epoch for the same name must travel without re-sending the JSON.
-        auto now = Time::milliseconds_since_epoch();
+        auto now = time::milliseconds_since_epoch();
         auto renewed =
             fixture.root->songbook_synchronization().acquire("wire-beta", now + 435, now + 6000);
         if (!check(renewed->epoch == now + 435,
@@ -754,7 +754,7 @@ const GameTestRegistration legacy_and_delta(
                        epoch_fields.read_vlq_u() == 0 && epoch_fields.at_end() == true,
                    "same JSON, band and tuning send only changed epoch (2)"))
             return;
-        slave_before = Time::milliseconds_since_epoch();
+        slave_before = time::milliseconds_since_epoch();
         if (!read_delta(epoch_delta) || !tick_slave() ||
             !check(sink.accepted.size() == 4 && sink.accepted[3] != sink.accepted[2] &&
                        is_sample(sink.accepted[3], amber_frames),

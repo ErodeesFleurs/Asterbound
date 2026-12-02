@@ -376,7 +376,7 @@ struct LuaConverter<HttpResponse> {
         auto table = stack.create_table(0, 2);
         if (!table)
             return std::unexpected(std::move(table.error()));
-        if (auto result = table->set("status", response.status_code); !result)
+        if (auto result = table->set("status", response.statusCode); !result)
             return std::unexpected(std::move(result.error()));
         return table->set("body", response.body);
     }
@@ -445,7 +445,7 @@ apply_options(HttpRequest& request, LuaEngine& engine, LuaTable const& options) 
 }  // namespace
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled) {
+lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled) {
     if (!session)
         return std::unexpected(LuaException("HTTP callbacks require an owning LuaHttpSession"));
     LuaCallbacks callbacks;

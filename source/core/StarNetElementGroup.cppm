@@ -31,7 +31,7 @@ public:
 
     // Add an element to the group.
     [[nodiscard]] std::expected<void, StarException>
-    add_net_element(NetElement& element, bool propagate_interpolation = true);
+    add_net_element(NetElement& element, bool propagateInterpolation = true);
 
     // Removes all previously added elements
     void clear_net_elements();
@@ -45,45 +45,45 @@ public:
                                                               NetCompatibilityRules rules) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    blank_net_delta(float interpolation_time) override;
+    blank_net_delta(float interpolationTime) override;
 
     std::optional<std::reference_wrapper<NetElementVersion const>> net_version() const;
     bool net_interpolation_enabled() const;
     float net_extrapolation_hint() const;
 private:
     using GroupEntry = std::pair<std::reference_wrapper<NetElement>, bool>;
-    std::span<GroupEntry const> visible_bounds(NetCompatibilityRules const& rules) const;
+    std::span<GroupEntry const> visible_bounds_(NetCompatibilityRules const& rules) const;
 
-    List<GroupEntry> m_elements;
-    std::optional<std::reference_wrapper<NetElementVersion const>> m_version = std::nullopt;
-    bool m_interpolation_enabled = false;
-    float m_extrapolation_hint = 0.0f;
+    List<GroupEntry> elements_;
+    std::optional<std::reference_wrapper<NetElementVersion const>> version_ = std::nullopt;
+    bool interpolationEnabled_ = false;
+    float extrapolationHint_ = 0.0f;
 
-    mutable DataStreamBuffer m_buffer;
+    mutable DataStreamBuffer buffer_;
 };
 
 inline std::optional<std::reference_wrapper<NetElementVersion const>>
 NetElementGroup::net_version() const {
-    return m_version;
+    return version_;
 }
 
 inline bool NetElementGroup::net_interpolation_enabled() const {
-    return m_interpolation_enabled;
+    return interpolationEnabled_;
 }
 
 inline float NetElementGroup::net_extrapolation_hint() const {
-    return m_extrapolation_hint;
+    return extrapolationHint_;
 }
 
 }  // namespace Star

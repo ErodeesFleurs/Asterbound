@@ -595,7 +595,7 @@ float Sky::sky_alpha() const {
 
 Color Sky::environment_light() const {
     if (in_orbit_or_warp(m_sky_type))
-        return Color::palette_black;
+        return Color::PALETTE_BLACK;
     auto const& coloring = m_definition->parameters.sky_coloring;
     if (auto value = coloring.maybe_left_ref())
         return sample_environment_light(value->get(), sample_color_blend(day_cycle()));
@@ -606,11 +606,11 @@ Color Sky::main_sky_color() const {
     if (auto coloring = m_definition->parameters.sky_coloring.maybe_left_ref())
         return coloring->get().main_color;
 
-    return Color::palette_black;
+    return Color::PALETTE_BLACK;
 }
 
 Color Sky::sky_flash_color() const {
-    Color res = Color::palette_white;
+    Color res = Color::PALETTE_WHITE;
     float duration = m_numeric_settings.flash_timer;
     res.set_alpha_f(duration == 0.0f ? 0.0 : std::clamp(m_flash_timer / duration, 0.0, 1.0));
     return res;
@@ -671,16 +671,16 @@ SkyRenderData Sky::render_data(float interpolation) const {
         auto const& coloring = value->get();
         auto const blend = sample_color_blend(cycle);
         sample.environment_light =
-            unlit ? Color::palette_black : sample_environment_light(coloring, blend);
+            unlit ? Color::PALETTE_BLACK : sample_environment_light(coloring, blend);
         sample.main_sky_color = coloring.main_color;
         std::tie(sample.top_rect_color, sample.bottom_rect_color) =
             sample_sky_rect_colors(coloring, blend, sample.sky_alpha);
     } else {
         sample.environment_light =
-            unlit ? Color::palette_black : parameters.sky_coloring.right_ref();
-        sample.main_sky_color = Color::palette_black;
-        sample.top_rect_color = Color::palette_clear;
-        sample.bottom_rect_color = Color::palette_clear;
+            unlit ? Color::PALETTE_BLACK : parameters.sky_coloring.right_ref();
+        sample.main_sky_color = Color::PALETTE_BLACK;
+        sample.top_rect_color = Color::PALETTE_CLEAR;
+        sample.bottom_rect_color = Color::PALETTE_CLEAR;
     }
     sample.flash_color = sky_flash_color();
 
@@ -866,7 +866,7 @@ Sky::prepare_flight_path(SkyRenderDefinition const& definition, NumericSettings 
             return std::unexpected(std::move(rotation.error()));
         if (classify_finite((*offset)[0], (*offset)[1], *rotation) != std::array{true, true, true})
             return std::unexpected(SkyException("Non-finite sky flight pose"));
-        return PathPose{*offset, static_cast<float>(*rotation * Constants::degrees_to_radians)};
+        return PathPose{*offset, static_cast<float>(*rotation * constants::DEGREES_TO_RADIANS)};
     };
 
     auto origin = settings.get(origin_key).and_then(parse_pose);

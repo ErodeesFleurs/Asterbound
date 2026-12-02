@@ -790,8 +790,8 @@ std::expected<void, StarException> Spawner::debug_show_spawn_cells(List<RectF> c
                                 Star::format("Spawns: {} / {}", info.spawns, info.spawn_attempts),
                                 region.min() + Vec2F(0.5, 3.5),
                                 (info.spawn_attempts > info.spawns)
-                                    ? Color::palette_red.to_rgba()
-                                    : Color::palette_green.to_rgba());
+                                    ? Color::PALETTE_RED.to_rgba()
+                                    : Color::PALETTE_GREEN.to_rgba());
         }
     }
     return {};

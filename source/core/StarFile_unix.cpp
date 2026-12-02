@@ -32,12 +32,12 @@ std::size_t transfer_size(std::size_t size) {
 }
 
 std::expected<std::optional<struct stat>, StarException> path_status(String const& path,
-                                                                     bool follow_links) {
+                                                                     bool followLinks) {
     struct stat status;
     int result;
     do {
-        result = follow_links ? ::stat(path.utf8().c_str(), &status)
-                              : ::lstat(path.utf8().c_str(), &status);
+        result = followLinks ? ::stat(path.utf8().c_str(), &status)
+                             : ::lstat(path.utf8().c_str(), &status);
     } while (result < 0 && errno == EINTR);
     if (result == 0)
         return status;
@@ -62,18 +62,17 @@ String File::convert_dir_separators(String const& path) {
 }
 
 std::expected<List<std::pair<String, bool>>, StarException>
-File::directory_entries(String const& dir_name, bool skip_dots) {
+File::directory_entries(String const& dirName, bool skipDots) {
     std::error_code error;
-    std::filesystem::directory_iterator entry(std::filesystem::path(dir_name.utf8().c_str()),
-                                              error);
+    std::filesystem::directory_iterator entry(std::filesystem::path(dirName.utf8().c_str()), error);
     if (error)
         return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                   dir_name, error.message()));
+                                                   dirName, error.message()));
     List<std::pair<String, bool>> files;
     // Standard directory iterators omit these entries unconditionally.
-    if (!skip_dots) {
+    if (!skipDots) {
         files.push_back({".", true});
-        auto parent = is_directory(relative_to(dir_name, ".."));
+        auto parent = is_directory(relative_to(dirName, ".."));
         if (!parent)
             return std::unexpected(std::move(parent.error()));
         files.push_back({"..", *parent});
@@ -81,7 +80,7 @@ File::directory_entries(String const& dir_name, bool skip_dots) {
     for (std::filesystem::directory_iterator end; entry != end; entry.increment(error)) {
         if (error)
             return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                       dir_name, error.message()));
+                                                       dirName, error.message()));
         auto directory = entry->is_directory(error);
         // Native stat failures for an entry have always classified it as non-directory.
         error.clear();
@@ -89,7 +88,7 @@ File::directory_entries(String const& dir_name, bool skip_dots) {
     }
     if (error)
         return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                   dir_name, error.message()));
+                                                   dirName, error.message()));
     return files;
 }
 
@@ -103,10 +102,10 @@ String File::dir_name(String const& filename) {
     return String(std::string_view(::dirname(bytes.data())));
 }
 
-String File::relative_to(String const& relative_to_path, String const& path) {
+String File::relative_to(String const& relativeToPath, String const& path) {
     if (path.utf8_size() && path.utf8()[0] == '/')
         return path;
-    auto bytes = relative_to_path.utf8();
+    auto bytes = relativeToPath.utf8();
     while (!bytes.empty() && bytes.back() == '/')
         bytes.pop_back();
     bytes.push_back('/');
@@ -142,7 +141,7 @@ std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomS
                                                        *path, std::strerror(error)));
         }
         auto file = std::make_shared<File>(std::move(*path));
-        file->m_file.reset(handle.release());
+        file->file_.reset(handle.release());
         file->set_mode(IOMode::ReadWrite);
         return file;
     }
@@ -150,8 +149,8 @@ std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomS
 
 std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomService&) {
     auto file = std::make_shared<File>();
-    auto filename_template = relative_to(P_tmpdir, "starbound.tmpfile.XXXXXXXX");
-    auto path = ByteArray::from_string_with_null(filename_template.utf8().c_str());
+    auto filenameTemplate = relative_to(P_tmpdir, "starbound.tmpfile.XXXXXXXX");
+    auto path = ByteArray::from_string_with_null(filenameTemplate.utf8().c_str());
     NativeFileHandle handle(::mkstemp(path.span().data()));
     if (!handle)
         return std::unexpected(IOException::format("tmpfile error: {}", std::strerror(errno)));
@@ -159,7 +158,7 @@ std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomS
         return std::unexpected(
             IOException::format("Could not remove mkstemp file when creating ephemeralFile: {}",
                                 std::strerror(errno)));
-    file->m_file.reset(handle.release());
+    file->file_.reset(handle.release());
     file->set_mode(IOMode::ReadWrite);
     return file;
 }
@@ -242,7 +241,7 @@ std::expected<void, StarException> File::rename(String const& source, String con
     return {};
 }
 
-std::expected<void, StarException> File::sync_directory(String const& directory) {
+std::expected<void, StarException> File::sync_directory_(String const& directory) {
     NativeFileHandle handle(open_descriptor(directory, O_RDONLY | O_DIRECTORY));
     if (!handle)
         return std::unexpected(IOException::format("Could not open directory '{}' for sync: {}",
@@ -307,10 +306,10 @@ File::NativeFileHandle::open(String const& filename, IOMode mode, bool create, b
 }
 
 std::expected<void, StarException> File::NativeFileHandle::seek(StreamOffset offset,
-                                                                IOSeek seek_mode) {
-    int origin = seek_mode == IOSeek::Relative   ? SEEK_CUR
-                 : seek_mode == IOSeek::Absolute ? SEEK_SET
-                                                 : SEEK_END;
+                                                                IOSeek seekMode) {
+    int origin = seekMode == IOSeek::Relative   ? SEEK_CUR
+                 : seekMode == IOSeek::Absolute ? SEEK_SET
+                                                : SEEK_END;
     if (::lseek(get(), offset, origin) < 0)
         return std::unexpected(IOException::format("Seek error: {}", std::strerror(errno)));
     return {};

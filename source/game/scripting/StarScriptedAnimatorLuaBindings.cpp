@@ -41,7 +41,7 @@ import star.networked_animator_lua_bindings;
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_scripted_animator_callbacks(
+std::expected<LuaCallbacks, StarException> lua_bindings::make_scripted_animator_callbacks(
     NetworkedAnimator& networked_animator,
     std::function<std::expected<Json, StarException>(String const&, Json const&)> get_parameter) {
     LuaCallbacks callbacks;

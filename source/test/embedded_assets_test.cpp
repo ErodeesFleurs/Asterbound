@@ -88,7 +88,7 @@ struct EmbeddedFixture {
         if (!context)
             return std::unexpected(std::move(context.error()));
         lua.emplace(std::move(*context));
-        auto utilities = LuaBindings::make_utility_callbacks(random, logger, logMap);
+        auto utilities = lua_bindings::make_utility_callbacks(random, logger, logMap);
         if (!utilities)
             return std::unexpected(std::move(utilities.error()));
         return lua->set_callbacks("sb", *utilities);
@@ -158,12 +158,12 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> embeddedRootLua(Root& roo
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = LuaBindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::makeRootCallbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);
     auto utilities =
-        LuaBindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
+        lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
     if (!utilities)
         return std::unexpected(std::move(utilities.error()));
     (*lua)->add_callbacks("sb", *utilities);
@@ -582,8 +582,8 @@ const GameTestRegistration embeddedEscapedFrameNames(
       )LUA");
             ASSERT_TRUE(path) << path.error().what();
             AssetPath components;
-            components.base_path = *path;
-            components.sub_path = name;
+            components.basePath = *path;
+            components.subPath = name;
             auto loaded = (*assets)->image(components);
             ASSERT_TRUE(loaded) << loaded.error().what();
             expectPixels(**loaded, *expected);

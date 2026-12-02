@@ -649,26 +649,26 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
         auto result1243 = m_scriptComponent.add_callbacks("vehicle", std::move(*result1242));
         if (!result1243)
             return std::unexpected(std::move(result1243.error()));
-        auto result1244 = LuaBindings::makeConfigCallbacks(
+        auto result1244 = lua_bindings::makeConfigCallbacks(
             [this](String const& name, Json const& def) { return configValue(name, def); });
         if (!result1244)
             return std::unexpected(std::move(result1244.error()));
         auto result1245 = m_scriptComponent.add_callbacks("config", std::move(*result1244));
         if (!result1245)
             return std::unexpected(std::move(result1245.error()));
-        auto result1246 = LuaBindings::makeEntityCallbacks(*this);
+        auto result1246 = lua_bindings::makeEntityCallbacks(*this);
         if (!result1246)
             return std::unexpected(std::move(result1246.error()));
         auto result1247 = m_scriptComponent.add_callbacks("entity", std::move(*result1246));
         if (!result1247)
             return std::unexpected(std::move(result1247.error()));
-        auto result1248 = LuaBindings::make_movement_controller_callbacks(*m_movement_controller);
+        auto result1248 = lua_bindings::make_movement_controller_callbacks(*m_movement_controller);
         if (!result1248)
             return std::unexpected(std::move(result1248.error()));
         auto result1249 = m_scriptComponent.add_callbacks("mcontroller", std::move(*result1248));
         if (!result1249)
             return std::unexpected(std::move(result1249.error()));
-        auto result1250 = LuaBindings::make_networked_animator_callbacks(*m_networkedAnimator);
+        auto result1250 = lua_bindings::make_networked_animator_callbacks(*m_networkedAnimator);
         if (!result1250)
             return std::unexpected(std::move(result1250.error()));
         auto result1251 = m_scriptComponent.add_callbacks("animator", std::move(*result1250));
@@ -683,28 +683,28 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
 
     if (world.isClient()) {
         auto result1253 =
-            LuaBindings::make_scripted_animator_callbacks(*m_networkedAnimator,
-                                                          [this](String const& name,
-                                                                 Json const& defaultValue)
-                                                              -> std::expected<Json,
-                                                                               StarException> {
-                                                              return m_scriptedAnimationParameters
-                                                                  .value(name, defaultValue);
-                                                          });
+            lua_bindings::make_scripted_animator_callbacks(*m_networkedAnimator,
+                                                           [this](String const& name,
+                                                                  Json const& defaultValue)
+                                                               -> std::expected<Json,
+                                                                                StarException> {
+                                                               return m_scriptedAnimationParameters
+                                                                   .value(name, defaultValue);
+                                                           });
         if (!result1253)
             return std::unexpected(std::move(result1253.error()));
         auto result1254 =
             m_scriptedAnimator.add_callbacks("animationConfig", std::move(*result1253));
         if (!result1254)
             return std::unexpected(std::move(result1254.error()));
-        auto result1255 = LuaBindings::makeConfigCallbacks(
+        auto result1255 = lua_bindings::makeConfigCallbacks(
             [this](String const& name, Json const& def) { return configValue(name, def); });
         if (!result1255)
             return std::unexpected(std::move(result1255.error()));
         auto result1256 = m_scriptedAnimator.add_callbacks("config", std::move(*result1255));
         if (!result1256)
             return std::unexpected(std::move(result1256.error()));
-        auto result1257 = LuaBindings::makeEntityCallbacks(*this);
+        auto result1257 = lua_bindings::makeEntityCallbacks(*this);
         if (!result1257)
             return std::unexpected(std::move(result1257.error()));
         auto result1258 = m_scriptedAnimator.add_callbacks("entity", std::move(*result1257));
@@ -1543,7 +1543,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::makeVehicleCallbacks() {
                                             return std::unexpected(std::move(result997.error()));
                                         auto entitiesIn = std::move(*result997);
                                         if (entitiesIn.empty())
-                                            return lua_nil;
+                                            return LUA_NIL;
                                         auto result998 = entitiesIn.first();
                                         if (!result998)
                                             return std::unexpected(std::move(result998.error()));

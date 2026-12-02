@@ -150,7 +150,7 @@ enum class Key : std::uint16_t {
     F23,
     F24
 };
-inline constexpr auto key_names = sorted_enum_names(
+inline constexpr auto KEY_NAMES = sorted_enum_names(
     std::to_array<std::pair<Key, std::string_view>>({{Key::Backspace, "Backspace"},
                                                      {Key::Tab, "Tab"},
                                                      {Key::Clear, "Clear"},
@@ -290,7 +290,7 @@ inline constexpr auto key_names = sorted_enum_names(
                                                      {Key::Pause, "Pause"},
                                                      {Key::Menu, "Menu"},
                                                      {Key::Power, "Power"}}));
-static_assert(valid_enum_names<key_names>());
+static_assert(valid_enum_names<KEY_NAMES>());
 
 enum class KeyMod : std::uint16_t {
     NoMod = 0x0000,
@@ -307,7 +307,7 @@ enum class KeyMod : std::uint16_t {
     AltGr = 0x4000,
     Scroll = 0x8000
 };
-inline constexpr auto key_mod_names = sorted_enum_names(
+inline constexpr auto KEY_MOD_NAMES = sorted_enum_names(
     std::to_array<std::pair<KeyMod, std::string_view>>({{KeyMod::NoMod, "NoMod"},
                                                         {KeyMod::LShift, "LShift"},
                                                         {KeyMod::RShift, "RShift"},
@@ -320,7 +320,7 @@ inline constexpr auto key_mod_names = sorted_enum_names(
                                                         {KeyMod::Num, "Num"},
                                                         {KeyMod::Caps, "Caps"},
                                                         {KeyMod::AltGr, "AltGr"}}));
-static_assert(valid_enum_names<key_mod_names>());
+static_assert(valid_enum_names<KEY_MOD_NAMES>());
 
 KeyMod operator|(KeyMod a, KeyMod b);
 KeyMod operator&(KeyMod a, KeyMod b);
@@ -329,20 +329,20 @@ KeyMod& operator|=(KeyMod& a, KeyMod b);
 KeyMod& operator&=(KeyMod& a, KeyMod b);
 
 enum class MouseButton : std::uint8_t { Left, Middle, Right, FourthButton, FifthButton };
-inline constexpr auto mouse_button_names =
+inline constexpr auto MOUSE_BUTTON_NAMES =
     sorted_enum_names(std::to_array<std::pair<MouseButton, std::string_view>>(
         {{MouseButton::Left, "MouseLeft"},
          {MouseButton::Middle, "MouseMiddle"},
          {MouseButton::Right, "MouseRight"},
          {MouseButton::FourthButton, "MouseFourth"},
          {MouseButton::FifthButton, "MouseFifth"}}));
-static_assert(valid_enum_names<mouse_button_names>());
+static_assert(valid_enum_names<MOUSE_BUTTON_NAMES>());
 
 enum class MouseWheel : std::uint8_t { Up, Down };
-inline constexpr auto mouse_wheel_names =
+inline constexpr auto MOUSE_WHEEL_NAMES =
     sorted_enum_names(std::to_array<std::pair<MouseWheel, std::string_view>>(
         {{MouseWheel::Up, "MouseWheelUp"}, {MouseWheel::Down, "MouseWheelDown"}}));
-static_assert(valid_enum_names<mouse_wheel_names>());
+static_assert(valid_enum_names<MOUSE_WHEEL_NAMES>());
 
 using ControllerId = std::uint32_t;
 
@@ -355,7 +355,7 @@ enum class ControllerAxis : std::uint8_t {
     TriggerRight,
     Invalid = 255
 };
-inline constexpr auto controller_axis_names =
+inline constexpr auto CONTROLLER_AXIS_NAMES =
     sorted_enum_names(std::to_array<std::pair<ControllerAxis, std::string_view>>({
         {ControllerAxis::LeftX, "LeftX"},
         {ControllerAxis::LeftY, "LeftY"},
@@ -364,7 +364,7 @@ inline constexpr auto controller_axis_names =
         {ControllerAxis::TriggerLeft, "TriggerLeft"},
         {ControllerAxis::TriggerRight, "TriggerRight"},
     }));
-static_assert(valid_enum_names<controller_axis_names>());
+static_assert(valid_enum_names<CONTROLLER_AXIS_NAMES>());
 
 enum class ControllerButton : std::uint8_t {
     A,
@@ -390,7 +390,7 @@ enum class ControllerButton : std::uint8_t {
     Touchpad,
     Invalid = 255
 };
-inline constexpr auto controller_button_names =
+inline constexpr auto CONTROLLER_BUTTON_NAMES =
     sorted_enum_names(std::to_array<std::pair<ControllerButton, std::string_view>>(
         {{ControllerButton::A, "A"},
          {ControllerButton::B, "B"},
@@ -414,7 +414,7 @@ inline constexpr auto controller_button_names =
          {ControllerButton::Paddle4, "Paddle4"},
          {ControllerButton::Touchpad, "Touchpad"},
          {ControllerButton::Invalid, "Invalid"}}));
-static_assert(valid_enum_names<controller_button_names>());
+static_assert(valid_enum_names<CONTROLLER_BUTTON_NAMES>());
 
 struct KeyDownEvent {
     Key key;
@@ -430,39 +430,39 @@ struct TextInputEvent {
 };
 
 struct MouseMoveEvent {
-    Vec2F mouse_move;
-    Vec2F mouse_position;
+    Vec2F mouseMove;
+    Vec2F mousePosition;
 };
 
 struct MouseButtonDownEvent {
-    MouseButton mouse_button;
-    Vec2F mouse_position;
+    MouseButton mouseButton;
+    Vec2F mousePosition;
 };
 
 struct MouseButtonUpEvent {
-    MouseButton mouse_button;
-    Vec2F mouse_position;
+    MouseButton mouseButton;
+    Vec2F mousePosition;
 };
 
 struct MouseWheelEvent {
-    MouseWheel mouse_wheel;
-    Vec2F mouse_position;
+    MouseWheel mouseWheel;
+    Vec2F mousePosition;
 };
 
 struct ControllerAxisEvent {
     ControllerId controller;
-    ControllerAxis controller_axis;
-    float controller_axis_value;
+    ControllerAxis controllerAxis;
+    float controllerAxisValue;
 };
 
 struct ControllerButtonDownEvent {
     ControllerId controller;
-    ControllerButton controller_button;
+    ControllerButton controllerButton;
 };
 
 struct ControllerButtonUpEvent {
     ControllerId controller;
-    ControllerButton controller_button;
+    ControllerButton controllerButton;
 };
 
 using InputEvent =
@@ -498,23 +498,23 @@ export module star.input_event;
 
 export namespace Star {
 using ::Star::Key;
-using ::Star::key_names;
+using ::Star::KEY_NAMES;
 using ::Star::KeyMod;
-using ::Star::key_mod_names;
+using ::Star::KEY_MOD_NAMES;
 using ::Star::operator|;
 using ::Star::operator&;
 using ::Star::operator~;
 using ::Star::operator|=;
 using ::Star::operator&=;
 using ::Star::MouseButton;
-using ::Star::mouse_button_names;
+using ::Star::MOUSE_BUTTON_NAMES;
 using ::Star::MouseWheel;
-using ::Star::mouse_wheel_names;
+using ::Star::MOUSE_WHEEL_NAMES;
 using ::Star::ControllerId;
 using ::Star::ControllerAxis;
-using ::Star::controller_axis_names;
+using ::Star::CONTROLLER_AXIS_NAMES;
 using ::Star::ControllerButton;
-using ::Star::controller_button_names;
+using ::Star::CONTROLLER_BUTTON_NAMES;
 using ::Star::KeyDownEvent;
 using ::Star::KeyUpEvent;
 using ::Star::TextInputEvent;

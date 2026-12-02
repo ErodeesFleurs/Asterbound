@@ -92,14 +92,14 @@ std::expected<SpeciesDatabase::ScriptContext, StarException> SpeciesDatabase::cr
     auto removed = context->remove("root");
     if (!removed)
         return std::unexpected(std::move(removed.error()));
-    auto root_callbacks = LuaBindings::makeRootCallbacks(m_root, item_catalog);
+    auto root_callbacks = lua_bindings::makeRootCallbacks(m_root, item_catalog);
     if (!root_callbacks)
         return std::unexpected(std::move(root_callbacks.error()));
     auto installed = context->set_callbacks("root", *root_callbacks);
     if (!installed)
         return std::unexpected(std::move(installed.error()));
     auto utility =
-        LuaBindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
+        lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
     if (!utility)
         return std::unexpected(std::move(utility.error()));
     installed = context->set_callbacks("sb", *utility);

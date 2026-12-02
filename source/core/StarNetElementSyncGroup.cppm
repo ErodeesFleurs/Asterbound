@@ -22,7 +22,7 @@ public:
     }
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -32,13 +32,13 @@ public:
                                                               NetCompatibilityRules rules) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    blank_net_delta(float interpolation_time = 0.0f) override;
+    blank_net_delta(float interpolationTime = 0.0f) override;
 protected:
     // Notifies when data needs to be pulled from NetElements, load is true if
     // this is due to a net_load call
@@ -46,9 +46,9 @@ protected:
     // Notifies when data needs to be pushed to NetElements
     [[nodiscard]] virtual std::expected<void, StarException> net_elements_need_store();
 private:
-    bool m_has_recent_changes = false;
-    float m_recent_delta_time = 0.0f;
-    bool m_recent_delta_was_blank = false;
+    bool hasRecentChanges_ = false;
+    float recentDeltaTime_ = 0.0f;
+    bool recentDeltaWasBlank_ = false;
 };
 
 // Same as a NetElementSyncGroup, except instead of protected methods, calls
@@ -63,15 +63,15 @@ public:
     }
 
     void set_needs_load_callback(
-        std::function<std::expected<void, StarException>(bool)> needs_load_callback);
+        std::function<std::expected<void, StarException>(bool)> needsLoadCallback);
     void set_needs_store_callback(
-        std::function<std::expected<void, StarException>()> needs_store_callback);
+        std::function<std::expected<void, StarException>()> needsStoreCallback);
 private:
     [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool load) override;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
-    std::function<std::expected<void, StarException>(bool)> m_net_elements_need_load;
-    std::function<std::expected<void, StarException>()> m_net_elements_need_store;
+    std::function<std::expected<void, StarException>(bool)> netElementsNeedLoad_;
+    std::function<std::expected<void, StarException>()> netElementsNeedStore_;
 };
 
 }  // namespace Star

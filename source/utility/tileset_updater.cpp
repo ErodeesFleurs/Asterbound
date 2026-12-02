@@ -68,10 +68,10 @@ void Tileset::defineTile(std::shared_ptr<::Star::Tile> const& tile) {
     // objects (which would cause the assertion failure below) it'd be harder to
     // check if a tile still exists in the database and should be exported
     // despite no longer belonging to the tileset.
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((m_source == tile->source));
     }
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((m_database->name() == tile->database));
     }
 

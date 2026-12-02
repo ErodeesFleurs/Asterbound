@@ -74,10 +74,10 @@ std::expected<T, StarException> convert_json(JsonReference value) {
 template <json_conversion_value T, typename Default>
 requires std::convertible_to<Default&&, T>
 std::expected<T, StarException> convert_json_or(JsonLookup value, Default&& def,
-                                                bool null_uses_default) {
+                                                bool nullUsesDefault) {
     if (!value)
         return std::unexpected(std::move(value.error()));
-    if (*value && (!null_uses_default || !(*value)->get().is_null()))
+    if (*value && (!nullUsesDefault || !(*value)->get().is_null()))
         return json_value<T>((*value)->get());
     return std::forward<Default>(def);
 }
@@ -144,13 +144,13 @@ std::optional<std::int64_t> exact_json_integer(double value) {
     } else {
         magnitude <<= power - 52;
     }
-    constexpr auto limit = std::uint64_t{1} << 63;
+    constexpr auto LIMIT = std::uint64_t{1} << 63;
     if ((bits >> 63) != 0) {
-        if (magnitude == limit)
+        if (magnitude == LIMIT)
             return std::numeric_limits<std::int64_t>::min();
-        if (magnitude < limit)
+        if (magnitude < LIMIT)
             return -static_cast<std::int64_t>(magnitude);
-    } else if (magnitude < limit) {
+    } else if (magnitude < LIMIT) {
         return static_cast<std::int64_t>(magnitude);
     }
     return {};
@@ -220,28 +220,28 @@ bool Json::operator==(const Json& v) const {
             (v.type() == Type::Float || v.type() == Type::Int)) {
             auto const& integer = type() == Type::Int ? *this : v;
             auto const& floating = type() == Type::Float ? *this : v;
-            auto i = std::get<std::int64_t>(integer.m_data);
-            auto d = std::get<double>(floating.m_data);
+            auto i = std::get<std::int64_t>(integer.data_);
+            auto d = std::get<double>(floating.data_);
             return d >= -0x1p63 && d < 0x1p63 && d == static_cast<double>(i) &&
                    static_cast<std::int64_t>(d) == i;
         }
         return false;
     } else {
         if (type() == Type::Float)
-            return std::get<double>(m_data) == std::get<double>(v.m_data);
+            return std::get<double>(data_) == std::get<double>(v.data_);
         else if (type() == Type::Bool)
-            return std::get<bool>(m_data) == std::get<bool>(v.m_data);
+            return std::get<bool>(data_) == std::get<bool>(v.data_);
         else if (type() == Type::Int)
-            return std::get<std::int64_t>(m_data) == std::get<std::int64_t>(v.m_data);
+            return std::get<std::int64_t>(data_) == std::get<std::int64_t>(v.data_);
         else if (type() == Type::String)
-            return *std::get<std::shared_ptr<String const>>(m_data) ==
-                   *std::get<std::shared_ptr<String const>>(v.m_data);
+            return *std::get<std::shared_ptr<String const>>(data_) ==
+                   *std::get<std::shared_ptr<String const>>(v.data_);
         else if (type() == Type::Array)
-            return *std::get<std::shared_ptr<JsonArray const>>(m_data) ==
-                   *std::get<std::shared_ptr<JsonArray const>>(v.m_data);
+            return *std::get<std::shared_ptr<JsonArray const>>(data_) ==
+                   *std::get<std::shared_ptr<JsonArray const>>(v.data_);
         else if (type() == Type::Object)
-            return *std::get<std::shared_ptr<JsonObject const>>(m_data) ==
-                   *std::get<std::shared_ptr<JsonObject const>>(v.m_data);
+            return *std::get<std::shared_ptr<JsonObject const>>(data_) ==
+                   *std::get<std::shared_ptr<JsonObject const>>(v.data_);
     }
     return false;
 }
@@ -251,12 +251,12 @@ bool Json::operator!=(const Json& v) const {
 }
 
 bool Json::unique() const {
-    if (std::holds_alternative<std::shared_ptr<String const>>(m_data))
-        return std::get<std::shared_ptr<String const>>(m_data).use_count() == 1;
-    else if (std::holds_alternative<std::shared_ptr<JsonArray const>>(m_data))
-        return std::get<std::shared_ptr<JsonArray const>>(m_data).use_count() == 1;
-    else if (std::holds_alternative<std::shared_ptr<JsonObject const>>(m_data))
-        return std::get<std::shared_ptr<JsonObject const>>(m_data).use_count() == 1;
+    if (std::holds_alternative<std::shared_ptr<String const>>(data_))
+        return std::get<std::shared_ptr<String const>>(data_).use_count() == 1;
+    else if (std::holds_alternative<std::shared_ptr<JsonArray const>>(data_))
+        return std::get<std::shared_ptr<JsonArray const>>(data_).use_count() == 1;
+    else if (std::holds_alternative<std::shared_ptr<JsonObject const>>(data_))
+        return std::get<std::shared_ptr<JsonObject const>>(data_).use_count() == 1;
     else
         return true;
 }
@@ -298,35 +298,35 @@ std::expected<Json, StarException> Json::parse_json(String const& json) {
 Json::Json() = default;
 
 Json::Json(double d) {
-    m_data = d;
+    data_ = d;
 }
 
 Json::Json(int i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(long i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(long long i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(unsigned int i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(unsigned long i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(unsigned long long i) {
-    m_data = static_cast<std::int64_t>(i);
+    data_ = static_cast<std::int64_t>(i);
 }
 
 Json::Json(std::string_view s) {
-    m_data = std::make_shared<String const>(s);
+    data_ = std::make_shared<String const>(s);
 }
 
 std::expected<Json, StarException> Json::create(std::span<String::Char const> s) {
@@ -337,26 +337,26 @@ std::expected<Json, StarException> Json::create(std::span<String::Char const> s)
 }
 
 Json::Json(String s) {
-    m_data = std::make_shared<String const>(std::move(s));
+    data_ = std::make_shared<String const>(std::move(s));
 }
 
 Json::Json(std::string s) {
-    m_data = std::make_shared<String const>((std::move(s)));
+    data_ = std::make_shared<String const>((std::move(s)));
 }
 
 Json::Json(JsonArray l) {
-    m_data = std::make_shared<JsonArray const>(std::move(l));
+    data_ = std::make_shared<JsonArray const>(std::move(l));
 }
 
 Json::Json(JsonObject m) {
-    m_data = std::make_shared<JsonObject const>(std::move(m));
+    data_ = std::make_shared<JsonObject const>(std::move(m));
 }
 
 std::expected<double, StarException> Json::to_double() const {
     if (type() == Type::Float)
-        return std::get<double>(m_data);
+        return std::get<double>(data_);
     if (type() == Type::Int)
-        return static_cast<double>(std::get<std::int64_t>(m_data));
+        return static_cast<double>(std::get<std::int64_t>(data_));
     return std::unexpected(
         JsonException::format("Improper conversion to double from {}", type_name()));
 }
@@ -372,34 +372,34 @@ std::expected<bool, StarException> Json::to_bool() const {
     if (type() != Type::Bool)
         return std::unexpected(
             JsonException::format("Improper conversion to bool from {}", type_name()));
-    return std::get<bool>(m_data);
+    return std::get<bool>(data_);
 }
 
 std::optional<std::int64_t> Json::exact_int() const {
     if (type() == Type::Int)
-        return std::get<std::int64_t>(m_data);
+        return std::get<std::int64_t>(data_);
     if (type() == Type::Float)
-        return exact_json_integer(std::get<double>(m_data));
+        return exact_json_integer(std::get<double>(data_));
     return {};
 }
 
 std::expected<std::int64_t, StarException> Json::to_int() const {
     if (type() == Type::Float) {
-        auto value = std::get<double>(m_data);
+        auto value = std::get<double>(data_);
         if (!(value >= -0x1p63 && value < 0x1p63))
             return std::unexpected(
                 JsonException::format("Cannot convert out-of-range float {} to int", value));
         return static_cast<std::int64_t>(value);
     }
     if (type() == Type::Int)
-        return static_cast<std::int64_t>(std::get<std::int64_t>(m_data));
+        return static_cast<std::int64_t>(std::get<std::int64_t>(data_));
     return std::unexpected(
         JsonException::format("Improper conversion to int from {}", type_name()));
 }
 
 std::expected<std::uint64_t, StarException> Json::to_uint() const {
     if (type() == Type::Float) {
-        auto value = std::get<double>(m_data);
+        auto value = std::get<double>(data_);
         if (!(value > -1.0 && value < 0x1p64))
             return std::unexpected(
                 JsonException::format("Cannot convert out-of-range float {} to unsigned int",
@@ -407,7 +407,7 @@ std::expected<std::uint64_t, StarException> Json::to_uint() const {
         return static_cast<std::uint64_t>(value);
     }
     if (type() == Type::Int)
-        return static_cast<std::uint64_t>(std::get<std::int64_t>(m_data));
+        return static_cast<std::uint64_t>(std::get<std::int64_t>(data_));
     return std::unexpected(
         JsonException::format("Improper conversion to unsigned int from {}", type_name()));
 }
@@ -416,7 +416,7 @@ std::expected<std::reference_wrapper<String const>, StarException> Json::string_
     if (type() != Type::String)
         return std::unexpected(
             JsonException::format("Cannot convert from {} to string", type_name()));
-    return std::cref(*std::get<std::shared_ptr<String const>>(m_data));
+    return std::cref(*std::get<std::shared_ptr<String const>>(data_));
 }
 
 std::expected<String, StarException> Json::to_string() const {
@@ -430,14 +430,14 @@ std::expected<std::shared_ptr<String const>, StarException> Json::string_ptr() c
     if (type() != Type::String)
         return std::unexpected(
             JsonException::format("Cannot convert from {} to string", type_name()));
-    return std::get<std::shared_ptr<String const>>(m_data);
+    return std::get<std::shared_ptr<String const>>(data_);
 }
 
 std::expected<std::reference_wrapper<JsonArray const>, StarException> Json::array_ref() const& {
     if (type() != Type::Array)
         return std::unexpected(
             JsonException::format("Improper conversion to JsonArray from {}", type_name()));
-    return std::cref(*std::get<std::shared_ptr<JsonArray const>>(m_data));
+    return std::cref(*std::get<std::shared_ptr<JsonArray const>>(data_));
 }
 
 std::expected<JsonArray, StarException> Json::to_array() const {
@@ -451,7 +451,7 @@ std::expected<std::shared_ptr<JsonArray const>, StarException> Json::array_ptr()
     if (type() != Type::Array)
         return std::unexpected(
             JsonException::format("Improper conversion to JsonArray from {}", type_name()));
-    return std::get<std::shared_ptr<JsonArray const>>(m_data);
+    return std::get<std::shared_ptr<JsonArray const>>(data_);
 }
 
 std::expected<Json::IteratorWrapper<JsonArray>, StarException> Json::iterate_array() const {
@@ -465,7 +465,7 @@ std::expected<std::reference_wrapper<JsonObject const>, StarException> Json::obj
     if (type() != Type::Object)
         return std::unexpected(
             JsonException::format("Improper conversion to JsonObject from {}", type_name()));
-    return std::cref(*std::get<std::shared_ptr<JsonObject const>>(m_data));
+    return std::cref(*std::get<std::shared_ptr<JsonObject const>>(data_));
 }
 
 std::expected<JsonObject, StarException> Json::to_object() const {
@@ -479,7 +479,7 @@ std::expected<std::shared_ptr<JsonObject const>, StarException> Json::object_ptr
     if (type() != Type::Object)
         return std::unexpected(
             JsonException::format("Improper conversion to JsonObject from {}", type_name()));
-    return std::get<std::shared_ptr<JsonObject const>>(m_data);
+    return std::get<std::shared_ptr<JsonObject const>>(data_);
 }
 
 std::expected<Json::IteratorWrapper<JsonObject>, StarException> Json::iterate_object() const {
@@ -522,15 +522,15 @@ std::expected<std::optional<JsonObject>, StarException> Json::opt_object() const
 
 std::expected<std::size_t, StarException> Json::size() const {
     if (type() == Type::Array)
-        return std::get<std::shared_ptr<JsonArray const>>(m_data)->size();
+        return std::get<std::shared_ptr<JsonArray const>>(data_)->size();
     if (type() == Type::Object)
-        return std::get<std::shared_ptr<JsonObject const>>(m_data)->size();
+        return std::get<std::shared_ptr<JsonObject const>>(data_)->size();
     return std::unexpected(JsonException("size() called on improper json type"));
 }
 
 std::expected<bool, StarException> Json::contains(String const& key) const {
     if (type() == Type::Object)
-        return std::get<std::shared_ptr<JsonObject const>>(m_data)->contains(key);
+        return std::get<std::shared_ptr<JsonObject const>>(data_)->contains(key);
     return std::unexpected(JsonException("contains() called on improper json type"));
 }
 
@@ -698,37 +698,38 @@ std::expected<std::optional<JsonObject>, StarException> Json::opt_object(String 
 }
 
 std::expected<Json, StarException> Json::query(String const& path) const {
-    return JsonPath::path_get(*this, JsonPath::parse_query_path, path);
+    return json_path::path_get(*this, json_path::parse_query_path, path);
 }
 std::expected<double, StarException> Json::query_double(String const& path) const {
-    return convert_json<double>(JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+    return convert_json<double>(json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<float, StarException> Json::query_float(String const& path) const {
-    return convert_json<float>(JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+    return convert_json<float>(json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<bool, StarException> Json::query_bool(String const& path) const {
-    return convert_json<bool>(JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+    return convert_json<bool>(json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::int64_t, StarException> Json::query_int(String const& path) const {
     return convert_json<std::int64_t>(
-        JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::uint64_t, StarException> Json::query_uint(String const& path) const {
     return convert_json<std::uint64_t>(
-        JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<String, StarException> Json::query_string(String const& path) const {
-    return convert_json<String>(JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+    return convert_json<String>(json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<JsonArray, StarException> Json::query_array(String const& path) const {
-    return convert_json<JsonArray>(JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+    return convert_json<JsonArray>(
+        json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<JsonObject, StarException> Json::query_object(String const& path) const {
     return convert_json<JsonObject>(
-        JsonPath::path_get_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_get_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<Json, StarException> Json::query(String const& path, Json def) const {
-    auto value = JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path);
+    auto value = json_path::path_find_ref(*this, json_path::parse_query_path, path);
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value)
@@ -736,47 +737,52 @@ std::expected<Json, StarException> Json::query(String const& path, Json def) con
     return def;
 }
 std::expected<double, StarException> Json::query_double(String const& path, double def) const {
-    return convert_json_or<double>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path),
+    return convert_json_or<double>(json_path::path_find_ref(*this, json_path::parse_query_path,
+                                                            path),
                                    def, true);
 }
 std::expected<float, StarException> Json::query_float(String const& path, float def) const {
-    return convert_json_or<float>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path),
+    return convert_json_or<float>(json_path::path_find_ref(*this, json_path::parse_query_path,
+                                                           path),
                                   def, true);
 }
 std::expected<bool, StarException> Json::query_bool(String const& path, bool def) const {
-    return convert_json_or<bool>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path),
+    return convert_json_or<bool>(json_path::path_find_ref(*this, json_path::parse_query_path, path),
                                  def, true);
 }
 std::expected<std::int64_t, StarException> Json::query_int(String const& path,
                                                            std::int64_t def) const {
-    return convert_json_or<std::int64_t>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path,
-                                                                 path),
+    return convert_json_or<std::int64_t>(json_path::path_find_ref(*this,
+                                                                  json_path::parse_query_path,
+                                                                  path),
                                          def, true);
 }
 std::expected<std::uint64_t, StarException> Json::query_uint(String const& path,
                                                              std::uint64_t def) const {
-    return convert_json_or<std::uint64_t>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path,
-                                                                  path),
+    return convert_json_or<std::uint64_t>(json_path::path_find_ref(*this,
+                                                                   json_path::parse_query_path,
+                                                                   path),
                                           def, true);
 }
 std::expected<String, StarException> Json::query_string(String const& path,
                                                         String const& def) const {
-    return convert_json_or<String>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path),
+    return convert_json_or<String>(json_path::path_find_ref(*this, json_path::parse_query_path,
+                                                            path),
                                    def, true);
 }
 std::expected<JsonArray, StarException> Json::query_array(String const& path, JsonArray def) const {
-    return convert_json_or<JsonArray>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path,
-                                                              path),
+    return convert_json_or<JsonArray>(json_path::path_find_ref(*this, json_path::parse_query_path,
+                                                               path),
                                       std::move(def), true);
 }
 std::expected<JsonObject, StarException> Json::query_object(String const& path,
                                                             JsonObject def) const {
-    return convert_json_or<JsonObject>(JsonPath::path_find_ref(*this, JsonPath::parse_query_path,
-                                                               path),
+    return convert_json_or<JsonObject>(json_path::path_find_ref(*this, json_path::parse_query_path,
+                                                                path),
                                        std::move(def), true);
 }
 std::expected<std::optional<Json>, StarException> Json::opt_query(String const& path) const {
-    auto value = JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path);
+    auto value = json_path::path_find_ref(*this, json_path::parse_query_path, path);
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (*value && !(*value)->get().is_null())
@@ -786,40 +792,40 @@ std::expected<std::optional<Json>, StarException> Json::opt_query(String const& 
 std::expected<std::optional<double>, StarException>
 Json::opt_query_double(String const& path) const {
     return convert_optional_json<double>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<float>, StarException> Json::opt_query_float(String const& path) const {
     return convert_optional_json<float>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<bool>, StarException> Json::opt_query_bool(String const& path) const {
     return convert_optional_json<bool>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<std::int64_t>, StarException>
 Json::opt_query_int(String const& path) const {
     return convert_optional_json<std::int64_t>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<std::uint64_t>, StarException>
 Json::opt_query_uint(String const& path) const {
     return convert_optional_json<std::uint64_t>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<String>, StarException>
 Json::opt_query_string(String const& path) const {
     return convert_optional_json<String>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<JsonArray>, StarException>
 Json::opt_query_array(String const& path) const {
     return convert_optional_json<JsonArray>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 std::expected<std::optional<JsonObject>, StarException>
 Json::opt_query_object(String const& path) const {
     return convert_optional_json<JsonObject>(
-        JsonPath::path_find_ref(*this, JsonPath::parse_query_path, path));
+        json_path::path_find_ref(*this, json_path::parse_query_path, path));
 }
 
 std::expected<Json, StarException> Json::set(String key, Json value) const {
@@ -831,11 +837,11 @@ std::expected<Json, StarException> Json::set(String key, Json value) const {
 }
 
 std::expected<Json, StarException> Json::set_path(String path, Json value) const {
-    return JsonPath::path_set(*this, JsonPath::parse_query_path, path, value);
+    return json_path::path_set(*this, json_path::parse_query_path, path, value);
 }
 
 std::expected<Json, StarException> Json::erase_path(String path) const {
-    return JsonPath::path_remove(*this, JsonPath::parse_query_path, path);
+    return json_path::path_remove(*this, json_path::parse_query_path, path);
 }
 
 std::expected<Json, StarException> Json::set_all(JsonObject values) const {
@@ -890,7 +896,7 @@ std::expected<Json, StarException> Json::erase(std::size_t index) const {
 }
 
 Json::Type Json::type() const {
-    return static_cast<Type>(m_data.index());
+    return static_cast<Type>(data_.index());
 }
 
 String Json::type_name() const {
@@ -993,7 +999,7 @@ std::expected<String, StarException> Json::print_json(int pretty, bool sort) con
 
 std::expected<String, StarException> Json::print_string() const {
     if (type() == Type::String)
-        return *std::get<std::shared_ptr<String const>>(m_data);
+        return *std::get<std::shared_ptr<String const>>(data_);
     return repr(0, false);
 }
 
@@ -1106,10 +1112,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     auto header = ds.read<std::uint8_t>();
     if (!header)
         return std::unexpected(std::move(header.error()));
-    auto type_index = *header;
-    if (type_index > 0)
-        --type_index;
-    auto type = static_cast<Json::Type>(type_index);
+    auto typeIndex = *header;
+    if (typeIndex > 0)
+        --typeIndex;
+    auto type = static_cast<Json::Type>(typeIndex);
     switch (type) {
         case Json::Type::Float:
             {
@@ -1215,36 +1221,36 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 }
 
 void Json::get_hash(XXHash3& hasher) const {
-    auto push_scalar = [&hasher](auto const& value) {
+    auto pushScalar = [&hasher](auto const& value) {
         hasher.push(std::bit_cast<std::array<char, sizeof(value)>>(value));
     };
-    Json::Type type = static_cast<Json::Type>(m_data.index());
+    Json::Type type = static_cast<Json::Type>(data_.index());
     if (type == Json::Type::Float) {
-        if (auto integer = exact_json_integer(std::get<double>(m_data))) {
+        if (auto integer = exact_json_integer(std::get<double>(data_))) {
             // Preserve the old integer domain and bytes, recursively for containers.
-            auto integer_type = Json::Type::Int;
-            push_scalar(integer_type);
-            push_scalar(*integer);
+            auto integerType = Json::Type::Int;
+            pushScalar(integerType);
+            pushScalar(*integer);
             return;
         }
     }
     if (type == Json::Type::Bool)
-        hasher.push(std::span<char const>(std::get<bool>(m_data) ? "\2\1" : "\2\0", 2));
+        hasher.push(std::span<char const>(std::get<bool>(data_) ? "\2\1" : "\2\0", 2));
     else {
         // Hash native scalar bytes, matching the historical representation.
-        push_scalar(type);
+        pushScalar(type);
         if (type == Json::Type::Float)
-            push_scalar(std::get<double>(m_data));
+            pushScalar(std::get<double>(data_));
         else if (type == Json::Type::Int)
-            push_scalar(std::get<std::int64_t>(m_data));
+            pushScalar(std::get<std::int64_t>(data_));
         else if (type == Json::Type::String) {
-            const String& str = *std::get<std::shared_ptr<String const>>(m_data);
+            const String& str = *std::get<std::shared_ptr<String const>>(data_);
             hasher.push(std::span<char const>(str.utf8()));
         } else if (type == Json::Type::Array) {
-            for (Json const& json : *std::get<std::shared_ptr<JsonArray const>>(m_data))
+            for (Json const& json : *std::get<std::shared_ptr<JsonArray const>>(data_))
                 json.get_hash(hasher);
         } else if (type == Json::Type::Object) {
-            auto& object = *std::get<std::shared_ptr<JsonObject const>>(m_data);
+            auto& object = *std::get<std::shared_ptr<JsonObject const>>(data_);
             // The type byte already represents an empty object; one member is
             // already in key order and needs no iterator scratch storage.
             if (object.empty())
@@ -1283,7 +1289,7 @@ Json::find(std::size_t index) const& {
             JsonException::format("Cannot call get with index on Json type {}, must be Array type",
                                   type_name()));
 
-    auto const& list = *std::get<std::shared_ptr<JsonArray const>>(m_data);
+    auto const& list = *std::get<std::shared_ptr<JsonArray const>>(data_);
     if (index >= list.size())
         return std::nullopt;
     return std::cref(list[index]);
@@ -1295,7 +1301,7 @@ Json::find(String const& key) const& {
         return std::unexpected(
             JsonException::format("Cannot call get with key on Json type {}, must be Object type",
                                   type_name()));
-    auto const& map = std::get<std::shared_ptr<JsonObject const>>(m_data);
+    auto const& map = std::get<std::shared_ptr<JsonObject const>>(data_);
 
     return map->find_ref(key);
 }
@@ -1318,11 +1324,11 @@ Json json_merge(Json const& base, Json const& merger) {
             return base;
         case Json::Type::Object:
             if (base.type() == Json::Type::Object) {
-                auto const& overrides = *std::get<std::shared_ptr<JsonObject const>>(merger.m_data);
+                auto const& overrides = *std::get<std::shared_ptr<JsonObject const>>(merger.data_);
                 if (overrides.empty())
                     return base;
                 return merged_object_members(*std::get<std::shared_ptr<JsonObject const>>(
-                                                 base.m_data),
+                                                 base.data_),
                                              overrides);
             }
             [[fallthrough]];
@@ -1333,15 +1339,15 @@ Json json_merge(Json const& base, Json const& merger) {
 
 std::expected<JsonObject, StarException> json_merge_object(Json const& base, Json const& merger) {
     if (base.type() == Json::Type::Object && merger.type() == Json::Type::Object)
-        return merged_object_members(*std::get<std::shared_ptr<JsonObject const>>(base.m_data),
-                                     *std::get<std::shared_ptr<JsonObject const>>(merger.m_data));
+        return merged_object_members(*std::get<std::shared_ptr<JsonObject const>>(base.data_),
+                                     *std::get<std::shared_ptr<JsonObject const>>(merger.data_));
     return (merger.is_null() ? base : merger).to_object();
 }
 
 Json json_merge_nulling(Json const& base, Json const& merger) {
     if (base.type() == Json::Type::Object && merger.type() == Json::Type::Object) {
-        JsonObject merged = *std::get<std::shared_ptr<JsonObject const>>(base.m_data);
-        for (auto const& p : *std::get<std::shared_ptr<JsonObject const>>(merger.m_data)) {
+        JsonObject merged = *std::get<std::shared_ptr<JsonObject const>>(base.data_);
+        for (auto const& p : *std::get<std::shared_ptr<JsonObject const>>(merger.data_)) {
             if (p.second.is_null())
                 merged.erase(p.first);
             else {
@@ -1357,8 +1363,8 @@ Json json_merge_nulling(Json const& base, Json const& merger) {
 
 bool json_partial_match(Json const& base, Json const& compare) {
     if (base.type() == Json::Type::Object && compare.type() == Json::Type::Object) {
-        auto const& object = *std::get<std::shared_ptr<JsonObject const>>(base.m_data);
-        auto const& pattern = *std::get<std::shared_ptr<JsonObject const>>(compare.m_data);
+        auto const& object = *std::get<std::shared_ptr<JsonObject const>>(base.data_);
+        auto const& pattern = *std::get<std::shared_ptr<JsonObject const>>(compare.data_);
         if (&object == &pattern)
             return true;
         for (auto const& [key, value] : pattern) {
@@ -1371,9 +1377,9 @@ bool json_partial_match(Json const& base, Json const& compare) {
     if (base == compare)
         return true;
     if (base.type() == Json::Type::Array && compare.type() == Json::Type::Array) {
-        for (auto const& c : *std::get<std::shared_ptr<JsonArray const>>(compare.m_data)) {
+        for (auto const& c : *std::get<std::shared_ptr<JsonArray const>>(compare.data_)) {
             bool similar = false;
-            for (auto const& b : *std::get<std::shared_ptr<JsonArray const>>(base.m_data)) {
+            for (auto const& b : *std::get<std::shared_ptr<JsonArray const>>(base.data_)) {
                 if (json_partial_match(c, b)) {
                     similar = true;
                     break;

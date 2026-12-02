@@ -36,7 +36,7 @@ Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
     double lo = std::min({r, g, b}), hi = std::max({r, g, b}), delta = hi - lo;
     double h = 0.0, s = hi == 0.0 ? 0.0 : delta / hi, v = hi;
     if (auto brightness = std::get_if<BrightnessMultiplyImageOperation>(&operation)) {
-        double factor = std::max(0.0, double(brightness->brightness_multiply));
+        double factor = std::max(0.0, double(brightness->brightnessMultiply));
         for (unsigned channel = 0; channel != 3; ++channel) {
             if (hi * factor > 255.0) {
                 unsigned max_byte = static_cast<unsigned>(hi);
@@ -56,9 +56,9 @@ Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
             h = 4.0 + (r - g) / delta;
     }
     if (auto shift = std::get_if<HueShiftImageOperation>(&operation))
-        h += 6.0 * shift->hue_shift_amount;
+        h += 6.0 * shift->hueShiftAmount;
     else if (auto shift = std::get_if<SaturationShiftImageOperation>(&operation))
-        s = std::clamp(s + shift->saturation_shift_amount, 0.0, 1.0);
+        s = std::clamp(s + shift->saturationShiftAmount, 0.0, 1.0);
     h -= 6.0 * std::floor(h / 6.0);
     auto channel = [&](unsigned offset) {
         double k = std::fmod(h + offset, 6.0);
@@ -245,10 +245,10 @@ TEST(ImageProcessingTest, BorderGradientAndCoverageUseExactByteFractions) {
     ASSERT_TRUE(process_image_operation(border, image));
     EXPECT_EQ(image.get32(2, 2), Vec4B(89, 123, 215, 187));
     EXPECT_EQ(image.get32(0, 1), Vec4B(31, 165, 79, 53));
-    EXPECT_EQ(image.get32(0, 0), border.end_color);
+    EXPECT_EQ(image.get32(0, 0), border.endColor);
 
     image = Image::filled({1, 1}, {89, 123, 215, 65});
-    border.outline_only = true;
+    border.outlineOnly = true;
     ASSERT_TRUE(process_image_operation(border, image));
     EXPECT_EQ(image.get32(2, 2), Vec4B(89, 123, 215, 96));
 }
@@ -258,12 +258,12 @@ TEST(ImageProcessingTest, ReplaceThresholdRunsTransparentKeysAndSingleStepChains
     Vec4B transparent(91, 47, 213, 0), hidden(1, 2, 3, 0);
     for (unsigned extraKeys : {0u, 200u}) {
         ColorReplaceImageOperation operation;
-        operation.color_replace_map[a] = b;
-        operation.color_replace_map[b] = c;
-        operation.color_replace_map[transparent] = hidden;
-        operation.color_replace_map[Vec4B(0, 0, 0, 0)] = hidden;
+        operation.colorReplaceMap[a] = b;
+        operation.colorReplaceMap[b] = c;
+        operation.colorReplaceMap[transparent] = hidden;
+        operation.colorReplaceMap[Vec4B(0, 0, 0, 0)] = hidden;
         for (unsigned i = 0; i < extraKeys; ++i)
-            operation.color_replace_map[Vec4B(i, 231, 17, 255)] = Vec4B(3, i, 71, 61);
+            operation.colorReplaceMap[Vec4B(i, 231, 17, 255)] = Vec4B(3, i, 71, 61);
         for (unsigned width : {0u, 1023u, 1024u, 2049u}) {
             for (auto format : {PixelFormat::RGBA32, PixelFormat::BGRA32, PixelFormat::RGB24,
                                 PixelFormat::BGR24}) {
@@ -281,7 +281,7 @@ TEST(ImageProcessingTest, ReplaceThresholdRunsTransparentKeysAndSingleStepChains
                                                : format == PixelFormat::RGB24 ? PixelFormat::RGBA32
                                                                               : format);
                 expected.for_each_pixel([&](unsigned, unsigned, Vec4B& pixel) {
-                    if (auto replacement = operation.color_replace_map.maybe(pixel))
+                    if (auto replacement = operation.colorReplaceMap.maybe(pixel))
                         pixel = *replacement;
                 });
                 ASSERT_TRUE(process_image_operation(operation, image));
@@ -384,7 +384,7 @@ TEST(ImageProcessingTest, BlendHandlesIntegralResultsAndPositiveScreenResiduals)
 
     BlendImageOperation operation{BlendImageOperation::Screen, {}, {}};
     for (unsigned i = 0; i < 256; ++i)
-        operation.blend_images.emplace_back("ref");
+        operation.blendImages.emplace_back("ref");
     reference.set32(0, 0, {254, 0, 255, 254});
     image.set32(0, 0, {0, 127, 0, 0});
     ASSERT_TRUE(process_image_operation(operation, image, lookup));
@@ -452,7 +452,7 @@ TEST(ImageProcessingTest, BlendErrorsPrecedeOverlapAndRetainReferenceOrder) {
     EXPECT_NE(std::string_view(laterFailure.error().what()).find("later reference failure"),
               std::string_view::npos);
     expectPixels(image, unchanged);
-    operation.blend_images.clear();
+    operation.blendImages.clear();
     Image before = image;
     ASSERT_TRUE(process_image_operation(operation, image));
     expectPixels(image, before);
@@ -484,8 +484,8 @@ TEST(ImageProcessingTest, OptimizedDeterministicColorScaleCropChainsMatchSequent
                 }
             }
             ColorReplaceImageOperation replace;
-            replace.color_replace_map[Vec4B(17, 31, 71, 0)] = Vec4B(61, 19, 13, 0);
-            replace.color_replace_map[Vec4B(61, 19, 13, 0)] = Vec4B(7, 11, 23, 127);
+            replace.colorReplaceMap[Vec4B(17, 31, 71, 0)] = Vec4B(61, 19, 13, 0);
+            replace.colorReplaceMap[Vec4B(61, 19, 13, 0)] = Vec4B(7, 11, 23, 127);
             List<ImageOperation> colors{HueShiftImageOperation{0.173f},
                                         SaturationShiftImageOperation{-0.31f},
                                         BrightnessMultiplyImageOperation{1.37f},
@@ -584,13 +584,13 @@ TEST(ImageProcessingTest, OptimizedInvalidCropsAndErrorsRetainSequentialPrefixMu
 TEST(ImageProcessingTest, DirtyReplaceSettledSubsetConsecutiveBlendsAndResetsMatchSequential) {
     Vec4B black(0, 0, 0, 0), red(255, 0, 0, 255), blue(0, 0, 255, 255), green(0, 255, 0, 255);
     ColorReplaceImageOperation settled, subset, expanded, overlap;
-    settled.color_replace_map[black] = red;
-    settled.color_replace_map[blue] = red;
-    subset.color_replace_map[black] = green;
-    expanded.color_replace_map[black] = green;
-    expanded.color_replace_map[red] = blue;
-    overlap.color_replace_map[black] = red;
-    overlap.color_replace_map[red] =
+    settled.colorReplaceMap[black] = red;
+    settled.colorReplaceMap[blue] = red;
+    subset.colorReplaceMap[black] = green;
+    expanded.colorReplaceMap[black] = green;
+    expanded.colorReplaceMap[red] = blue;
+    overlap.colorReplaceMap[black] = red;
+    overlap.colorReplaceMap[red] =
         blue;  // Not settled: the second replace must still run globally.
     Image zero = Image::filled(Vec2U(3, 2), black);
     Image one = Image::filled(Vec2U(4, 3), Vec4B(255, 255, 255, 255), PixelFormat::BGRA32);
@@ -642,7 +642,7 @@ TEST(ImageProcessingTest, DirtyReplaceSettledSubsetConsecutiveBlendsAndResetsMat
 
 TEST(ImageProcessingTest, OptimizerDoesNotResolveReferencesPastEarlierErrors) {
     ColorReplaceImageOperation replace;
-    replace.color_replace_map[Vec4B(0, 0, 0, 0)] = Vec4B(17, 31, 71, 0);
+    replace.colorReplaceMap[Vec4B(0, 0, 0, 0)] = Vec4B(17, 31, 71, 0);
     Image reference = Image::filled(Vec2U(2, 2), Vec4B(0, 0, 0, 0));
     std::array<List<ImageOperation>, 5>
         chains{List<ImageOperation>{ErrorImageOperation{
@@ -722,7 +722,7 @@ TEST(ImageProcessingTest, OptimizerDoesNotResolveReferencesPastEarlierErrors) {
 
 TEST(ImageProcessingTest, OptimizedMissingCallbacksAndFailedDirtyBlendKeepPromotionAndPrefix) {
     ColorReplaceImageOperation replace;
-    replace.color_replace_map[Vec4B(0, 0, 0, 255)] = Vec4B(17, 31, 71, 113);
+    replace.colorReplaceMap[Vec4B(0, 0, 0, 255)] = Vec4B(17, 31, 71, 113);
     Image original = Image::filled(Vec2U(8, 5), Vec4B(0, 0, 0, 255), PixelFormat::RGB24);
     expectOptimizedOperations({BlendImageOperation{BlendImageOperation::Multiply,
                                                    {"missing"},
@@ -765,7 +765,7 @@ TEST(ImageProcessingTest, OptimizedScaleCropPreservesFloatFormatScalarByteSetter
 
 TEST(ImageProcessingTest, DirtyBlendRetainsPerOperationCallbackValueSemantics) {
     ColorReplaceImageOperation replace;
-    replace.color_replace_map[Vec4B(0, 0, 0, 0)] = Vec4B(17, 31, 71, 0);
+    replace.colorReplaceMap[Vec4B(0, 0, 0, 0)] = Vec4B(17, 31, 71, 0);
     Image reference = Image::filled(Vec2U(2, 2), Vec4B(0, 0, 0, 0));
     ImageReferenceCallback callback = [calls = 0u, &reference](String const& name) mutable
         -> std::expected<std::optional<std::reference_wrapper<Image const>>, StarException> {

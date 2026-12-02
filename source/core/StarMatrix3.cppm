@@ -53,12 +53,12 @@ public:
                                                              Vec3 const&>)
     requires(std::is_constructible_v<Vec3, T const&, T const&, T const&> &&
              std::is_constructible_v<Rows, Vec3 const&, Vec3 const&, Vec3 const&>)
-        : m_rows(Vec3(a, b, c), Vec3(d, e, f), Vec3(g, h, i)) {}
+        : rows_(Vec3(a, b, c), Vec3(d, e, f), Vec3(g, h, i)) {}
 
     constexpr Matrix3(Vec3 const& a, Vec3 const& b, Vec3 const& c) noexcept(
         std::is_nothrow_constructible_v<Rows, Vec3 const&, Vec3 const&, Vec3 const&>)
     requires std::is_constructible_v<Rows, Vec3 const&, Vec3 const&, Vec3 const&>
-        : m_rows(a, b, c) {}
+        : rows_(a, b, c) {}
 
     explicit constexpr Matrix3(std::span<T const, 9> values) noexcept(
         noexcept(Matrix3(values[0], values[1], values[2], values[3], values[4], values[5],
@@ -88,28 +88,28 @@ public:
     {
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                m_rows[r][c] = static_cast<T>(source[r][c]);
+                rows_[r][c] = static_cast<T>(source[r][c]);
         return *this;
     }
 
     // Row-major indexing. Temporary matrices never expose dangling row borrows.
     [[nodiscard]] constexpr Vec3& operator[](std::size_t i) & noexcept {
-        return m_rows[i];
+        return rows_[i];
     }
     [[nodiscard]] constexpr Vec3 const& operator[](std::size_t i) const& noexcept {
-        return m_rows[i];
+        return rows_[i];
     }
     [[nodiscard]] constexpr Vec3
     operator[](std::size_t i) && noexcept(std::is_nothrow_move_constructible_v<Vec3>)
     requires std::is_move_constructible_v<Vec3>
     {
-        return std::move(m_rows[i]);
+        return std::move(rows_[i]);
     }
     [[nodiscard]] constexpr Vec3
     operator[](std::size_t i) const&& noexcept(std::is_nothrow_copy_constructible_v<Vec3>)
     requires std::is_copy_constructible_v<Vec3>
     {
-        return m_rows[i];
+        return rows_[i];
     }
 
     constexpr void copy_to(std::span<T, 9> destination) const
@@ -121,21 +121,21 @@ public:
         // Rows are separate arrays: no pointer arithmetic crosses their bounds.
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                destination[r * 3 + c] = m_rows[r][c];
+                destination[r * 3 + c] = rows_[r][c];
     }
 
     [[nodiscard]] constexpr Vec3 row(std::size_t i) const
         noexcept(std::is_nothrow_copy_constructible_v<Vec3>)
     requires std::is_copy_constructible_v<Vec3>
     {
-        return m_rows[i];
+        return rows_[i];
     }
 
     [[nodiscard]] constexpr Vec3 column(std::size_t i) const
         noexcept(std::is_nothrow_constructible_v<Vec3, T const&, T const&, T const&>)
     requires std::is_constructible_v<Vec3, T const&, T const&, T const&>
     {
-        return Vec3(m_rows[0][i], m_rows[1][i], m_rows[2][i]);
+        return Vec3(rows_[0][i], rows_[1][i], rows_[2][i]);
     }
 
     template <typename U>
@@ -143,7 +143,7 @@ public:
         noexcept(Vec3(value)) && std::is_nothrow_move_assignable_v<Vec3>)
     requires(std::is_constructible_v<Vec3, Vector<U, 3> const&> && std::is_move_assignable_v<Vec3>)
     {
-        m_rows[i] = Vec3(value);
+        rows_[i] = Vec3(value);
     }
 
     template <typename U>
@@ -152,9 +152,9 @@ public:
     requires(std::is_constructible_v<T, U const&> && std::is_move_assignable_v<T>)
     {
         T first(value[0]), second(value[1]), third(value[2]);
-        m_rows[0][i] = std::move(first);
-        m_rows[1][i] = std::move(second);
-        m_rows[2][i] = std::move(third);
+        rows_[0][i] = std::move(first);
+        rows_[1][i] = std::move(second);
+        rows_[2][i] = std::move(third);
     }
 
     [[nodiscard]] static constexpr Matrix3 identity()
@@ -202,12 +202,10 @@ public:
         static_cast<T>(a * a * a - a * a * a + a * a * a - a * a * a + a * a * a - a * a * a);
     }
     {
-        return static_cast<T>(m_rows[0][0] * m_rows[1][1] * m_rows[2][2] -
-                              m_rows[0][0] * m_rows[2][1] * m_rows[1][2] +
-                              m_rows[1][0] * m_rows[2][1] * m_rows[0][2] -
-                              m_rows[1][0] * m_rows[0][1] * m_rows[2][2] +
-                              m_rows[2][0] * m_rows[0][1] * m_rows[1][2] -
-                              m_rows[2][0] * m_rows[1][1] * m_rows[0][2]);
+        return static_cast<T>(
+            rows_[0][0] * rows_[1][1] * rows_[2][2] - rows_[0][0] * rows_[2][1] * rows_[1][2] +
+            rows_[1][0] * rows_[2][1] * rows_[0][2] - rows_[1][0] * rows_[0][1] * rows_[2][2] +
+            rows_[2][0] * rows_[0][1] * rows_[1][2] - rows_[2][0] * rows_[1][1] * rows_[0][2]);
     }
 
     [[nodiscard]] constexpr T trace() const noexcept(requires(T const& a) {
@@ -215,22 +213,22 @@ public:
     })
     requires requires(T const& a) { static_cast<T>(a + a + a); }
     {
-        return static_cast<T>(m_rows[0][0] + m_rows[1][1] + m_rows[2][2]);
+        return static_cast<T>(rows_[0][0] + rows_[1][1] + rows_[2][2]);
     }
 
     [[nodiscard]] constexpr Vec3 diagonal() const
         noexcept(std::is_nothrow_constructible_v<Vec3, T const&, T const&, T const&>)
     requires std::is_constructible_v<Vec3, T const&, T const&, T const&>
     {
-        return Vec3(m_rows[0][0], m_rows[1][1], m_rows[2][2]);
+        return Vec3(rows_[0][0], rows_[1][1], rows_[2][2]);
     }
 
     constexpr void transpose() noexcept(std::is_nothrow_swappable_v<T>)
     requires std::is_swappable_v<T>
     {
-        std::swap(m_rows[1][0], m_rows[0][1]);
-        std::swap(m_rows[2][0], m_rows[0][2]);
-        std::swap(m_rows[2][1], m_rows[1][2]);
+        std::swap(rows_[1][0], rows_[0][1]);
+        std::swap(rows_[2][0], rows_[0][2]);
+        std::swap(rows_[2][1], rows_[1][2]);
     }
 
     // Partial-pivot Gauss-Jordan avoids determinant under/overflow and preserves
@@ -239,7 +237,7 @@ public:
     [[nodiscard]] std::expected<Matrix3, StarException> inverse() const
     requires matrix_checked_scalar<T>
     {
-        for (auto const& row : m_rows)
+        for (auto const& row : rows_)
             for (T value : row)
                 if (!is_finite(value))
                     return std::unexpected(MathException("Cannot invert a nonfinite matrix"));
@@ -296,14 +294,14 @@ public:
     {
         if (!is_finite(tolerance) || tolerance < 0)
             return false;
-        for (auto const& row : m_rows)
+        for (auto const& row : rows_)
             for (T value : row)
                 if (!is_finite(value))
                     return false;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = r; c != 3; ++c) {
-                T dot = m_rows[r][0] * m_rows[c][0] + m_rows[r][1] * m_rows[c][1] +
-                        m_rows[r][2] * m_rows[c][2];
+                T dot = rows_[r][0] * rows_[c][0] + rows_[r][1] * rows_[c][1] +
+                        rows_[r][2] * rows_[c][2];
                 if (!is_finite(dot) || std::fabs(dot - T(r == c)) > tolerance)
                     return false;
             }
@@ -315,15 +313,15 @@ public:
     // The public default rejects roundoff-sized rank loss; zero disables that
     // input cutoff, but the output must still meet the orthonormal accuracy bound.
     [[nodiscard]] std::expected<Matrix3, StarException>
-    orthonormalized(T residual_tolerance = 16 * std::numeric_limits<T>::epsilon()) const
+    orthonormalized(T residualTolerance = 16 * std::numeric_limits<T>::epsilon()) const
     requires matrix_checked_scalar<T>
     {
-        if (!is_finite(residual_tolerance) || residual_tolerance < 0)
+        if (!is_finite(residualTolerance) || residualTolerance < 0)
             return std::unexpected(MathException("Invalid orthonormalization tolerance"));
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r) {
             T magnitude = 0;
-            for (T value : m_rows[r]) {
+            for (T value : rows_[r]) {
                 if (!is_finite(value))
                     return std::unexpected(
                         MathException("Cannot orthonormalize a nonfinite matrix"));
@@ -331,7 +329,7 @@ public:
             }
             if (magnitude == 0)
                 return std::unexpected(MathException("Cannot orthonormalize a degenerate matrix"));
-            Vec3 residual = m_rows[r] / magnitude;
+            Vec3 residual = rows_[r] / magnitude;
             for (std::size_t pass = 0; pass != 2; ++pass)
                 for (std::size_t previous = 0; previous != r; ++previous) {
                     T dot = residual[0] * result[previous][0] + residual[1] * result[previous][1] +
@@ -340,7 +338,7 @@ public:
                         residual[c] -= dot * result[previous][c];
                 }
             T length = std::hypot(residual[0], residual[1], residual[2]);
-            if (!is_finite(length) || length <= residual_tolerance)
+            if (!is_finite(length) || length <= residualTolerance)
                 return std::unexpected(MathException("Cannot orthonormalize a degenerate matrix"));
             result[r] = residual / length;
         }
@@ -352,10 +350,10 @@ public:
     }
 
     [[nodiscard]] std::expected<void, StarException>
-    orthonormalize(T residual_tolerance = 16 * std::numeric_limits<T>::epsilon())
+    orthonormalize(T residualTolerance = 16 * std::numeric_limits<T>::epsilon())
     requires matrix_checked_scalar<T>
     {
-        auto result = orthonormalized(residual_tolerance);
+        auto result = orthonormalized(residualTolerance);
         if (!result)
             return std::unexpected(std::move(result.error()));
         *this = std::move(*result);
@@ -370,10 +368,10 @@ public:
         T s = std::sin(angle), c = std::cos(angle);
         T x = point[0] - c * point[0] + s * point[1];
         T y = point[1] - s * point[0] - c * point[1];
-        Vec3 first = m_rows[0], second = m_rows[1];
+        Vec3 first = rows_[0], second = rows_[1];
         for (std::size_t i = 0; i != 3; ++i) {
-            m_rows[0][i] = c * first[i] - s * second[i] + x * m_rows[2][i];
-            m_rows[1][i] = s * first[i] + c * second[i] + y * m_rows[2][i];
+            rows_[0][i] = c * first[i] - s * second[i] + x * rows_[2][i];
+            rows_[1][i] = s * first[i] + c * second[i] + y * rows_[2][i];
         }
     }
 
@@ -381,8 +379,8 @@ public:
     requires requires(T& output, T const& value) { output = static_cast<T>(value + value * value); }
     {
         for (std::size_t i = 0; i != 3; ++i) {
-            m_rows[0][i] = static_cast<T>(m_rows[0][i] + point[0] * m_rows[2][i]);
-            m_rows[1][i] = static_cast<T>(m_rows[1][i] + point[1] * m_rows[2][i]);
+            rows_[0][i] = static_cast<T>(rows_[0][i] + point[0] * rows_[2][i]);
+            rows_[1][i] = static_cast<T>(rows_[1][i] + point[1] * rows_[2][i]);
         }
     }
 
@@ -394,8 +392,8 @@ public:
     {
         T x = T(point[0] - point[0] * factor[0]), y = T(point[1] - point[1] * factor[1]);
         for (std::size_t i = 0; i != 3; ++i) {
-            m_rows[0][i] = static_cast<T>(factor[0] * m_rows[0][i] + x * m_rows[2][i]);
-            m_rows[1][i] = static_cast<T>(factor[1] * m_rows[1][i] + y * m_rows[2][i]);
+            rows_[0][i] = static_cast<T>(factor[0] * rows_[0][i] + x * rows_[2][i]);
+            rows_[1][i] = static_cast<T>(factor[1] * rows_[1][i] + y * rows_[2][i]);
         }
     }
 
@@ -412,10 +410,10 @@ public:
     requires(matrix_point_transform<U, T, U> &&
              std::is_constructible_v<Vector<U, 2>, U const&, U const&>)
     {
-        return Vector<U, 2>(static_cast<U>(m_rows[0][0] * point[0] + m_rows[0][1] * point[1] +
-                                           m_rows[0][2]),
-                            static_cast<U>(m_rows[1][0] * point[0] + m_rows[1][1] * point[1] +
-                                           m_rows[1][2]));
+        return Vector<U, 2>(static_cast<U>(rows_[0][0] * point[0] + rows_[0][1] * point[1] +
+                                           rows_[0][2]),
+                            static_cast<U>(rows_[1][0] * point[0] + rows_[1][1] * point[1] +
+                                           rows_[1][2]));
     }
 
     template <typename U>
@@ -423,10 +421,9 @@ public:
     requires(matrix_direction_transform<U, T, U> &&
              std::is_constructible_v<Vector<U, 2>, U const&, U const&>)
     {
-        return Vector<U, 2>(static_cast<U>(m_rows[0][0] * direction[0] +
-                                           m_rows[0][1] * direction[1]),
-                            static_cast<U>(m_rows[1][0] * direction[0] +
-                                           m_rows[1][1] * direction[1]));
+        return Vector<U, 2>(static_cast<U>(rows_[0][0] * direction[0] + rows_[0][1] * direction[1]),
+                            static_cast<U>(rows_[1][0] * direction[0] +
+                                           rows_[1][1] * direction[1]));
     }
 
     template <std::floating_point U>
@@ -444,7 +441,7 @@ public:
         noexcept(noexcept(std::declval<Rows const&>() == std::declval<Rows const&>()))
     requires requires(Rows const& a, Rows const& b) { a == b; }
     {
-        return m_rows == other.m_rows;
+        return rows_ == other.rows_;
     }
 
     constexpr Matrix3& operator*=(T const& scalar)
@@ -470,7 +467,7 @@ public:
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                result[r][c] = static_cast<T>(m_rows[r][c] * scalar);
+                result[r][c] = static_cast<T>(rows_[r][c] * scalar);
         return result;
     }
 
@@ -481,7 +478,7 @@ public:
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                result[r][c] = static_cast<T>(m_rows[r][c] / scalar);
+                result[r][c] = static_cast<T>(rows_[r][c] / scalar);
         return result;
     }
 
@@ -492,7 +489,7 @@ public:
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                result[r][c] = static_cast<T>(-m_rows[r][c]);
+                result[r][c] = static_cast<T>(-rows_[r][c]);
         return result;
     }
 
@@ -502,7 +499,7 @@ public:
     {
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                m_rows[r][c] += other[r][c];
+                rows_[r][c] += other[r][c];
         return *this;
     }
 
@@ -512,7 +509,7 @@ public:
     {
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                m_rows[r][c] -= other[r][c];
+                rows_[r][c] -= other[r][c];
         return *this;
     }
 
@@ -526,7 +523,7 @@ public:
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                result[r][c] = static_cast<T>(m_rows[r][c] + other[r][c]);
+                result[r][c] = static_cast<T>(rows_[r][c] + other[r][c]);
         return result;
     }
 
@@ -540,7 +537,7 @@ public:
         Matrix3 result;
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
-                result[r][c] = static_cast<T>(m_rows[r][c] - other[r][c]);
+                result[r][c] = static_cast<T>(rows_[r][c] - other[r][c]);
         return result;
     }
 
@@ -552,8 +549,8 @@ public:
         for (std::size_t r = 0; r != 3; ++r)
             for (std::size_t c = 0; c != 3; ++c)
                 result[r][c] =
-                    static_cast<T>(m_rows[r][0] * other[0][c] + m_rows[r][1] * other[1][c] +
-                                   m_rows[r][2] * other[2][c]);
+                    static_cast<T>(rows_[r][0] * other[0][c] + rows_[r][1] * other[1][c] +
+                                   rows_[r][2] * other[2][c]);
         return result;
     }
 
@@ -570,25 +567,24 @@ public:
     [[nodiscard]] constexpr Vec3 operator*(Vector<U, 3> const& vector) const
     requires(matrix_product<T, U> && std::is_constructible_v<Vec3, T const&, T const&, T const&>)
     {
-        return Vec3(static_cast<T>(m_rows[0][0] * vector[0] + m_rows[0][1] * vector[1] +
-                                   m_rows[0][2] * vector[2]),
-                    static_cast<T>(m_rows[1][0] * vector[0] + m_rows[1][1] * vector[1] +
-                                   m_rows[1][2] * vector[2]),
-                    static_cast<T>(m_rows[2][0] * vector[0] + m_rows[2][1] * vector[1] +
-                                   m_rows[2][2] * vector[2]));
+        return Vec3(static_cast<T>(rows_[0][0] * vector[0] + rows_[0][1] * vector[1] +
+                                   rows_[0][2] * vector[2]),
+                    static_cast<T>(rows_[1][0] * vector[0] + rows_[1][1] * vector[1] +
+                                   rows_[1][2] * vector[2]),
+                    static_cast<T>(rows_[2][0] * vector[0] + rows_[2][1] * vector[1] +
+                                   rows_[2][2] * vector[2]));
     }
 
     template <typename U>
     [[nodiscard]] constexpr Vec2 operator*(Vector<U, 2> const& vector) const
     requires(matrix_point_transform<T, T, U> && std::is_constructible_v<Vec2, T const&, T const&>)
     {
-        return Vec2(static_cast<T>(m_rows[0][0] * vector[0] + m_rows[0][1] * vector[1] +
-                                   m_rows[0][2]),
-                    static_cast<T>(m_rows[1][0] * vector[0] + m_rows[1][1] * vector[1] +
-                                   m_rows[1][2]));
+        return Vec2(static_cast<T>(rows_[0][0] * vector[0] + rows_[0][1] * vector[1] + rows_[0][2]),
+                    static_cast<T>(rows_[1][0] * vector[0] + rows_[1][1] * vector[1] +
+                                   rows_[1][2]));
     }
 private:
-    Rows m_rows;
+    Rows rows_;
 };
 
 using Mat3F = Matrix3<float>;
@@ -621,10 +617,10 @@ requires requires { matrix.inverse(); }
 
 template <typename T>
 [[nodiscard]] auto orthonormalized(Matrix3<T> const& matrix,
-                                   T residual_tolerance = 16 * std::numeric_limits<T>::epsilon())
-requires requires { matrix.orthonormalized(residual_tolerance); }
+                                   T residualTolerance = 16 * std::numeric_limits<T>::epsilon())
+requires requires { matrix.orthonormalized(residualTolerance); }
 {
-    return matrix.orthonormalized(residual_tolerance);
+    return matrix.orthonormalized(residualTolerance);
 }
 
 template <typename T>

@@ -59,7 +59,7 @@ bool missing_path_error(DWORD error) {
 
 struct FindAttributes {
     DWORD attributes;
-    DWORD reparse_tag;
+    DWORD reparseTag;
 };
 
 // FindFirstFile (unlike GetFileAttributes) accepts wildcard patterns.
@@ -130,7 +130,7 @@ std::expected<bool, StarException> File::is_directory(String const& path) {
 
 std::expected<bool, StarException> File::is_symlink(String const& path) {
     return find_attributes(path, "symlink").transform([](auto const& entry) {
-        return entry && entry->reparse_tag == IO_REPARSE_TAG_SYMLINK;
+        return entry && entry->reparseTag == IO_REPARSE_TAG_SYMLINK;
     });
 }
 
@@ -179,8 +179,8 @@ std::expected<String, StarException> File::full_path(String const& path) {
 }
 
 std::expected<List<std::pair<String, bool>>, StarException>
-File::directory_entries(String const& dir_name, bool skip_dots) {
-    auto native = relative_to(dir_name, "*").to_wstring();
+File::directory_entries(String const& dirName, bool skipDots) {
+    auto native = relative_to(dirName, "*").to_wstring();
     if (!native)
         return std::unexpected(std::move(native.error()));
     std::error_code error;
@@ -189,17 +189,17 @@ File::directory_entries(String const& dir_name, bool skip_dots) {
     std::filesystem::directory_iterator entry(path, error);
     if (error)
         return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                   dir_name, error.message()));
+                                                   dirName, error.message()));
     List<std::pair<String, bool>> files;
     // Windows root directories do not expose the special dot entries.
-    if (!skip_dots && path != path.root_path()) {
+    if (!skipDots && path != path.root_path()) {
         files.push_back({".", true});
         files.push_back({"..", true});
     }
     for (std::filesystem::directory_iterator end; entry != end; entry.increment(error)) {
         if (error)
             return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                       dir_name, error.message()));
+                                                       dirName, error.message()));
         auto name = String::from_wstring(entry->path().filename().native());
         if (!name)
             return std::unexpected(std::move(name.error()));
@@ -210,12 +210,12 @@ File::directory_entries(String const& dir_name, bool skip_dots) {
     }
     if (error)
         return std::unexpected(IOException::format("directory_entries failed on dir '{}': {}",
-                                                   dir_name, error.message()));
+                                                   dirName, error.message()));
     return files;
 }
 
-String File::base_name(String const& file_name) {
-    auto const& bytes = file_name.utf8();
+String File::base_name(String const& filename) {
+    auto const& bytes = filename.utf8();
     auto end = bytes.find_last_not_of("\\/");
     if (end == std::string::npos)
         return {};
@@ -224,18 +224,18 @@ String File::base_name(String const& file_name) {
     return String(bytes.substr(start, end + 1 - start));
 }
 
-String File::dir_name(String const& file_name) {
-    if (file_name == "\\" || file_name == "/")
+String File::dir_name(String const& filename) {
+    if (filename == "\\" || filename == "/")
         return "\\";
-    auto const& bytes = file_name.utf8();
+    auto const& bytes = filename.utf8();
     auto end = bytes.find_last_not_of("\\/");
     if (end == std::string::npos)
         return ".";
     auto separator = bytes.find_last_of("\\/", end);
     if (separator == std::string::npos)
         return ".";
-    auto parent_end = bytes.find_last_not_of("\\/", separator);
-    return parent_end == std::string::npos ? String(".") : String(bytes.substr(0, parent_end + 1));
+    auto parentEnd = bytes.find_last_not_of("\\/", separator);
+    return parentEnd == std::string::npos ? String(".") : String(bytes.substr(0, parentEnd + 1));
 }
 
 String File::relative_to(String const& base, String const& path) {
@@ -288,7 +288,7 @@ std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomS
         }
         NativeFileHandle owner(reinterpret_cast<std::uintptr_t>(handle));
         auto file = std::make_shared<File>(std::move(*name));
-        file->m_file.reset(owner.release());
+        file->file_.reset(owner.release());
         file->set_mode(IOMode::ReadWrite);
         return file;
     }
@@ -298,7 +298,7 @@ std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomS
     auto file = temporary_file(random);
     if (!file)
         return std::unexpected(std::move(file.error()));
-    auto& name = (*file)->m_filename;
+    auto& name = (*file)->filename_;
     auto path = name.to_wstring();
     if (!path)
         return std::unexpected(std::move(path.error()));
@@ -330,15 +330,15 @@ std::expected<String, StarException> File::temporary_directory(RandomService& ra
 }
 
 std::expected<void, StarException> File::rename(String const& source, String const& target) {
-    auto source_path = source.to_wstring();
-    if (!source_path)
-        return std::unexpected(std::move(source_path.error()));
-    auto target_path = target.to_wstring();
-    if (!target_path)
-        return std::unexpected(std::move(target_path.error()));
+    auto sourcePath = source.to_wstring();
+    if (!sourcePath)
+        return std::unexpected(std::move(sourcePath.error()));
+    auto targetPath = target.to_wstring();
+    if (!targetPath)
+        return std::unexpected(std::move(targetPath.error()));
     // Do not move or remove the old target before the replacement succeeds.
     // Omitting COPY_ALLOWED also prevents a cross-volume copy/delete fallback.
-    if (!MoveFileExW(source_path->c_str(), target_path->c_str(),
+    if (!MoveFileExW(sourcePath->c_str(), targetPath->c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return std::unexpected(IOException::format("Rename error: {}", GetLastError()));
     return {};
@@ -390,12 +390,12 @@ File::NativeFileHandle::open(String const& filename, IOMode mode, bool create, b
 }
 
 std::expected<void, StarException> File::NativeFileHandle::seek(StreamOffset offset,
-                                                                IOSeek seek_mode) {
+                                                                IOSeek seekMode) {
     LARGE_INTEGER distance;
     distance.QuadPart = offset;
-    DWORD origin = seek_mode == IOSeek::Relative   ? FILE_CURRENT
-                   : seek_mode == IOSeek::Absolute ? FILE_BEGIN
-                                                   : FILE_END;
+    DWORD origin = seekMode == IOSeek::Relative   ? FILE_CURRENT
+                   : seekMode == IOSeek::Absolute ? FILE_BEGIN
+                                                  : FILE_END;
     if (!SetFilePointerEx(native_handle(get()), distance, nullptr, origin))
         return std::unexpected(IOException::format("Seek error {}", GetLastError()));
     return {};

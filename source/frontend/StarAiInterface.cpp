@@ -710,7 +710,7 @@ std::expected<void, StarException> AiInterface::set_current_speech(String const&
     auto widget = findChild<LabelWidget>(text_widget);
     if (!widget)
         return std::unexpected(std::move(widget.error()));
-    auto length = Text::visible_length(speech.text);
+    auto length = text::visible_length(speech.text);
     if (!length)
         return std::unexpected(std::move(length.error()));
     if ((*widget)->getTextCharLimit() != 0u) {

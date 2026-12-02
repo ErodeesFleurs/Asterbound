@@ -6,13 +6,13 @@ import star.secure_random;
 
 module star.curve25519;
 
-namespace Star::Curve25519 {
+namespace Star::curve25519 {
 namespace {
 
-static_assert(public_key_size == crypto_sign_PUBLICKEYBYTES);
-static_assert(secret_key_size == crypto_sign_SEEDBYTES);
-static_assert(signature_size == crypto_sign_BYTES);
-static_assert(secret_key_size + public_key_size == crypto_sign_SECRETKEYBYTES);
+static_assert(PUBLIC_KEY_SIZE == crypto_sign_PUBLICKEYBYTES);
+static_assert(SECRET_KEY_SIZE == crypto_sign_SEEDBYTES);
+static_assert(SIGNATURE_SIZE == crypto_sign_BYTES);
+static_assert(SECRET_KEY_SIZE + PUBLIC_KEY_SIZE == crypto_sign_SECRETKEYBYTES);
 
 struct SeedBuffer {
     SecretKey bytes{};
@@ -29,9 +29,9 @@ template <class Byte>
 concept signature_byte = std::same_as<Byte, char> || std::same_as<Byte, std::uint8_t>;
 
 template <signature_byte Byte>
-bool verify_signature(std::span<Byte const> signature, PublicKey const& public_key,
+bool verify_signature(std::span<Byte const> signature, PublicKey const& publicKey,
                       std::span<char const> message) {
-    if (signature.size() != signature_size)
+    if (signature.size() != SIGNATURE_SIZE)
         return false;
     // Only the native boundary changes byte representation; no payload copies.
     if (crypto_core_ed25519_is_valid_point(
@@ -39,13 +39,13 @@ bool verify_signature(std::span<Byte const> signature, PublicKey const& public_k
         return false;
     return crypto_sign_verify_detached(reinterpret_cast<unsigned char const*>(signature.data()),
                                        reinterpret_cast<unsigned char const*>(message.data()),
-                                       message.size(), public_key.data()) == 0;
+                                       message.size(), publicKey.data()) == 0;
 }
 
 }  // namespace
 
 std::expected<KeySet, StarException> KeySet::create() {
-    if (!Detail::sodium_ready())
+    if (!detail::sodium_ready())
         return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
     SeedBuffer seed;
     auto filled =
@@ -56,95 +56,95 @@ std::expected<KeySet, StarException> KeySet::create() {
 }
 
 std::expected<KeySet, StarException>
-KeySet::from_seed(std::span<std::uint8_t const, secret_key_size> seed) {
-    if (!Detail::sodium_ready())
+KeySet::from_seed(std::span<std::uint8_t const, SECRET_KEY_SIZE> seed) {
+    if (!detail::sodium_ready())
         return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
-    KeySet key_set;
-    if (crypto_sign_seed_keypair(key_set.m_public_key_bytes.data(),
-                                 key_set.m_private_key_bytes.data(), seed.data()) != 0)
+    KeySet keySet;
+    if (crypto_sign_seed_keypair(keySet.publicKeyBytes_.data(), keySet.privateKeyBytes_.data(),
+                                 seed.data()) != 0)
         return std::unexpected(StarException("Could not derive Ed25519 identity."));
-    key_set.m_initialized = true;
-    return key_set;
+    keySet.initialized_ = true;
+    return keySet;
 }
 
 KeySet::KeySet(KeySet&& other) noexcept
-    : m_public_key_bytes(other.m_public_key_bytes),
-      m_private_key_bytes(other.m_private_key_bytes),
-      m_initialized(std::exchange(other.m_initialized, false)) {
-    sodium_memzero(other.m_private_key_bytes.data(), other.m_private_key_bytes.size());
-    other.m_public_key_bytes.fill(0);
+    : publicKeyBytes_(other.publicKeyBytes_),
+      privateKeyBytes_(other.privateKeyBytes_),
+      initialized_(std::exchange(other.initialized_, false)) {
+    sodium_memzero(other.privateKeyBytes_.data(), other.privateKeyBytes_.size());
+    other.publicKeyBytes_.fill(0);
 }
 
 KeySet& KeySet::operator=(KeySet&& other) noexcept {
     if (this != &other) {
-        sodium_memzero(m_private_key_bytes.data(), m_private_key_bytes.size());
-        m_public_key_bytes = other.m_public_key_bytes;
-        m_private_key_bytes = other.m_private_key_bytes;
-        m_initialized = std::exchange(other.m_initialized, false);
-        sodium_memzero(other.m_private_key_bytes.data(), other.m_private_key_bytes.size());
-        other.m_public_key_bytes.fill(0);
+        sodium_memzero(privateKeyBytes_.data(), privateKeyBytes_.size());
+        publicKeyBytes_ = other.publicKeyBytes_;
+        privateKeyBytes_ = other.privateKeyBytes_;
+        initialized_ = std::exchange(other.initialized_, false);
+        sodium_memzero(other.privateKeyBytes_.data(), other.privateKeyBytes_.size());
+        other.publicKeyBytes_.fill(0);
     }
     return *this;
 }
 
 KeySet::~KeySet() {
-    sodium_memzero(m_private_key_bytes.data(), m_private_key_bytes.size());
+    sodium_memzero(privateKeyBytes_.data(), privateKeyBytes_.size());
 }
 
 PublicKey const& KeySet::public_key() const& noexcept {
-    if (!m_initialized)
+    if (!initialized_)
         std::terminate();
-    return m_public_key_bytes;
+    return publicKeyBytes_;
 }
 
 Signature KeySet::sign(std::span<char const> message) const {
-    if (!m_initialized)
+    if (!initialized_)
         std::terminate();
     Signature signature;
     // Only the C ABI boundary adapts byte spans to native pointer arguments.
     if (crypto_sign_detached(signature.data(), nullptr,
                              reinterpret_cast<unsigned char const*>(message.data()), message.size(),
-                             m_private_key_bytes.data()) != 0)
+                             privateKeyBytes_.data()) != 0)
         std::terminate();
     return signature;
 }
 
-Verifier::Verifier(std::span<std::uint8_t const, public_key_size> public_key) noexcept {
-    std::ranges::copy(public_key, m_public_key_bytes.begin());
+Verifier::Verifier(std::span<std::uint8_t const, PUBLIC_KEY_SIZE> publicKey) noexcept {
+    std::ranges::copy(publicKey, publicKeyBytes_.begin());
 }
 
-std::expected<Verifier, StarException> Verifier::create(std::span<std::uint8_t const> public_key) {
-    if (public_key.size() != public_key_size)
+std::expected<Verifier, StarException> Verifier::create(std::span<std::uint8_t const> publicKey) {
+    if (publicKey.size() != PUBLIC_KEY_SIZE)
         return std::unexpected(StarException("Ed25519 public key must contain 32 bytes."));
-    if (!Detail::sodium_ready())
+    if (!detail::sodium_ready())
         return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
-    if (crypto_core_ed25519_is_valid_point(public_key.data()) != 1)
+    if (crypto_core_ed25519_is_valid_point(publicKey.data()) != 1)
         return std::unexpected(
             StarException("Ed25519 public key is not a canonical main-subgroup point."));
-    return Verifier(std::span<std::uint8_t const, public_key_size>(public_key));
+    return Verifier(std::span<std::uint8_t const, PUBLIC_KEY_SIZE>(publicKey));
 }
 
 bool Verifier::verify(std::span<std::uint8_t const> signature,
                       std::span<char const> message) const {
-    return verify_signature(signature, m_public_key_bytes, message);
+    return verify_signature(signature, publicKeyBytes_, message);
 }
 
 bool Verifier::verify(std::span<char const> signature, std::span<char const> message) const {
-    return verify_signature(signature, m_public_key_bytes, message);
+    return verify_signature(signature, publicKeyBytes_, message);
 }
 
-bool verify(std::span<std::uint8_t const> signature, std::span<std::uint8_t const> public_key,
+bool verify(std::span<std::uint8_t const> signature, std::span<std::uint8_t const> publicKey,
             std::span<char const> message) {
-    if (signature.size() != signature_size || public_key.size() != public_key_size)
+    if (signature.size() != SIGNATURE_SIZE || publicKey.size() != PUBLIC_KEY_SIZE)
         return false;
-    if (!Detail::sodium_ready())
+    if (!detail::sodium_ready())
         return false;
-    if (crypto_core_ed25519_is_valid_point(public_key.data()) != 1 ||
+    if (crypto_core_ed25519_is_valid_point(publicKey.data()) != 1 ||
         crypto_core_ed25519_is_valid_point(signature.data()) != 1)
         return false;
     return crypto_sign_verify_detached(signature.data(),
                                        reinterpret_cast<unsigned char const*>(message.data()),
-                                       message.size(), public_key.data()) == 0;
+                                       message.size(), publicKey.data()) == 0;
 }
 
-}  // namespace Star::Curve25519
+}  // namespace Star::curve25519

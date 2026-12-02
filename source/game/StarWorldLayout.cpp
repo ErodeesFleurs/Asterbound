@@ -605,7 +605,7 @@ WorldLayout::buildAsteroidsLayout(Root& root, AsteroidsWorldParameters const& as
                                                       asteroidParameters.worldSize[0],
                                                       asteroidParameters.asteroidTopLevel));
 
-    auto finalized = layout.finalize(Color::palette_black);
+    auto finalized = layout.finalize(Color::PALETTE_BLACK);
     if (!finalized)
         return std::unexpected(std::move(finalized.error()));
 
@@ -655,7 +655,7 @@ std::expected<WorldLayout, StarException> WorldLayout::build_floating_dungeon_la
         if (!sky)
             return std::unexpected(std::move(sky.error()));
     } else {
-        auto finalized = layout.finalize(Color::palette_black);
+        auto finalized = layout.finalize(Color::PALETTE_BLACK);
         if (!finalized)
             return std::unexpected(std::move(finalized.error()));
     }
@@ -1211,10 +1211,10 @@ WorldLayout::expandRegionInLayer(WorldLayout::WorldLayer targetLayer, std::size_
 
         // this->root().logger().info("before expansion:\ntarget cells are: {}\nother cells are: {}", printRegionCells(targetCells), printRegionCells(otherCells));
 
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((targetCells.size() > 0));
         }
-        if constexpr (Star::debug_enabled) {
+        if constexpr (Star::DEBUG_ENABLED) {
             Star::star_assert_failed((targetCells.size() < 3));
         }
 

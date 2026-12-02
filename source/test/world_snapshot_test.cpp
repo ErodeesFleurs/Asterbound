@@ -369,7 +369,7 @@ const GameTestRegistration reentrant_replacement(
             [&](Json value) -> std::expected<Json, StarException> {
                 ++calls;
                 for (char byte = 1; byte <= 64; ++byte) {
-                    std::array<char, uuid_size> bytes{};
+                    std::array<char, UUID_SIZE> bytes{};
                     bytes.front() = byte;
                     auto another_key = Uuid::from_bytes(bytes);
                     if (!another_key)
@@ -487,13 +487,13 @@ const GameTestRegistration diagnostics_retry(
 TEST(PacketWire, PauseUsesStreamVersionThroughBaseInterface) {
     PausePacket original(true, 0.5f);
     Packet const& source = original;
-    for (auto version : {legacy_version, open_protocol_version}) {
+    for (auto version : {LEGACY_VERSION, OPEN_PROTOCOL_VERSION}) {
         DataStreamBuffer wire;
         wire.set_stream_compatibility_version(version);
         ASSERT_TRUE(source.write(wire));
         DataStreamBuffer expected;
         ASSERT_TRUE(expected.write(true));
-        if (version != legacy_version)
+        if (version != LEGACY_VERSION)
             ASSERT_TRUE(expected.write(0.5f));
         ASSERT_EQ(wire.data(), expected.data());
 
@@ -502,7 +502,7 @@ TEST(PacketWire, PauseUsesStreamVersionThroughBaseInterface) {
         Packet& destination = decoded;
         ASSERT_TRUE(destination.read(wire));
         EXPECT_TRUE(decoded.pause);
-        EXPECT_EQ(decoded.timescale, version == legacy_version ? 1.0f : 0.5f);
+        EXPECT_EQ(decoded.timescale, version == LEGACY_VERSION ? 1.0f : 0.5f);
         auto ended = wire.at_end();
         ASSERT_TRUE(ended);
         EXPECT_TRUE(*ended);
@@ -1948,7 +1948,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
             auto state = WorldClientState::create(root);
             ASSERT_TRUE(state) << state.error().what();
             states[i] = *state;
-            NetCompatibilityRules rules(i ? legacy_version : open_protocol_version);
+            NetCompatibilityRules rules(i ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION);
             states[i]->setNetCompatibilityRules(rules);
             states[i]->setClientPresenceEntities({(*anchor)->entityId()});
             auto added =
@@ -1987,7 +1987,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
                 world->setLiquid(Vec2I(1100, 1004), LiquidId(1), 0.5f + phase * 0.1f, 0.5f));
             ASSERT_TRUE(world->update(1.0f / 60.0f));
             for (unsigned i = 0; i < states.size(); ++i) {
-                NetCompatibilityRules rules(i ? legacy_version : open_protocol_version);
+                NetCompatibilityRules rules(i ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION);
                 auto packets = world->getOutgoingPackets(min_client_connection_id + i);
                 ASSERT_TRUE(packets) << packets.error().what();
                 bool updateSetSeen = false;

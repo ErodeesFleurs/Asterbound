@@ -260,7 +260,7 @@ bool CellularLightArray<LightTraits>::get_obstacle(std::size_t x, std::size_t y)
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) const -> Cell const& {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((x < width_ && y < height_));
     }
     return cells_[x * height_ + y];
@@ -268,7 +268,7 @@ auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) const -
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) -> Cell& {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((x < width_ && y < height_));
     }
     return cells_[x * height_ + y];
@@ -276,7 +276,7 @@ auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) -> Cell
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell_at_index(std::size_t index) const -> Cell const& {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((index < width_ * height_));
     }
     return cells_[index];
@@ -284,7 +284,7 @@ auto CellularLightArray<LightTraits>::cell_at_index(std::size_t index) const -> 
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell_at_index(std::size_t index) -> Cell& {
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((index < width_ * height_));
     }
     return cells_[index];

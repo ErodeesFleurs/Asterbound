@@ -752,38 +752,38 @@ TEST(LoggingTest, SpatialCapsKeepSuffixAndQueriesDrainWithoutChangingObservation
     EXPECT_TRUE(logger.get_lines("unobserved", false).empty());
     EXPECT_TRUE(logger.get_text("unobserved", false).empty());
     logger.set_observed(true);
-    for (std::size_t i = 0; i != SpatialLogger::max_points + 3; ++i)
+    for (std::size_t i = 0; i != SpatialLogger::MAX_POINTS + 3; ++i)
         logger.log_point("points", {static_cast<float>(i), 2}, color);
     auto copied = logger.get_points("points", false);
-    ASSERT_EQ(copied.size(), SpatialLogger::max_points);
+    ASSERT_EQ(copied.size(), SpatialLogger::MAX_POINTS);
     EXPECT_EQ(copied.front().position, Vec2F(3, 2));
-    EXPECT_EQ(copied.back().position, Vec2F(SpatialLogger::max_points + 2, 2));
+    EXPECT_EQ(copied.back().position, Vec2F(SpatialLogger::MAX_POINTS + 2, 2));
     auto drained = logger.get_points("points", true);
     EXPECT_EQ(drained.size(), copied.size());
     EXPECT_TRUE(logger.get_points("points", true).empty());
-    for (std::size_t i = 0; i != SpatialLogger::max_text + 2; ++i)
+    for (std::size_t i = 0; i != SpatialLogger::MAX_TEXT + 2; ++i)
         logger.log_text("text", Star::format("text-{}", i), {static_cast<float>(i), 0}, color);
     auto text = logger.get_text("text", true);
-    ASSERT_EQ(text.size(), SpatialLogger::max_text);
+    ASSERT_EQ(text.size(), SpatialLogger::MAX_TEXT);
     EXPECT_EQ(text.front().text, "text-2");
-    EXPECT_EQ(text.back().text, String(Star::format("text-{}", SpatialLogger::max_text + 1)));
+    EXPECT_EQ(text.back().text, String(Star::format("text-{}", SpatialLogger::MAX_TEXT + 1)));
     EXPECT_TRUE(logger.get_text("text", false).empty());
-    for (std::size_t i = 0; i != SpatialLogger::max_lines + 2; ++i)
+    for (std::size_t i = 0; i != SpatialLogger::MAX_LINES + 2; ++i)
         logger.log_line("lines", {static_cast<float>(i), 0}, {static_cast<float>(i), 1}, color);
     auto lines = logger.get_lines("lines", true);
-    ASSERT_EQ(lines.size(), SpatialLogger::max_lines);
+    ASSERT_EQ(lines.size(), SpatialLogger::MAX_LINES);
     EXPECT_EQ(lines.front().begin, Vec2F(2, 0));
-    EXPECT_EQ(lines.back().begin, Vec2F(SpatialLogger::max_lines + 1, 0));
+    EXPECT_EQ(lines.back().begin, Vec2F(SpatialLogger::MAX_LINES + 1, 0));
     EXPECT_TRUE(logger.get_lines("lines", false).empty());
 
     List<Vec2F> vertices;
-    for (std::size_t i = 0; i != SpatialLogger::max_lines + 3; ++i)
+    for (std::size_t i = 0; i != SpatialLogger::MAX_LINES + 3; ++i)
         vertices.push_back({static_cast<float>(i), static_cast<float>(i % 2)});
     PolyF polygon(std::move(vertices));
     logger.log_line("polygon", {-1, -1}, {-2, -2}, color);
     logger.log_poly("polygon", polygon, color);
     auto polygonLines = logger.get_lines("polygon", true);
-    ASSERT_EQ(polygonLines.size(), SpatialLogger::max_lines);
+    ASSERT_EQ(polygonLines.size(), SpatialLogger::MAX_LINES);
     auto firstSide = polygon.side(3);
     auto lastSide = polygon.side(polygon.sides() - 1);
     EXPECT_EQ(polygonLines.front().begin, firstSide.min());

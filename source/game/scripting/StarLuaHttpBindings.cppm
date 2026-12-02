@@ -15,7 +15,7 @@ struct HttpApproval {
     String domain;
 };
 
-namespace LuaBindings {
+namespace lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled);
 }
@@ -48,7 +48,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> cancel(std::uint64_t id);
     friend struct LuaHttpProgress;
     friend std::expected<LuaCallbacks, StarException>
-    LuaBindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled);
+    lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled);
 
     std::unique_ptr<Impl> m_impl;
 };
@@ -62,6 +62,6 @@ using ::Star::HttpApproval;
 using ::Star::LuaHttpSession;
 }  // namespace Star
 
-export namespace Star::LuaBindings {
-using ::Star::LuaBindings::make_http_callbacks;
+export namespace Star::lua_bindings {
+using ::Star::lua_bindings::make_http_callbacks;
 }

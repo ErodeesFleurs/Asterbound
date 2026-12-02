@@ -15,7 +15,7 @@ ByteArray ByteArray::from_string(std::string_view str) {
 
 ByteArray ByteArray::from_string_with_null(std::string_view str) {
     ByteArray ba;
-    ba.resize(checked_size_sum(str.size(), 1));
+    ba.resize(checked_size_sum_(str.size(), 1));
     if (!str.empty())
         std::memcpy(ba.span().data(), str.data(), str.size());
     ba[str.size()] = 0;
@@ -41,14 +41,14 @@ ByteArray::ByteArray(std::span<char const> data) {
 ByteArray::ByteArray(ByteArray const& b) : ByteArray(b.span()) {}
 
 ByteArray::ByteArray(ByteArray&& b) noexcept
-    : m_storage(std::move(b.m_storage)),
-      m_size(std::exchange(b.m_size, 0)) {}
+    : storage_(std::move(b.storage_)),
+      size_(std::exchange(b.size_, 0)) {}
 
 ByteArray& ByteArray::operator=(ByteArray const& b) {
     if (&b != this) {
-        resize(b.m_size);
-        if (m_size != 0)
-            std::memcpy(span().data(), b.span().data(), m_size);
+        resize(b.size_);
+        if (size_ != 0)
+            std::memcpy(span().data(), b.span().data(), size_);
     }
 
     return *this;
@@ -56,54 +56,54 @@ ByteArray& ByteArray::operator=(ByteArray const& b) {
 
 ByteArray& ByteArray::operator=(ByteArray&& b) noexcept {
     if (&b != this) {
-        m_storage = std::move(b.m_storage);
-        m_size = std::exchange(b.m_size, 0);
+        storage_ = std::move(b.storage_);
+        size_ = std::exchange(b.size_, 0);
     }
 
     return *this;
 }
 
 void ByteArray::reset() {
-    m_storage = {};
-    m_size = 0;
+    storage_ = {};
+    size_ = 0;
 }
 
-void ByteArray::reserve(std::size_t new_capacity) {
-    if (new_capacity <= capacity())
+void ByteArray::reserve(std::size_t newCapacity) {
+    if (newCapacity <= capacity())
         return;
-    if (new_capacity > max_size())
+    if (newCapacity > max_size())
         Star::fatal_error("ByteArray capacity exceeds max_size", false);
     if (capacity() != 0) {
         auto grown = capacity() > max_size() / 2 ? max_size() : capacity() * 2;
-        new_capacity = std::max({grown, new_capacity, std::size_t{8}});
+        newCapacity = std::max({grown, newCapacity, std::size_t{8}});
     }
-    if (!m_storage.resize(new_capacity))
+    if (!storage_.resize(newCapacity))
         Star::fatal_error("Could not allocate ByteArray capacity", false);
 }
 
 void ByteArray::shrink_to_fit() {
-    if (m_size != capacity() && !m_storage.resize(m_size))
+    if (size_ != capacity() && !storage_.resize(size_))
         Star::fatal_error("Could not shrink ByteArray capacity", false);
 }
 
 void ByteArray::resize(std::size_t size, char f) {
-    if (m_size == size)
+    if (size_ == size)
         return;
 
-    std::size_t old_size = m_size;
+    std::size_t oldSize = size_;
     resize(size);
-    if (m_size > old_size)
-        std::memset(span().subspan(old_size).data(), f, m_size - old_size);
+    if (size_ > oldSize)
+        std::memset(span().subspan(oldSize).data(), f, size_ - oldSize);
 }
 
 void ByteArray::fill(std::size_t s, char c) {
     if (s != npos)
         resize(s);
 
-    if (m_size == 0)
+    if (size_ == 0)
         return;
 
-    std::memset(span().data(), c, m_size);
+    std::memset(span().data(), c, size_);
 }
 
 void ByteArray::fill(char c) {
@@ -111,35 +111,35 @@ void ByteArray::fill(char c) {
 }
 
 ByteArray ByteArray::substr(std::size_t b, std::size_t s) const {
-    if (b == 0 && s >= m_size) {
+    if (b == 0 && s >= size_) {
         return ByteArray(*this);
-    } else if (b >= m_size) {
+    } else if (b >= size_) {
         return ByteArray();
     } else {
-        // The sub range has to be clamped against what is left *after* the offset;
-        // min(m_size, b + s) let the copy read past the end of the buffer.
-        return ByteArray(span().subspan(b, std::min(s, m_size - b)));
+        // Clamp the length against the bytes remaining after the offset; adding
+        // b + s can overflow.
+        return ByteArray(span().subspan(b, std::min(s, size_ - b)));
     }
 }
 
 void ByteArray::remove_prefix(std::size_t s) {
-    if (s >= m_size) {
+    if (s >= size_) {
         clear();
     } else {
-        std::memmove(span().data(), span().subspan(s).data(), m_size - s);
-        resize(m_size - s);
+        std::memmove(span().data(), span().subspan(s).data(), size_ - s);
+        resize(size_ - s);
     }
 }
 
 void ByteArray::remove_suffix(std::size_t s) {
-    if (s >= m_size)
+    if (s >= size_)
         clear();
     else
-        resize(m_size - s);
+        resize(size_ - s);
 }
 
 std::size_t ByteArray::mismatch_index(const ByteArray& b) const {
-    auto size = std::min(m_size, b.size());
+    auto size = std::min(size_, b.size());
     if (size == 0)
         return 0;
     auto mismatch = std::mismatch(begin(), begin() + size, b.begin());
@@ -147,13 +147,13 @@ std::size_t ByteArray::mismatch_index(const ByteArray& b) const {
 }
 
 int ByteArray::compare(const ByteArray& b) const {
-    auto common_size = std::min(m_size, b.m_size);
-    if (common_size != 0) {
-        int comparison = std::memcmp(span().data(), b.span().data(), common_size);
+    auto commonSize = std::min(size_, b.size_);
+    if (commonSize != 0) {
+        int comparison = std::memcmp(span().data(), b.span().data(), commonSize);
         if (comparison != 0)
             return (comparison > 0) - (comparison < 0);
     }
-    return (m_size > b.m_size) - (m_size < b.m_size);
+    return (size_ > b.size_) - (size_ < b.size_);
 }
 
 ByteArray ByteArray::bit_and(ByteArray const& rhs, bool extend) const {
@@ -169,12 +169,12 @@ ByteArray ByteArray::bit_xor(ByteArray const& rhs, bool extend) const {
 }
 
 void ByteArray::insert(std::size_t pos, char byte) {
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((pos <= m_size));
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed((pos <= size_));
     }
-    auto old_size = m_size;
-    resize(checked_size_sum(old_size, 1));
-    std::memmove(span().subspan(pos + 1).data(), span().subspan(pos).data(), old_size - pos);
+    auto oldSize = size_;
+    resize(checked_size_sum_(oldSize, 1));
+    std::memmove(span().subspan(pos + 1).data(), span().subspan(pos).data(), oldSize - pos);
     (*this)[pos] = byte;
 }
 
@@ -189,8 +189,8 @@ bool ByteArray::operator<(const ByteArray& b) const {
 }
 
 bool ByteArray::operator==(const ByteArray& b) const {
-    return m_size == b.m_size &&
-           (m_size == 0 || std::memcmp(span().data(), b.span().data(), m_size) == 0);
+    return size_ == b.size_ &&
+           (size_ == 0 || std::memcmp(span().data(), b.span().data(), size_) == 0);
 }
 
 bool ByteArray::operator!=(const ByteArray& b) const {

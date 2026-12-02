@@ -222,9 +222,9 @@ std::expected<bool, StarException> ItemGridWidget::sendEvent(InputEvent const& e
     if (m_visible) {
         if (std::holds_alternative<MouseButtonDownEvent>(event)) {
             auto const& mouseButton = std::get<MouseButtonDownEvent>(event);
-            if (mouseButton.mouse_button == MouseButton::Left ||
-                (m_rightClickCallback && mouseButton.mouse_button == MouseButton::Right) ||
-                (m_middleClickCallback && mouseButton.mouse_button == MouseButton::Middle)) {
+            if (mouseButton.mouseButton == MouseButton::Left ||
+                (m_rightClickCallback && mouseButton.mouseButton == MouseButton::Right) ||
+                (m_middleClickCallback && mouseButton.mouseButton == MouseButton::Middle)) {
                 Vec2I mousePos = *context().mousePosition(event);
                 for (std::size_t i = 0;
                      i < (m_bag->size() - m_bagOffset) &&
@@ -236,11 +236,10 @@ std::expected<bool, StarException> ItemGridWidget::sendEvent(InputEvent const& e
 
                     if (bagItemArea.contains(mousePos)) {
                         m_selectedIndex = i;
-                        auto const& callback = mouseButton.mouse_button == MouseButton::Right
-                                                   ? m_rightClickCallback
-                                               : mouseButton.mouse_button == MouseButton::Middle
-                                                   ? m_middleClickCallback
-                                                   : m_callback;
+                        auto const& callback =
+                            mouseButton.mouseButton == MouseButton::Right    ? m_rightClickCallback
+                            : mouseButton.mouseButton == MouseButton::Middle ? m_middleClickCallback
+                                                                             : m_callback;
                         if (!callback)
                             return std::unexpected(GuiException("Item grid has no click callback"));
                         auto result = callback(*this);

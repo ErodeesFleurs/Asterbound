@@ -24,15 +24,15 @@ template <typename Value, typename Argument>
 concept flat_value_assignable = std::is_assignable_v<Value&, Argument>;
 
 template <typename Equal, typename GetKey, typename Value, typename Query>
-concept key_match = requires(Equal& equal, GetKey& get_key, Value& value, Query const& query) {
-    equal(get_key(value), query) ? 0 : 0;
+concept key_match = requires(Equal& equal, GetKey& getKey, Value& value, Query const& query) {
+    equal(getKey(value), query) ? 0 : 0;
 };
 
 template <typename Hash, typename Equal, typename GetKey, typename Value, typename Query>
 concept hash_lookup =
     key_match<Equal, GetKey, Value, Query> &&
-    requires(Hash& hash, Query const& query, std::size_t const& filled_hash_bit) {
-        requires std::is_convertible_v<decltype(hash(query) | filled_hash_bit), std::size_t>;
+    requires(Hash& hash, Query const& query, std::size_t const& filledHashBit) {
+        requires std::is_convertible_v<decltype(hash(query) | filledHashBit), std::size_t>;
     };
 
 template <typename Factory, typename Value>
@@ -46,9 +46,9 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
           typename Allocator>
 struct FlatHashTable {
 private:
-    static std::size_t const empty_hash_value = 0;
-    static std::size_t const end_hash_value = 1;
-    static std::size_t const filled_hash_bit = static_cast<std::size_t>(1)
+    static std::size_t const EMPTY_HASH_VALUE = 0;
+    static std::size_t const END_HASH_VALUE = 1;
+    static std::size_t const FILLED_HASH_BIT = static_cast<std::size_t>(1)
                                                << (sizeof(std::size_t) * 8 - 1);
 
     struct Bucket {
@@ -69,7 +69,7 @@ private:
         void set_end();
 
         bool is_filled() const {
-            return (hash & filled_hash_bit) != 0;
+            return (hash & FILLED_HASH_BIT) != 0;
         }
         bool is_empty() const;
 
@@ -121,7 +121,7 @@ public:
         typename Buckets::iterator current{};
     };
 
-    FlatHashTable(std::size_t bucket_count, GetKey const& key_extractor, Hash const& hash,
+    FlatHashTable(std::size_t bucketCount, GetKey const& keyExtractor, Hash const& hash,
                   Equals const& equal, Allocator const& alloc);
     FlatHashTable(FlatHashTable const&)
     requires(std::is_copy_constructible_v<GetKey> && std::is_copy_constructible_v<Hash> &&
@@ -130,25 +130,25 @@ public:
     FlatHashTable(FlatHashTable const& other, Allocator const& alloc)
     requires(std::is_copy_constructible_v<Value> && std::is_copy_constructible_v<GetKey> &&
              std::is_copy_constructible_v<Hash> && std::is_copy_constructible_v<Equals>)
-        : buckets(other.buckets, alloc),
-          filled_count(other.filled_count),
-          get_key(other.get_key),
-          hasher(other.hasher),
-          equals(other.equals) {}
+        : buckets_(other.buckets_, alloc),
+          filledCount_(other.filledCount_),
+          getKey_(other.getKey_),
+          hasher_(other.hasher_),
+          equals_(other.equals_) {}
     FlatHashTable(FlatHashTable&& other)
-        : buckets(std::move(other.buckets)),
-          filled_count(std::exchange(other.filled_count, 0)),
-          get_key(std::move(other.get_key)),
-          hasher(std::move(other.hasher)),
-          equals(std::move(other.equals)) {
+        : buckets_(std::move(other.buckets_)),
+          filledCount_(std::exchange(other.filledCount_, 0)),
+          getKey_(std::move(other.getKey_)),
+          hasher_(std::move(other.hasher_)),
+          equals_(std::move(other.equals_)) {
         other.clear();
     }
     FlatHashTable(FlatHashTable&& other, Allocator const& alloc)
-        : buckets(std::move(other.buckets), alloc),
-          filled_count(std::exchange(other.filled_count, 0)),
-          get_key(std::move(other.get_key)),
-          hasher(std::move(other.hasher)),
-          equals(std::move(other.equals)) {
+        : buckets_(std::move(other.buckets_), alloc),
+          filledCount_(std::exchange(other.filledCount_, 0)),
+          getKey_(std::move(other.getKey_)),
+          hasher_(std::move(other.hasher_)),
+          equals_(std::move(other.equals_)) {
         other.clear();
     }
     FlatHashTable& operator=(FlatHashTable const&)
@@ -158,11 +158,11 @@ public:
     FlatHashTable& operator=(FlatHashTable&& other) {
         if (this == &other)
             return *this;
-        buckets = std::move(other.buckets);
-        filled_count = std::exchange(other.filled_count, 0);
-        get_key = std::move(other.get_key);
-        hasher = std::move(other.hasher);
-        equals = std::move(other.equals);
+        buckets_ = std::move(other.buckets_);
+        filledCount_ = std::exchange(other.filledCount_, 0);
+        getKey_ = std::move(other.getKey_);
+        hasher_ = std::move(other.hasher_);
+        equals_ = std::move(other.equals_);
         other.clear();
         return *this;
     }
@@ -181,16 +181,16 @@ public:
     template <typename Factory>
     requires value_factory<Factory, Value>
     std::pair<iterator, bool> insert_with(Key const& key, Factory&& factory) {
-        std::size_t hash = hasher(key) | filled_hash_bit;
-        auto position = find_prehashed(key, hash);
+        std::size_t hash = hasher_(key) | FILLED_HASH_BIT;
+        auto position = find_prehashed_(key, hash);
         if (position != end())
             return {position, false};
 
         Value value(std::invoke(std::forward<Factory>(factory)));
         // Growth invalidates probe positions, but not the marked hash.
-        if (buckets.empty() || filled_count >= load_limit(buckets.size() - 1))
-            check_capacity(1);
-        return insert_prehashed(std::move(value), hash);
+        if (buckets_.empty() || filledCount_ >= load_limit_(buckets_.size() - 1))
+            check_capacity_(1);
+        return insert_prehashed_(std::move(value), hash);
     }
 
     iterator erase(const_iterator pos);
@@ -198,7 +198,7 @@ public:
     Value extract_value(const_iterator pos)
     requires std::is_move_constructible_v<Value>
     {
-        Value value(std::move(buckets[pos.current - buckets.cbegin()].storage.value));
+        Value value(std::move(buckets_[pos.current - buckets_.cbegin()].storage.value));
         erase(pos);
         return value;
     }
@@ -213,54 +213,54 @@ public:
     void reserve(std::size_t capacity);
     Allocator get_allocator() const noexcept;
     Hash hash_function() const noexcept(std::is_nothrow_copy_constructible_v<Hash>) {
-        return hasher;
+        return hasher_;
     }
     Equals key_eq() const noexcept(std::is_nothrow_copy_constructible_v<Equals>) {
-        return equals;
+        return equals_;
     }
 
     bool operator==(FlatHashTable const& rhs) const;
     bool operator!=(FlatHashTable const& rhs) const;
 private:
-    static constexpr std::size_t min_capacity = 8;
+    static constexpr std::size_t MIN_CAPACITY = 8;
 
-    static constexpr std::size_t load_limit(std::size_t buckets) noexcept {
+    static constexpr std::size_t load_limit_(std::size_t buckets) noexcept {
         return buckets / 10 * 7 + buckets % 10 * 7 / 10;
     }
 
     // Scans for the next bucket value that is non-empty
     template <typename Position>
-    static Position scan(Position position) {
+    static Position scan_(Position position) {
         while (position->is_empty())
             ++position;
         return position;
     }
 
-    std::size_t hash_bucket(std::size_t hash) const;
-    std::size_t bucket_error(std::size_t current, std::size_t target) const;
-    void check_capacity(std::size_t additional_capacity);
+    std::size_t hash_bucket_(std::size_t hash) const;
+    std::size_t bucket_error_(std::size_t current, std::size_t target) const;
+    void check_capacity_(std::size_t additionalCapacity);
     // Rebuilding unique resident values must neither rehash nor compare keys.
     template <bool unique = false>
-    std::pair<iterator, bool> insert_prehashed(Value&& value, std::size_t hash);
+    std::pair<iterator, bool> insert_prehashed_(Value&& value, std::size_t hash);
     template <typename LookupKey>
     requires key_match<Equals, GetKey, Value, LookupKey>
-    iterator find_prehashed(LookupKey const& key, std::size_t hash);
+    iterator find_prehashed_(LookupKey const& key, std::size_t hash);
     template <typename Match>
     requires value_match<Match, Value>
-    iterator find_prehashed_if(std::size_t hash, Match&& match);
+    iterator find_prehashed_if_(std::size_t hash, Match&& match);
 
-    Buckets buckets;
-    std::size_t filled_count = 0;
+    Buckets buckets_;
+    std::size_t filledCount_ = 0;
 
-    [[no_unique_address]] GetKey get_key;
-    [[no_unique_address]] Hash hasher;
-    [[no_unique_address]] Equals equals;
+    [[no_unique_address]] GetKey getKey_;
+    [[no_unique_address]] Hash hasher_;
+    [[no_unique_address]] Equals equals_;
 };
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Bucket::Bucket() {
-    this->hash = empty_hash_value;
+    this->hash = EMPTY_HASH_VALUE;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -324,7 +324,7 @@ void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Bucket::set_fil
     if (is_filled())
         std::destroy_at(std::addressof(storage.value));
     std::construct_at(std::addressof(storage.value), std::move(value));
-    this->hash = hash | filled_hash_bit;
+    this->hash = hash | FILLED_HASH_BIT;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -350,7 +350,7 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
 void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Bucket::set_empty() {
     if (is_filled())
         std::destroy_at(std::addressof(storage.value));
-    this->hash = empty_hash_value;
+    this->hash = EMPTY_HASH_VALUE;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -358,13 +358,13 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
 void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Bucket::set_end() {
     if (is_filled())
         std::destroy_at(std::addressof(storage.value));
-    this->hash = end_hash_value;
+    this->hash = END_HASH_VALUE;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 bool FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Bucket::is_empty() const {
-    return this->hash == empty_hash_value;
+    return this->hash == EMPTY_HASH_VALUE;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -385,7 +385,7 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::ConstIterator::operator++()
     -> const_iterator& {
-    current = scan(++current);
+    current = scan_(++current);
     return *this;
 }
 
@@ -430,7 +430,7 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::Iterator::operator++()
     -> iterator& {
-    current = scan(++current);
+    current = scan_(++current);
     return *this;
 }
 
@@ -468,123 +468,123 @@ operator typename FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::co
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::FlatHashTable(
-    std::size_t bucket_count, GetKey const& key_extractor, Hash const& hash, Equals const& equal,
+    std::size_t bucketCount, GetKey const& keyExtractor, Hash const& hash, Equals const& equal,
     Allocator const& alloc)
-    : buckets(alloc),
-      get_key(key_extractor),
-      hasher(hash),
-      equals(equal) {
-    if (bucket_count != 0)
-        check_capacity(bucket_count);
+    : buckets_(alloc),
+      getKey_(keyExtractor),
+      hasher_(hash),
+      equals_(equal) {
+    if (bucketCount != 0)
+        check_capacity_(bucketCount);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::begin() -> iterator {
-    if (buckets.empty())
+    if (buckets_.empty())
         return end();
-    return iterator{scan(buckets.begin())};
+    return iterator{scan_(buckets_.begin())};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::end() -> iterator {
-    return iterator{buckets.empty() ? buckets.end() : std::prev(buckets.end())};
+    return iterator{buckets_.empty() ? buckets_.end() : std::prev(buckets_.end())};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::begin() const -> const_iterator {
-    return buckets.empty() ? end() : const_iterator{scan(buckets.begin())};
+    return buckets_.empty() ? end() : const_iterator{scan_(buckets_.begin())};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::end() const -> const_iterator {
-    return const_iterator{buckets.empty() ? buckets.end() : std::prev(buckets.end())};
+    return const_iterator{buckets_.empty() ? buckets_.end() : std::prev(buckets_.end())};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 bool FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::empty() const noexcept {
-    return filled_count == 0;
+    return filledCount_ == 0;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 std::size_t FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::size() const noexcept {
-    return filled_count;
+    return filledCount_;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::clear() {
-    if (buckets.empty())
+    if (buckets_.empty())
         return;
 
-    for (std::size_t i = 0; i < buckets.size() - 1; ++i)
-        buckets[i].set_empty();
-    filled_count = 0;
+    for (std::size_t i = 0; i < buckets_.size() - 1; ++i)
+        buckets_[i].set_empty();
+    filledCount_ = 0;
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::insert(Value value)
     -> std::pair<iterator, bool> {
-    std::size_t hash = hasher(get_key(value)) | filled_hash_bit;
+    std::size_t hash = hasher_(getKey_(value)) | FILLED_HASH_BIT;
     // A duplicate must not reallocate: source ranges may borrow this table.
-    if (buckets.empty() || filled_count >= load_limit(buckets.size() - 1)) {
-        auto position = find_prehashed_if(hash, [&](Value& stored) {
-            return equals(get_key(stored), get_key(value));
+    if (buckets_.empty() || filledCount_ >= load_limit_(buckets_.size() - 1)) {
+        auto position = find_prehashed_if_(hash, [&](Value& stored) {
+            return equals_(getKey_(stored), getKey_(value));
         });
         if (position != end())
             return {position, false};
-        check_capacity(1);
+        check_capacity_(1);
     }
-    return insert_prehashed(std::move(value), hash);
+    return insert_prehashed_(std::move(value), hash);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 template <bool unique>
-auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::insert_prehashed(Value&& value,
-                                                                                  std::size_t hash)
+auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::insert_prehashed_(Value&& value,
+                                                                                   std::size_t hash)
     -> std::pair<iterator, bool> {
-    std::size_t target_bucket = hash_bucket(hash);
-    std::size_t current_bucket = target_bucket;
-    std::size_t inserted_bucket = npos;
+    std::size_t targetBucket = hash_bucket_(hash);
+    std::size_t currentBucket = targetBucket;
+    std::size_t insertedBucket = npos;
 
     while (true) {
-        auto& target = buckets[current_bucket];
+        auto& target = buckets_[currentBucket];
         if (target.is_filled()) {
             if constexpr (!unique) {
                 // After the first displacement, every subsequent value came from
                 // this table and is already known to be unique.
-                if (target.hash == hash && inserted_bucket == npos &&
-                    equals(get_key(target.storage.value), get_key(value)))
-                    return std::make_pair(iterator{buckets.begin() + current_bucket}, false);
+                if (target.hash == hash && insertedBucket == npos &&
+                    equals_(getKey_(target.storage.value), getKey_(value)))
+                    return std::make_pair(iterator{buckets_.begin() + currentBucket}, false);
             }
 
-            std::size_t entry_target_bucket = hash_bucket(target.hash);
-            std::size_t entry_error = bucket_error(current_bucket, entry_target_bucket);
-            std::size_t add_error = bucket_error(current_bucket, target_bucket);
-            if (add_error > entry_error) {
-                if (inserted_bucket == npos)
-                    inserted_bucket = current_bucket;
+            std::size_t entryTargetBucket = hash_bucket_(target.hash);
+            std::size_t entryError = bucket_error_(currentBucket, entryTargetBucket);
+            std::size_t addError = bucket_error_(currentBucket, targetBucket);
+            if (addError > entryError) {
+                if (insertedBucket == npos)
+                    insertedBucket = currentBucket;
 
                 target.exchange_value(value);
                 std::swap(hash, target.hash);
-                target_bucket = entry_target_bucket;
+                targetBucket = entryTargetBucket;
             }
-            current_bucket = hash_bucket(current_bucket + 1);
+            currentBucket = hash_bucket_(currentBucket + 1);
 
         } else {
             target.set_filled(hash, std::move(value));
-            ++filled_count;
-            if (inserted_bucket == npos)
-                inserted_bucket = current_bucket;
+            ++filledCount_;
+            if (insertedBucket == npos)
+                insertedBucket = currentBucket;
 
-            return std::make_pair(iterator{buckets.begin() + inserted_bucket}, true);
+            return std::make_pair(iterator{buckets_.begin() + insertedBucket}, true);
         }
     }
 }
@@ -593,22 +593,22 @@ template <typename Value, typename Key, typename GetKey, typename Hash, typename
           typename Allocator>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::erase(const_iterator pos)
     -> iterator {
-    auto const bucket_index = static_cast<std::size_t>(pos.current - buckets.begin());
-    auto current = bucket_index;
+    auto const bucketIndex = static_cast<std::size_t>(pos.current - buckets_.begin());
+    auto current = bucketIndex;
     while (true) {
-        auto next = hash_bucket(current + 1);
-        auto& bucket = buckets[next];
-        if (!bucket.is_filled() || bucket_error(next, bucket.hash) == 0)
+        auto next = hash_bucket_(current + 1);
+        auto& bucket = buckets_[next];
+        if (!bucket.is_filled() || bucket_error_(next, bucket.hash) == 0)
             break;
-        buckets[current].set_filled(bucket.hash, std::move(bucket.storage.value));
+        buckets_[current].set_filled(bucket.hash, std::move(bucket.storage.value));
         current = next;
     }
-    buckets[current].set_empty();
-    --filled_count;
+    buckets_[current].set_empty();
+    --filledCount_;
     // A wrapped prefix is not the successor of the last physical bucket.
-    if (bucket_index == buckets.size() - 2)
+    if (bucketIndex == buckets_.size() - 2)
         return end();
-    return iterator{scan(buckets.begin() + bucket_index)};
+    return iterator{scan_(buckets_.begin() + bucketIndex)};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -617,44 +617,44 @@ auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::erase(const_ite
                                                                        const_iterator last)
     -> iterator {
     if (first == last)
-        return buckets.empty() ? end()
-                               : iterator{buckets.begin() + (last.current - buckets.cbegin())};
+        return buckets_.empty() ? end()
+                                : iterator{buckets_.begin() + (last.current - buckets_.cbegin())};
 
-    auto const first_index = static_cast<std::size_t>(first.current - buckets.begin());
-    auto const last_index = static_cast<std::size_t>(last.current - buckets.begin());
-    auto result_index = last_index;
+    auto const firstIndex = static_cast<std::size_t>(first.current - buckets_.begin());
+    auto const lastIndex = static_cast<std::size_t>(last.current - buckets_.begin());
+    auto resultIndex = lastIndex;
 
     // Clear the original interval before relocating anything. Repeated erasure
     // loses both interval boundaries when a cluster wraps through bucket zero.
-    for (auto index = first_index; index != last_index; ++index) {
-        if (buckets[index].is_filled()) {
-            buckets[index].set_empty();
-            --filled_count;
+    for (auto index = firstIndex; index != lastIndex; ++index) {
+        if (buckets_[index].is_filled()) {
+            buckets_[index].set_empty();
+            --filledCount_;
         }
     }
 
-    auto hole = first_index;
-    auto current = hash_bucket(last_index);
-    while (current != first_index && buckets[current].is_filled()) {
-        auto& bucket = buckets[current];
-        auto const displacement = bucket_error(current, bucket.hash);
+    auto hole = firstIndex;
+    auto current = hash_bucket_(lastIndex);
+    while (current != firstIndex && buckets_[current].is_filled()) {
+        auto& bucket = buckets_[current];
+        auto const displacement = bucket_error_(current, bucket.hash);
         if (displacement == 0)
             break;
         // Robin Hood clusters have nondecreasing home buckets in cyclic order.
         // Holes before this value's home cannot be filled by later values either.
         while (hole != current &&
-               (bucket_error(current, hole) > displacement || buckets[hole].is_filled()))
-            hole = hash_bucket(hole + 1);
+               (bucket_error_(current, hole) > displacement || buckets_[hole].is_filled()))
+            hole = hash_bucket_(hole + 1);
         if (hole != current) {
-            buckets[hole].set_filled(bucket.hash, std::move(bucket.storage.value));
+            buckets_[hole].set_filled(bucket.hash, std::move(bucket.storage.value));
             bucket.set_empty();
-            if (current == last_index)
-                result_index = hole;
-            hole = hash_bucket(hole + 1);
+            if (current == lastIndex)
+                resultIndex = hole;
+            hole = hash_bucket_(hole + 1);
         }
-        current = hash_bucket(current + 1);
+        current = hash_bucket_(current + 1);
     }
-    return iterator{buckets.begin() + result_index};
+    return iterator{buckets_.begin() + resultIndex};
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -672,45 +672,44 @@ template <typename LookupKey>
 requires hash_lookup<Hash, Equals, GetKey, Value, LookupKey>
 auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find(LookupKey const& key)
     -> iterator {
-    if (buckets.empty())
+    if (buckets_.empty())
         return end();
-    return find_prehashed(key, hasher(key) | filled_hash_bit);
+    return find_prehashed_(key, hasher_(key) | FILLED_HASH_BIT);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 template <typename LookupKey>
 requires key_match<Equals, GetKey, Value, LookupKey>
-auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find_prehashed(
+auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find_prehashed_(
     LookupKey const& key, std::size_t hash) -> iterator {
-    return find_prehashed_if(hash, [&](Value& stored) { return equals(get_key(stored), key); });
+    return find_prehashed_if_(hash, [&](Value& stored) { return equals_(getKey_(stored), key); });
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 template <typename Match>
 requires value_match<Match, Value>
-auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find_prehashed_if(std::size_t hash,
-                                                                                   Match&& match)
-    -> iterator {
-    if (buckets.empty())
+auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find_prehashed_if_(
+    std::size_t hash, Match&& match) -> iterator {
+    if (buckets_.empty())
         return end();
 
-    std::size_t target_bucket = hash_bucket(hash);
-    std::size_t current_bucket = target_bucket;
+    std::size_t targetBucket = hash_bucket_(hash);
+    std::size_t currentBucket = targetBucket;
     while (true) {
-        auto& bucket = buckets[current_bucket];
+        auto& bucket = buckets_[currentBucket];
         if (bucket.is_filled()) {
             if (bucket.hash == hash && std::invoke(match, bucket.storage.value))
-                return iterator{buckets.begin() + current_bucket};
+                return iterator{buckets_.begin() + currentBucket};
 
-            std::size_t entry_error = bucket_error(current_bucket, bucket.hash);
-            std::size_t find_error = bucket_error(current_bucket, target_bucket);
+            std::size_t entryError = bucket_error_(currentBucket, bucket.hash);
+            std::size_t findError = bucket_error_(currentBucket, targetBucket);
 
-            if (find_error > entry_error)
+            if (findError > entryError)
                 return end();
 
-            current_bucket = hash_bucket(current_bucket + 1);
+            currentBucket = hash_bucket_(currentBucket + 1);
 
         } else {
             return end();
@@ -721,15 +720,15 @@ auto FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::find_prehashed_
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::reserve(std::size_t capacity) {
-    if (capacity > filled_count)
-        check_capacity(capacity - filled_count);
+    if (capacity > filledCount_)
+        check_capacity_(capacity - filledCount_);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 Allocator
 FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::get_allocator() const noexcept {
-    return buckets.get_allocator();
+    return buckets_.get_allocator();
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
@@ -763,53 +762,52 @@ bool FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::operator!=(
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
 std::size_t
-FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::hash_bucket(std::size_t hash) const {
-    return hash & (buckets.size() - 2);
+FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::hash_bucket_(std::size_t hash) const {
+    return hash & (buckets_.size() - 2);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
-std::size_t
-FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::bucket_error(std::size_t current,
-                                                                         std::size_t target) const {
-    return hash_bucket(current - target);
+std::size_t FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::bucket_error_(
+    std::size_t current, std::size_t target) const {
+    return hash_bucket_(current - target);
 }
 
 template <typename Value, typename Key, typename GetKey, typename Hash, typename Equals,
           typename Allocator>
-void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::check_capacity(
-    std::size_t additional_capacity) {
-    if (additional_capacity == 0)
+void FlatHashTable<Value, Key, GetKey, Hash, Equals, Allocator>::check_capacity_(
+    std::size_t additionalCapacity) {
+    if (additionalCapacity == 0)
         return;
 
-    auto maximum = buckets.max_size();
-    auto max_buckets = std::bit_floor(maximum == 0 ? 0 : maximum - 1);
-    auto max_elements = load_limit(max_buckets);
-    if (max_buckets < min_capacity || filled_count > max_elements ||
-        additional_capacity > max_elements - filled_count) {
+    auto maximum = buckets_.max_size();
+    auto maxBuckets = std::bit_floor(maximum == 0 ? 0 : maximum - 1);
+    auto maxElements = load_limit_(maxBuckets);
+    if (maxBuckets < MIN_CAPACITY || filledCount_ > maxElements ||
+        additionalCapacity > maxElements - filledCount_) {
         Star::fatal_error("FlatHashTable capacity exceeds max_size", false);
         return;
     }
 
-    auto required = filled_count + additional_capacity;
-    auto new_size = buckets.empty() ? min_capacity : buckets.size() - 1;
-    while (required > load_limit(new_size))
-        new_size *= 2;
-    if (!buckets.empty() && new_size == buckets.size() - 1)
+    auto required = filledCount_ + additionalCapacity;
+    auto newSize = buckets_.empty() ? MIN_CAPACITY : buckets_.size() - 1;
+    while (required > load_limit_(newSize))
+        newSize *= 2;
+    if (!buckets_.empty() && newSize == buckets_.size() - 1)
         return;
 
     // Allocate before changing the live table. The extra bucket terminates scans.
-    Buckets old_buckets(new_size + 1, buckets.get_allocator());
+    Buckets oldBuckets(newSize + 1, buckets_.get_allocator());
     // Use allocator-provided spare capacity without another allocation.
-    new_size = std::bit_floor(old_buckets.capacity() - 1);
-    old_buckets.resize(new_size + 1);
-    old_buckets[new_size].set_end();
-    buckets.swap(old_buckets);
-    filled_count = 0;
+    newSize = std::bit_floor(oldBuckets.capacity() - 1);
+    oldBuckets.resize(newSize + 1);
+    oldBuckets[newSize].set_end();
+    buckets_.swap(oldBuckets);
+    filledCount_ = 0;
 
-    for (auto& entry : old_buckets) {
+    for (auto& entry : oldBuckets) {
         if (entry.is_filled())
-            insert_prehashed<true>(std::move(entry.storage.value), entry.hash);
+            insert_prehashed_<true>(std::move(entry.storage.value), entry.hash);
     }
 }
 }  // namespace Star

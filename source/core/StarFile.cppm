@@ -34,17 +34,15 @@ public:
     // get the current working directory
     [[nodiscard]] static std::expected<String, StarException> current_directory();
     // set the current working directory.
+    [[nodiscard]] static std::expected<void, StarException> change_directory(String const& dirName);
+    [[nodiscard]] static std::expected<void, StarException> create_directory(String const& dirName);
     [[nodiscard]] static std::expected<void, StarException>
-    change_directory(String const& dir_name);
-    [[nodiscard]] static std::expected<void, StarException>
-    create_directory(String const& dir_name);
-    [[nodiscard]] static std::expected<void, StarException>
-    create_directories(String const& dir_name);
+    create_directories(String const& dirName);
 
-    // List all files or directories under given directory. skip_dots skips the
+    // List all files or directories under given directory. skipDots skips the
     // special '.' and '..' entries.  Bool value is true for directories.
     [[nodiscard]] static std::expected<List<std::pair<String, bool>>, StarException>
-    directory_entries(String const& dir_name, bool skip_dots = true);
+    directory_entries(String const& dirName, bool skipDots = true);
 
     // Returns the final component of the given path with no directory separators
     static String base_name(String const& filename);
@@ -117,7 +115,7 @@ public:
     [[nodiscard]] static std::expected<void, StarException> write_file(String const& data,
                                                                        String const& filename);
 
-    // Exclusively create filename + new_suffix in the target directory, write and
+    // Exclusively create filename + newSuffix in the target directory, write and
     // flush it, then replace the target. An existing staging path is never
     // clobbered. Failures before replacement preserve the old target; there is
     // no fallback that truncates it. On Unix, file sync precedes rename and
@@ -126,27 +124,27 @@ public:
     // file and write-through replacement, not an equivalent parent-directory sync.
     [[nodiscard]] static std::expected<void, StarException>
     overwrite_file_with_rename(std::span<char const> data, String const& filename,
-                               String const& new_suffix = ".new");
+                               String const& newSuffix = ".new");
     [[nodiscard]] static std::expected<void, StarException>
     overwrite_file_with_rename(ByteArray const& data, String const& filename,
-                               String const& new_suffix = ".new");
+                               String const& newSuffix = ".new");
     [[nodiscard]] static std::expected<void, StarException>
     overwrite_file_with_rename(String const& data, String const& filename,
-                               String const& new_suffix = ".new");
+                               String const& newSuffix = ".new");
 
     // The producer borrows the seekable write device. It must leave it open;
     // returning an error discards the stage without replacing the destination.
     [[nodiscard]] static std::expected<void, StarException> write_file_with_rename(
         String const& filename,
         std::function<std::expected<void, StarException>(IODevice&)> const& produce,
-        String const& new_suffix = ".new");
+        String const& newSuffix = ".new");
 
     [[nodiscard]] static std::expected<void, StarException>
-    backup_file_in_sequence(String const& initial_file, String const& target_file,
-                            unsigned maximum_backups, String const& backup_extension_prefix = ".");
+    backup_file_in_sequence(String const& initialFile, String const& targetFile,
+                            unsigned maximumBackups, String const& backupExtensionPrefix = ".");
     [[nodiscard]] static std::expected<void, StarException>
-    backup_file_in_sequence(String const& target_file, unsigned maximum_backups,
-                            String const& backup_extension_prefix = ".");
+    backup_file_in_sequence(String const& targetFile, unsigned maximumBackups,
+                            String const& backupExtensionPrefix = ".");
 
     [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException>
     open(String const& filename, IOMode mode);
@@ -207,26 +205,26 @@ private:
         using Storage = int;
 #endif
         NativeFileHandle() noexcept = default;
-        explicit NativeFileHandle(Storage value) noexcept : m_value(value) {}
-        NativeFileHandle(NativeFileHandle&& other) noexcept : m_value(other.release()) {}
+        explicit NativeFileHandle(Storage value) noexcept : value_(value) {}
+        NativeFileHandle(NativeFileHandle&& other) noexcept : value_(other.release()) {}
         NativeFileHandle(NativeFileHandle const&) = delete;
         NativeFileHandle& operator=(NativeFileHandle const&) = delete;
         NativeFileHandle& operator=(NativeFileHandle&&) = delete;
         ~NativeFileHandle() noexcept;
 
         explicit operator bool() const noexcept {
-            return m_value != invalid;
+            return value_ != INVALID;
         }
         Storage get() const noexcept {
-            return m_value;
+            return value_;
         }
         Storage release() noexcept {
-            return std::exchange(m_value, invalid);
+            return std::exchange(value_, INVALID);
         }
         // Adoption must never silently discard a pending close or its error.
         void reset(Storage value) noexcept {
             assert(!*this);
-            m_value = value;
+            value_ = value;
         }
 
         [[nodiscard]] static std::expected<NativeFileHandle, StarException>
@@ -244,18 +242,18 @@ private:
         [[nodiscard]] std::expected<std::size_t, StarException>
         write_at(StreamOffset position, std::span<char const> data);
     private:
-        static constexpr Storage invalid = static_cast<Storage>(-1);
-        Storage m_value = invalid;
+        static constexpr Storage INVALID = static_cast<Storage>(-1);
+        Storage value_ = INVALID;
     };
 
 #ifndef STAR_SYSTEM_FAMILY_WINDOWS
-    static std::expected<void, StarException> sync_directory(String const& directory);
+    static std::expected<void, StarException> sync_directory_(String const& directory);
 #endif
 
-    String m_filename;
-    NativeFileHandle m_file;
+    String filename_;
+    NativeFileHandle file_;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    std::mutex m_cursor_mutex;
+    std::mutex cursorMutex_;
 #endif
 };
 

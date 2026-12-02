@@ -18,16 +18,16 @@ using RpcPromiseException = StarError<RpcPromiseExceptionTag, StarException>;
 enum class RpcPromiseStatus { Pending, Succeeded, Failed, Cancelled };
 
 template <class T>
-inline constexpr bool rpc_transform_result = false;
+inline constexpr bool RPC_TRANSFORM_RESULT = false;
 
 template <class T>
-inline constexpr bool rpc_transform_result<std::expected<T, StarException>> =
+inline constexpr bool RPC_TRANSFORM_RESULT<std::expected<T, StarException>> =
     std::constructible_from<T, T>;
 
 template <class Function, class Result>
 concept rpc_transform = std::is_object_v<Function> && std::constructible_from<Function, Function> &&
                         std::invocable<Function const&, Result> &&
-                        rpc_transform_result<std::invoke_result_t<Function const&, Result>>;
+                        RPC_TRANSFORM_RESULT<std::invoke_result_t<Function const&, Result>>;
 
 template <class Progress>
 concept rpc_progress = std::same_as<Progress, std::monostate> ||
@@ -66,7 +66,7 @@ private:
     template <typename, typename>
     friend class AutoFailRpcPromiseKeeper;
 
-    std::shared_ptr<typename RpcPromise<Result, Error>::State> m_state;
+    std::shared_ptr<typename RpcPromise<Result, Error>::State> state_;
 };
 
 // Share the wrapper, not its destructor responsibility. Explicit decisions and
@@ -87,7 +87,7 @@ public:
     AutoFailRpcPromiseKeeper& operator=(AutoFailRpcPromiseKeeper&&) = delete;
     ~AutoFailRpcPromiseKeeper();
 private:
-    RpcPromiseKeeper<Result, Error> m_keeper;
+    RpcPromiseKeeper<Result, Error> keeper_;
 };
 
 // A generic promise for the result of a remote procedure call.  It has
@@ -163,7 +163,7 @@ private:
     struct State : RpcPromiseNode {
         std::shared_ptr<RpcPromiseNode> dependency() const override {
             if (std::holds_alternative<Chained>(outcome))
-                return std::get<Chained>(outcome).promise.m_state;
+                return std::get<Chained>(outcome).promise.state_;
             return {};
         }
 
@@ -216,7 +216,7 @@ private:
               source(std::move(source)) {}
 
         std::shared_ptr<RpcPromiseNode> dependency() const override {
-            return source.m_state;
+            return source.state_;
         }
 
         [[nodiscard]] std::expected<void, StarException> on_cancelled() override {
@@ -239,7 +239,7 @@ private:
             lock.unlock();
             auto evaluation = [&]() -> std::expected<void, StarException> {
                 using Snapshot = typename Source::Outcome;
-                auto observed = source.observe([](Snapshot const& outcome) {
+                auto observed = source.observe_([](Snapshot const& outcome) {
                     return std::expected<Snapshot, StarException>(std::in_place, outcome);
                 });
                 if (!observed)
@@ -313,7 +313,7 @@ private:
         }
 
         std::shared_ptr<RpcPromiseNode> dependency() const override {
-            return source.m_state ? source.m_state : State::dependency();
+            return source.state_ ? source.state_ : State::dependency();
         }
 
         [[nodiscard]] std::expected<void, StarException> on_cancelled() override {
@@ -330,7 +330,7 @@ private:
 
         [[nodiscard]] std::expected<void, StarException>
         poll(std::unique_lock<std::mutex>& lock) override {
-            auto source_status = [&]() -> std::expected<RpcPromiseStatus, StarException> {
+            auto sourceStatus = [&]() -> std::expected<RpcPromiseStatus, StarException> {
                 auto observed = source;
                 lock.unlock();
                 if constexpr (!std::same_as<Progress, std::monostate>) {
@@ -347,9 +347,9 @@ private:
             lock.lock();
             if (!this->pending())
                 return {};
-            if (!source_status)
-                return std::unexpected(std::move(source_status.error()));
-            if (*source_status != RpcPromiseStatus::Pending)
+            if (!sourceStatus)
+                return std::unexpected(std::move(sourceStatus.error()));
+            if (*sourceStatus != RpcPromiseStatus::Pending)
                 this->outcome.template emplace<Chained>(std::move(source));
             return {};
         }
@@ -366,9 +366,9 @@ private:
     // hooks here. Pin the next node before unlocking, retire the old pin after.
     template <class Project>
     requires std::invocable<Project&, Outcome const&>
-    [[nodiscard]] auto observe(Project project) const
+    [[nodiscard]] auto observe_(Project project) const
         -> std::invoke_result_t<Project&, Outcome const&> {
-        auto current = m_state;
+        auto current = state_;
         if (!current)
             return std::unexpected(RpcPromiseException("Cannot query an empty RpcPromise"));
         for (;;) {
@@ -382,86 +382,86 @@ private:
                 auto const& outcome = current->outcome;
                 if (!std::holds_alternative<Chained>(outcome))
                     return project(outcome);
-                next = std::get<Chained>(outcome).promise.m_state;
+                next = std::get<Chained>(outcome).promise.state_;
             }
             current = std::move(next);
         }
     }
 
-    std::shared_ptr<State> m_state;
+    std::shared_ptr<State> state_;
 };
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 RpcPromiseKeeper<Result, Error>::chain(RpcPromise<Result, Error> promise) {
-    if (!m_state)
+    if (!state_)
         return std::unexpected(RpcPromiseException("Cannot chain an empty RpcPromiseKeeper"));
     using Promise = RpcPromise<Result, Error>;
     // Called with the keeper locked. A rejected edge does not consume it.
     auto commit = [&](bool cycle) -> std::expected<void, StarException> {
-        if (std::holds_alternative<typename Promise::Cancelled>(m_state->outcome))
+        if (std::holds_alternative<typename Promise::Cancelled>(state_->outcome))
             return {};
-        if (!promise.m_state)
+        if (!promise.state_)
             return std::unexpected(RpcPromiseException("Cannot chain an empty RpcPromise"));
-        if (!m_state->pending())
+        if (!state_->pending())
             return std::unexpected(
                 RpcPromiseException("chain called on already finished RpcPromise"));
         if (cycle)
             return std::unexpected(RpcPromiseException("Cannot chain an RpcPromise in a cycle"));
-        m_state->outcome.template emplace<typename Promise::Chained>(std::move(promise));
+        state_->outcome.template emplace<typename Promise::Chained>(std::move(promise));
         return {};
     };
 
     // Already observed edges can only stay put or disappear. Holding the
     // keeper and the target path's leaf through publication excludes a racing
     // reverse edge (including one involving wrapped or scoped dependencies).
-    std::shared_ptr<RpcPromiseNode> current = promise.m_state;
-    while (current && current != m_state) {
+    std::shared_ptr<RpcPromiseNode> current = promise.state_;
+    while (current && current != state_) {
         std::shared_ptr<RpcPromiseNode> next;
         {
-            std::scoped_lock lock(m_state->mutex, current->mutex);
-            if (!m_state->pending() || !(next = current->dependency()))
+            std::scoped_lock lock(state_->mutex, current->mutex);
+            if (!state_->pending() || !(next = current->dependency()))
                 return commit(false);
         }
         current = std::move(next);
     }
-    std::lock_guard lock(m_state->mutex);
+    std::lock_guard lock(state_->mutex);
     return commit(true);
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 RpcPromiseKeeper<Result, Error>::fulfill(Result result) {
-    if (!m_state)
+    if (!state_)
         return std::unexpected(RpcPromiseException("Cannot fulfill an empty RpcPromiseKeeper"));
-    std::lock_guard lock(m_state->mutex);
-    if (std::holds_alternative<typename RpcPromise<Result, Error>::Cancelled>(m_state->outcome))
+    std::lock_guard lock(state_->mutex);
+    if (std::holds_alternative<typename RpcPromise<Result, Error>::Cancelled>(state_->outcome))
         return {};
-    if (!m_state->pending())
+    if (!state_->pending())
         return std::unexpected(
             RpcPromiseException("fulfill called on already finished RpcPromise"));
-    m_state->fulfill(std::move(result));
+    state_->fulfill(std::move(result));
     return {};
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 RpcPromiseKeeper<Result, Error>::fail(Error error) {
-    if (!m_state)
+    if (!state_)
         return std::unexpected(RpcPromiseException("Cannot fail an empty RpcPromiseKeeper"));
-    std::lock_guard lock(m_state->mutex);
-    if (std::holds_alternative<typename RpcPromise<Result, Error>::Cancelled>(m_state->outcome))
+    std::lock_guard lock(state_->mutex);
+    if (std::holds_alternative<typename RpcPromise<Result, Error>::Cancelled>(state_->outcome))
         return {};
-    if (!m_state->pending())
+    if (!state_->pending())
         return std::unexpected(RpcPromiseException("fail called on already finished RpcPromise"));
-    m_state->fail(std::move(error));
+    state_->fail(std::move(error));
     return {};
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<bool, StarException>
 RpcPromiseKeeper<Result, Error>::cancel(Error reason) {
-    auto pinned = m_state;
+    auto pinned = state_;
     if (!pinned)
         return std::unexpected(RpcPromiseException("Cannot cancel an empty RpcPromiseKeeper"));
     return pinned->cancel(std::move(reason));
@@ -470,36 +470,36 @@ RpcPromiseKeeper<Result, Error>::cancel(Error reason) {
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 AutoFailRpcPromiseKeeper<Result, Error>::chain(RpcPromise<Result, Error> promise) {
-    return m_keeper.chain(std::move(promise));
+    return keeper_.chain(std::move(promise));
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 AutoFailRpcPromiseKeeper<Result, Error>::fulfill(Result result) {
-    return m_keeper.fulfill(std::move(result));
+    return keeper_.fulfill(std::move(result));
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<void, StarException>
 AutoFailRpcPromiseKeeper<Result, Error>::fail(Error error) {
-    return m_keeper.fail(std::move(error));
+    return keeper_.fail(std::move(error));
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<bool, StarException>
 AutoFailRpcPromiseKeeper<Result, Error>::cancel(Error reason) {
-    return m_keeper.cancel(std::move(reason));
+    return keeper_.cancel(std::move(reason));
 }
 
 template <typename Result, typename Error>
 AutoFailRpcPromiseKeeper<Result, Error>::AutoFailRpcPromiseKeeper(
     RpcPromiseKeeper<Result, Error> keeper)
 requires std::constructible_from<Error, decltype("Keeper destroyed")>
-    : m_keeper(std::move(keeper)) {}
+    : keeper_(std::move(keeper)) {}
 
 template <typename Result, typename Error>
 AutoFailRpcPromiseKeeper<Result, Error>::~AutoFailRpcPromiseKeeper() {
-    auto const& state = m_keeper.m_state;
+    auto const& state = keeper_.state_;
     if (!state) {
         EmergencyLog::error("Cannot auto-fail an empty RpcPromiseKeeper");
         return;
@@ -522,9 +522,9 @@ std::pair<RpcPromise<Result, Error>, RpcPromiseKeeper<Result, Error>>
 RpcPromise<Result, Error>::make_pair() {
     auto state = std::make_shared<State>();
     RpcPromise promise;
-    promise.m_state = state;
+    promise.state_ = state;
     RpcPromiseKeeper<Result, Error> keeper;
-    keeper.m_state = std::move(state);
+    keeper.state_ = std::move(state);
 
     return {std::move(promise), std::move(keeper)};
 }
@@ -532,23 +532,23 @@ RpcPromise<Result, Error>::make_pair() {
 template <typename Result, typename Error>
 RpcPromise<Result, Error> RpcPromise<Result, Error>::make_fulfilled(Result result) {
     RpcPromise promise;
-    promise.m_state = std::make_shared<State>();
-    promise.m_state->fulfill(std::move(result));
+    promise.state_ = std::make_shared<State>();
+    promise.state_->fulfill(std::move(result));
     return promise;
 }
 
 template <typename Result, typename Error>
 RpcPromise<Result, Error> RpcPromise<Result, Error>::make_failed(Error error) {
     RpcPromise promise;
-    promise.m_state = std::make_shared<State>();
-    promise.m_state->fail(std::move(error));
+    promise.state_ = std::make_shared<State>();
+    promise.state_->fail(std::move(error));
     return promise;
 }
 
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<RpcPromiseStatus, StarException>
 RpcPromise<Result, Error>::status() const {
-    return observe([](Outcome const& outcome) -> std::expected<RpcPromiseStatus, StarException> {
+    return observe_([](Outcome const& outcome) -> std::expected<RpcPromiseStatus, StarException> {
         if (std::holds_alternative<Fulfilled>(outcome))
             return RpcPromiseStatus::Succeeded;
         if (std::holds_alternative<Failed>(outcome))
@@ -587,7 +587,7 @@ template <typename Result, typename Error>
 template <typename Result, typename Error>
 [[nodiscard]] std::expected<bool, StarException>
 RpcPromise<Result, Error>::cancel(Error reason) const {
-    auto pinned = m_state;
+    auto pinned = state_;
     if (!pinned)
         return std::unexpected(RpcPromiseException("Cannot query an empty RpcPromise"));
     return pinned->cancel(std::move(reason));
@@ -599,16 +599,16 @@ template <rpc_progress Progress>
 RpcPromise<Result, Error>::with_cancellation(std::stop_token lifetime, Error reason,
                                              Progress progress) const {
     RpcPromise source = *this;
-    if (!source.m_state)
+    if (!source.state_)
         return std::unexpected(RpcPromiseException("Cannot query an empty RpcPromise"));
     {
-        std::lock_guard lock(source.m_state->mutex);
-        auto const& outcome = source.m_state->outcome;
+        std::lock_guard lock(source.state_->mutex);
+        auto const& outcome = source.state_->outcome;
         if (std::holds_alternative<Fulfilled>(outcome) || std::holds_alternative<Failed>(outcome) ||
             std::holds_alternative<Cancelled>(outcome))
             return source;
         if constexpr (std::is_same_v<Progress, std::monostate>) {
-            if (!lifetime.stop_possible() || source.m_state->scoped_to(lifetime))
+            if (!lifetime.stop_possible() || source.state_->scoped_to(lifetime))
                 return source;
         }
     }
@@ -616,7 +616,7 @@ RpcPromise<Result, Error>::with_cancellation(std::stop_token lifetime, Error rea
                                                           std::move(reason), std::move(progress));
     scoped->observe_stop(scoped);
     RpcPromise view;
-    view.m_state = std::move(scoped);
+    view.state_ = std::move(scoped);
     return view;
 }
 
@@ -626,7 +626,7 @@ RpcPromise<Result, Error>::result() const
 requires std::constructible_from<Result, Result const&>
 {
     using Query = std::expected<std::optional<Result>, StarException>;
-    return observe([](Outcome const& outcome) -> Query {
+    return observe_([](Outcome const& outcome) -> Query {
         if (std::holds_alternative<Fulfilled>(outcome))
             return Query(std::in_place, std::in_place, std::get<Fulfilled>(outcome).value);
         return Query(std::in_place);
@@ -639,7 +639,7 @@ RpcPromise<Result, Error>::error() const
 requires std::constructible_from<Error, Error const&>
 {
     using Query = std::expected<std::optional<Error>, StarException>;
-    return observe([](Outcome const& outcome) -> Query {
+    return observe_([](Outcome const& outcome) -> Query {
         if (std::holds_alternative<Failed>(outcome))
             return Query(std::in_place, std::in_place, std::get<Failed>(outcome).value);
         if (std::holds_alternative<Cancelled>(outcome))
@@ -655,7 +655,7 @@ requires std::constructible_from<Result, Result const&> &&
          std::constructible_from<Error, Error const&>
 {
     using Query = std::expected<std::optional<std::expected<Result, Error>>, StarException>;
-    return observe([](Outcome const& outcome) -> Query {
+    return observe_([](Outcome const& outcome) -> Query {
         if (std::holds_alternative<Fulfilled>(outcome))
             return Query(std::in_place, std::in_place, std::in_place,
                          std::get<Fulfilled>(outcome).value);
@@ -678,10 +678,10 @@ requires std::constructible_from<Result, Result const&> &&
     StarException> {
     using WrappedResult = typename std::invoke_result_t<Function const&, Result>::value_type;
     using WrappedPromise = RpcPromise<WrappedResult, Error>;
-    if (!m_state)
+    if (!state_)
         return std::unexpected(RpcPromiseException("Cannot wrap an empty RpcPromise"));
     WrappedPromise wrapped;
-    wrapped.m_state = std::make_shared<
+    wrapped.state_ = std::make_shared<
         typename WrappedPromise::template WrappedState<Result, Function>>(std::move(function),
                                                                           *this);
     return wrapped;

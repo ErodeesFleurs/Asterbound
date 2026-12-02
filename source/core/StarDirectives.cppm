@@ -77,12 +77,12 @@ public:
     template <directive_error_reporter Callback>
     [[nodiscard]] std::expected<void, StarException> report_error(Entry const& entry,
                                                                   Callback&& callback) const {
-        if (error_reported(entry))
+        if (error_reported_(entry))
             return {};
         Directives owner = *this;
         auto result = std::invoke(callback);
         if (result)
-            owner.mark_error_reported(entry);
+            owner.mark_error_reported_(entry);
         return result;
     }
 
@@ -100,11 +100,11 @@ public:
     operator<<(DataStream& ds, Directives const& directives);
 private:
     struct Shared;
-    void parse(String&& directives);
-    bool error_reported(Entry const& entry) const;
-    void mark_error_reported(Entry const& entry) const;
+    void parse_(String&& directives);
+    bool error_reported_(Entry const& entry) const;
+    void mark_error_reported_(Entry const& entry) const;
 
-    std::shared_ptr<Shared const> m_shared;
+    std::shared_ptr<Shared const> shared_;
 };
 
 template <typename Result>
@@ -169,9 +169,9 @@ public:
     [[nodiscard]] auto for_each_abortable(Callback&& callback) const;
 
     [[nodiscard]] std::expected<Image, StarException>
-    apply_new_image(const Image& image, ImageReferenceCallback ref_callback = {}) const;
+    apply_new_image(const Image& image, ImageReferenceCallback refCallback = {}) const;
     [[nodiscard]] std::expected<void, StarException>
-    apply_existing_image(Image& image, ImageReferenceCallback ref_callback = {}) const;
+    apply_existing_image(Image& image, ImageReferenceCallback refCallback = {}) const;
 
     std::size_t hash() const;
     List<Directives> const& list() const&;
@@ -185,9 +185,9 @@ public:
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, DirectivesGroup const& directives);
 private:
-    List<Directives> m_directives;
-    std::size_t m_count = 0;
-    mutable std::atomic<std::size_t> m_hash = 0;
+    List<Directives> directives_;
+    std::size_t count_ = 0;
+    mutable std::atomic<std::size_t> hash_ = 0;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -209,7 +209,7 @@ using ImageDirectives = DirectivesGroup;
 template <directive_visitor Callback>
 [[nodiscard]] auto DirectivesGroup::for_each(Callback&& callback) const {
     using Result = std::invoke_result_t<Callback&, Directives::Entry const&, Directives const&>;
-    for (auto const& directives : m_directives) {
+    for (auto const& directives : directives_) {
         for (auto const& entry : directives.entries()) {
             if constexpr (std::is_void_v<Result>)
                 callback(entry, directives);
@@ -227,7 +227,7 @@ template <directive_visitor Callback>
 template <abortable_directive_visitor Callback>
 [[nodiscard]] auto DirectivesGroup::for_each_abortable(Callback&& callback) const {
     using Result = std::invoke_result_t<Callback&, Directives::Entry const&, Directives const&>;
-    for (auto const& directives : m_directives) {
+    for (auto const& directives : directives_) {
         for (auto const& entry : directives.entries()) {
             auto result = callback(entry, directives);
             if constexpr (std::is_same_v<Result, bool>) {

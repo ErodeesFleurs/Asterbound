@@ -9,49 +9,49 @@ import star.color;
 import star.unicode;
 namespace Star {
 
-Color const Color::palette_red = Color::rgba(255, 73, 66, 255);
-Color const Color::palette_orange = Color::rgba(255, 180, 47, 255);
-Color const Color::palette_yellow = Color::rgba(255, 239, 30, 255);
-Color const Color::palette_green = Color::rgba(79, 230, 70, 255);
-Color const Color::palette_blue = Color::rgba(38, 96, 255, 255);
-Color const Color::palette_indigo = Color::rgba(75, 0, 130, 255);
-Color const Color::palette_violet = Color::rgba(160, 119, 255, 255);
-Color const Color::palette_black = Color::rgba(0, 0, 0, 255);
-Color const Color::palette_white = Color::rgba(255, 255, 255, 255);
-Color const Color::palette_magenta = Color::rgba(221, 92, 249, 255);
-Color const Color::palette_dark_magenta = Color::rgba(142, 33, 144, 255);
-Color const Color::palette_cyan = Color::rgba(0, 220, 233, 255);
-Color const Color::palette_dark_cyan = Color::rgba(0, 137, 165, 255);
-Color const Color::palette_cornflower_blue = Color::rgba(100, 149, 237, 255);
-Color const Color::palette_gray = Color::rgba(160, 160, 160, 255);
-Color const Color::palette_light_gray = Color::rgba(192, 192, 192, 255);
-Color const Color::palette_dark_gray = Color::rgba(128, 128, 128, 255);
-Color const Color::palette_dark_green = Color::rgba(0, 128, 0, 255);
-Color const Color::palette_pink = Color::rgba(255, 162, 187, 255);
-Color const Color::palette_clear = Color::rgba(0, 0, 0, 0);
+Color const Color::PALETTE_RED = Color::rgba(255, 73, 66, 255);
+Color const Color::PALETTE_ORANGE = Color::rgba(255, 180, 47, 255);
+Color const Color::PALETTE_YELLOW = Color::rgba(255, 239, 30, 255);
+Color const Color::PALETTE_GREEN = Color::rgba(79, 230, 70, 255);
+Color const Color::PALETTE_BLUE = Color::rgba(38, 96, 255, 255);
+Color const Color::PALETTE_INDIGO = Color::rgba(75, 0, 130, 255);
+Color const Color::PALETTE_VIOLET = Color::rgba(160, 119, 255, 255);
+Color const Color::PALETTE_BLACK = Color::rgba(0, 0, 0, 255);
+Color const Color::PALETTE_WHITE = Color::rgba(255, 255, 255, 255);
+Color const Color::PALETTE_MAGENTA = Color::rgba(221, 92, 249, 255);
+Color const Color::PALETTE_DARK_MAGENTA = Color::rgba(142, 33, 144, 255);
+Color const Color::PALETTE_CYAN = Color::rgba(0, 220, 233, 255);
+Color const Color::PALETTE_DARK_CYAN = Color::rgba(0, 137, 165, 255);
+Color const Color::PALETTE_CORNFLOWER_BLUE = Color::rgba(100, 149, 237, 255);
+Color const Color::PALETTE_GRAY = Color::rgba(160, 160, 160, 255);
+Color const Color::PALETTE_LIGHT_GRAY = Color::rgba(192, 192, 192, 255);
+Color const Color::PALETTE_DARK_GRAY = Color::rgba(128, 128, 128, 255);
+Color const Color::PALETTE_DARK_GREEN = Color::rgba(0, 128, 0, 255);
+Color const Color::PALETTE_PINK = Color::rgba(255, 162, 187, 255);
+Color const Color::PALETTE_CLEAR = Color::rgba(0, 0, 0, 0);
 
 namespace {
 constexpr std::array<std::pair<std::string_view, std::reference_wrapper<Color const>>, 20>
-    named_palette{{{"red", std::cref(Color::palette_red)},
-                   {"orange", std::cref(Color::palette_orange)},
-                   {"yellow", std::cref(Color::palette_yellow)},
-                   {"green", std::cref(Color::palette_green)},
-                   {"blue", std::cref(Color::palette_blue)},
-                   {"indigo", std::cref(Color::palette_indigo)},
-                   {"violet", std::cref(Color::palette_violet)},
-                   {"black", std::cref(Color::palette_black)},
-                   {"white", std::cref(Color::palette_white)},
-                   {"magenta", std::cref(Color::palette_magenta)},
-                   {"darkmagenta", std::cref(Color::palette_dark_magenta)},
-                   {"cyan", std::cref(Color::palette_cyan)},
-                   {"darkcyan", std::cref(Color::palette_dark_cyan)},
-                   {"cornflowerblue", std::cref(Color::palette_cornflower_blue)},
-                   {"gray", std::cref(Color::palette_gray)},
-                   {"lightgray", std::cref(Color::palette_light_gray)},
-                   {"darkgray", std::cref(Color::palette_dark_gray)},
-                   {"darkgreen", std::cref(Color::palette_dark_green)},
-                   {"pink", std::cref(Color::palette_pink)},
-                   {"clear", std::cref(Color::palette_clear)}}};
+    NAMED_PALETTE{{{"red", std::cref(Color::PALETTE_RED)},
+                   {"orange", std::cref(Color::PALETTE_ORANGE)},
+                   {"yellow", std::cref(Color::PALETTE_YELLOW)},
+                   {"green", std::cref(Color::PALETTE_GREEN)},
+                   {"blue", std::cref(Color::PALETTE_BLUE)},
+                   {"indigo", std::cref(Color::PALETTE_INDIGO)},
+                   {"violet", std::cref(Color::PALETTE_VIOLET)},
+                   {"black", std::cref(Color::PALETTE_BLACK)},
+                   {"white", std::cref(Color::PALETTE_WHITE)},
+                   {"magenta", std::cref(Color::PALETTE_MAGENTA)},
+                   {"darkmagenta", std::cref(Color::PALETTE_DARK_MAGENTA)},
+                   {"cyan", std::cref(Color::PALETTE_CYAN)},
+                   {"darkcyan", std::cref(Color::PALETTE_DARK_CYAN)},
+                   {"cornflowerblue", std::cref(Color::PALETTE_CORNFLOWER_BLUE)},
+                   {"gray", std::cref(Color::PALETTE_GRAY)},
+                   {"lightgray", std::cref(Color::PALETTE_LIGHT_GRAY)},
+                   {"darkgray", std::cref(Color::PALETTE_DARK_GRAY)},
+                   {"darkgreen", std::cref(Color::PALETTE_DARK_GREEN)},
+                   {"pink", std::cref(Color::PALETTE_PINK)},
+                   {"clear", std::cref(Color::PALETTE_CLEAR)}}};
 
 std::uint8_t rounded_byte(double value) {
     return static_cast<std::uint8_t>(std::round(value));
@@ -121,10 +121,10 @@ Color Color::rgb_f(float r, float g, float b) {
 
 Color Color::rgba_f(float r, float g, float b, float a) {
     Color c;
-    c.m_data[0] = std::clamp(r, 0.0f, 1.0f);
-    c.m_data[1] = std::clamp(g, 0.0f, 1.0f);
-    c.m_data[2] = std::clamp(b, 0.0f, 1.0f);
-    c.m_data[3] = std::clamp(a, 0.0f, 1.0f);
+    c.data_[0] = std::clamp(r, 0.0f, 1.0f);
+    c.data_[1] = std::clamp(g, 0.0f, 1.0f);
+    c.data_[2] = std::clamp(b, 0.0f, 1.0f);
+    c.data_[3] = std::clamp(a, 0.0f, 1.0f);
     return c;
 }
 
@@ -134,10 +134,10 @@ Color Color::rgb(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
 
 Color Color::rgba(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
     Color c;
-    c.m_data[0] = ColorDetail::normalized_byte(r);
-    c.m_data[1] = ColorDetail::normalized_byte(g);
-    c.m_data[2] = ColorDetail::normalized_byte(b);
-    c.m_data[3] = ColorDetail::normalized_byte(a);
+    c.data_[0] = color_detail::normalized_byte(r);
+    c.data_[1] = color_detail::normalized_byte(g);
+    c.data_[2] = color_detail::normalized_byte(b);
+    c.data_[3] = color_detail::normalized_byte(a);
     return c;
 }
 
@@ -152,24 +152,24 @@ Color Color::temperature(float temp) {
     Color c;
     c.set_alpha(255);
 
-    double scaled_temperature = std::clamp<double>(temp, 1000, 40000) / 100.0;
+    double scaledTemperature = std::clamp<double>(temp, 1000, 40000) / 100.0;
 
     double r, g, b;
-    if (scaled_temperature <= 66) {
+    if (scaledTemperature <= 66) {
         r = 255;
-        g = std::clamp<double>(99.4708025861 * std::log(scaled_temperature) - 161.1195681661, 0,
+        g = std::clamp<double>(99.4708025861 * std::log(scaledTemperature) - 161.1195681661, 0,
                                255);
-        if (scaled_temperature <= 19) {
+        if (scaledTemperature <= 19) {
             b = 0;
         } else {
-            b = std::clamp<double>(138.5177312231 * std::log(scaled_temperature - 10) -
+            b = std::clamp<double>(138.5177312231 * std::log(scaledTemperature - 10) -
                                        305.0447927307,
                                    0, 255);
         }
     } else {
-        r = std::clamp<double>(329.698727446 * std::pow(scaled_temperature - 60, -0.1332047592), 0,
+        r = std::clamp<double>(329.698727446 * std::pow(scaledTemperature - 60, -0.1332047592), 0,
                                255);
-        g = std::clamp<double>(288.1221695283 * std::pow(scaled_temperature - 60, -0.0755148492), 0,
+        g = std::clamp<double>(288.1221695283 * std::pow(scaledTemperature - 60, -0.0755148492), 0,
                                255);
         b = 255;
     }
@@ -231,7 +231,7 @@ std::expected<Color, StarException> Color::create(StringView name) {
     auto validated = for_each_codepoint(bytes, [](Utf32Type, std::size_t, std::size_t) {});
     if (!validated)
         return std::unexpected(std::move(validated.error()));
-    for (auto const& [key, color] : named_palette) {
+    for (auto const& [key, color] : NAMED_PALETTE) {
         if (bytes.size() != key.size())
             continue;
         bool matches = true;
@@ -251,71 +251,71 @@ std::expected<Color, StarException> Color::create(StringView name) {
 }
 
 float Color::red_f() const {
-    return m_data[0];
+    return data_[0];
 }
 
 float Color::green_f() const {
-    return m_data[1];
+    return data_[1];
 }
 
 float Color::blue_f() const {
-    return m_data[2];
+    return data_[2];
 }
 
 float Color::alpha_f() const {
-    return m_data[3];
+    return data_[3];
 }
 
 bool Color::is_clear() const {
-    return m_data[3] == 0;
+    return data_[3] == 0;
 }
 
 std::uint8_t Color::red() const {
-    return rounded_byte(double(m_data[0]) * 255.0);
+    return rounded_byte(double(data_[0]) * 255.0);
 }
 
 std::uint8_t Color::green() const {
-    return rounded_byte(double(m_data[1]) * 255.0);
+    return rounded_byte(double(data_[1]) * 255.0);
 }
 
 std::uint8_t Color::blue() const {
-    return rounded_byte(double(m_data[2]) * 255.0);
+    return rounded_byte(double(data_[2]) * 255.0);
 }
 
 std::uint8_t Color::alpha() const {
-    return ColorDetail::truncated_byte(m_data[3]);
+    return color_detail::truncated_byte(data_[3]);
 }
 
 void Color::set_red_f(float r) {
-    m_data[0] = std::clamp(r, 0.0f, 1.0f);
+    data_[0] = std::clamp(r, 0.0f, 1.0f);
 }
 
 void Color::set_green_f(float g) {
-    m_data[1] = std::clamp(g, 0.0f, 1.0f);
+    data_[1] = std::clamp(g, 0.0f, 1.0f);
 }
 
 void Color::set_blue_f(float b) {
-    m_data[2] = std::clamp(b, 0.0f, 1.0f);
+    data_[2] = std::clamp(b, 0.0f, 1.0f);
 }
 
 void Color::set_alpha_f(float a) {
-    m_data[3] = std::clamp(a, 0.0f, 1.0f);
+    data_[3] = std::clamp(a, 0.0f, 1.0f);
 }
 
 void Color::set_red(std::uint8_t r) {
-    m_data[0] = ColorDetail::normalized_byte(r);
+    data_[0] = color_detail::normalized_byte(r);
 }
 
 void Color::set_green(std::uint8_t g) {
-    m_data[1] = ColorDetail::normalized_byte(g);
+    data_[1] = color_detail::normalized_byte(g);
 }
 
 void Color::set_blue(std::uint8_t b) {
-    m_data[2] = ColorDetail::normalized_byte(b);
+    data_[2] = color_detail::normalized_byte(b);
 }
 
 void Color::set_alpha(std::uint8_t a) {
-    m_data[3] = ColorDetail::normalized_byte(a);
+    data_[3] = color_detail::normalized_byte(a);
 }
 
 std::uint32_t Color::to_argb32() const {
@@ -347,7 +347,7 @@ Vec3F Color::to_rgb_f() const {
 }
 
 Vec4F const& Color::rgba_channels() const& {
-    return m_data;
+    return data_;
 }
 
 Vec4F Color::to_hsva() const {
@@ -367,16 +367,16 @@ float Color::hue() const {
 }
 
 float Color::saturation() const {
-    auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+    auto [minimum, maximum] = std::minmax({data_[0], data_[1], data_[2]});
     return maximum == 0 ? 0.0f : static_cast<float>((double(maximum) - minimum) / maximum);
 }
 
 float Color::value() const {
-    return std::max(std::max(m_data[0], m_data[1]), m_data[2]);
+    return std::max(std::max(data_[0], data_[1]), data_[2]);
 }
 
 void Color::set_hue(float h) {
-    auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+    auto [minimum, maximum] = std::minmax({data_[0], data_[1], data_[2]});
     double hue = std::clamp(h, 0.0f, 1.0f);
     double chroma = double(maximum) - minimum;
     if (chroma != 0.0) {
@@ -387,16 +387,16 @@ void Color::set_hue(float h) {
 }
 
 void Color::set_saturation(float s) {
-    auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+    auto [minimum, maximum] = std::minmax({data_[0], data_[1], data_[2]});
     double chroma = double(maximum) - minimum;
     double target = double(maximum) * std::clamp(s, 0.0f, 1.0f);
     if (chroma == 0.0) {
         float low = static_cast<float>(maximum - target);
-        m_data[1] = m_data[2] = low;
+        data_[1] = data_[2] = low;
     } else {
         for (unsigned channel = 0; channel != 3; ++channel)
-            m_data[channel] = static_cast<float>(
-                std::clamp(maximum - (double(maximum) - m_data[channel]) * target / chroma, 0.0,
+            data_[channel] = static_cast<float>(
+                std::clamp(maximum - (double(maximum) - data_[channel]) * target / chroma, 0.0,
                            double(maximum)));
     }
 }
@@ -405,8 +405,8 @@ void Color::set_value(float v) {
     float maximum = value();
     v = std::clamp(v, 0.0f, 1.0f);
     for (unsigned channel = 0; channel != 3; ++channel)
-        m_data[channel] =
-            maximum == 0 ? v : static_cast<float>((double(m_data[channel]) / maximum) * v);
+        data_[channel] =
+            maximum == 0 ? v : static_cast<float>((double(data_[channel]) / maximum) * v);
 }
 
 void Color::hue_shift(float h) {
@@ -414,16 +414,16 @@ void Color::hue_shift(float h) {
 }
 
 void Color::fade(float value) {
-    m_data *= (1.0f - value);
-    m_data.clamp(0.0f, 1.0f);
+    data_ *= (1.0f - value);
+    data_.clamp(0.0f, 1.0f);
 }
 
 bool Color::operator==(const Color& c) const {
-    return m_data == c.m_data;
+    return data_ == c.data_;
 }
 
 bool Color::operator!=(const Color& c) const {
-    return m_data != c.m_data;
+    return data_ != c.data_;
 }
 
 void write_text(TextBuffer& buffer, Color const& c) {
@@ -431,21 +431,21 @@ void write_text(TextBuffer& buffer, Color const& c) {
 }
 
 float Color::srgb_to_linear(float in) {
-    return static_cast<float>(ColorDetail::srgb_to_linear(in));
+    return static_cast<float>(color_detail::srgb_to_linear(in));
 }
 
 float Color::linear_to_srgb(float in) {
-    return static_cast<float>(ColorDetail::linear_to_srgb(in));
+    return static_cast<float>(color_detail::linear_to_srgb(in));
 }
 
 String Color::to_hex() const {
-    constexpr std::string_view digits = "0123456789abcdef";
+    constexpr std::string_view DIGITS = "0123456789abcdef";
     auto rgba = to_rgba();
     auto count = rgba[3] == 255 ? std::size_t(3) : std::size_t(4);
     std::array<char, 8> output{};
     for (std::size_t i = 0; i != count; ++i) {
-        output[2 * i] = digits[rgba[i] >> 4];
-        output[2 * i + 1] = digits[rgba[i] & 0xf];
+        output[2 * i] = DIGITS[rgba[i] >> 4];
+        output[2 * i + 1] = DIGITS[rgba[i] & 0xf];
     }
     return String(std::string_view(output.data(), count * 2));
 }
@@ -478,21 +478,21 @@ Color Color::mix(Color const& c, float amount) const {
     double t = std::clamp(amount, 0.0f, 1.0f);
     Color result;
     for (unsigned channel = 0; channel != 4; ++channel)
-        result.m_data[channel] =
-            static_cast<float>(std::lerp(double(m_data[channel]), double(c.m_data[channel]), t));
+        result.data_[channel] =
+            static_cast<float>(std::lerp(double(data_[channel]), double(c.data_[channel]), t));
     return result;
 }
 
 Color Color::multiply(float amount) const {
-    return Color::rgba_f(m_data * amount);
+    return Color::rgba_f(data_ * amount);
 }
 
 Color Color::operator+(Color const& c) const {
-    return Color::rgba_f(m_data + c.to_rgba_f());
+    return Color::rgba_f(data_ + c.to_rgba_f());
 }
 
 Color Color::operator*(Color const& c) const {
-    return Color::rgba_f(m_data.piecewise_multiply(c.to_rgba_f()));
+    return Color::rgba_f(data_.piecewise_multiply(c.to_rgba_f()));
 }
 
 Color& Color::operator+=(Color const& c) {
@@ -529,11 +529,11 @@ std::expected<Vec4B, StarException> Color::parse_rgba_hex(StringView s) {
         return -1;
     };
     Vec4B result(0, 0, 0, 255);
-    bool short_form = size <= 4;
-    auto count = short_form ? size : size / 2;
+    bool shortForm = size <= 4;
+    auto count = shortForm ? size : size / 2;
     for (std::size_t i = 0; i != count; ++i) {
-        int high = nibble(bytes[short_form ? i : 2 * i]);
-        int low = short_form ? high : nibble(bytes[2 * i + 1]);
+        int high = nibble(bytes[shortForm ? i : 2 * i]);
+        int low = shortForm ? high : nibble(bytes[2 * i + 1]);
         if (high < 0 || low < 0)
             return std::unexpected(
                 ColorException(Star::format("Invalid hex digit in color '{}'", s), false));

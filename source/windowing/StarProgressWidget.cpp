@@ -83,7 +83,7 @@ ProgressWidget::ProgressWidget(GuiContext& context, String const& background, St
     m_progressLevel = 0;
     m_maxLevel = 1;
 
-    m_color = Color::palette_white;
+    m_color = Color::PALETTE_WHITE;
 }
 
 std::expected<void, StarException> ProgressWidget::renderImpl() {

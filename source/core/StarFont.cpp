@@ -13,7 +13,7 @@ module star.font;
 
 namespace Star {
 
-constexpr int font_load_flags = FT_LOAD_NO_SVG | FT_LOAD_COLOR;
+constexpr int FONT_LOAD_FLAGS = FT_LOAD_NO_SVG | FT_LOAD_COLOR;
 
 struct FontLibrary::Context {
     struct LibraryDeleter {
@@ -27,11 +27,11 @@ struct FontLibrary::Context {
 
 std::expected<FontLibrary, StarException> FontLibrary::create() {
     FontLibrary result;
-    result.m_context = std::make_shared<Context>();
+    result.context_ = std::make_shared<Context>();
     FT_Library library{};
     if (FT_Init_FreeType(&library))
         return std::unexpected(FontException("Could not initialize FreeType library."));
-    result.m_context->library.reset(library);
+    result.context_->library.reset(library);
     return result;
 }
 FontLibrary::~FontLibrary() = default;
@@ -42,8 +42,8 @@ void Font::FaceDeleter::operator()(FT_Face face) const noexcept {
 }
 
 std::expected<Font::Face, StarException>
-Font::open_face(std::shared_ptr<FontLibrary::Context> context,
-                std::shared_ptr<ByteArray const> bytes) {
+Font::open_face_(std::shared_ptr<FontLibrary::Context> context,
+                 std::shared_ptr<ByteArray const> bytes) {
     if (!context)
         return std::unexpected(FontException("Font library is not initialized"));
     if (!bytes || bytes->empty())
@@ -63,20 +63,19 @@ Font::open_face(std::shared_ptr<FontLibrary::Context> context,
 }
 
 std::expected<std::shared_ptr<Font>, StarException>
-Font::load(FontLibrary const& library, String const& filename, unsigned pixel_size) {
+Font::load(FontLibrary const& library, String const& filename, unsigned pixelSize) {
     auto bytes = File::read_file(filename);
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
-    return load(library, std::make_shared<ByteArray>(std::move(*bytes)), pixel_size);
+    return load(library, std::make_shared<ByteArray>(std::move(*bytes)), pixelSize);
 }
 
 std::expected<std::shared_ptr<Font>, StarException>
-Font::load(FontLibrary const& library, std::shared_ptr<ByteArray const> bytes,
-           unsigned pixel_size) {
+Font::load(FontLibrary const& library, std::shared_ptr<ByteArray const> bytes, unsigned pixelSize) {
     if (bytes && std::string_view(bytes->span()).starts_with("wOF2")) {
         // Keep the decoded SFNT data shared by clones, rather than asking FreeType
         // to decompress the same WOFF2 font for every text painter.
-        auto compressed = open_face(library.m_context, std::move(bytes));
+        auto compressed = open_face_(library.context_, std::move(bytes));
         if (!compressed)
             return std::unexpected(std::move(compressed.error()));
         FT_ULong size = 0;
@@ -91,78 +90,78 @@ Font::load(FontLibrary const& library, std::shared_ptr<ByteArray const> bytes,
             return std::unexpected(FontException("Could not read decoded font data"));
         bytes = std::move(decoded);
     }
-    return create(library.m_context, std::move(bytes), pixel_size, 0);
+    return create_(library.context_, std::move(bytes), pixelSize, 0);
 }
 
 std::expected<std::shared_ptr<Font>, StarException>
-Font::create(std::shared_ptr<FontLibrary::Context> context, std::shared_ptr<ByteArray const> bytes,
-             unsigned pixel_size, std::uint8_t alpha_threshold) {
-    auto face = open_face(std::move(context), std::move(bytes));
+Font::create_(std::shared_ptr<FontLibrary::Context> context, std::shared_ptr<ByteArray const> bytes,
+              unsigned pixelSize, std::uint8_t alphaThreshold) {
+    auto face = open_face_(std::move(context), std::move(bytes));
     if (!face)
         return std::unexpected(std::move(face.error()));
-    pixel_size = std::max(1u, pixel_size);
-    if (FT_Set_Pixel_Sizes(face->get(), pixel_size, 0))
+    pixelSize = std::max(1u, pixelSize);
+    if (FT_Set_Pixel_Sizes(face->get(), pixelSize, 0))
         return std::unexpected(
-            FontException::format("Cannot set font pixel size to: {}", pixel_size));
-    return std::make_shared<Font>(ConstructionKey{}, std::move(*face), pixel_size, alpha_threshold);
+            FontException::format("Cannot set font pixel size to: {}", pixelSize));
+    return std::make_shared<Font>(ConstructionKey{}, std::move(*face), pixelSize, alphaThreshold);
 }
 
-Font::Font(ConstructionKey, Face face, unsigned pixel_size, std::uint8_t alpha_threshold)
-    : m_face(std::move(face)),
-      m_pixel_size(pixel_size),
-      m_alpha_threshold(alpha_threshold) {}
+Font::Font(ConstructionKey, Face face, unsigned pixelSize, std::uint8_t alphaThreshold)
+    : face_(std::move(face)),
+      pixelSize_(pixelSize),
+      alphaThreshold_(alphaThreshold) {}
 
 Font::~Font() = default;
 
 std::expected<std::shared_ptr<Font>, StarException> Font::clone() const {
-    auto const& backing = m_face.get_deleter();
-    return create(backing.context, backing.bytes, m_pixel_size, m_alpha_threshold);
+    auto const& backing = face_.get_deleter();
+    return create_(backing.context, backing.bytes, pixelSize_, alphaThreshold_);
 }
 
-std::expected<void, StarException> Font::set_pixel_size(unsigned pixel_size) {
-    pixel_size = std::max(1u, pixel_size);
-    if (m_pixel_size == pixel_size)
+std::expected<void, StarException> Font::set_pixel_size(unsigned pixelSize) {
+    pixelSize = std::max(1u, pixelSize);
+    if (pixelSize_ == pixelSize)
         return {};
-    if (FT_Set_Pixel_Sizes(m_face.get(), pixel_size, 0))
+    if (FT_Set_Pixel_Sizes(face_.get(), pixelSize, 0))
         return std::unexpected(
-            FontException::format("Cannot set font pixel size to: {}", pixel_size));
-    m_pixel_size = pixel_size;
+            FontException::format("Cannot set font pixel size to: {}", pixelSize));
+    pixelSize_ = pixelSize;
     return {};
 }
 
-std::expected<unsigned, StarException> Font::width(String::Char c, unsigned pixel_size) {
-    pixel_size = std::max(1u, pixel_size);
-    auto key = std::pair(c, pixel_size);
-    if (auto width = m_width_cache.maybe(key))
+std::expected<unsigned, StarException> Font::width(String::Char c, unsigned pixelSize) {
+    pixelSize = std::max(1u, pixelSize);
+    auto key = std::pair(c, pixelSize);
+    if (auto width = widthCache_.maybe(key))
         return *width;
 
-    auto sized = set_pixel_size(pixel_size);
+    auto sized = set_pixel_size(pixelSize);
     if (!sized)
         return std::unexpected(std::move(sized.error()));
-    if (FT_Load_Char(m_face.get(), c, font_load_flags))
+    if (FT_Load_Char(face_.get(), c, FONT_LOAD_FLAGS))
         return std::unexpected(
             FontException::format("Cannot load font character: {}", static_cast<std::uint32_t>(c)));
-    unsigned width = (m_face->glyph->linearHoriAdvance + 32768) / 65536;
-    m_width_cache.insert(key, width);
+    unsigned width = (face_->glyph->linearHoriAdvance + 32768) / 65536;
+    widthCache_.insert(key, width);
     return width;
 }
 
 std::expected<RenderedGlyph, StarException> Font::render(String::Char c) {
-    if (FT_Load_Glyph(m_face.get(), FT_Get_Char_Index(m_face.get(), c), font_load_flags))
+    if (FT_Load_Glyph(face_.get(), FT_Get_Char_Index(face_.get(), c), FONT_LOAD_FLAGS))
         return std::unexpected(
             FontException::format("Cannot load font glyph: {}", static_cast<std::uint32_t>(c)));
 
-    if (FT_Render_Glyph(m_face->glyph, FT_RENDER_MODE_NORMAL))
+    if (FT_Render_Glyph(face_->glyph, FT_RENDER_MODE_NORMAL))
         return std::unexpected(
             FontException::format("Cannot render font glyph: {}", static_cast<std::uint32_t>(c)));
 
-    auto const& slot = *m_face->glyph;
-    return render_font_bitmap(slot.bitmap, slot.bitmap_left, slot.bitmap_top, m_pixel_size,
-                              m_alpha_threshold);
+    auto const& slot = *face_->glyph;
+    return render_font_bitmap(slot.bitmap, slot.bitmap_left, slot.bitmap_top, pixelSize_,
+                              alphaThreshold_);
 }
 
 bool Font::exists(String::Char c) const noexcept {
-    return FT_Get_Char_Index(m_face.get(), c) != 0;
+    return FT_Get_Char_Index(face_.get(), c) != 0;
 }
 
 }  // namespace Star

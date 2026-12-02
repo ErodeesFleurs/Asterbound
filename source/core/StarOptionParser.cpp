@@ -18,41 +18,41 @@ OptionParser::Options::first_parameter(std::string_view name) const& {
     return std::cref(it->second.front());
 }
 
-void OptionParser::set_command_name(String command_name) {
-    m_command_name = std::move(command_name);
+void OptionParser::set_command_name(String commandName) {
+    commandName_ = std::move(commandName);
 }
 
 void OptionParser::set_summary(String summary) {
-    m_summary = std::move(summary);
+    summary_ = std::move(summary);
 }
 
 void OptionParser::set_additional_help(String help) {
-    m_additional_help = std::move(help);
+    additionalHelp_ = std::move(help);
 }
 
 std::expected<void, StarException> OptionParser::add_switch(String flag, String description) {
     auto [it, inserted] =
-        m_options.try_emplace(std::move(flag), std::in_place_type<Switch>, std::move(description));
+        options_.try_emplace(std::move(flag), std::in_place_type<Switch>, std::move(description));
     if (!inserted)
         return std::unexpected(
             OptionParserException::format("Duplicate switch '-{}' added", it->first));
     return {};
 }
 
-std::expected<void, StarException> OptionParser::add_parameter(String flag, String argument_name,
+std::expected<void, StarException> OptionParser::add_parameter(String flag, String argumentName,
                                                                RequirementMode mode,
                                                                String description) {
     auto [it, inserted] =
-        m_options.try_emplace(std::move(flag), std::in_place_type<Parameter>,
-                              std::move(argument_name), mode, std::move(description));
+        options_.try_emplace(std::move(flag), std::in_place_type<Parameter>,
+                             std::move(argumentName), mode, std::move(description));
     if (!inserted)
         return std::unexpected(
             OptionParserException::format("Duplicate flag '-{}' added", it->first));
     return {};
 }
 
-void OptionParser::add_argument(String argument_name, RequirementMode mode, String description) {
-    m_arguments.push_back({std::move(argument_name), mode, std::move(description)});
+void OptionParser::add_argument(String argumentName, RequirementMode mode, String description) {
+    arguments_.push_back({std::move(argumentName), mode, std::move(description)});
 }
 
 std::expected<OptionParser::ParseResult, StarException>
@@ -76,8 +76,8 @@ OptionParser::parse_options(std::span<String const> arguments) const {
         auto flag = arg.substr(1);
         if (!flag)
             return std::unexpected(std::move(flag.error()));
-        auto definition = m_options.find(*flag);
-        if (definition == m_options.end()) {
+        auto definition = options_.find(*flag);
+        if (definition == options_.end()) {
             errors.push_back(Star::format("No such option '-{}'", *flag));
             continue;
         }
@@ -100,31 +100,31 @@ OptionParser::parse_options(std::span<String const> arguments) const {
         entry->second.push_back(value);
     }
 
-    for (auto const& [flag, definition] : m_options) {
+    for (auto const& [flag, definition] : options_) {
         if (std::holds_alternative<Parameter>(definition) &&
             std::get<Parameter>(definition).mode == Required && !options.parameters.contains(flag))
             errors.push_back(Star::format("Missing required flag with argument '-{}'", flag));
     }
 
-    std::size_t minimum_arguments = 0;
-    std::size_t maximum_arguments = 0;
-    for (auto const& argument : m_arguments) {
+    std::size_t minimumArguments = 0;
+    std::size_t maximumArguments = 0;
+    for (auto const& argument : arguments_) {
         if (argument.mode == Required)
-            ++minimum_arguments;
+            ++minimumArguments;
         if (argument.mode == Multiple)
-            maximum_arguments = npos;
+            maximumArguments = npos;
         else if ((argument.mode == Optional || argument.mode == Required) &&
-                 maximum_arguments != npos)
-            ++maximum_arguments;
+                 maximumArguments != npos)
+            ++maximumArguments;
     }
-    if (options.arguments.size() < minimum_arguments)
+    if (options.arguments.size() < minimumArguments)
         errors.push_back(
             Star::format("Too few positional arguments given, expected at least {} got {}",
-                         minimum_arguments, options.arguments.size()));
-    if (options.arguments.size() > maximum_arguments)
+                         minimumArguments, options.arguments.size()));
+    if (options.arguments.size() > maximumArguments)
         errors.push_back(
             Star::format("Too many positional arguments given, expected at most {} got {}",
-                         maximum_arguments, options.arguments.size()));
+                         maximumArguments, options.arguments.size()));
 
     return result;
 }
@@ -132,40 +132,40 @@ OptionParser::parse_options(std::span<String const> arguments) const {
 std::expected<void, StarException> OptionParser::print_help(std::FILE& output) const {
     TextBuffer help;
     auto out = std::back_inserter(help);
-    if (!m_command_name.empty() && !m_summary.empty())
-        std::format_to(out, "{}: {}\n\n", m_command_name, m_summary);
-    else if (!m_command_name.empty())
-        std::format_to(out, "{}:\n\n", m_command_name);
-    else if (!m_summary.empty())
-        std::format_to(out, "{}\n\n", m_summary);
+    if (!commandName_.empty() && !summary_.empty())
+        std::format_to(out, "{}: {}\n\n", commandName_, summary_);
+    else if (!commandName_.empty())
+        std::format_to(out, "{}:\n\n", commandName_);
+    else if (!summary_.empty())
+        std::format_to(out, "{}\n\n", summary_);
 
     help.append("Command Line Usage:");
-    if (!m_command_name.empty())
-        std::format_to(out, " {}", m_command_name);
-    for (auto const& [flag, definition] : m_options) {
+    if (!commandName_.empty())
+        std::format_to(out, " {}", commandName_);
+    for (auto const& [flag, definition] : options_) {
         if (std::holds_alternative<Switch>(definition)) {
             std::format_to(out, " [-{}]", flag);
         } else {
             auto const& parameter = std::get<Parameter>(definition);
             if (parameter.mode == Optional)
-                std::format_to(out, " [-{} <{}>]", flag, parameter.argument_name);
+                std::format_to(out, " [-{} <{}>]", flag, parameter.argumentName);
             else if (parameter.mode == Required)
-                std::format_to(out, " -{} <{}>", flag, parameter.argument_name);
+                std::format_to(out, " -{} <{}>", flag, parameter.argumentName);
             else if (parameter.mode == Multiple)
-                std::format_to(out, " [-{} <{}>]...", flag, parameter.argument_name);
+                std::format_to(out, " [-{} <{}>]...", flag, parameter.argumentName);
         }
     }
-    for (auto const& argument : m_arguments) {
+    for (auto const& argument : arguments_) {
         if (argument.mode == Optional)
-            std::format_to(out, " [<{}>]", argument.argument_name);
+            std::format_to(out, " [<{}>]", argument.argumentName);
         else if (argument.mode == Required)
-            std::format_to(out, " <{}>", argument.argument_name);
+            std::format_to(out, " <{}>", argument.argumentName);
         else
-            std::format_to(out, " [<{}>...]", argument.argument_name);
+            std::format_to(out, " [<{}>...]", argument.argumentName);
     }
     help.push_back('\n');
 
-    for (auto const& [flag, definition] : m_options) {
+    for (auto const& [flag, definition] : options_) {
         if (std::holds_alternative<Switch>(definition)) {
             auto const& description = std::get<Switch>(definition).description;
             if (!description.empty())
@@ -173,16 +173,16 @@ std::expected<void, StarException> OptionParser::print_help(std::FILE& output) c
         } else {
             auto const& parameter = std::get<Parameter>(definition);
             if (!parameter.description.empty())
-                std::format_to(out, "  -{} <{}>\t- {}\n", flag, parameter.argument_name,
+                std::format_to(out, "  -{} <{}>\t- {}\n", flag, parameter.argumentName,
                                parameter.description);
         }
     }
-    for (auto const& argument : m_arguments) {
+    for (auto const& argument : arguments_) {
         if (!argument.description.empty())
-            std::format_to(out, "  <{}>\t- {}\n", argument.argument_name, argument.description);
+            std::format_to(out, "  <{}>\t- {}\n", argument.argumentName, argument.description);
     }
-    if (!m_additional_help.empty())
-        std::format_to(out, "\n{}\n", m_additional_help);
+    if (!additionalHelp_.empty())
+        std::format_to(out, "\n{}\n", additionalHelp_);
     return Star::print(output, "{}", help.view());
 }
 

@@ -2,7 +2,7 @@
 
 #include <sodium.h>
 
-namespace Star::Detail {
+namespace Star::detail {
 
 static_assert(SODIUM_LIBRARY_VERSION_MAJOR > 26 ||
                   (SODIUM_LIBRARY_VERSION_MAJOR == 26 && SODIUM_LIBRARY_VERSION_MINOR >= 3),
@@ -18,4 +18,4 @@ inline bool sodium_ready() noexcept {
     return ready;
 }
 
-}  // namespace Star::Detail
+}  // namespace Star::detail

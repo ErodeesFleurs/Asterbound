@@ -53,7 +53,7 @@ std::expected<std::pair<String, std::size_t>, StarException>
 normalize_search_name(String const& name) {
     if (name.empty())
         return std::pair<String, std::size_t>{};
-    auto stripped = Text::strip_escape_codes(name);
+    auto stripped = text::strip_escape_codes(name);
     auto length = stripped.size();
     if (!length)
         return std::unexpected(std::move(length.error()));
@@ -67,7 +67,7 @@ normalize_search_name(String const& name) {
 
 std::expected<Uuid, StarException> parse_player_uuid(String const& text) {
     auto const& hex = text.utf8();
-    if (hex.size() != 2 * uuid_size ||
+    if (hex.size() != 2 * UUID_SIZE ||
         hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
         return std::unexpected(
             UuidException(Star::format("Invalid UUID in player save: '{}'", text)));
@@ -441,7 +441,7 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
     if (!player_name)
         return std::unexpected(std::move(player_name.error()));
     auto logged = m_root.logger().debug("Saved player {} to {}",
-                                        Text::strip_escape_codes(*player_name), filename);
+                                        text::strip_escape_codes(*player_name), filename);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return std::move(*data);

@@ -16,15 +16,15 @@ struct ColorExceptionTag {
 };
 using ColorException = StarError<ColorExceptionTag, StarException>;
 
-namespace ColorDetail {
+namespace color_detail {
 inline float normalized_byte(unsigned value) noexcept {
     // Binary64's error is too small to cross any binary32 midpoint for n/255.
     return static_cast<float>(value * (1.0 / 255.0));
 }
 
-inline std::uint8_t truncated_byte(float value, bool do_clamp = false) {
+inline std::uint8_t truncated_byte(float value, bool doClamp = false) {
 #pragma float_control(precise, on)
-    if (do_clamp)
+    if (doClamp)
         value = std::clamp(value, 0.0f, 1.0f);
     auto byte = static_cast<std::uint8_t>(double(value) * 255.0);
     // Retain the exact byte->float->byte correspondence, even for an n/255
@@ -45,37 +45,37 @@ inline double linear_to_srgb(double value) {
         return 12.92 * value;
     return 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
 }
-}  // namespace ColorDetail
+}  // namespace color_detail
 
 class Color {
     // Floating-point operations require finite inputs.
 public:
-    static Color const palette_red;
-    static Color const palette_orange;
-    static Color const palette_yellow;
-    static Color const palette_green;
-    static Color const palette_blue;
-    static Color const palette_indigo;
-    static Color const palette_violet;
-    static Color const palette_black;
-    static Color const palette_white;
-    static Color const palette_magenta;
-    static Color const palette_dark_magenta;
-    static Color const palette_cyan;
-    static Color const palette_dark_cyan;
-    static Color const palette_cornflower_blue;
-    static Color const palette_gray;
-    static Color const palette_light_gray;
-    static Color const palette_dark_gray;
-    static Color const palette_dark_green;
-    static Color const palette_pink;
-    static Color const palette_clear;
+    static Color const PALETTE_RED;
+    static Color const PALETTE_ORANGE;
+    static Color const PALETTE_YELLOW;
+    static Color const PALETTE_GREEN;
+    static Color const PALETTE_BLUE;
+    static Color const PALETTE_INDIGO;
+    static Color const PALETTE_VIOLET;
+    static Color const PALETTE_BLACK;
+    static Color const PALETTE_WHITE;
+    static Color const PALETTE_MAGENTA;
+    static Color const PALETTE_DARK_MAGENTA;
+    static Color const PALETTE_CYAN;
+    static Color const PALETTE_DARK_CYAN;
+    static Color const PALETTE_CORNFLOWER_BLUE;
+    static Color const PALETTE_GRAY;
+    static Color const PALETTE_LIGHT_GRAY;
+    static Color const PALETTE_DARK_GRAY;
+    static Color const PALETTE_DARK_GREEN;
+    static Color const PALETTE_PINK;
+    static Color const PALETTE_CLEAR;
 
     // Some useful conversion methods for dealing with Vec3 / Vec4 as colors
     static Vec3F rgb_bytes_to_float(Vec3B const& b);
-    static Vec3B rgb_float_to_bytes(Vec3F const& f, bool do_clamp = true);
+    static Vec3B rgb_float_to_bytes(Vec3F const& f, bool doClamp = true);
     static Vec4F rgba_bytes_to_float(Vec4B const& b);
-    static Vec4B rgba_float_to_bytes(Vec4F const& f, bool do_clamp = true);
+    static Vec4B rgba_float_to_bytes(Vec4F const& f, bool doClamp = true);
 
     static Color rgb_f(float r, float g, float b);
     static Color rgba_f(float r, float g, float b, float a);
@@ -183,32 +183,32 @@ public:
     static float srgb_to_linear(float in);
     static float linear_to_srgb(float in);
 private:
-    Vec4F m_data;
+    Vec4F data_;
 };
 
 void write_text(TextBuffer& buffer, Color const& c);
 
 inline Vec3F Color::rgb_bytes_to_float(Vec3B const& b) {
-    return Vec3F(ColorDetail::normalized_byte(b[0]), ColorDetail::normalized_byte(b[1]),
-                 ColorDetail::normalized_byte(b[2]));
+    return Vec3F(color_detail::normalized_byte(b[0]), color_detail::normalized_byte(b[1]),
+                 color_detail::normalized_byte(b[2]));
 }
 
-inline Vec3B Color::rgb_float_to_bytes(Vec3F const& f, bool do_clamp) {
-    return Vec3B(ColorDetail::truncated_byte(f[0], do_clamp),
-                 ColorDetail::truncated_byte(f[1], do_clamp),
-                 ColorDetail::truncated_byte(f[2], do_clamp));
+inline Vec3B Color::rgb_float_to_bytes(Vec3F const& f, bool doClamp) {
+    return Vec3B(color_detail::truncated_byte(f[0], doClamp),
+                 color_detail::truncated_byte(f[1], doClamp),
+                 color_detail::truncated_byte(f[2], doClamp));
 }
 
 inline Vec4F Color::rgba_bytes_to_float(Vec4B const& b) {
-    return Vec4F(ColorDetail::normalized_byte(b[0]), ColorDetail::normalized_byte(b[1]),
-                 ColorDetail::normalized_byte(b[2]), ColorDetail::normalized_byte(b[3]));
+    return Vec4F(color_detail::normalized_byte(b[0]), color_detail::normalized_byte(b[1]),
+                 color_detail::normalized_byte(b[2]), color_detail::normalized_byte(b[3]));
 }
 
-inline Vec4B Color::rgba_float_to_bytes(Vec4F const& f, bool do_clamp) {
-    return Vec4B(ColorDetail::truncated_byte(f[0], do_clamp),
-                 ColorDetail::truncated_byte(f[1], do_clamp),
-                 ColorDetail::truncated_byte(f[2], do_clamp),
-                 ColorDetail::truncated_byte(f[3], do_clamp));
+inline Vec4B Color::rgba_float_to_bytes(Vec4F const& f, bool doClamp) {
+    return Vec4B(color_detail::truncated_byte(f[0], doClamp),
+                 color_detail::truncated_byte(f[1], doClamp),
+                 color_detail::truncated_byte(f[2], doClamp),
+                 color_detail::truncated_byte(f[3], doClamp));
 }
 
 }  // namespace Star
@@ -225,9 +225,9 @@ using ::Star::Color;
 using ::Star::write_text;
 }  // namespace Star
 
-export namespace Star::ColorDetail {
-using ::Star::ColorDetail::normalized_byte;
-using ::Star::ColorDetail::truncated_byte;
-using ::Star::ColorDetail::srgb_to_linear;
-using ::Star::ColorDetail::linear_to_srgb;
-}  // namespace Star::ColorDetail
+export namespace Star::color_detail {
+using ::Star::color_detail::normalized_byte;
+using ::Star::color_detail::truncated_byte;
+using ::Star::color_detail::srgb_to_linear;
+using ::Star::color_detail::linear_to_srgb;
+}  // namespace Star::color_detail

@@ -6,7 +6,7 @@ import star.byte_array;
 
 namespace Star {
 
-IODevice::IODevice(IOMode mode) : m_mode(mode) {}
+IODevice::IODevice(IOMode mode) : mode_(mode) {}
 IODevice::~IODevice() = default;
 
 std::expected<void, StarException> IODevice::resize(StreamOffset) {
@@ -46,7 +46,7 @@ std::expected<void, StarException> IODevice::write_full(std::span<char const> da
 }
 
 std::expected<void, StarException> IODevice::open(IOMode mode) {
-    if (mode != m_mode) {
+    if (mode != mode_) {
         auto name = device_name();
         if (!name)
             return std::unexpected(std::move(name.error()));
@@ -56,7 +56,7 @@ std::expected<void, StarException> IODevice::open(IOMode mode) {
 }
 
 std::expected<void, StarException> IODevice::close() {
-    m_mode = IOMode::Closed;
+    mode_ = IOMode::Closed;
     return {};
 }
 
@@ -95,12 +95,12 @@ std::expected<StreamOffset, StarException> IODevice::size() {
     return *length;
 }
 
-std::expected<std::size_t, StarException> IODevice::read_absolute(StreamOffset read_position,
+std::expected<std::size_t, StarException> IODevice::read_absolute(StreamOffset readPosition,
                                                                   std::span<char> data) {
     auto stored = pos();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto moved = seek(read_position);
+    auto moved = seek(readPosition);
     if (!moved)
         return std::unexpected(std::move(moved.error()));
     auto count = read(data);
@@ -112,12 +112,12 @@ std::expected<std::size_t, StarException> IODevice::read_absolute(StreamOffset r
     return *count;
 }
 
-std::expected<std::size_t, StarException> IODevice::write_absolute(StreamOffset write_position,
+std::expected<std::size_t, StarException> IODevice::write_absolute(StreamOffset writePosition,
                                                                    std::span<char const> data) {
     auto stored = pos();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto moved = seek(write_position);
+    auto moved = seek(writePosition);
     if (!moved)
         return std::unexpected(std::move(moved.error()));
     auto count = write(data);
@@ -186,11 +186,11 @@ std::expected<ByteArray, StarException> IODevice::read_bytes_absolute(StreamOffs
 }
 
 void IODevice::set_mode(IOMode mode) {
-    m_mode = mode;
+    mode_ = mode;
 }
-IODevice::IODevice(IODevice const& rhs) : m_mode(rhs.mode()) {}
+IODevice::IODevice(IODevice const& rhs) : mode_(rhs.mode()) {}
 IODevice& IODevice::operator=(IODevice const& rhs) {
-    m_mode = rhs.mode();
+    mode_ = rhs.mode();
     return *this;
 }
 

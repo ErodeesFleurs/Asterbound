@@ -49,7 +49,7 @@ static_assert(!parse_version(" 1.2.3.4") && !parse_version("1.2.3.4-rc1") &&
 ReleaseCheck::State classify(HttpResponse const& response, String& latest) {
     // The release document includes asset descriptions. Keep title-thread JSON
     // work bounded even if an unexpected response is returned by the service.
-    if (response.status_code != 200 || response.body.utf8().size() > 1024 * 1024)
+    if (response.statusCode != 200 || response.body.utf8().size() > 1024 * 1024)
         return ReleaseCheck::State::Failed;
     auto release = Json::parse(response.body);
     if (!release || release->get_bool("draft").value_or(true) ||
@@ -61,7 +61,7 @@ ReleaseCheck::State classify(HttpResponse const& response, String& latest) {
         return ReleaseCheck::State::Failed;
     auto digits = version_from_tag((*tag)->utf8());
     auto remote = parse_version(digits);
-    auto installed = parse_version(product_version);
+    auto installed = parse_version(PRODUCT_VERSION);
     if (!remote || !installed)
         return ReleaseCheck::State::Failed;
     latest = String(digits);

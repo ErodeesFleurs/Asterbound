@@ -33,7 +33,7 @@ public:
     NativeRuntime(NativeRuntime&&) = delete;
     NativeRuntime& operator=(NativeRuntime&&) = delete;
 private:
-    [[nodiscard]] static std::expected<void, StarException> prepare_standard_streams();
+    [[nodiscard]] static std::expected<void, StarException> prepare_standard_streams_();
 };
 
 }  // namespace Star
@@ -42,7 +42,7 @@ private:
 [[nodiscard]] inline std::expected<Star::NativeRuntime, Star::StarException>
 Star::NativeRuntime::create(StandardStreams streams) {
     if (streams == StandardStreams::Optional) {
-        auto prepared = prepare_standard_streams();
+        auto prepared = prepare_standard_streams_();
         if (!prepared)
             return std::unexpected(std::move(prepared.error()));
     }

@@ -5,7 +5,7 @@ import star.format;
 
 namespace Star {
 
-namespace Time {
+namespace time {
 double time_since_epoch();
 std::int64_t milliseconds_since_epoch();
 
@@ -18,7 +18,7 @@ String print_duration(double time);
 // Convert a system timestamp to local civil time without a tzdb dependency.
 [[nodiscard]] std::expected<std::chrono::local_time<std::chrono::milliseconds>, StarException>
 local_time(std::chrono::system_clock::time_point time);
-}  // namespace Time
+}  // namespace time
 
 // Thread-safe elapsed steady time. Only reset, set and adjust can move it backwards.
 class Clock {
@@ -51,20 +51,20 @@ private:
     friend class Timer;
     using Duration = std::chrono::steady_clock::duration;
     Clock(Duration initial, bool start);
-    [[nodiscard]] std::unique_lock<std::mutex> acquire() const;
-    Duration current_elapsed() const;
-    Duration settle();
-    void set_elapsed(Duration value);
-    void restart_elapsed(Duration value);
-    mutable std::mutex mutex;
-    Duration elapsed{};
-    std::optional<std::chrono::steady_clock::time_point> started_at;
+    [[nodiscard]] std::unique_lock<std::mutex> acquire_() const;
+    Duration current_elapsed_() const;
+    Duration settle_();
+    void set_elapsed_(Duration value);
+    void restart_elapsed_(Duration value);
+    mutable std::mutex mutex_;
+    Duration elapsed_{};
+    std::optional<std::chrono::steady_clock::time_point> startedAt_;
 };
 
 // An instance of Clock that counts down a given amount of time
 class Timer : private Clock {
 public:
-    static Timer with_time(double time_left, bool start = true);
+    static Timer with_time(double timeLeft, bool start = true);
     static Timer with_milliseconds(std::int64_t millis, bool start = true);
 
     // Constructs a stopped timer whose time is up.
@@ -73,8 +73,8 @@ private:
     Timer(Duration initial, bool start);
 public:
     // Start the timer with the given time left.
-    void restart(double time_left);
-    void restart_with_milliseconds(std::int64_t milliseconds_left);
+    void restart(double timeLeft);
+    void restart_with_milliseconds(std::int64_t millisecondsLeft);
 
     // Time remaining on the timer.  If negative is true, will return negative
     // time values after the timer is up, if false it stops at zero.
@@ -98,11 +98,11 @@ using ::Star::Clock;
 using ::Star::Timer;
 }  // namespace Star
 
-export namespace Star::Time {
-using ::Star::Time::time_since_epoch;
-using ::Star::Time::milliseconds_since_epoch;
-using ::Star::Time::monotonic_time;
-using ::Star::Time::monotonic_milliseconds;
-using ::Star::Time::print_duration;
-using ::Star::Time::local_time;
-}  // namespace Star::Time
+export namespace Star::time {
+using ::Star::time::time_since_epoch;
+using ::Star::time::milliseconds_since_epoch;
+using ::Star::time::monotonic_time;
+using ::Star::time::monotonic_milliseconds;
+using ::Star::time::print_duration;
+using ::Star::time::local_time;
+}  // namespace Star::time

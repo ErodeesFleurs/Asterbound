@@ -71,9 +71,9 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
     bool touchesHeadRotation = false;
     auto parseComponent =
         [&](String& component, String const& query,
-            Utf8Cursor& cursor) -> std::expected<JsonPath::TypeHint, StarException> {
+            Utf8Cursor& cursor) -> std::expected<json_path::TypeHint, StarException> {
         bool first = cursor.offset() == 0;
-        auto parsed = JsonPath::parse_query_path(component, query, cursor);
+        auto parsed = json_path::parse_query_path(component, query, cursor);
         if (parsed && first) {
             if (component == "configurationVersion")
                 return std::unexpected(ConfigurationException("cannot set configurationVersion"));
@@ -82,8 +82,8 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
         return parsed;
     };
     std::lock_guard locker(mutex_);
-    auto updated = value ? JsonPath::path_set(current_.value, parseComponent, path, value)
-                         : JsonPath::path_remove(current_.value, parseComponent, path);
+    auto updated = value ? json_path::path_set(current_.value, parseComponent, path, value)
+                         : json_path::path_remove(current_.value, parseComponent, path);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
     current_.value = std::move(*updated);

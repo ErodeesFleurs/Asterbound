@@ -53,7 +53,7 @@ public:
     poll(SocketPollQuery const& query, unsigned timeout);
 
     // Wait for native read/write readiness or shutdown until a steady deadline.
-    // Retains the native handle, not m_mutex, so close can shut down and wake it.
+    // Retains the native handle without holding mutex, so close can shut down and wake it.
     [[nodiscard]] std::expected<void, StarException>
     wait_for_data(bool writable, std::chrono::steady_clock::time_point deadline) const;
 
@@ -64,7 +64,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> listen(int backlog);
 
     // Sockets default to blocking mode
-    [[nodiscard]] std::expected<void, StarException> set_non_blocking(bool non_blocking);
+    [[nodiscard]] std::expected<void, StarException> set_non_blocking(bool nonBlocking);
     // Native send/receive timeout in milliseconds. Zero disables the timeout;
     // sockets default to 60 seconds.
     [[nodiscard]] std::expected<void, StarException> set_timeout(unsigned millis);
@@ -88,20 +88,20 @@ protected:
 
     enum class SocketType { Tcp, Udp };
 
-    explicit Socket(NetworkMode network_mode);
+    explicit Socket(NetworkMode networkMode);
     [[nodiscard]] std::expected<void, StarException> initialize(SocketType type);
     [[nodiscard]] std::expected<void, StarException> configure();
-    Socket(NetworkMode network_mode, std::shared_ptr<SocketImpl> impl, SocketMode socket_mode);
+    Socket(NetworkMode networkMode, std::shared_ptr<SocketImpl> impl, SocketMode socketMode);
 
-    [[nodiscard]] std::expected<void, StarException> check_open(std::string_view method_name) const;
+    [[nodiscard]] std::expected<void, StarException> check_open(std::string_view methodName) const;
     void do_shutdown();
     void do_close();
 
-    mutable ReadersWriterMutex m_mutex;
-    NetworkMode m_network_mode;
-    std::shared_ptr<SocketImpl> m_impl;
-    std::atomic<SocketMode> m_socket_mode;
-    HostAddressWithPort m_local_address;
+    mutable ReadersWriterMutex mutex;
+    NetworkMode networkMode;
+    std::shared_ptr<SocketImpl> impl;
+    std::atomic<SocketMode> socketMode;
+    HostAddressWithPort localAddress;
 };
 
 }  // namespace Star

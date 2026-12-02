@@ -1082,7 +1082,7 @@ WorldStorage::writeTileSector(TileSectorStore const& store) {
         if (!operationResult1)
             return std::unexpected(std::move(operationResult1.error()));
     }
-    if constexpr (Star::debug_enabled) {
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((store.tiles));
     }
     for (std::size_t y = 0; y < world_sector_size; ++y) {

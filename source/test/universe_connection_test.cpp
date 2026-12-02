@@ -237,11 +237,11 @@ TEST(StepUpdateWire, LegacyQuantizesSecondsToUnsignedSixtieths) {
         SCOPED_TRACE(fixture.hex);
         auto bytes = hex_decode(fixture.hex);
         DataStreamBuffer encoded;
-        encoded.set_stream_compatibility_version(legacy_version);
+        encoded.set_stream_compatibility_version(LEGACY_VERSION);
         ASSERT_TRUE(StepUpdatePacket(fixture.seconds).write(encoded));
         EXPECT_EQ(encoded.data(), bytes);
         DataStreamReader input(bytes.span());
-        input.set_stream_compatibility_version(legacy_version);
+        input.set_stream_compatibility_version(LEGACY_VERSION);
         ASSERT_TRUE(target.read(input));
         EXPECT_EQ(target.remote_time, static_cast<double>(fixture.steps) / 60.0);
         EXPECT_EQ(input.remaining(), 0u);
@@ -251,7 +251,7 @@ TEST(StepUpdateWire, LegacyQuantizesSecondsToUnsignedSixtieths) {
     // all its ticks: decoding is not subject to the outgoing range check.
     auto maximum = hex_decode("81ffffffffffffffff7f");
     DataStreamReader input(maximum.span());
-    input.set_stream_compatibility_version(legacy_version);
+    input.set_stream_compatibility_version(LEGACY_VERSION);
     ASSERT_TRUE(target.read(input));
     EXPECT_EQ(target.remote_time, 0x1p64 / 60.0);
 }
@@ -262,7 +262,7 @@ TEST(StepUpdateWire, ModernPreservesFiniteBinary64Bits) {
         SCOPED_TRACE(bits);
         DataStreamBuffer bytes;
         ASSERT_TRUE(bytes.write(static_cast<std::uint64_t>(bits)));
-        for (auto version : {VersionNumber{1}, open_protocol_version}) {
+        for (auto version : {VersionNumber{1}, OPEN_PROTOCOL_VERSION}) {
             DataStreamReader input(bytes.span());
             input.set_stream_compatibility_version(version);
             StepUpdatePacket target;
@@ -290,7 +290,7 @@ TEST(StepUpdateWire, RejectsInvalidValuesBeforeWritingOrReplacingTime) {
         // Materialize nonfinite binary64 inputs even with Release FP flags.
         volatile std::uint64_t runtime_bits = bits;
         StepUpdatePacket packet(std::bit_cast<double>(static_cast<std::uint64_t>(runtime_bits)));
-        for (auto version : {legacy_version, open_protocol_version}) {
+        for (auto version : {LEGACY_VERSION, OPEN_PROTOCOL_VERSION}) {
             DataStreamBuffer output;
             output.set_stream_compatibility_version(version);
             EXPECT_FALSE(packet.write(output));
@@ -301,7 +301,7 @@ TEST(StepUpdateWire, RejectsInvalidValuesBeforeWritingOrReplacingTime) {
          {-0.001, 0x1.1111111111111p58, 0x1p64, std::numeric_limits<double>::max()}) {
         SCOPED_TRACE(seconds);
         DataStreamBuffer output;
-        output.set_stream_compatibility_version(legacy_version);
+        output.set_stream_compatibility_version(LEGACY_VERSION);
         EXPECT_FALSE(StepUpdatePacket(seconds).write(output));
         EXPECT_TRUE(output.empty());
     }
@@ -309,9 +309,9 @@ TEST(StepUpdateWire, RejectsInvalidValuesBeforeWritingOrReplacingTime) {
 
 TEST(StepUpdateWire, TruncatedPayloadsPreservePreviousTime) {
     StepUpdatePacket target(13.25);
-    for (auto version : {legacy_version, open_protocol_version}) {
+    for (auto version : {LEGACY_VERSION, OPEN_PROTOCOL_VERSION}) {
         auto bytes =
-            hex_decode(version == legacy_version ? "81ffffffffffffffe000" : "bff123456789abcd");
+            hex_decode(version == LEGACY_VERSION ? "81ffffffffffffffe000" : "bff123456789abcd");
         for (std::size_t n = 0; n < bytes.size(); ++n) {
             SCOPED_TRACE(n);
             DataStreamReader input(bytes.span().first(n));
@@ -328,23 +328,23 @@ namespace Star {
 struct SocketTestAccess {
     [[nodiscard]] static std::expected<void, StarException> set_buffer_size(Socket& socket,
                                                                             int option, int bytes) {
-        std::shared_lock locker(socket.m_mutex);
-        return socket.m_impl->set_option(SOL_SOCKET, option, bytes);
+        std::shared_lock locker(socket.mutex);
+        return socket.impl->set_option(SOL_SOCKET, option, bytes);
     }
     static void expect_timeout(Socket const& socket, unsigned milliseconds) {
-        std::shared_lock lock(socket.m_mutex);
+        std::shared_lock lock(socket.mutex);
         for (int name : {SO_RCVTIMEO, SO_SNDTIMEO}) {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
             DWORD value{};
             int size = sizeof(value);
-            ASSERT_EQ(::getsockopt(socket.m_impl->socket_desc, SOL_SOCKET, name,
+            ASSERT_EQ(::getsockopt(socket.impl->socketDesc, SOL_SOCKET, name,
                                    reinterpret_cast<char*>(&value), &size),
                       0);
             EXPECT_EQ(value, milliseconds);
 #else
             timeval value{};
             socklen_t size = sizeof(value);
-            ASSERT_EQ(::getsockopt(socket.m_impl->socket_desc, SOL_SOCKET, name, &value, &size), 0);
+            ASSERT_EQ(::getsockopt(socket.impl->socketDesc, SOL_SOCKET, name, &value, &size), 0);
             auto actual =
                 std::chrono::seconds(value.tv_sec) + std::chrono::microseconds(value.tv_usec);
             auto requested = std::chrono::milliseconds(milliseconds);
@@ -358,7 +358,7 @@ struct SocketTestAccess {
         }
     }
     static bool operation_holds_lock(Socket& socket) {
-        std::unique_lock locker(socket.m_mutex, std::try_to_lock);
+        std::unique_lock locker(socket.mutex, std::try_to_lock);
         return !locker.owns_lock();
     }
     static std::span<char const> pending_plain(TcpPacketSocket const& socket) {
@@ -378,9 +378,9 @@ struct SocketTestAccess {
         return socket.m_outgoing_stats.stats();
     }
     [[nodiscard]] static std::expected<void, StarException> reset_on_close(Socket& socket) {
-        std::shared_lock locker(socket.m_mutex);
+        std::shared_lock locker(socket.mutex);
         linger reset{1, 0};
-        return socket.m_impl->set_option(SOL_SOCKET, SO_LINGER, reset);
+        return socket.impl->set_option(SOL_SOCKET, SO_LINGER, reset);
     }
 };
 }  // namespace Star
@@ -924,15 +924,15 @@ const GameTestRegistration
     handshake_version_range("UniverseConnections", "HandshakeVersionRange", [](GameTest&) {
         EXPECT_EQ(read_open_protocol_version(JsonObject{}, 1), 1u);
         EXPECT_EQ(read_open_protocol_version(JsonObject{{"openProtocolVersion", Json()}},
-                                             legacy_version),
-                  legacy_version);
+                                             LEGACY_VERSION),
+                  LEGACY_VERSION);
         auto read_version = [](Json version) {
             return read_open_protocol_version(JsonObject{{"openProtocolVersion",
                                                           std::move(version)}},
                                               1);
         };
         constexpr auto max_version = std::numeric_limits<VersionNumber>::max();
-        EXPECT_EQ(read_version(0), legacy_version);
+        EXPECT_EQ(read_version(0), LEGACY_VERSION);
         EXPECT_EQ(read_version(max_version), max_version);
         for (auto invalid : {std::int64_t(max_version) + 1, std::int64_t(-1)}) {
             auto version = read_version(invalid);
@@ -1197,14 +1197,14 @@ const GameTestRegistration subworld_packet_replacement(
         ClientSubWorldPackets target(7, {std::make_shared<StepUpdatePacket>(3.0)});
         ClientSubWorldPackets replacement(11, {std::make_shared<StepUpdatePacket>(0.249)});
         DataStreamBuffer wire;
-        wire.set_stream_compatibility_version(legacy_version);
+        wire.set_stream_compatibility_version(LEGACY_VERSION);
         if (!fixture.check(bool(replacement.write(wire)), "encode legacy subworld group"))
             return;
         if (!fixture.check(wire.size() == 8 && wire.span().back() == 15,
                            "write one legacy 15-step child"))
             return;
         DataStreamReader first(wire.span());
-        first.set_stream_compatibility_version(legacy_version);
+        first.set_stream_compatibility_version(LEGACY_VERSION);
         if (!fixture.check(bool(target.read(first)) && target.sub_world_id == 11 &&
                                target.packets.size() == 1,
                            "replace old group and identity"))
@@ -1311,7 +1311,7 @@ const GameTestRegistration tcp_batch_publication(
             if (!fixture.check(bool(transport), transport ? mode : transport.error().what()))
                 return;
             auto& socket = **transport;
-            socket.set_net_rules(legacy_version);
+            socket.set_net_rules(LEGACY_VERSION);
             socket.set_compression_stream_enabled(streaming);
             SocketTestAccess::hold_outgoing_stats_window(socket);
 
@@ -1428,7 +1428,7 @@ const GameTestRegistration p2p_batch_publication(
                 return;
             auto& socket = **transport;
             socket.set_compression_stream_enabled(streaming);
-            socket.set_net_rules(legacy_version);
+            socket.set_net_rules(LEGACY_VERSION);
 
             auto first = std::make_shared<ProtocolRequestPacket>(70);
             auto plain = std::make_shared<ProtocolRequestPacket>(71);
@@ -1480,7 +1480,7 @@ const GameTestRegistration p2p_batch_publication(
             auto append_expected_frame = [&](List<std::shared_ptr<Packet>> packets,
                                              bool compressed = false) -> bool {
                 DataStreamBuffer payload;
-                payload.set_stream_compatibility_version(legacy_version);
+                payload.set_stream_compatibility_version(LEGACY_VERSION);
                 for (auto const& packet : packets)
                     if (!fixture.check(bool(packet->write(payload)), "encode expected P2P payload"))
                         return false;
@@ -1552,8 +1552,8 @@ const GameTestRegistration p2p_batch_publication(
                 return;
             DataStreamBuffer written;
             DataStreamBuffer received;
-            written.set_stream_compatibility_version(legacy_version);
-            received.set_stream_compatibility_version(legacy_version);
+            written.set_stream_compatibility_version(LEGACY_VERSION);
+            received.set_stream_compatibility_version(LEGACY_VERSION);
             for (std::size_t i = 0; i < original.size(); ++i) {
                 fixture.check((*packets)[i]->type() == original[i]->type(),
                               Star::format("{} packet {} type", mode, i));

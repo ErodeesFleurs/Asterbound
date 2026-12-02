@@ -81,10 +81,10 @@ TEST(AssetPathTest, SplitNormalizesEmptySubPathsAndDirectiveSeparators) {
     for (auto const& test_case : cases) {
         SCOPED_TRACE(std::string(test_case.m_path));
         auto const path = AssetPath::split(String(test_case.m_path));
-        EXPECT_EQ(path.base_path.utf8(), test_case.m_base_path);
-        ASSERT_EQ(path.sub_path.has_value(), test_case.m_sub_path.has_value());
+        EXPECT_EQ(path.basePath.utf8(), test_case.m_base_path);
+        ASSERT_EQ(path.subPath.has_value(), test_case.m_sub_path.has_value());
         if (test_case.m_sub_path)
-            EXPECT_EQ(path.sub_path->utf8(), *test_case.m_sub_path);
+            EXPECT_EQ(path.subPath->utf8(), *test_case.m_sub_path);
         EXPECT_EQ(AssetPath::join(path).utf8(), test_case.m_canonical);
         EXPECT_EQ(AssetPath::join(AssetPath(test_case.m_path)).utf8(), test_case.m_canonical);
     }
@@ -99,9 +99,9 @@ TEST(AssetPathTest, ViewConstructionOwnsOnlyTheSuppliedByteExtent) {
     auto const split = AssetPath::split(String(view));
     owner.assign(owner.size(), '#');
     EXPECT_EQ(path, split);
-    EXPECT_EQ(path.base_path.utf8(), "/é/a\0b.png"sv);
-    ASSERT_TRUE(path.sub_path);
-    EXPECT_EQ(path.sub_path->utf8(), "x\0y"sv);
+    EXPECT_EQ(path.basePath.utf8(), "/é/a\0b.png"sv);
+    ASSERT_TRUE(path.subPath);
+    EXPECT_EQ(path.subPath->utf8(), "x\0y"sv);
     EXPECT_EQ(AssetPath::join(path).utf8(), locator);
 }
 
@@ -117,7 +117,7 @@ TEST(AssetPathTest, SubPathEditsNormalizeExistingDirectivesButKeepReplacementRaw
     EXPECT_EQ(AssetPath::remove_sub_path("/a.png:"), "/a.png");
 
     AssetPath components("/a.png");
-    components.sub_path.emplace();
+    components.subPath.emplace();
     EXPECT_EQ(AssetPath::join(components), "/a.png:");
     EXPECT_FALSE(components == AssetPath("/a.png"));
 }
@@ -192,7 +192,7 @@ TEST(AssetPathTest, EmbeddedRecognitionIsStrictAndIdentityIsByteSensitive) {
     }
     AssetPath const no_sub_path("/a.png");
     AssetPath empty_sub_path = no_sub_path;
-    empty_sub_path.sub_path.emplace();
+    empty_sub_path.subPath.emplace();
     EXPECT_TRUE(paths.insert(no_sub_path).second);
     EXPECT_TRUE(paths.insert(empty_sub_path).second);
 }
@@ -204,7 +204,7 @@ TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
     AssetPath moved(std::move(original));
     EXPECT_EQ(AssetPath::join(moved), expected);
     EXPECT_EQ(Star::ValueHash<AssetPath>{}(moved), expected_hash);
-    EXPECT_FALSE(original.sub_path);
+    EXPECT_FALSE(original.subPath);
     EXPECT_TRUE(original.directives.empty());
     EXPECT_EQ(original.directives, DirectivesGroup{});
     EXPECT_EQ(original.directives.hash(), DirectivesGroup{}.hash());
@@ -212,7 +212,7 @@ TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
     AssetPath assigned("/discard.png:discard?flipx");
     assigned = std::move(moved);
     EXPECT_EQ(AssetPath::join(assigned), expected);
-    EXPECT_FALSE(moved.sub_path);
+    EXPECT_FALSE(moved.subPath);
     EXPECT_EQ(moved.directives, DirectivesGroup{});
     auto& same_path = assigned;
     assigned = std::move(same_path);
@@ -220,7 +220,7 @@ TEST(AssetPathTest, MovesResetSourceComponentsAndPreserveSelfAssignment) {
     EXPECT_EQ(Star::ValueHash<AssetPath>{}(assigned), expected_hash);
 
     assigned = AssetPath("/no-sub.png");
-    EXPECT_FALSE(assigned.sub_path);
+    EXPECT_FALSE(assigned.subPath);
     EXPECT_TRUE(assigned.directives.empty());
     original = AssetPath("/reused.png:next?flipy");
     EXPECT_EQ(AssetPath::join(original), "/reused.png:next?flipy");
@@ -241,8 +241,8 @@ TEST(AssetPathTest, ComponentMoveConsumesOptionalAndDirectiveArguments) {
     DirectivesGroup empty_directives;
     AssetPath const empty_path(std::move(empty_base), std::move(empty_sub_path),
                                std::move(empty_directives));
-    ASSERT_TRUE(empty_path.sub_path);
-    EXPECT_TRUE(empty_path.sub_path->empty());
+    ASSERT_TRUE(empty_path.subPath);
+    EXPECT_TRUE(empty_path.subPath->empty());
     EXPECT_FALSE(empty_sub_path);
     EXPECT_EQ(AssetPath::join(empty_path), "/empty.png:");
 }

@@ -111,7 +111,7 @@ private:
     Vec2F m_search_to;
     ActorMovementParameters m_movement_params;
     Parameters m_search_params;
-    std::optional<AStar::Search<Edge, Node>> m_astar;
+    std::optional<a_star::Search<Edge, Node>> m_astar;
     std::optional<LocalBounds> m_local_bounds;
     mutable std::optional<RectF> m_standing_bounds;
 };

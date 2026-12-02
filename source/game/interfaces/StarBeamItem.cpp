@@ -132,7 +132,7 @@ std::expected<void, StarException> BeamItem::initializeBeam(Json config) {
             return std::unexpected(std::move(value.error()));
         target.get() = *value;
     }
-    m_color = Color::palette_white;
+    m_color = Color::PALETTE_WHITE;
     m_inRangeLastUpdate = false;
     return {};
 }
@@ -385,7 +385,7 @@ std::expected<List<Drawable>, StarException> BeamItem::beamDrawables() const {
                                              m_beam_curve.dest());
             if (!ball)
                 return std::unexpected(std::move(ball.error()));
-            Color ballColor = Color::palette_white;
+            Color ballColor = Color::PALETTE_WHITE;
             auto opacity = getAppropriateOpacity();
             if (!opacity)
                 return std::unexpected(std::move(opacity.error()));

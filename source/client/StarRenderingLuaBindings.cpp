@@ -19,7 +19,7 @@ module star.rendering_lua_bindings;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-LuaBindings::makeRenderingCallbacks(ClientApplication& app) {
+lua_bindings::makeRenderingCallbacks(ClientApplication& app) {
     LuaCallbacks callbacks;
     auto frames = callbacks.register_callback_with_signature<unsigned>("framesSkipped", [&app] {
         return app.framesSkipped();

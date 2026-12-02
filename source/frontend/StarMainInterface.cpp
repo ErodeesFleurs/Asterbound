@@ -615,7 +615,7 @@ std::expected<void, StarException> MainInterface::initWorldOverlays() {
 
 std::expected<LuaCallbacks, StarException> MainInterface::makeClientCallbacks() {
     auto lifetime = callbackStopToken();
-    auto character_callbacks = LuaBindings::make_client_character_callbacks(*m_client, lifetime);
+    auto character_callbacks = lua_bindings::make_client_character_callbacks(*m_client, lifetime);
     if (!character_callbacks)
         return std::unexpected(std::move(character_callbacks.error()));
     auto callbacks = std::move(*character_callbacks);
@@ -764,43 +764,43 @@ std::expected<void, StarException> MainInterface::synchronizeUiSession() {
     m_uiCapabilities.set("team", LuaCallbacks{});
     m_uiCapabilities.set("songbook", LuaCallbacks{});
     if (m_uiPlayer) {
-        auto callbacks = LuaBindings::make_player_callbacks(context().root(), *m_uiPlayer);
+        auto callbacks = lua_bindings::make_player_callbacks(context().root(), *m_uiPlayer);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         m_uiCapabilities.set("player", std::move(*callbacks));
         auto status =
-            LuaBindings::make_status_controller_callbacks(m_uiPlayer->status_controller());
+            lua_bindings::make_status_controller_callbacks(m_uiPlayer->status_controller());
         if (!status)
             return std::unexpected(std::move(status.error()));
         m_uiCapabilities.set("status", std::move(*status));
     }
     if (m_uiSongbook) {
-        auto callbacks = LuaBindings::make_songbook_callbacks(*m_uiSongbook);
+        auto callbacks = lua_bindings::make_songbook_callbacks(*m_uiSongbook);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         m_uiCapabilities.set("songbook", std::move(*callbacks));
     }
     if (m_uiInWorld) {
-        auto callbacks = LuaBindings::makeWorldCallbacks(context().root(), *m_uiWorld);
+        auto callbacks = lua_bindings::makeWorldCallbacks(context().root(), *m_uiWorld);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         m_uiCapabilities.set("world", std::move(*callbacks));
     }
     if (m_uiTeam) {
-        auto callbacks = LuaBindings::makeTeamClientCallbacks(*m_uiTeam);
+        auto callbacks = lua_bindings::makeTeamClientCallbacks(*m_uiTeam);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         m_uiCapabilities.set("team", std::move(*callbacks));
     }
-    auto celestial = LuaBindings::make_celestial_callbacks(context().root(), *m_client);
+    auto celestial = lua_bindings::make_celestial_callbacks(context().root(), *m_client);
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
     m_uiCapabilities.set("celestial", std::move(*celestial));
-    auto chat = LuaBindings::make_chat_callbacks(*this, *m_client);
+    auto chat = lua_bindings::make_chat_callbacks(*this, *m_client);
     if (!chat)
         return std::unexpected(std::move(chat.error()));
     m_uiCapabilities.set("chat", std::move(*chat));
-    auto interfaceCallbacks = LuaBindings::makeInterfaceCallbacks(*this);
+    auto interfaceCallbacks = lua_bindings::makeInterfaceCallbacks(*this);
     if (!interfaceCallbacks)
         return std::unexpected(std::move(interfaceCallbacks.error()));
     m_uiCapabilities.set("interface", std::move(*interfaceCallbacks));
@@ -1255,7 +1255,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
     auto& root = context().root();
     if (std::holds_alternative<MouseMoveEvent>(event)) {
         auto const& mouseMove = std::get<MouseMoveEvent>(event);
-        m_cursorScreenIPos = Vec2I::round(m_cursorScreenPos = mouseMove.mouse_position);
+        m_cursorScreenIPos = Vec2I::round(m_cursorScreenPos = mouseMove.mousePosition);
     }
     if (auto synchronized = synchronizeUiSession(); !synchronized)
         return std::unexpected(std::move(synchronized.error()));
@@ -1436,7 +1436,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         return false;
     } else if (std::holds_alternative<MouseButtonDownEvent>(event)) {
         auto const& mouse_down = std::get<MouseButtonDownEvent>(event);
-        auto button = mouse_down.mouse_button;
+        auto button = mouse_down.mouseButton;
         if (button == MouseButton::Left)
             player->begin_primary_fire();
         if (button == MouseButton::Right)
@@ -1445,11 +1445,11 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             player->begin_trigger();
     } else if (std::holds_alternative<MouseButtonUpEvent>(event)) {
         auto const& mouse_up = std::get<MouseButtonUpEvent>(event);
-        if (mouse_up.mouse_button == MouseButton::Left)
+        if (mouse_up.mouseButton == MouseButton::Left)
             player->end_primary_fire();
-        if (mouse_up.mouse_button == MouseButton::Right)
+        if (mouse_up.mouseButton == MouseButton::Right)
             player->end_alt_fire();
-        if (mouse_up.mouse_button == MouseButton::Middle)
+        if (mouse_up.mouseButton == MouseButton::Middle)
             player->end_trigger();
     }
     bool captured = false;
@@ -1976,9 +1976,9 @@ std::expected<void, StarException> MainInterface::update(float dt) {
 
                 ChatReceivedMessage message = {{MessageContext::World},
                                                server_connection_id,
-                                               Text::strip_escape_codes(name),
-                                               Text::strip_escape_codes(portrait_action.text),
-                                               Text::strip_escape_codes(*portrait)};
+                                               text::strip_escape_codes(name),
+                                               text::strip_escape_codes(portrait_action.text),
+                                               text::strip_escape_codes(*portrait)};
                 auto added = add_chat_messages({message}, false);
                 if (!added)
                     return std::unexpected(std::move(added.error()));
@@ -2412,7 +2412,7 @@ std::expected<void, StarException> MainInterface::renderDebug() {
                 TextPositioning positioning = {
                     Vec2F(m_config->debugOffset[0],
                           *height - m_config->debugOffset[1] -
-                              m_config->textStyle.font_size * interfaceScale() * counter++)};
+                              m_config->textStyle.fontSize * interfaceScale() * counter++)};
                 String& text = formatted.emplace_back(
                     Star::format("{}^lightgray;:^green,set; {}", pair.first, pair.second));
                 auto size = context().determineTextSize(text, positioning);
@@ -2436,7 +2436,7 @@ std::expected<void, StarException> MainInterface::renderDebug() {
                 TextPositioning positioning = {
                     Vec2F(m_config->debugOffset[0],
                           *height - m_config->debugOffset[1] -
-                              m_config->textStyle.font_size * interfaceScale() * index)};
+                              m_config->textStyle.fontSize * interfaceScale() * index)};
                 if (auto r = context().renderText(formatted[index], positioning); !r)
                     return std::unexpected(std::move(r.error()));
             }

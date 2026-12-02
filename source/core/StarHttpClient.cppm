@@ -32,7 +32,7 @@ struct HttpRequest {
 };
 
 struct HttpResponse {
-    int status_code;
+    int statusCode;
     String body;
 };
 
@@ -52,10 +52,10 @@ public:
     [[nodiscard]] std::expected<WorkerPoolPromise<HttpResponse>, StarException>
     request(HttpRequest request);
 private:
-    std::mutex m_mutex;
-    std::atomic<bool> m_stopped{false};
+    std::mutex mutex_;
+    std::atomic<bool> stopped_{false};
     // Destroyed before the stop flag borrowed by worker progress callbacks.
-    std::optional<WorkerPool> m_pool;
+    std::optional<WorkerPool> pool_;
 };
 
 }  // namespace Star

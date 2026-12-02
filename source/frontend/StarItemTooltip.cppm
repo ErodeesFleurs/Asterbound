@@ -744,7 +744,7 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
                                             std::move(setImageResult858.error()));
                                 }
                             }
-                            augmentLabel->setColor(Color::palette_white);
+                            augmentLabel->setColor(Color::PALETTE_WHITE);
                         } else {
                             auto setLabelResult859 =
                                 container->setLabel("augmentNameLabel", "NO AUGMENT INSERTED");
@@ -762,7 +762,7 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
                                             std::move(setImageResult861.error()));
                                 }
                             }
-                            augmentLabel->setColor(Color::palette_gray);
+                            augmentLabel->setColor(Color::PALETTE_GRAY);
                         }
                     }
                 }

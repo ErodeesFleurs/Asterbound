@@ -113,7 +113,7 @@ const GameTestRegistration sky_derived_parameters(
         };
         check_barren(asteroids, asteroids->ambientLightLevel);
         check_barren(dungeon, dungeon->ambient_light_level);
-        check_barren({}, Color::palette_black);
+        check_barren({}, Color::PALETTE_BLACK);
     });
 
 const GameTestRegistration sky_location_retry(
@@ -419,7 +419,7 @@ const GameTestRegistration cached_disembark_paths(
                               "sample.world_offset matches Vec2F(x, y)");
                 fixture
                     .check(std::abs(sample.world_rotation -
-                                    degrees * Constants::degrees_to_radians) <= 1e-6,
+                                    degrees * constants::DEGREES_TO_RADIANS) <= 1e-6,
                            "sample.world_rotation matches degrees * Constants::degrees_to_radians");
             };
             (*sky)->state_update();
@@ -644,7 +644,7 @@ const GameTestRegistration sky_legacy_wire(
         if (!fixture.check(bool((*server)->update(0.5)), "server.update(0.5)"))
             return;
 
-        NetCompatibilityRules const legacy(legacy_version);
+        NetCompatibilityRules const legacy(LEGACY_VERSION);
         auto json = parameters.to_json();
         if (!fixture.check(bool(json), "json"))
             return;

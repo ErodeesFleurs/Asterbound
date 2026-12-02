@@ -23,7 +23,7 @@ template <typename Range>
 concept random_borrowable_range = static_random_reference_container<Range>;
 
 template <random_borrowable_range Range>
-using random_reference_t = static_random_reference<Range>;
+using RandomReferenceT = StaticRandomReference<Range>;
 
 template <typename Container>
 concept random_value_range = static_random_value_container<Container>;
@@ -44,7 +44,7 @@ public:
     void mix_seed(std::uint64_t seed);
 
     std::uint32_t next_u32() {
-        return generate_u32();
+        return generate_u32_();
     }
     std::uint64_t next_u64() {
         std::uint64_t value = next_u32();
@@ -104,21 +104,21 @@ public:
     // Classification and overflow interpolation retain their protected boundaries.
     [[nodiscard, gnu::always_inline]] std::expected<float, StarException> uniform_float(float min,
                                                                                         float max) {
-        auto width = range_width(min, max);
+        auto width = range_width_(min, max);
         auto finite = classify_finite(min, max, width);
         if (!finite[0] || !finite[1] || max < min)
             return random_parameter_error("Uniform real bounds must be finite and ordered");
         auto unit = uniform_float();
-        return finite[2] ? unit * width + min : interpolate_overflow(min, max, unit);
+        return finite[2] ? unit * width + min : interpolate_overflow_(min, max, unit);
     }
     [[nodiscard, gnu::always_inline]] std::expected<double, StarException>
     uniform_double(double min, double max) {
-        auto width = range_width(min, max);
+        auto width = range_width_(min, max);
         auto finite = classify_finite(min, max, width);
         if (!finite[0] || !finite[1] || max < min)
             return random_parameter_error("Uniform real bounds must be finite and ordered");
         auto unit = uniform_double();
-        return finite[2] ? unit * width + min : interpolate_overflow(min, max, unit);
+        return finite[2] ? unit * width + min : interpolate_overflow_(min, max, unit);
     }
     bool next_bool();
 
@@ -129,15 +129,15 @@ public:
         if (!finite[0] || !finite[1] || stddev < 0)
             return random_parameter_error(
                 "Normal parameters must be finite with nonnegative deviation");
-        float first, second, radius_squared;
+        float first, second, radiusSquared;
         do {
             first = 2 * uniform_float() - 1;
             second = 2 * uniform_float() - 1;
-            radius_squared = first * first + second * second;
-        } while (radius_squared >= 1 || radius_squared == 0);
+            radiusSquared = first * first + second * second;
+        } while (radiusSquared >= 1 || radiusSquared == 0);
         if (stddev == 0)
             return mean;
-        float mapping = std::sqrt(-2 * std::log(radius_squared) / radius_squared);
+        float mapping = std::sqrt(-2 * std::log(radiusSquared) / radiusSquared);
         auto result = first * mapping * stddev + mean;
         if (!is_finite(result))
             return random_parameter_error("Normal result is not finite");
@@ -149,15 +149,15 @@ public:
         if (!finite[0] || !finite[1] || stddev < 0)
             return random_parameter_error(
                 "Normal parameters must be finite with nonnegative deviation");
-        double first, second, radius_squared;
+        double first, second, radiusSquared;
         do {
             first = 2 * uniform_double() - 1;
             second = 2 * uniform_double() - 1;
-            radius_squared = first * first + second * second;
-        } while (radius_squared >= 1 || radius_squared == 0);
+            radiusSquared = first * first + second * second;
+        } while (radiusSquared >= 1 || radiusSquared == 0);
         if (stddev == 0)
             return mean;
-        double mapping = std::sqrt(-2 * std::log(radius_squared) / radius_squared);
+        double mapping = std::sqrt(-2 * std::log(radiusSquared) / radiusSquared);
         auto result = first * mapping * stddev + mean;
         if (!is_finite(result))
             return random_parameter_error("Normal result is not finite");
@@ -169,18 +169,18 @@ public:
     void fill_uniform(std::span<float> values);
 
     template <random_borrowable_range Container>
-    [[nodiscard]] std::expected<random_reference_t<Container>, StarException>
+    [[nodiscard]] std::expected<RandomReferenceT<Container>, StarException>
     sample_ref(Container&& container);
     template <random_value_range Container>
-    requires std::is_default_constructible_v<static_random_container_value<Container>>
-    [[nodiscard]] std::expected<static_random_container_value<Container>, StarException>
+    requires std::is_default_constructible_v<StaticRandomContainerValue<Container>>
+    [[nodiscard]] std::expected<StaticRandomContainerValue<Container>, StarException>
     sample_value(Container const& container);
     template <random_value_range Container>
-    requires std::is_constructible_v<static_random_container_value<Container>,
-                                     static_random_container_value<Container> const&>
-    [[nodiscard]] std::expected<static_random_container_value<Container>, StarException>
+    requires std::is_constructible_v<StaticRandomContainerValue<Container>,
+                                     StaticRandomContainerValue<Container> const&>
+    [[nodiscard]] std::expected<StaticRandomContainerValue<Container>, StarException>
     sample_value(Container const& container,
-                 static_random_container_value<Container> const& default_value);
+                 StaticRandomContainerValue<Container> const& defaultValue);
 
     // Correct full-width URBG input; permutations intentionally differ from the
     // former bounded-output generator, which did not satisfy std::shuffle.
@@ -188,31 +188,31 @@ public:
     void shuffle(Container& container);
 private:
     template <finite_classifiable Real>
-    static Real range_width(Real min, Real max);
+    static Real range_width_(Real min, Real max);
     template <finite_classifiable Real>
-    [[gnu::noinline]] static Real interpolate_overflow(Real min, Real max, Real unit);
+    [[gnu::noinline]] static Real interpolate_overflow_(Real min, Real max, Real unit);
 
-    std::uint32_t generate_u32() {
-        std::uint64_t value = 809430660ULL * m_data[++m_index] + m_carry;
-        m_carry = value >> 32;
-        m_data[m_index] = value;
+    std::uint32_t generate_u32_() {
+        std::uint64_t value = 809430660ULL * data_[++index_] + carry_;
+        carry_ = value >> 32;
+        data_[index_] = value;
         return value;
     }
-    std::array<std::uint32_t, 256> m_data;
-    std::uint32_t m_carry;
-    std::uint8_t m_index;
+    std::array<std::uint32_t, 256> data_;
+    std::uint32_t carry_;
+    std::uint8_t index_;
 };
 
 #pragma float_control(precise, on, push)
 template <finite_classifiable Real>
-inline Real RandomSource::range_width(Real min, Real max) {
+inline Real RandomSource::range_width_(Real min, Real max) {
     // Classification includes this speculative width; nonfinite inputs must not
     // make its computation poison before their own finite flags are inspected.
     return max - min;
 }
 
 template <finite_classifiable Real>
-[[gnu::noinline]] Real RandomSource::interpolate_overflow(Real min, Real max, Real unit) {
+[[gnu::noinline]] Real RandomSource::interpolate_overflow_(Real min, Real max, Real unit) {
     // Finite opposite-sign endpoints reach this overflow-only branch.
     return (Real{1} - unit) * min + unit * max;
 }
@@ -254,99 +254,99 @@ public:
     void fill_uniform(std::span<float> values);
 
     template <random_borrowable_range Container>
-    [[nodiscard]] std::expected<random_reference_t<Container>, StarException>
+    [[nodiscard]] std::expected<RandomReferenceT<Container>, StarException>
     sample_ref(Container&& container);
     template <random_value_range Container>
-    requires std::is_default_constructible_v<static_random_container_value<Container>>
-    [[nodiscard]] std::expected<static_random_container_value<Container>, StarException>
+    requires std::is_default_constructible_v<StaticRandomContainerValue<Container>>
+    [[nodiscard]] std::expected<StaticRandomContainerValue<Container>, StarException>
     sample_value(Container const& container);
     template <random_value_range Container>
-    requires std::is_constructible_v<static_random_container_value<Container>,
-                                     static_random_container_value<Container> const&>
-    [[nodiscard]] std::expected<static_random_container_value<Container>, StarException>
+    requires std::is_constructible_v<StaticRandomContainerValue<Container>,
+                                     StaticRandomContainerValue<Container> const&>
+    [[nodiscard]] std::expected<StaticRandomContainerValue<Container>, StarException>
     sample_value(Container const& container,
-                 static_random_container_value<Container> const& default_value);
+                 StaticRandomContainerValue<Container> const& defaultValue);
     // Always consumes one service next_u64, including an empty container.
     template <random_shuffle_range Container>
     void shuffle(Container& container);
 private:
-    std::mutex m_mutex;
-    RandomSource m_source;
+    std::mutex mutex_;
+    RandomSource source_;
 };
 
 template <typename Result, typename Random, static_random_container Container>
 requires(std::same_as<Random, RandomSource> || std::same_as<Random, RandomService>) &&
-        std::is_constructible_v<Result, static_random_container_reference<Container>>
+        std::is_constructible_v<Result, StaticRandomContainerReference<Container>>
 std::expected<Result, StarException> sample_nonempty(Random& random, Container& container) {
     using Difference =
-        typename std::iterator_traits<static_random_container_iterator<Container>>::difference_type;
-    auto max_index = container.size() - 1;
-    if (std::cmp_greater(max_index, +std::numeric_limits<Difference>::max()))
+        typename std::iterator_traits<StaticRandomContainerIterator<Container>>::difference_type;
+    auto maxIndex = container.size() - 1;
+    if (std::cmp_greater(maxIndex, +std::numeric_limits<Difference>::max()))
         return random_parameter_error("Sample index exceeds iterator difference range");
     auto iterator(container.begin());
     // Only the draw touches the service lock; begin, traversal and construction do not.
-    auto index = random.uniform_uint(max_index);
+    auto index = random.uniform_uint(maxIndex);
     std::advance(iterator, static_cast<Difference>(index));
     return std::expected<Result, StarException>(std::in_place, *iterator);
 }
 
 template <random_borrowable_range Container>
-std::expected<random_reference_t<Container>, StarException>
+std::expected<RandomReferenceT<Container>, StarException>
 RandomSource::sample_ref(Container&& container) {
     if (container.empty())
         return random_parameter_error("Empty container in sample_ref");
-    return sample_nonempty<random_reference_t<Container>>(*this, container);
+    return sample_nonempty<RandomReferenceT<Container>>(*this, container);
 }
 
 template <random_borrowable_range Container>
-std::expected<random_reference_t<Container>, StarException>
+std::expected<RandomReferenceT<Container>, StarException>
 RandomService::sample_ref(Container&& container) {
     if (container.empty())
         return random_parameter_error("Empty container in sample_ref");
-    return sample_nonempty<random_reference_t<Container>>(*this, container);
+    return sample_nonempty<RandomReferenceT<Container>>(*this, container);
 }
 
 template <random_value_range Container>
-requires std::is_default_constructible_v<static_random_container_value<Container>>
-std::expected<static_random_container_value<Container>, StarException>
+requires std::is_default_constructible_v<StaticRandomContainerValue<Container>>
+std::expected<StaticRandomContainerValue<Container>, StarException>
 RandomSource::sample_value(Container const& container) {
-    using Value = static_random_container_value<Container>;
+    using Value = StaticRandomContainerValue<Container>;
     if (container.empty())
         return std::expected<Value, StarException>(std::in_place);
     return sample_nonempty<Value>(*this, container);
 }
 
 template <random_value_range Container>
-requires std::is_constructible_v<static_random_container_value<Container>,
-                                 static_random_container_value<Container> const&>
-std::expected<static_random_container_value<Container>, StarException>
+requires std::is_constructible_v<StaticRandomContainerValue<Container>,
+                                 StaticRandomContainerValue<Container> const&>
+std::expected<StaticRandomContainerValue<Container>, StarException>
 RandomSource::sample_value(Container const& container,
-                           static_random_container_value<Container> const& default_value) {
-    using Value = static_random_container_value<Container>;
+                           StaticRandomContainerValue<Container> const& defaultValue) {
+    using Value = StaticRandomContainerValue<Container>;
     if (container.empty())
-        return std::expected<Value, StarException>(std::in_place, default_value);
+        return std::expected<Value, StarException>(std::in_place, defaultValue);
     return sample_nonempty<Value>(*this, container);
 }
 
 template <random_value_range Container>
-requires std::is_default_constructible_v<static_random_container_value<Container>>
-std::expected<static_random_container_value<Container>, StarException>
+requires std::is_default_constructible_v<StaticRandomContainerValue<Container>>
+std::expected<StaticRandomContainerValue<Container>, StarException>
 RandomService::sample_value(Container const& container) {
-    using Value = static_random_container_value<Container>;
+    using Value = StaticRandomContainerValue<Container>;
     if (container.empty())
         return std::expected<Value, StarException>(std::in_place);
     return sample_nonempty<Value>(*this, container);
 }
 
 template <random_value_range Container>
-requires std::is_constructible_v<static_random_container_value<Container>,
-                                 static_random_container_value<Container> const&>
-std::expected<static_random_container_value<Container>, StarException>
+requires std::is_constructible_v<StaticRandomContainerValue<Container>,
+                                 StaticRandomContainerValue<Container> const&>
+std::expected<StaticRandomContainerValue<Container>, StarException>
 RandomService::sample_value(Container const& container,
-                            static_random_container_value<Container> const& default_value) {
-    using Value = static_random_container_value<Container>;
+                            StaticRandomContainerValue<Container> const& defaultValue) {
+    using Value = StaticRandomContainerValue<Container>;
     if (container.empty())
-        return std::expected<Value, StarException>(std::in_place, default_value);
+        return std::expected<Value, StarException>(std::in_place, defaultValue);
     return sample_nonempty<Value>(*this, container);
 }
 
@@ -369,7 +369,7 @@ export namespace Star {
 using ::Star::RandomExceptionTag;
 using ::Star::RandomException;
 using ::Star::random_borrowable_range;
-using ::Star::random_reference_t;
+using ::Star::RandomReferenceT;
 using ::Star::random_value_range;
 using ::Star::random_shuffle_range;
 using ::Star::RandomSource;

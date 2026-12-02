@@ -229,14 +229,14 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         if (!activeCallbacks)
             return std::unexpected(std::move(activeCallbacks.error()));
         auto item_callbacks =
-            LuaBindings::make_item_callbacks(*this).and_then([&](LuaCallbacks callbacks) {
+            lua_bindings::make_item_callbacks(*this).and_then([&](LuaCallbacks callbacks) {
                 return m_script.add_callbacks("item", std::move(callbacks));
             });
         if (!item_callbacks)
             return std::unexpected(std::move(item_callbacks.error()));
         auto configCallbacks =
-            LuaBindings::makeConfigCallbacks([this](String const& name, Json const& defaultValue)
-                                                 -> std::expected<Json, StarException> {
+            lua_bindings::makeConfigCallbacks([this](String const& name, Json const& defaultValue)
+                                                  -> std::expected<Json, StarException> {
                 return instance_value(name, defaultValue);
             }).and_then([&](LuaCallbacks callbacks) {
                 return m_script.add_callbacks("config", std::move(callbacks));
@@ -244,14 +244,14 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
         auto animatorCallbacks =
-            LuaBindings::make_networked_animator_callbacks(*m_itemAnimator)
+            lua_bindings::make_networked_animator_callbacks(*m_itemAnimator)
                 .and_then([&](LuaCallbacks callbacks) {
                     return m_script.add_callbacks("animator", std::move(callbacks));
                 });
         if (!animatorCallbacks)
             return std::unexpected(std::move(animatorCallbacks.error()));
         auto statusCallbacks =
-            LuaBindings::make_status_controller_callbacks(owner.status_controller())
+            lua_bindings::make_status_controller_callbacks(owner.status_controller())
                 .and_then([&](LuaCallbacks callbacks) {
                     return m_script.add_callbacks("status", std::move(callbacks));
                 });
@@ -262,7 +262,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
             return std::unexpected(std::move(movementCallbacks.error()));
         if (auto player = as_ref<Player>(owner)) {
             auto player_callbacks =
-                LuaBindings::make_player_callbacks(root(), player->get())
+                lua_bindings::make_player_callbacks(root(), player->get())
                     .and_then([&](LuaCallbacks callbacks) {
                         return m_script.add_callbacks("player", std::move(callbacks));
                     });
@@ -270,7 +270,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
                 return std::unexpected(std::move(player_callbacks.error()));
         }
         auto entityCallbacks =
-            LuaBindings::makeEntityCallbacks(owner).and_then([&](LuaCallbacks callbacks) {
+            lua_bindings::makeEntityCallbacks(owner).and_then([&](LuaCallbacks callbacks) {
                 return m_script.add_callbacks("entity", std::move(callbacks));
             });
         if (!entityCallbacks)
@@ -307,7 +307,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
                 return std::unexpected(std::move(delta.error()));
             m_scriptedAnimator.set_update_delta(*delta);
             auto animationCallbacks =
-                LuaBindings::
+                lua_bindings::
                     make_scripted_animator_callbacks(*m_itemAnimator,
                                                      [this](String const& name,
                                                             Json const& defaultValue) -> Json {
@@ -328,9 +328,9 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
             if (!activeCallbacks)
                 return std::unexpected(std::move(activeCallbacks.error()));
             auto configCallbacks =
-                LuaBindings::makeConfigCallbacks([this](String const& name,
-                                                        Json const& defaultValue)
-                                                     -> std::expected<Json, StarException> {
+                lua_bindings::makeConfigCallbacks([this](String const& name,
+                                                         Json const& defaultValue)
+                                                      -> std::expected<Json, StarException> {
                     return instance_value(name, defaultValue);
                 }).and_then([&](LuaCallbacks callbacks) {
                     return m_scriptedAnimator.add_callbacks("config", std::move(callbacks));

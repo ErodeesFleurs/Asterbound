@@ -35,17 +35,17 @@ template <dynamic_net_element Element>
 class NetElementDynamicGroup : public NetElement {
 public:
     using ElementId = std::uint32_t;
-    static ElementId const null_element_id = 0;
+    static ElementId const NULL_ELEMENT_ID = 0;
 
     NetElementDynamicGroup()
     requires std::default_initializable<Element>
-        : m_create_element([]() -> std::expected<std::shared_ptr<Element>, StarException> {
+        : createElement_([]() -> std::expected<std::shared_ptr<Element>, StarException> {
               return std::make_shared<Element>();
           }) {}
 
     explicit NetElementDynamicGroup(
-        std::function<std::expected<std::shared_ptr<Element>, StarException>()> create_element)
-        : m_create_element(std::move(create_element)) {}
+        std::function<std::expected<std::shared_ptr<Element>, StarException>()> createElement)
+        : createElement_(std::move(createElement)) {}
 
     NetElementDynamicGroup(NetElementDynamicGroup const&) = delete;
     NetElementDynamicGroup& operator=(NetElementDynamicGroup const&) = delete;
@@ -80,7 +80,7 @@ public:
     last_net_element_owner() const;
 
     std::size_t net_element_count() const {
-        return m_id_map.size();
+        return idMap_.size();
     }
 
     // Borrow elements synchronously in ascending ID order. Callbacks must not
@@ -88,21 +88,21 @@ public:
     template <typename Visitor>
     requires std::same_as<std::invoke_result_t<Visitor&, Element&>, void>
     void for_each_net_element(Visitor&& visit) {
-        for (auto const& entry : m_id_map)
+        for (auto const& entry : idMap_)
             std::invoke(visit, *entry.second);
     }
 
     template <typename Visitor>
     requires std::same_as<std::invoke_result_t<Visitor&, Element const&>, void>
     void for_each_net_element(Visitor&& visit) const {
-        for (auto const& entry : m_id_map)
+        for (auto const& entry : idMap_)
             std::invoke(visit, std::as_const(*entry.second));
     }
 
     // Same borrowing contract as for_each_net_element; return the first error.
     template <fallible_net_element_visitor<Element&> Visitor>
     [[nodiscard]] std::expected<void, StarException> try_for_each_net_element(Visitor&& visit) {
-        for (auto const& entry : m_id_map) {
+        for (auto const& entry : idMap_) {
             if (auto result = std::invoke(visit, *entry.second); !result)
                 return result;
         }
@@ -112,7 +112,7 @@ public:
     template <fallible_net_element_visitor<Element const&> Visitor>
     [[nodiscard]] std::expected<void, StarException>
     try_for_each_net_element(Visitor&& visit) const {
-        for (auto const& entry : m_id_map) {
+        for (auto const& entry : idMap_) {
             if (auto result = std::invoke(visit, std::as_const(*entry.second)); !result)
                 return result;
         }
@@ -122,7 +122,7 @@ public:
     // Same borrowing contract as for_each_net_element; stop at the first match.
     template <std::predicate<Element const&> Predicate>
     [[nodiscard]] bool any_net_element(Predicate&& predicate) const {
-        for (auto const& entry : m_id_map) {
+        for (auto const& entry : idMap_) {
             if (std::invoke(predicate, std::as_const(*entry.second)))
                 return true;
         }
@@ -135,9 +135,9 @@ public:
                               std::nullopt) override;
 
     // Values are never interpolated, but they will be delayed for the given
-    // interpolation_time.
+    // interpolationTime passed to read_net_delta().
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -147,17 +147,17 @@ public:
                                                               NetCompatibilityRules rules) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    blank_net_delta(float interpolation_time = 0.0f) override;
+    blank_net_delta(float interpolationTime = 0.0f) override;
 private:
     // If a delta is written from further back than this many versions, the delta
     // will fall back to a full serialization of the entire state.
-    static std::int64_t const max_change_data_versions = 100;
+    static std::int64_t const MAX_CHANGE_DATA_VERSIONS = 100;
 
     using Reset = std::monostate;
     struct Remove {
@@ -184,26 +184,25 @@ private:
 
     using ElementMap = IdMap<ElementId, std::shared_ptr<Element>>;
 
-    void add_change_data(ElementChange change);
-    [[nodiscard]] std::expected<void, StarException> load_element(ElementId id, ByteArray&& bytes,
-                                                                  NetCompatibilityRules rules);
+    void add_change_data_(ElementChange change);
+    [[nodiscard]] std::expected<void, StarException> load_element_(ElementId id, ByteArray&& bytes,
+                                                                   NetCompatibilityRules rules);
 
     [[nodiscard]] std::expected<void, StarException>
-    ready_element(std::shared_ptr<Element> const& element);
+    ready_element_(std::shared_ptr<Element> const& element);
 
-    std::function<std::expected<std::shared_ptr<Element>, StarException>()> m_create_element;
-    std::optional<std::reference_wrapper<NetElementVersion const>> m_net_version = std::nullopt;
-    bool m_interpolation_enabled = false;
-    float m_extrapolation_hint = 0.0f;
+    std::function<std::expected<std::shared_ptr<Element>, StarException>()> createElement_;
+    std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
+    bool interpolationEnabled_ = false;
+    float extrapolationHint_ = 0.0f;
 
-    ElementMap m_id_map =
-        ElementMap::template with_range<1, std::numeric_limits<ElementId>::max()>();
+    ElementMap idMap_ = ElementMap::template with_range<1, std::numeric_limits<ElementId>::max()>();
 
-    Deque<std::pair<std::uint64_t, ElementChange>> m_change_data;
-    std::uint64_t m_change_data_last_version = 0;
+    Deque<std::pair<std::uint64_t, ElementChange>> changeData_;
+    std::uint64_t changeDataLastVersion_ = 0;
 
-    mutable DataStreamBuffer m_buffer;
-    mutable HashSet<ElementId> m_received_delta_ids;
+    mutable DataStreamBuffer buffer_;
+    mutable HashSet<ElementId> receivedDeltaIds_;
 };
 
 template <dynamic_net_element Element>
@@ -211,14 +210,14 @@ template <dynamic_net_element Element>
 NetElementDynamicGroup<Element>::add_net_element(std::shared_ptr<Element> element)
     -> std::expected<ElementId, StarException> {
     {
-        auto result = ready_element(element);
+        auto result = ready_element_(element);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    auto id = m_id_map.emplace(std::move(element));
+    auto id = idMap_.emplace(std::move(element));
     if (!id)
         return std::unexpected(std::move(id.error()));
-    add_change_data(Add{*id});
+    add_change_data_(Add{*id});
     return *id;
 }
 
@@ -228,10 +227,10 @@ requires std::same_as<std::invoke_result_t<Prepare>, std::expected<void, StarExc
 std::expected<void, StarException>
 NetElementDynamicGroup<Element>::replace_net_elements(std::shared_ptr<Element> element,
                                                       Prepare&& prepare) {
-    if (auto result = ready_element(element); !result)
+    if (auto result = ready_element_(element); !result)
         return std::unexpected(std::move(result.error()));
 
-    auto size = m_id_map.size();
+    auto size = idMap_.size();
     if (size == std::numeric_limits<ElementId>::max())
         return std::unexpected(IdMapException("No id space left in dynamic net element group"));
 
@@ -243,32 +242,32 @@ NetElementDynamicGroup<Element>::replace_net_elements(std::shared_ptr<Element> e
         return std::unexpected(std::move(result.error()));
 
     // There is room for the candidate without removing or reusing any existing ID.
-    auto id = m_id_map.emplace(std::move(element));
+    auto id = idMap_.emplace(std::move(element));
     if (!id)
         return std::unexpected(std::move(id.error()));
     // Displaced elements may reenter the group when released. Finish all
     // structural changes and record Remove(s) before Add before releasing them.
-    for (auto it = m_id_map.begin(); it != m_id_map.end();) {
-        if (auto old_id = it->first; old_id != *id) {
+    for (auto it = idMap_.begin(); it != idMap_.end();) {
+        if (auto oldId = it->first; oldId != *id) {
             if (previous)
                 remaining.push_back(std::move(it->second));
             else
                 previous = std::move(it->second);
-            it = m_id_map.erase(it);
-            add_change_data(Remove{old_id});
+            it = idMap_.erase(it);
+            add_change_data_(Remove{oldId});
         } else {
             ++it;
         }
     }
-    add_change_data(Add{*id});
+    add_change_data_(Add{*id});
     return {};
 }
 
 template <dynamic_net_element Element>
 void NetElementDynamicGroup<Element>::remove_net_element(ElementId id) {
     // Finish erasing the node before releasing the element: its destructor can reenter the group.
-    m_id_map.try_extract_value(id);
-    add_change_data(Remove{id});
+    idMap_.try_extract_value(id);
+    add_change_data_(Remove{id});
 }
 
 template <dynamic_net_element Element>
@@ -280,13 +279,13 @@ void NetElementDynamicGroup<Element>::clear_net_elements() {
 
 template <dynamic_net_element Element>
 auto NetElementDynamicGroup<Element>::net_element_ids() const -> List<ElementId> {
-    return m_id_map.keys();
+    return idMap_.keys();
 }
 
 template <dynamic_net_element Element>
 [[nodiscard]] auto NetElementDynamicGroup<Element>::get_net_element(ElementId id) const
     -> std::expected<std::shared_ptr<Element>, StarException> {
-    auto element = m_id_map.get(id);
+    auto element = idMap_.get(id);
     if (!element)
         return std::unexpected(std::move(element.error()));
     return element->get();
@@ -295,7 +294,7 @@ template <dynamic_net_element Element>
 template <dynamic_net_element Element>
 auto NetElementDynamicGroup<Element>::get_net_element_ref(
     ElementId id) & -> std::expected<std::reference_wrapper<Element>, StarException> {
-    auto element = m_id_map.get(id);
+    auto element = idMap_.get(id);
     if (!element)
         return std::unexpected(std::move(element.error()));
     return std::ref(*element->get());
@@ -304,45 +303,45 @@ auto NetElementDynamicGroup<Element>::get_net_element_ref(
 template <dynamic_net_element Element>
 auto NetElementDynamicGroup<Element>::last_net_element()
     const& -> std::expected<std::reference_wrapper<Element>, StarException> {
-    if (m_id_map.empty())
+    if (idMap_.empty())
         return std::unexpected(IOException("Dynamic net element group is empty"));
-    return std::ref(*std::prev(m_id_map.end())->second);
+    return std::ref(*std::prev(idMap_.end())->second);
 }
 
 template <dynamic_net_element Element>
 auto NetElementDynamicGroup<Element>::last_net_element_owner() const
     -> std::expected<std::shared_ptr<Element>, StarException> {
-    if (m_id_map.empty())
+    if (idMap_.empty())
         return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::prev(m_id_map.end())->second;
+    return std::prev(idMap_.end())->second;
 }
 
 template <dynamic_net_element Element>
 auto NetElementDynamicGroup<Element>::net_elements() const -> List<std::shared_ptr<Element>> {
-    return m_id_map.values();
+    return idMap_.values();
 }
 
 template <dynamic_net_element Element>
 void NetElementDynamicGroup<Element>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
-    m_net_version = version;
-    m_change_data.clear();
-    m_change_data_last_version = 0;
+    netVersion_ = version;
+    changeData_.clear();
+    changeDataLastVersion_ = 0;
 
-    add_change_data(Reset{});
-    for (auto& pair : m_id_map) {
-        pair.second->init_net_version(m_net_version);
-        add_change_data(Add{pair.first});
+    add_change_data_(Reset{});
+    for (auto& pair : idMap_) {
+        pair.second->init_net_version(netVersion_);
+        add_change_data_(Add{pair.first});
     }
 }
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
-NetElementDynamicGroup<Element>::enable_net_interpolation(float extrapolation_hint) {
-    m_interpolation_enabled = true;
-    m_extrapolation_hint = extrapolation_hint;
-    for (auto& p : m_id_map) {
-        auto result = p.second->enable_net_interpolation(extrapolation_hint);
+NetElementDynamicGroup<Element>::enable_net_interpolation(float extrapolationHint) {
+    interpolationEnabled_ = true;
+    extrapolationHint_ = extrapolationHint;
+    for (auto& p : idMap_) {
+        auto result = p.second->enable_net_interpolation(extrapolationHint);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -352,9 +351,9 @@ NetElementDynamicGroup<Element>::enable_net_interpolation(float extrapolation_hi
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
 NetElementDynamicGroup<Element>::disable_net_interpolation() {
-    m_interpolation_enabled = false;
-    m_extrapolation_hint = 0.0f;
-    for (auto& p : m_id_map) {
+    interpolationEnabled_ = false;
+    extrapolationHint_ = 0.0f;
+    for (auto& p : idMap_) {
         auto result = p.second->disable_net_interpolation();
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -365,7 +364,7 @@ NetElementDynamicGroup<Element>::disable_net_interpolation() {
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
 NetElementDynamicGroup<Element>::tick_net_interpolation(float dt) {
-    for (auto& p : m_id_map) {
+    for (auto& p : idMap_) {
         auto result = p.second->tick_net_interpolation(dt);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -383,30 +382,30 @@ NetElementDynamicGroup<Element>::net_store(DataStream& ds, NetCompatibilityRules
         ~ClearBuffer() {
             buffer.clear();
         }
-    } clear{m_buffer};
+    } clear{buffer_};
     {
-        auto result = ds.write_vlq_u(m_id_map.size());
+        auto result = ds.write_vlq_u(idMap_.size());
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    m_buffer.set_stream_compatibility_version(rules);
-    for (auto const& pair : m_id_map) {
+    buffer_.set_stream_compatibility_version(rules);
+    for (auto const& pair : idMap_) {
         {
             auto result = ds.write_vlq_u(pair.first);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         {
-            auto result = pair.second->net_store(m_buffer, rules);
+            auto result = pair.second->net_store(buffer_, rules);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         {
-            auto result = ds.write(m_buffer.data());
+            auto result = ds.write(buffer_.data());
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        m_buffer.clear();
+        buffer_.clear();
     }
     return {};
 }
@@ -416,10 +415,10 @@ template <dynamic_net_element Element>
 NetElementDynamicGroup<Element>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    m_change_data.clear();
-    m_change_data_last_version = m_net_version ? m_net_version->get().current() : 0;
-    m_id_map.clear();
-    add_change_data(Reset{});
+    changeData_.clear();
+    changeDataLastVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    idMap_.clear();
+    add_change_data_(Reset{});
     auto count = ds.read_vlq_u();
     if (!count)
         return std::unexpected(std::move(count.error()));
@@ -427,12 +426,12 @@ NetElementDynamicGroup<Element>::net_load(DataStream& ds, NetCompatibilityRules 
         auto id = ds.read_vlq_u();
         if (!id)
             return std::unexpected(std::move(id.error()));
-        if (*id == null_element_id || *id > std::numeric_limits<ElementId>::max())
+        if (*id == NULL_ELEMENT_ID || *id > std::numeric_limits<ElementId>::max())
             return std::unexpected(IOException("Invalid dynamic net element id"));
         auto bytes = ds.read<ByteArray>();
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        if (auto result = load_element(static_cast<ElementId>(*id), std::move(*bytes), rules);
+        if (auto result = load_element_(static_cast<ElementId>(*id), std::move(*bytes), rules);
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -441,7 +440,7 @@ NetElementDynamicGroup<Element>::net_load(DataStream& ds, NetCompatibilityRules 
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t from_version,
+NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                                                  NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return false;
@@ -450,8 +449,8 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
         ~ClearBuffer() {
             buffer.clear();
         }
-    } clear{m_buffer};
-    if (from_version < m_change_data_last_version) {
+    } clear{buffer_};
+    if (fromVersion < changeDataLastVersion_) {
         {
             auto result = ds.write<bool>(true);
             if (!result)
@@ -465,10 +464,10 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
         return true;
 
     } else {
-        bool delta_written = false;
-        auto write_code = [&](std::uint64_t code) -> std::expected<void, StarException> {
-            if (!delta_written) {
-                delta_written = true;
+        bool deltaWritten = false;
+        auto writeCode = [&](std::uint64_t code) -> std::expected<void, StarException> {
+            if (!deltaWritten) {
+                deltaWritten = true;
                 {
                     auto result = ds.write<bool>(false);
                     if (!result)
@@ -480,68 +479,68 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
             return {};
         };
 
-        for (auto const& [version, change] : m_change_data) {
-            if (version < from_version)
+        for (auto const& [version, change] : changeData_) {
+            if (version < fromVersion)
                 continue;
             if (std::holds_alternative<Add>(change)) {
-                auto element = m_id_map.find_ref(std::get<Add>(change).id);
+                auto element = idMap_.find_ref(std::get<Add>(change).id);
                 if (!element)
                     continue;
-                if (auto result = write_code(1); !result)
+                if (auto result = writeCode(1); !result)
                     return std::unexpected(std::move(result.error()));
-                m_buffer.set_stream_compatibility_version(rules);
-                if (auto result = element->get()->net_store(m_buffer, rules); !result)
+                buffer_.set_stream_compatibility_version(rules);
+                if (auto result = element->get()->net_store(buffer_, rules); !result)
                     return std::unexpected(std::move(result.error()));
                 if (auto result = ds.write(change); !result)
                     return std::unexpected(std::move(result.error()));
-                if (auto result = ds.write(m_buffer.data()); !result)
+                if (auto result = ds.write(buffer_.data()); !result)
                     return std::unexpected(std::move(result.error()));
-                m_buffer.clear();
+                buffer_.clear();
             } else {
-                if (auto result = write_code(1); !result)
+                if (auto result = writeCode(1); !result)
                     return std::unexpected(std::move(result.error()));
                 if (auto result = ds.write(change); !result)
                     return std::unexpected(std::move(result.error()));
             }
         }
 
-        m_buffer.set_stream_compatibility_version(rules);
-        for (auto& p : m_id_map) {
-            auto written = p.second->write_net_delta(m_buffer, from_version, rules);
+        buffer_.set_stream_compatibility_version(rules);
+        for (auto& p : idMap_) {
+            auto written = p.second->write_net_delta(buffer_, fromVersion, rules);
             if (!written)
                 return std::unexpected(std::move(written.error()));
             if (*written) {
-                if (auto result = write_code(std::uint64_t{p.first} + 1); !result)
+                if (auto result = writeCode(std::uint64_t{p.first} + 1); !result)
                     return std::unexpected(std::move(result.error()));
-                if (auto result = ds.write_bytes(m_buffer.data()); !result)
+                if (auto result = ds.write_bytes(buffer_.data()); !result)
                     return std::unexpected(std::move(result.error()));
-                m_buffer.clear();
+                buffer_.clear();
             }
         }
 
-        if (delta_written) {
+        if (deltaWritten) {
             auto result = ds.write_vlq_u(0);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
 
-        return delta_written;
+        return deltaWritten;
     }
 }
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
-NetElementDynamicGroup<Element>::read_net_delta(DataStream& ds, float interpolation_time,
+NetElementDynamicGroup<Element>::read_net_delta(DataStream& ds, float interpolationTime,
                                                 NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    m_received_delta_ids.clear();
+    receivedDeltaIds_.clear();
     struct ClearIds {
         HashSet<ElementId>& ids;
         ~ClearIds() {
             ids.clear();
         }
-    } clear{m_received_delta_ids};
+    } clear{receivedDeltaIds_};
     auto full = ds.read<bool>();
     if (!full)
         return std::unexpected(std::move(full.error()));
@@ -562,36 +561,36 @@ NetElementDynamicGroup<Element>::read_net_delta(DataStream& ds, float interpolat
                 if (!bytes)
                     return std::unexpected(std::move(bytes.error()));
                 auto id = std::get<Add>(*change).id;
-                if (id == null_element_id)
+                if (id == NULL_ELEMENT_ID)
                     return std::unexpected(IOException("Invalid dynamic net element id"));
-                if (auto result = load_element(id, std::move(*bytes), rules); !result)
+                if (auto result = load_element_(id, std::move(*bytes), rules); !result)
                     return std::unexpected(std::move(result.error()));
             } else if (std::holds_alternative<Remove>(*change)) {
                 remove_net_element(std::get<Remove>(*change).id);
             } else {
-                m_id_map.clear();
-                add_change_data(Reset{});
+                idMap_.clear();
+                add_change_data_(Reset{});
             }
         } else {
             if (*code - 1 > std::numeric_limits<ElementId>::max())
                 return std::unexpected(IOException("Dynamic net element id out of range"));
             ElementId id = static_cast<ElementId>(*code - 1);
-            auto element = m_id_map.get(id);
+            auto element = idMap_.get(id);
             if (!element)
                 return std::unexpected(std::move(element.error()));
             {
-                auto result = element->get()->read_net_delta(ds, interpolation_time, rules);
+                auto result = element->get()->read_net_delta(ds, interpolationTime, rules);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
             }
-            if (m_interpolation_enabled)
-                m_received_delta_ids.add(id);
+            if (interpolationEnabled_)
+                receivedDeltaIds_.add(id);
         }
     }
-    if (m_interpolation_enabled) {
-        for (auto& p : m_id_map) {
-            if (!m_received_delta_ids.contains(p.first)) {
-                auto result = p.second->blank_net_delta(interpolation_time);
+    if (interpolationEnabled_) {
+        for (auto& p : idMap_) {
+            if (!receivedDeltaIds_.contains(p.first)) {
+                auto result = p.second->blank_net_delta(interpolationTime);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
             }
@@ -602,10 +601,10 @@ NetElementDynamicGroup<Element>::read_net_delta(DataStream& ds, float interpolat
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
-NetElementDynamicGroup<Element>::blank_net_delta(float interpolation_time) {
-    if (m_interpolation_enabled) {
-        for (auto& p : m_id_map) {
-            auto result = p.second->blank_net_delta(interpolation_time);
+NetElementDynamicGroup<Element>::blank_net_delta(float interpolationTime) {
+    if (interpolationEnabled_) {
+        for (auto& p : idMap_) {
+            auto result = p.second->blank_net_delta(interpolationTime);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
@@ -614,29 +613,29 @@ NetElementDynamicGroup<Element>::blank_net_delta(float interpolation_time) {
 }
 
 template <dynamic_net_element Element>
-void NetElementDynamicGroup<Element>::add_change_data(ElementChange change) {
-    std::uint64_t current_version = m_net_version ? m_net_version->get().current() : 0;
-    if constexpr (Star::debug_enabled) {
+void NetElementDynamicGroup<Element>::add_change_data_(ElementChange change) {
+    std::uint64_t currentVersion = netVersion_ ? netVersion_->get().current() : 0;
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed(
-            (m_change_data.empty() || m_change_data.back().first <= current_version));
+            (changeData_.empty() || changeData_.back().first <= currentVersion));
     }
 
-    m_change_data.push_back({current_version, std::move(change)});
+    changeData_.push_back({currentVersion, std::move(change)});
 
-    m_change_data_last_version = std::max<std::int64_t>(static_cast<std::int64_t>(current_version) -
-                                                            max_change_data_versions,
-                                                        0);
-    while (!m_change_data.empty() && m_change_data.front().first < m_change_data_last_version)
-        m_change_data.pop_front();
+    changeDataLastVersion_ =
+        std::max<std::int64_t>(static_cast<std::int64_t>(currentVersion) - MAX_CHANGE_DATA_VERSIONS,
+                               0);
+    while (!changeData_.empty() && changeData_.front().first < changeDataLastVersion_)
+        changeData_.pop_front();
 }
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
-NetElementDynamicGroup<Element>::load_element(ElementId id, ByteArray&& bytes,
-                                              NetCompatibilityRules rules) {
-    if (!m_create_element)
+NetElementDynamicGroup<Element>::load_element_(ElementId id, ByteArray&& bytes,
+                                               NetCompatibilityRules rules) {
+    if (!createElement_)
         return std::unexpected(IOException("Missing dynamic net element factory"));
-    auto element = m_create_element();
+    auto element = createElement_();
     if (!element)
         return std::unexpected(std::move(element.error()));
     if (!*element)
@@ -645,22 +644,22 @@ NetElementDynamicGroup<Element>::load_element(ElementId id, ByteArray&& bytes,
     buffer.set_stream_compatibility_version(rules);
     if (auto result = (*element)->net_load(buffer, rules); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = ready_element(*element); !result)
+    if (auto result = ready_element_(*element); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = m_id_map.try_emplace(id, std::move(*element)); !result)
+    if (auto result = idMap_.try_emplace(id, std::move(*element)); !result)
         return std::unexpected(std::move(result.error()));
-    add_change_data(Add{id});
+    add_change_data_(Add{id});
     return {};
 }
 
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
-NetElementDynamicGroup<Element>::ready_element(std::shared_ptr<Element> const& element) {
+NetElementDynamicGroup<Element>::ready_element_(std::shared_ptr<Element> const& element) {
     if (!element)
         return std::unexpected(IOException("Null dynamic net element"));
-    element->init_net_version(m_net_version);
-    if (m_interpolation_enabled)
-        return element->enable_net_interpolation(m_extrapolation_hint);
+    element->init_net_version(netVersion_);
+    if (interpolationEnabled_)
+        return element->enable_net_interpolation(extrapolationHint_);
     return element->disable_net_interpolation();
 }
 

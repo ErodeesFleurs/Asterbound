@@ -38,11 +38,11 @@ void NetElementEvent::trigger() {
 
 std::uint64_t NetElementEvent::pull_occurrences() {
     std::uint64_t occurrences = get();
-    if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((occurrences >= m_pulled_occurrences));
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed((occurrences >= pulledOccurrences_));
     }
-    std::uint64_t unchecked = occurrences - m_pulled_occurrences;
-    m_pulled_occurrences = occurrences;
+    std::uint64_t unchecked = occurrences - pulledOccurrences_;
+    pulledOccurrences_ = occurrences;
     return unchecked;
 }
 
@@ -51,11 +51,11 @@ bool NetElementEvent::pull_occurred() {
 }
 
 void NetElementEvent::ignore_occurrences() {
-    m_pulled_occurrences = get();
+    pulledOccurrences_ = get();
 }
 
-void NetElementEvent::set_ignore_occurrences_on_net_load(bool ignore_occurrences_on_net_load) {
-    m_ignore_occurrences_on_net_load = ignore_occurrences_on_net_load;
+void NetElementEvent::set_ignore_occurrences_on_net_load(bool ignoreOccurrencesOnNetLoad) {
+    ignoreOccurrencesOnNetLoad_ = ignoreOccurrencesOnNetLoad;
 }
 
 std::expected<void, StarException> NetElementEvent::net_load(DataStream& ds,
@@ -65,15 +65,15 @@ std::expected<void, StarException> NetElementEvent::net_load(DataStream& ds,
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    if (m_ignore_occurrences_on_net_load)
+    if (ignoreOccurrencesOnNetLoad_)
         ignore_occurrences();
     return {};
 }
 
 void NetElementEvent::updated() {
     NetElementBasicField::updated();
-    if (m_pulled_occurrences > get())
-        m_pulled_occurrences = get();
+    if (pulledOccurrences_ > get())
+        pulledOccurrences_ = get();
 }
 
 }  // namespace Star

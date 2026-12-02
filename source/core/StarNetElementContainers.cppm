@@ -31,7 +31,7 @@ public:
                               std::nullopt) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
     [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -40,12 +40,12 @@ public:
     [[nodiscard]] std::expected<void, StarException> net_load(DataStream& ds,
                                                               NetCompatibilityRules rules) override;
 
-    bool should_write_delta(std::uint64_t from_version, NetCompatibilityRules rules = {}) const;
+    bool should_write_delta(std::uint64_t fromVersion, NetCompatibilityRules rules = {}) const;
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_delta(DataStream& ds, float interpolation_time = 0.0f,
+    read_net_delta(DataStream& ds, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<std::reference_wrapper<mapped_type const>, StarException>
@@ -98,7 +98,7 @@ public:
 private:
     // If a delta is written from further back than this many steps, the delta
     // will fall back to a full serialization of the entire state.
-    static std::int64_t const max_change_data_versions = 100;
+    static std::int64_t const MAX_CHANGE_DATA_VERSIONS = 100;
 
     struct SetChange {
         key_type key;
@@ -112,22 +112,22 @@ private:
     using ElementChange = std::variant<SetChange, RemoveChange, ClearChange>;
 
     [[nodiscard]] static std::expected<void, StarException>
-    write_set_change(DataStream& ds, key_type const& key, mapped_type const& value);
+    write_set_change_(DataStream& ds, key_type const& key, mapped_type const& value);
     [[nodiscard]] static std::expected<void, StarException>
-    write_change(DataStream& ds, ElementChange const& change);
-    [[nodiscard]] static std::expected<ElementChange, StarException> read_change(DataStream& ds);
+    write_change_(DataStream& ds, ElementChange const& change);
+    [[nodiscard]] static std::expected<ElementChange, StarException> read_change_(DataStream& ds);
 
-    void add_change_data(ElementChange change);
+    void add_change_data_(ElementChange change);
 
-    void add_pending_change_data(ElementChange change, float interpolation_time);
-    void apply_change(ElementChange change);
+    void add_pending_change_data_(ElementChange change, float interpolationTime);
+    void apply_change_(ElementChange change);
 
-    Deque<std::pair<std::uint64_t, ElementChange>> m_change_data;
-    Deque<std::pair<float, ElementChange>> m_pending_change_data;
-    std::optional<std::reference_wrapper<NetElementVersion const>> m_net_version = std::nullopt;
-    std::uint64_t m_change_data_last_version = 0;
-    bool m_updated = false;
-    bool m_interpolation_enabled = false;
+    Deque<std::pair<std::uint64_t, ElementChange>> changeData_;
+    Deque<std::pair<float, ElementChange>> pendingChangeData_;
+    std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
+    std::uint64_t changeDataLastVersion_ = 0;
+    bool updated_ = false;
+    bool interpolationEnabled_ = false;
 };
 
 template <typename Key, typename Value>
@@ -139,44 +139,44 @@ using NetElementHashMap = NetElementMapWrapper<HashMap<Key, Value>>;
 template <typename BaseMap>
 void NetElementMapWrapper<BaseMap>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
-    m_net_version = version;
+    netVersion_ = version;
 
-    m_change_data.clear();
-    m_change_data_last_version = 0;
+    changeData_.clear();
+    changeDataLastVersion_ = 0;
 
-    for (auto& change : std::exchange(m_pending_change_data, {}))
-        apply_change(std::move(change.second));
+    for (auto& change : std::exchange(pendingChangeData_, {}))
+        apply_change_(std::move(change.second));
 
-    add_change_data(ClearChange());
+    add_change_data_(ClearChange());
     for (auto const& p : *this)
-        add_change_data(SetChange{p.first, p.second});
+        add_change_data_(SetChange{p.first, p.second});
 }
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
 NetElementMapWrapper<BaseMap>::enable_net_interpolation(float) {
-    m_interpolation_enabled = true;
+    interpolationEnabled_ = true;
     return {};
 }
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
 NetElementMapWrapper<BaseMap>::disable_net_interpolation() {
-    m_interpolation_enabled = false;
-    for (auto& change : std::exchange(m_pending_change_data, {}))
-        apply_change(std::move(change.second));
+    interpolationEnabled_ = false;
+    for (auto& change : std::exchange(pendingChangeData_, {}))
+        apply_change_(std::move(change.second));
     return {};
 }
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
 NetElementMapWrapper<BaseMap>::tick_net_interpolation(float dt) {
-    for (auto& p : m_pending_change_data)
+    for (auto& p : pendingChangeData_)
         p.first -= dt;
 
-    while (!m_pending_change_data.empty() && m_pending_change_data.front().first <= 0.0f) {
-        apply_change(std::move(m_pending_change_data.front().second));
-        m_pending_change_data.pop_front();
+    while (!pendingChangeData_.empty() && pendingChangeData_.front().first <= 0.0f) {
+        apply_change_(std::move(pendingChangeData_.front().second));
+        pendingChangeData_.pop_front();
     }
     return {};
 }
@@ -187,18 +187,18 @@ NetElementMapWrapper<BaseMap>::net_store(DataStream& ds, NetCompatibilityRules r
     if (!check_with_rules(rules))
         return {};
     {
-        auto result = ds.write_vlq_u(BaseMap::size() + m_pending_change_data.size());
+        auto result = ds.write_vlq_u(BaseMap::size() + pendingChangeData_.size());
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
     for (auto const& pair : *this) {
-        auto result = write_set_change(ds, pair.first, pair.second);
+        auto result = write_set_change_(ds, pair.first, pair.second);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
 
-    for (auto const& p : m_pending_change_data) {
-        auto result = write_change(ds, p.second);
+    for (auto const& p : pendingChangeData_) {
+        auto result = write_change_(ds, p.second);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -210,45 +210,45 @@ template <typename BaseMap>
 NetElementMapWrapper<BaseMap>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    m_change_data.clear();
-    m_change_data_last_version = m_net_version ? m_net_version->get().current() : 0;
-    m_pending_change_data.clear();
+    changeData_.clear();
+    changeDataLastVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    pendingChangeData_.clear();
     BaseMap::clear();
 
-    add_change_data(ClearChange());
+    add_change_data_(ClearChange());
 
-    auto count_result = ds.read_vlq_u();
-    if (!count_result)
-        return std::unexpected(std::move(count_result.error()));
-    std::uint64_t count = *count_result;
+    auto countResult = ds.read_vlq_u();
+    if (!countResult)
+        return std::unexpected(std::move(countResult.error()));
+    std::uint64_t count = *countResult;
     for (std::uint64_t i = 0; i < count; ++i) {
-        auto change = read_change(ds);
+        auto change = read_change_(ds);
         if (!change)
             return std::unexpected(std::move(change.error()));
-        add_change_data(*change);
-        apply_change(std::move(*change));
+        add_change_data_(*change);
+        apply_change_(std::move(*change));
     }
 
-    m_updated = true;
+    updated_ = true;
     return {};
 }
 
 template <typename BaseMap>
-bool NetElementMapWrapper<BaseMap>::should_write_delta(std::uint64_t from_version,
+bool NetElementMapWrapper<BaseMap>::should_write_delta(std::uint64_t fromVersion,
                                                        NetCompatibilityRules rules) const {
     return check_with_rules(rules) &&
-           (from_version < m_change_data_last_version ||
-            (!m_change_data.empty() && m_change_data.back().first >= from_version));
+           (fromVersion < changeDataLastVersion_ ||
+            (!changeData_.empty() && changeData_.back().first >= fromVersion));
 }
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t from_version,
+NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                                                NetCompatibilityRules rules) const {
-    if (!should_write_delta(from_version, rules))
+    if (!should_write_delta(fromVersion, rules))
         return false;
 
-    if (from_version < m_change_data_last_version) {
+    if (fromVersion < changeDataLastVersion_) {
         {
             auto result = ds.write_vlq_u(1);
             if (!result)
@@ -261,15 +261,15 @@ NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t fro
         }
 
     } else {
-        for (auto const& p : m_change_data) {
-            if (p.first >= from_version) {
+        for (auto const& p : changeData_) {
+            if (p.first >= fromVersion) {
                 {
                     auto result = ds.write_vlq_u(2);
                     if (!result)
                         return std::unexpected(std::move(result.error()));
                 }
                 {
-                    auto result = write_change(ds, p.second);
+                    auto result = write_change_(ds, p.second);
                     if (!result)
                         return std::unexpected(std::move(result.error()));
                 }
@@ -285,15 +285,15 @@ NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t fro
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
-NetElementMapWrapper<BaseMap>::read_net_delta(DataStream& ds, float interpolation_time,
+NetElementMapWrapper<BaseMap>::read_net_delta(DataStream& ds, float interpolationTime,
                                               NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     while (true) {
-        auto code_result = ds.read_vlq_u();
-        if (!code_result)
-            return std::unexpected(std::move(code_result.error()));
-        std::uint64_t code = *code_result;
+        auto codeResult = ds.read_vlq_u();
+        if (!codeResult)
+            return std::unexpected(std::move(codeResult.error()));
+        std::uint64_t code = *codeResult;
         if (code == 0) {
             break;
         } else if (code == 1) {
@@ -303,15 +303,15 @@ NetElementMapWrapper<BaseMap>::read_net_delta(DataStream& ds, float interpolatio
                     return std::unexpected(std::move(result.error()));
             }
         } else if (code == 2) {
-            auto change = read_change(ds);
+            auto change = read_change_(ds);
             if (!change)
                 return std::unexpected(std::move(change.error()));
-            add_change_data(*change);
+            add_change_data_(*change);
 
-            if (m_interpolation_enabled && interpolation_time > 0.0f)
-                add_pending_change_data(std::move(*change), interpolation_time);
+            if (interpolationEnabled_ && interpolationTime > 0.0f)
+                add_pending_change_data_(std::move(*change), interpolationTime);
             else
-                apply_change(std::move(*change));
+                apply_change_(std::move(*change));
         } else {
             return std::unexpected(IOException(
                 "Improper delta code received in NetElementMapWrapper::read_net_delta"));
@@ -346,8 +346,8 @@ template <typename BaseMap>
 auto NetElementMapWrapper<BaseMap>::insert(value_type v) -> std::pair<const_iterator, bool> {
     auto res = BaseMap::insert(v);
     if (res.second) {
-        add_change_data(SetChange{std::move(v.first), std::move(v.second)});
-        m_updated = true;
+        add_change_data_(SetChange{std::move(v.first), std::move(v.second)});
+        updated_ = true;
     }
     return res;
 }
@@ -373,14 +373,14 @@ void NetElementMapWrapper<BaseMap>::set(key_type k, mapped_type v) {
     auto i = BaseMap::find(k);
     if (i != BaseMap::end()) {
         if (!(i->second == v)) {
-            add_change_data(SetChange{std::move(k), v});
+            add_change_data_(SetChange{std::move(k), v});
             i->second = std::move(v);
-            m_updated = true;
+            updated_ = true;
         }
     } else {
-        add_change_data(SetChange{k, v});
+        add_change_data_(SetChange{k, v});
         BaseMap::insert(value_type(std::move(k), std::move(v)));
-        m_updated = true;
+        updated_ = true;
     }
 }
 
@@ -388,13 +388,13 @@ template <typename BaseMap>
 void NetElementMapWrapper<BaseMap>::push(key_type k, mapped_type v) {
     auto i = BaseMap::find(k);
     if (i != BaseMap::end()) {
-        add_change_data(SetChange(std::move(k), v));
+        add_change_data_(SetChange(std::move(k), v));
         i->second = std::move(v);
     } else {
-        add_change_data(SetChange(k, v));
+        add_change_data_(SetChange(k, v));
         BaseMap::insert(value_type(std::move(k), std::move(v)));
     }
-    m_updated = true;
+    updated_ = true;
 }
 
 template <typename BaseMap>
@@ -409,8 +409,8 @@ bool NetElementMapWrapper<BaseMap>::remove(key_type const& k) {
 
 template <typename BaseMap>
 auto NetElementMapWrapper<BaseMap>::erase(const_iterator i) -> const_iterator {
-    add_change_data(RemoveChange(i->first));
-    m_updated = true;
+    add_change_data_(RemoveChange(i->first));
+    updated_ = true;
     return BaseMap::erase(i);
 }
 
@@ -440,8 +440,8 @@ auto NetElementMapWrapper<BaseMap>::try_extract_value(key_type const& k)
 template <typename BaseMap>
 void NetElementMapWrapper<BaseMap>::clear() {
     if (!empty()) {
-        add_change_data(ClearChange());
-        m_updated = true;
+        add_change_data_(ClearChange());
+        updated_ = true;
         BaseMap::clear();
     }
 }
@@ -455,16 +455,16 @@ template <typename BaseMap>
 void NetElementMapWrapper<BaseMap>::reset(BaseMap values) {
     for (auto const& p : *this) {
         if (!values.contains(p.first)) {
-            add_change_data(RemoveChange{p.first});
-            m_updated = true;
+            add_change_data_(RemoveChange{p.first});
+            updated_ = true;
         }
     }
 
     for (auto const& p : values) {
         auto v = find_ref(p.first);
         if (!v || !(v->get() == p.second)) {
-            add_change_data(SetChange{p.first, p.second});
-            m_updated = true;
+            add_change_data_(SetChange{p.first, p.second});
+            updated_ = true;
         }
     }
 
@@ -473,7 +473,7 @@ void NetElementMapWrapper<BaseMap>::reset(BaseMap values) {
 
 template <typename BaseMap>
 bool NetElementMapWrapper<BaseMap>::pull_updated() {
-    return std::exchange(m_updated, false);
+    return std::exchange(updated_, false);
 }
 
 template <typename BaseMap>
@@ -484,13 +484,13 @@ void NetElementMapWrapper<BaseMap>::set_contents(MapType const& values) {
 
 template <typename BaseMap>
 std::uint64_t NetElementMapWrapper<BaseMap>::change_data_last_version() const {
-    return m_change_data_last_version;
+    return changeDataLastVersion_;
 }
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
-NetElementMapWrapper<BaseMap>::write_set_change(DataStream& ds, key_type const& key,
-                                                mapped_type const& value) {
+NetElementMapWrapper<BaseMap>::write_set_change_(DataStream& ds, key_type const& key,
+                                                 mapped_type const& value) {
     {
         auto result = ds.write<std::uint8_t>(0);
         if (!result)
@@ -506,10 +506,10 @@ NetElementMapWrapper<BaseMap>::write_set_change(DataStream& ds, key_type const& 
 
 template <typename BaseMap>
 [[nodiscard]] std::expected<void, StarException>
-NetElementMapWrapper<BaseMap>::write_change(DataStream& ds, ElementChange const& change) {
+NetElementMapWrapper<BaseMap>::write_change_(DataStream& ds, ElementChange const& change) {
     if (std::holds_alternative<SetChange>(change)) {
         auto const& set = std::get<SetChange>(change);
-        return write_set_change(ds, set.key, set.value);
+        return write_set_change_(ds, set.key, set.value);
     } else if (std::holds_alternative<RemoveChange>(change)) {
         {
             auto result = ds.write<std::uint8_t>(1);
@@ -532,7 +532,7 @@ NetElementMapWrapper<BaseMap>::write_change(DataStream& ds, ElementChange const&
 }
 
 template <typename BaseMap>
-[[nodiscard]] auto NetElementMapWrapper<BaseMap>::read_change(DataStream& ds)
+[[nodiscard]] auto NetElementMapWrapper<BaseMap>::read_change_(DataStream& ds)
     -> std::expected<ElementChange, StarException> {
     auto type = ds.read<std::uint8_t>();
     if (!type)
@@ -566,34 +566,34 @@ template <typename BaseMap>
 }
 
 template <typename BaseMap>
-void NetElementMapWrapper<BaseMap>::add_change_data(ElementChange change) {
-    std::uint64_t current_version = m_net_version ? m_net_version->get().current() : 0;
-    if constexpr (Star::debug_enabled) {
+void NetElementMapWrapper<BaseMap>::add_change_data_(ElementChange change) {
+    std::uint64_t currentVersion = netVersion_ ? netVersion_->get().current() : 0;
+    if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed(
-            (m_change_data.empty() || m_change_data.back().first <= current_version));
+            (changeData_.empty() || changeData_.back().first <= currentVersion));
     }
 
-    m_change_data.push_back({current_version, std::move(change)});
+    changeData_.push_back({currentVersion, std::move(change)});
 
-    m_change_data_last_version = std::max<std::int64_t>(static_cast<std::int64_t>(current_version) -
-                                                            max_change_data_versions,
-                                                        0);
-    while (!m_change_data.empty() && m_change_data.front().first < m_change_data_last_version)
-        m_change_data.pop_front();
+    changeDataLastVersion_ =
+        std::max<std::int64_t>(static_cast<std::int64_t>(currentVersion) - MAX_CHANGE_DATA_VERSIONS,
+                               0);
+    while (!changeData_.empty() && changeData_.front().first < changeDataLastVersion_)
+        changeData_.pop_front();
 }
 
 template <typename BaseMap>
-void NetElementMapWrapper<BaseMap>::add_pending_change_data(ElementChange change,
-                                                            float interpolation_time) {
-    if (!m_pending_change_data.empty() && interpolation_time < m_pending_change_data.back().first) {
-        for (auto& change : std::exchange(m_pending_change_data, {}))
-            apply_change(std::move(change.second));
+void NetElementMapWrapper<BaseMap>::add_pending_change_data_(ElementChange change,
+                                                             float interpolationTime) {
+    if (!pendingChangeData_.empty() && interpolationTime < pendingChangeData_.back().first) {
+        for (auto& change : std::exchange(pendingChangeData_, {}))
+            apply_change_(std::move(change.second));
     }
-    m_pending_change_data.push_back({interpolation_time, std::move(change)});
+    pendingChangeData_.push_back({interpolationTime, std::move(change)});
 }
 
 template <typename BaseMap>
-void NetElementMapWrapper<BaseMap>::apply_change(ElementChange change) {
+void NetElementMapWrapper<BaseMap>::apply_change_(ElementChange change) {
     if (std::holds_alternative<SetChange>(change))
         BaseMap::set(std::move(std::get<SetChange>(change).key),
                      std::move(std::get<SetChange>(change).value));
@@ -601,7 +601,7 @@ void NetElementMapWrapper<BaseMap>::apply_change(ElementChange change) {
         BaseMap::remove(std::move(std::get<RemoveChange>(change).key));
     else
         BaseMap::clear();
-    m_updated = true;
+    updated_ = true;
 }
 
 }  // namespace Star

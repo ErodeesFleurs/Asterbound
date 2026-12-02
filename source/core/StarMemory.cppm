@@ -12,13 +12,13 @@ class MemoryAllocation {
 public:
     [[nodiscard]] bool resize(std::size_t size) noexcept;
     std::size_t size() const noexcept {
-        return m_bytes.get_deleter().capacity;
+        return bytes_.get_deleter().capacity;
     }
     std::span<char> span() & noexcept {
-        return {m_bytes.get(), size()};
+        return {bytes_.get(), size()};
     }
     std::span<char const> span() const& noexcept {
-        return {m_bytes.get(), size()};
+        return {bytes_.get(), size()};
     }
     std::span<char const> span() const&& = delete;
 private:
@@ -32,13 +32,13 @@ private:
         void operator()(char* allocation) const noexcept;
         std::size_t capacity = 0;
     };
-    std::unique_ptr<char[], SizedFree> m_bytes{nullptr, SizedFree{}};
+    std::unique_ptr<char[], SizedFree> bytes_{nullptr, SizedFree{}};
 };
 
 // Lua owns this block across calls to its C allocator callback. When ptr is
-// null, Lua may supply a type tag rather than a byte count in old_size.
-void* reallocate_lua_storage(void* userdata, void* ptr, std::size_t old_size,
-                             std::size_t new_size) noexcept;
+// null, Lua may supply a type tag rather than a byte count in oldSize.
+void* reallocate_lua_storage(void* userdata, void* ptr, std::size_t oldSize,
+                             std::size_t newSize) noexcept;
 
 }  // namespace Star
 

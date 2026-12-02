@@ -176,7 +176,7 @@ private:
         bool visible = true;
         bool tool_usage_suppressed = false;
         Directives parentDirectives;
-        TechAnimatorGroup::ElementId animator_id = TechAnimatorGroup::null_element_id;
+        TechAnimatorGroup::ElementId animator_id = TechAnimatorGroup::NULL_ELEMENT_ID;
     };
 
     struct PreparedTechModules {

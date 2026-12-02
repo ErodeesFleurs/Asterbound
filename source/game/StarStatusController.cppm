@@ -331,7 +331,7 @@ private:
         HashSet<StatModifierGroupId> modifier_groups;
         StatScript script;
         UniqueEffectMetadataGroup::ElementId metadata_id;
-        EffectAnimatorGroup::ElementId animator_id = EffectAnimatorGroup::null_element_id;
+        EffectAnimatorGroup::ElementId animator_id = EffectAnimatorGroup::NULL_ELEMENT_ID;
         bool tool_usage_suppressed = false;
         bool active = true;
         bool executing = false;

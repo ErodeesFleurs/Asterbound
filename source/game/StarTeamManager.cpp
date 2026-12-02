@@ -520,7 +520,7 @@ std::expected<Json, StarException> TeamManager::invite(Json const& arguments) {
     auto inviteeText = arguments.get_string("inviteeName");
     if (!inviteeText)
         return std::unexpected(std::move(inviteeText.error()));
-    auto inviteeName = Text::strip_escape_codes(*inviteeText);
+    auto inviteeName = text::strip_escape_codes(*inviteeText);
 
     if (inviteeName.empty())
         return Json("inviteeNotFound");
@@ -554,7 +554,7 @@ std::expected<Json, StarException> TeamManager::invite(Json const& arguments) {
     JsonArray invited;
     for (auto&& entry : m_connectedPlayers) {
         auto matches =
-            Text::strip_escape_codes(entry.first).starts_with(inviteeName, String::CaseInsensitive);
+            text::strip_escape_codes(entry.first).starts_with(inviteeName, String::CaseInsensitive);
         if (!matches)
             return std::unexpected(std::move(matches.error()));
         if (!*matches)

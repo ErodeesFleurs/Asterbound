@@ -42,7 +42,7 @@ public:
         DataType along;
         // Side that the line first intersected, if the line starts inside the
         // polygon, this will not be set.
-        std::optional<std::size_t> intersected_side;
+        std::optional<std::size_t> intersectedSide;
     };
 
     using VertexList = List<Vertex>;
@@ -51,7 +51,7 @@ public:
 
     static Polygon convex_hull(VertexList points)
     requires polygon_coordinate<DataType>;
-    static Polygon clip(Polygon input, Polygon const& convex_clip)
+    static Polygon clip(Polygon input, Polygon const& convexClip)
     requires polygon_coordinate<DataType>;
 
     Polygon() = default;
@@ -59,7 +59,7 @@ public:
     template <typename Other>
     requires std::constructible_from<Vertex, Vector<Other, 2> const&>
     explicit Polygon(Box<Other, 2> const& rect)
-        : vertices_(rect_vertices(Vertex(rect.min()), Vertex(rect.max()))) {}
+        : vertices_(rect_vertices_(Vertex(rect.min()), Vertex(rect.max()))) {}
 
     template <typename Other>
     requires std::constructible_from<Vertex, Vector<Other, 2> const&>
@@ -83,7 +83,7 @@ public:
     requires polygon_coordinate<DataType>;
     Measure signed_area() const
     requires polygon_coordinate<DataType>;
-    void deduplicate_vertices(Measure max_distance)
+    void deduplicate_vertices(Measure maxDistance)
     requires polygon_coordinate<DataType>;
 
     void add(Vertex const& point) {
@@ -91,7 +91,7 @@ public:
     }
     // Wrapped indexing (remove, side, vertex, normal) requires a nonempty polygon.
     void remove(std::size_t i) {
-        vertices_.erase(vertices_.begin() + wrapped_index(i));
+        vertices_.erase(vertices_.begin() + wrapped_index_(i));
     }
     void clear() {
         vertices_.clear();
@@ -113,7 +113,7 @@ public:
         return vertices_.size();
     }
     Line side(std::size_t i) const {
-        return side_at(wrapped_index(i));
+        return side_at_(wrapped_index_(i));
     }
 
     Measure distance(Vertex const& point) const
@@ -175,10 +175,10 @@ public:
 
     // Unlike vertex(), operator[] does not wrap.
     Vertex const& operator[](std::size_t i) const& {
-        return vertices_[checked_index(i)];
+        return vertices_[checked_index_(i)];
     }
     Vertex& operator[](std::size_t i) & {
-        return vertices_[checked_index(i)];
+        return vertices_[checked_index_(i)];
     }
     Vertex const& operator[](std::size_t) const&& = delete;
     bool operator==(Polygon const&) const = default;
@@ -199,7 +199,7 @@ public:
     const_iterator end() const&& = delete;
 
     Vertex const& vertex(std::size_t i) const& {
-        return vertices_[wrapped_index(i)];
+        return vertices_[wrapped_index_(i)];
     }
     Vertex const& vertex(std::size_t) const&& = delete;
     Vertex normal(std::size_t i) const
@@ -223,9 +223,9 @@ public:
     // Displacement queries use strict overlap; zero overlap is touching, not penetration.
     IntersectResult sat_intersection(Polygon const& other) const
     requires std::floating_point<DataType>;
-    // choose_sign permits separation opposite to direction as well as along it.
+    // chooseSign permits separation opposite to direction as well as along it.
     IntersectResult directional_sat_intersection(Polygon const& other, Vertex const& direction,
-                                                 bool choose_sign) const
+                                                 bool chooseSign) const
     requires std::floating_point<DataType>;
     std::optional<LineIntersectResult> line_intersection(Line const& line) const
     requires std::floating_point<DataType>;
@@ -237,11 +237,11 @@ public:
     bool intersects_rect(Rect const& rect) const
     requires polygon_coordinate<DataType>;
 private:
-    static std::array<Vertex, 4> rect_vertices(Vertex const& low, Vertex const& high) {
+    static std::array<Vertex, 4> rect_vertices_(Vertex const& low, Vertex const& high) {
         return {low, Vertex(high[0], low[1]), high, Vertex(low[0], high[1])};
     }
 
-    std::size_t wrapped_index(std::size_t i) const {
+    std::size_t wrapped_index_(std::size_t i) const {
         auto count = sides();
         if (i < count)
             return i;
@@ -250,13 +250,13 @@ private:
         return i % count;
     }
 
-    std::size_t checked_index(std::size_t i) const {
+    std::size_t checked_index_(std::size_t i) const {
         if (i >= sides())
             Star::fatal_error("Polygon vertex index out of range", false);
         return i;
     }
 
-    Line side_at(std::size_t i) const {
+    Line side_at_(std::size_t i) const {
         return {vertices_[i], vertices_[i + 1 == sides() ? 0 : i + 1]};
     }
 
@@ -307,9 +307,9 @@ requires polygon_coordinate<DataType>
     };
     for (auto const& point : points)
         append(point, 0);
-    auto upper_base = hull.size() - 1;
+    auto upperBase = hull.size() - 1;
     for (auto i = points.size() - 1; i != 0; --i)
-        append(points[i - 1], upper_base);
+        append(points[i - 1], upperBase);
     hull.pop_back();  // The last point closes the loop.
     return Polygon(std::move(hull));
 }
@@ -341,34 +341,34 @@ requires polygon_coordinate<DataType>
         auto const& vertices = input.vertices_;
         auto last = vertices.size() - 1;
         auto previous = last;
-        auto last_side = polygon_detail::orientation(a, b, vertices[last]);
-        auto previous_side = last_side;
+        auto lastSide = polygon_detail::orientation(a, b, vertices[last]);
+        auto previousSide = lastSide;
         scratch.clear();
         for (std::size_t j = 0; j <= last; ++j) {
             auto const& point = vertices[j];
-            auto side = j == last ? last_side : polygon_detail::orientation(a, b, point);
-            if ((side > 0) != (previous_side > 0)) {
+            auto side = j == last ? lastSide : polygon_detail::orientation(a, b, point);
+            if ((side > 0) != (previousSide > 0)) {
                 auto const& start = vertices[previous];
                 if (side == 0) {
                     scratch.push_back(point);
-                } else if (previous_side == 0) {
+                } else if (previousSide == 0) {
                     scratch.push_back(start);
                 } else if constexpr (std::integral<DataType>) {
                     // Truncate only the final integer vertex, not the interpolation ratio.
                     auto coord = [&](std::size_t k) {
-                        return static_cast<DataType>((previous_side * point[k] - side * start[k]) /
-                                                     (previous_side - side));
+                        return static_cast<DataType>((previousSide * point[k] - side * start[k]) /
+                                                     (previousSide - side));
                     };
                     scratch.emplace_back(coord(0), coord(1));
                 } else {
-                    auto t = previous_side / (previous_side - side);
+                    auto t = previousSide / (previousSide - side);
                     scratch.push_back(start + (point - start) * t);
                 }
             }
             if (side > 0)
                 scratch.push_back(point);
             previous = j;
-            previous_side = side;
+            previousSide = side;
         }
         if (scratch.empty())
             return {};
@@ -407,21 +407,20 @@ requires polygon_coordinate<DataType>
 {
     // Triangulate relative to a vertex so translating a small polygon far
     // from the origin does not make its area a difference of huge products.
-    polygon_detail::Determinant<DataType> twice_area = 0;
+    polygon_detail::Determinant<DataType> twiceArea = 0;
     for (std::size_t i = 2; i < sides(); ++i)
-        twice_area +=
-            polygon_detail::orientation(vertices_.front(), vertices_[i - 1], vertices_[i]);
-    return static_cast<Measure>(twice_area) * Measure(0.5);
+        twiceArea += polygon_detail::orientation(vertices_.front(), vertices_[i - 1], vertices_[i]);
+    return static_cast<Measure>(twiceArea) * Measure(0.5);
 }
 
 template <typename DataType>
-void Polygon<DataType>::deduplicate_vertices(Measure max_distance)
+void Polygon<DataType>::deduplicate_vertices(Measure maxDistance)
 requires polygon_coordinate<DataType>
 {
     if (vertices_.size() < 2)
         return;
 
-    auto limit = max_distance * max_distance;
+    auto limit = maxDistance * maxDistance;
     auto distinct = [&](Vertex const& a, Vertex const& b) {
         auto dx = Measure(a[0]) - Measure(b[0]);
         auto dy = Measure(a[1]) - Measure(b[1]);
@@ -539,9 +538,9 @@ bool visit_sat_projections(std::span<Vector<T, 2> const> left,
 
     using Scalar = Determinant<T>;
     using Axis = Vector<Scalar, 2>;
-    Axis first_axis;
-    bool spans_plane = false;
-    auto visit_edges = [&](auto polygon, bool reverse) {
+    Axis firstAxis;
+    bool spansPlane = false;
+    auto visitEdges = [&](auto polygon, bool reverse) {
         Axis previous(polygon.back());
         for (auto const& vertex : polygon) {
             Axis current(vertex);
@@ -552,13 +551,12 @@ bool visit_sat_projections(std::span<Vector<T, 2> const> left,
 
             // The difference of points or parallel segments has no 2D interior.
             // Test the raw directions, not independently rounded unit normals.
-            if (!spans_plane) {
-                if (first_axis == Axis{})
-                    first_axis = axis;
+            if (!spansPlane) {
+                if (firstAxis == Axis{})
+                    firstAxis = axis;
                 else {
                     using Product = std::conditional_t<std::same_as<Scalar, float>, double, Scalar>;
-                    spans_plane =
-                        Product(first_axis[0]) * axis[1] != Product(first_axis[1]) * axis[0];
+                    spansPlane = Product(firstAxis[0]) * axis[1] != Product(firstAxis[1]) * axis[0];
                 }
             }
             if constexpr (std::floating_point<T>)
@@ -577,7 +575,7 @@ bool visit_sat_projections(std::span<Vector<T, 2> const> left,
         }
         return true;
     };
-    return visit_edges(left, true) && visit_edges(right, false) && spans_plane;
+    return visitEdges(left, true) && visitEdges(right, false) && spansPlane;
 }
 
 template <polygon_coordinate T, std::size_t extent>
@@ -599,15 +597,15 @@ auto segment_contact(Line<T, 2> const& line, Line<T, 2> const& edge)
     auto const& b = line.max();
     auto const& c = edge.min();
     auto const& d = edge.max();
-    auto same_side = [](Determinant<T> x, Determinant<T> y) {
+    auto sameSide = [](Determinant<T> x, Determinant<T> y) {
         return (x > 0 && y > 0) || (x < 0 && y < 0);
     };
 
-    auto c_side = orientation(a, b, c);
-    auto d_side = orientation(a, b, d);
-    if (same_side(c_side, d_side))
+    auto cSide = orientation(a, b, c);
+    auto dSide = orientation(a, b, d);
+    if (sameSide(cSide, dSide))
         return {};
-    if (c_side == 0 && d_side == 0) {
+    if (cSide == 0 && dSide == 0) {
         if (a == b) {
             if (orientation(c, d, a) != 0)
                 return {};
@@ -629,12 +627,12 @@ auto segment_contact(Line<T, 2> const& line, Line<T, 2> const& edge)
             return true;
     }
 
-    auto a_side = orientation(c, d, a);
-    auto b_side = orientation(c, d, b);
-    if (same_side(a_side, b_side))
+    auto aSide = orientation(c, d, a);
+    auto bSide = orientation(c, d, b);
+    if (sameSide(aSide, bSide))
         return {};
     if constexpr (locate)
-        return a_side / (a_side - b_side);
+        return aSide / (aSide - bSide);
     else
         return true;
 }
@@ -661,7 +659,7 @@ requires std::floating_point<DataType>
 
 template <typename DataType>
 auto Polygon<DataType>::directional_sat_intersection(Polygon const& other, Vertex const& direction,
-                                                     bool choose_sign) const -> IntersectResult
+                                                     bool chooseSign) const -> IntersectResult
 requires std::floating_point<DataType>
 {
     if (direction == Vertex{})
@@ -679,10 +677,10 @@ requires std::floating_point<DataType>
             auto dot = direction * axis;
             if (dot != 0) {
                 auto projected = depth / dot;
-                auto distance = choose_sign ? std::abs(projected) : projected;
+                auto distance = chooseSign ? std::abs(projected) : projected;
                 if (distance >= 0 && distance < shortest) {
                     shortest = distance;
-                    separation = choose_sign ? direction * (projected / distance) : direction;
+                    separation = chooseSign ? direction * (projected / distance) : direction;
                 }
             }
         }
@@ -705,7 +703,7 @@ requires std::floating_point<DataType>
 
     std::optional<LineIntersectResult> nearest;
     for (std::size_t i = 0; i < vertices_.size(); ++i) {
-        auto along = polygon_detail::segment_contact<true>(line, side_at(i));
+        auto along = polygon_detail::segment_contact<true>(line, side_at_(i));
         if (along && (!nearest || *along < nearest->along)) {
             nearest = LineIntersectResult{line.eval(*along), *along, i};
             if (*along == 0)
@@ -726,7 +724,7 @@ template <typename DataType>
 bool Polygon<DataType>::intersects_rect(Rect const& rect) const
 requires polygon_coordinate<DataType>
 {
-    auto const corners = rect_vertices(rect.min(), rect.max());
+    auto const corners = rect_vertices_(rect.min(), rect.max());
     return polygon_detail::sat_intersects(std::span{vertices_}, std::span{corners});
 }
 
@@ -737,7 +735,7 @@ requires polygon_coordinate<DataType>
     if (contains(line.min()))
         return true;
     for (std::size_t i = 0; i < vertices_.size(); ++i)
-        if (polygon_detail::segment_contact<false>(line, side_at(i)))
+        if (polygon_detail::segment_contact<false>(line, side_at_(i)))
             return true;
     return false;
 }

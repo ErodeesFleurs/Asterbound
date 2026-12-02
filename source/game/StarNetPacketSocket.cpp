@@ -24,7 +24,7 @@ namespace Star {
 namespace {
 constexpr std::size_t packet_size_limit = 64 * 1024 * 1024;
 // TCP starts with a type byte and signed VLQ length; P2P has a type and bool byte.
-constexpr std::size_t tcp_header_capacity = 1 + max_vlq_bytes;
+constexpr std::size_t tcp_header_capacity = 1 + MAX_VLQ_BYTES;
 constexpr std::size_t p2p_header_size = 2;
 constexpr std::size_t input_buffer_limit = packet_size_limit + tcp_header_capacity;
 
@@ -53,7 +53,7 @@ std::expected<PacketGroup, StarException> encode_packet_group(PacketList::const_
              (grouping != PacketGrouping::TypeAndCompression ||
               (*next)->compression_mode() == group.compression_mode));
 
-    if constexpr (debug_enabled) {
+    if constexpr (DEBUG_ENABLED) {
         // Only legacy batching depends on each group containing data for its packet count.
         if (grouping == PacketGrouping::TypeAndCompression && payload.empty())
             return std::unexpected(StarPacketException("Packet contains no serialized data"));
@@ -223,7 +223,7 @@ LocalPacketSocket::send_packets(List<std::shared_ptr<Packet>> packets) {
         if (!outgoing_pipe->open)
             return {};
 
-        if constexpr (debug_enabled) {
+        if constexpr (DEBUG_ENABLED) {
             // Check serialization without replacing the original packets. The round
             // trip is not bijective: ProtocolResponsePacket::read keys off the
             // compression mode, and using its round-trip result breaks the handshake.

@@ -885,7 +885,7 @@ void measure_image_blend(benchmark::State& state, Star::BlendImageOperation::Ble
         sources[i] = Star::Image(side, side);
         for (std::size_t j = 0; j < sources[i].span().size(); ++j)
             sources[i].span()[j] = static_cast<std::uint8_t>((j * 37 + (i + 1) * 53) % 256);
-        blend.blend_images.push_back(names[i]);
+        blend.blendImages.push_back(names[i]);
     }
     Star::ImageOperation operation = std::move(blend);
     Star::ImageReferenceCallback references = [&](Star::String const& name)

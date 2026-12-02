@@ -502,7 +502,7 @@ std::expected<void, StarException> Statistics::prepare_script(LuaBaseComponent& 
         return result;
     if (auto result = script.set_scripts(scripts); !result)
         return std::unexpected(std::move(result.error()));
-    auto config_callbacks = LuaBindings::makeConfigCallbacks(
+    auto config_callbacks = lua_bindings::makeConfigCallbacks(
         [config](String const& name, Json const& def) { return config.query(name, def); });
     if (!config_callbacks)
         return std::unexpected(std::move(config_callbacks.error()));
