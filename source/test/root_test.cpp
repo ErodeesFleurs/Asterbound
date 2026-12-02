@@ -61,6 +61,9 @@ import star.scripted_animator_lua_bindings;
 import star.drawable;
 import star.image_metadata_database;
 import star.dungeon_generator;
+import star.liquid_types;
+import star.set;
+import star.world_geometry;
 import star.item;
 import star.item_bag;
 import star.item_database;
@@ -512,7 +515,7 @@ TEST(InventorySlotTest, RealLuaSlotConversion) {
 }
 
 const GameTestRegistration dungeon_part_offsets("DungeonPartTest", "OutpostOffsetsMatchOrderedTileEvents", [](GameTest& fixture) {
-  auto definitions = fixture.root().dungeonDefinitions();
+  auto definitions = fixture.root().dungeon_definitions();
   ASSERT_TRUE(definitions) << definitions.error().what();
   auto definition = (*definitions)->get("outpost");
   ASSERT_TRUE(definition) << definition.error().what();
@@ -521,10 +524,10 @@ const GameTestRegistration dungeon_part_offsets("DungeonPartTest", "OutpostOffse
     SCOPED_TRACE(name.utf8());
     List<Vec2I> occupied;
     List<Vec2I> modified;
-    auto visited = part->forEachTile([&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
-      if (tile.usesPlaces())
+    auto visited = part->for_each_tile([&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+      if (tile.uses_places())
         occupied.push_back(pos);
-      if (tile.modifiesPlaces())
+      if (tile.modifies_places())
         modified.push_back(pos);
       return false;
     });
@@ -566,7 +569,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("effect_source_database", root.effect_source_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeonDefinitions()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeon_definitions()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("emoteProcessor", root.emoteProcessor()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("species_database", root.species_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("image_metadata_database", root.image_metadata_database()));
@@ -2430,6 +2433,280 @@ writeIsolationModules(String const& overlay, std::initializer_list<std::pair<Str
   }
   return {};
 }
+
+struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
+  std::expected<void, StarException> mark_region(RectI const&) override { return {}; }
+  std::expected<void, StarException> mark_terrain(PolyF const&) override { return {}; }
+  std::expected<void, StarException> mark_space(PolyF const&) override { return {}; }
+  std::expected<void, StarException> set_foreground_material(Vec2I const& pos, MaterialId material, MaterialHue, MaterialColorVariant) override {
+    foreground[pos] = material;
+    return {};
+  }
+  std::expected<void, StarException> set_background_material(Vec2I const&, MaterialId, MaterialHue, MaterialColorVariant) override { return {}; }
+  std::expected<void, StarException> set_foreground_mod(Vec2I const& pos, ModId mod, MaterialHue) override {
+    foreground_mods[pos] = mod;
+    return {};
+  }
+  std::expected<void, StarException> set_background_mod(Vec2I const&, ModId, MaterialHue) override { return {}; }
+  std::expected<void, StarException> place_object(Vec2I const&, String const&, Star::Direction, Json const&) override { return {}; }
+  std::expected<void, StarException> place_vehicle(Vec2F const&, String const&, Json const&) override { return {}; }
+  std::expected<void, StarException> place_surface_biome_items(Vec2I const& pos) override { biome_items.push_back(pos); return {}; }
+  std::expected<void, StarException> place_biome_tree(Vec2I const&) override { return {}; }
+  std::expected<void, StarException> add_drop(Vec2F const&, ItemDescriptor const&) override { return {}; }
+  std::expected<void, StarException> spawn_npc(Vec2F const&, Json const&) override { return {}; }
+  std::expected<void, StarException> spawn_stagehand(Vec2F const&, Json const&) override { return {}; }
+  std::expected<void, StarException> set_liquid(Vec2I const&, LiquidStore const&) override { return {}; }
+  std::expected<void, StarException> connect_wire_group(List<Vec2I> const&) override { return {}; }
+  std::expected<void, StarException> set_tile_protection(DungeonId, bool) override { return {}; }
+  std::expected<bool, StarException> check_solid(Vec2I const&, TileLayer) override { return true; }
+  std::expected<bool, StarException> check_open(Vec2I const& pos, TileLayer) override { open_checks.push_back(pos); return true; }
+  std::expected<bool, StarException> check_ocean_liquid(Vec2I const&) override { return false; }
+  std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& pos) override {
+    dungeon_checks.push_back(pos);
+    return blocked == pos ? DungeonId(91) : no_dungeon_id;
+  }
+  std::expected<void, StarException> set_dungeon_id_at(Vec2I const& pos, DungeonId id) override { ids[pos] = id; return {}; }
+  std::expected<void, StarException> clear_tile_entities(RectI const&, Set<Vec2I> const&, bool) override { return {}; }
+  WorldGeometry get_world_geometry() const override { return {}; }
+  std::expected<void, StarException> set_player_start(Vec2F const& pos) override { starts.push_back(pos); return {}; }
+
+  std::optional<Vec2I> blocked;
+  List<Vec2I> dungeon_checks;
+  List<Vec2I> open_checks;
+  List<Vec2F> starts;
+  List<Vec2I> biome_items;
+  Map<Vec2I, MaterialId> foreground;
+  Map<Vec2I, ModId> foreground_mods;
+  Map<Vec2I, DungeonId> ids;
+};
+
+template <typename T>
+bool check_dungeon_part_result(GameTest& fixture, std::expected<T, StarException> const& result, std::string_view action,
+    std::source_location location = std::source_location::current()) {
+  if (result) return true;
+  return fixture.check(false, Star::format("{}: {}", action, result.error().what()), location);
+}
+
+const GameTestRegistration dungeon_tmx_paint_plan("DungeonPartTest", "TmxPaintOrderDeferredConstraintsAndOffMapOffsets", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_dungeon_part_result(fixture, directory, "create TMX test directory")) return;
+  auto cleanup = make_scope_exit([&] { check_dungeon_part_result(fixture, File::remove_all(*directory), "remove TMX test directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "tmx-paint-plan");
+  if (!check_dungeon_part_result(fixture, settings, "configure isolated TMX root")) return;
+  auto const overlay = File::relative_to(*directory, "assets");
+  settings->assetDirectories.clear();
+  settings->assetSources = {overlay};
+  auto written = writeIsolationModules(overlay, {
+    {"preload.config", "[]"},
+    {"part-plan.dungeon", R"JSON({
+      "metadata":{"name":"part-plan","species":"human","anchor":["ordered"]},
+      "parts":[
+        {"name":"ordered","rules":[],"def":["tmx",["first.json","second.json"]]},
+        {"name":"invalid","rules":[],"def":["tmx","invalid.json"]},
+        {"name":"offsets","rules":[],"def":["tmx","offsets.json"]},
+        {"name":"always","rules":[],"overrideAllowAlways":true,"def":["tmx","offsets.json"]}
+      ]
+    })JSON"},
+    {"tileset.json", R"JSON({"tilecount":4,"tileproperties":{
+      "0":{"surface":"2","playerstart":"true","dungeonid":"11"},
+      "1":{"worldGenMustContainAir":"true"},
+      "2":{"playerstart":"true","dungeonid":"22","allowOverdrawing":"true"},
+      "3":{"clear":"true","playerstart":"true","dungeonid":"33"}
+    }})JSON"},
+    {"first.json", R"JSON({"width":4,"height":6,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+        {"type":"objectgroup","name":"objects","objects":[
+          {"id":1,"x":8,"y":8,"width":8,"height":8,"properties":{"playerstart":"true"}}]},
+        {"type":"tilelayer","name":"front","x":-1,"y":1,"width":2,"height":1,"data":[1,2]},
+        {"type":"tilelayer","name":"front","x":-1,"y":1,"width":1,"height":1,"data":[3]}
+      ]})JSON"},
+    {"second.json", R"JSON({"width":4,"height":6,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+        {"type":"tilelayer","name":"front","x":-1,"y":1,"width":1,"height":1,"data":[4]}
+      ]})JSON"},
+    {"invalid.json", R"JSON({"width":4,"height":6,"tilewidth":8,"tileheight":8,"tilesets":[],"layers":[
+      {"type":"objectgroup","name":"objects","objects":[
+        {"id":1,"x":8,"y":24,"width":8,"height":8,"properties":{"worldGenMustContainSolid":"true"}},
+        {"id":2,"x":16,"y":24,"width":8,"height":8,"properties":{"worldGenMustContainSolid":"true"}},
+        {"id":3,"x":24,"y":32,"width":8,"height":8,"properties":{"worldGenMustContainAir":"true"}},
+        {"id":4,"x":32,"y":32,"width":8,"height":8,"properties":{"worldGenMustContainAir":"true"}},
+        {"id":5,"x":40,"y":8,"width":8,"height":8,"properties":{"worldGenMustNotContainLiquid":"true"}}
+      ]}]})JSON"},
+    {"offsets.json", R"JSON({"width":4,"height":6,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+      {"type":"tilelayer","name":"front","x":-2,"y":3,"width":1,"height":1,"data":[0]},
+      {"type":"objectgroup","name":"objects","objects":[
+        {"id":1,"x":-8,"y":56,"width":8,"height":8,"properties":{"dungeonid":"11"}},
+        {"id":2,"x":12000000000,"y":24,"width":8,"height":8,"properties":{"dungeonid":"11"}},
+        {"id":3,"x":12000000000,"y":24,"width":8,"height":8,"properties":{"dungeonid":"11"}}
+      ]}]})JSON"},
+    {"bad-local.json", R"JSON({"width":4,"height":6,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+      {"type":"tilelayer","name":"front","x":0,"y":-2147483648,"width":1,"height":1,"data":[0]}
+    ]})JSON"}
+  });
+  if (!check_dungeon_part_result(fixture, written, "write TMX fixture assets")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!check_dungeon_part_result(fixture, root, "create isolated TMX root")) return;
+  auto definitions = (*root)->dungeon_definitions();
+  if (!check_dungeon_part_result(fixture, definitions, "open dungeon definitions")) return;
+  auto definition = (*definitions)->get("part-plan");
+  if (!check_dungeon_part_result(fixture, definition, "load all test parts, including the invalid unselected part")) return;
+  auto const& parts = (*definition)->parts();
+  auto ordered_entry = parts.get("ordered");
+  auto invalid_entry = parts.get("invalid");
+  auto offsets_entry = parts.get("offsets");
+  auto always_entry = parts.get("always");
+  if (!fixture.check(ordered_entry && invalid_entry && offsets_entry && always_entry, "find all four named TMX test parts")) return;
+  auto const& ordered = *ordered_entry->get();
+  auto const& invalid = *invalid_entry->get();
+  auto const& offsets = *offsets_entry->get();
+  auto const& always = *always_entry->get();
+
+  DungeonPartCapture capture;
+  Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+  Vec2I const origin{10, 20}, overlap{9, 24};
+  fixture.check(ordered.placement_level_constraint() == 4, "ordered part uses its brushless air rule for the placement level");
+  fixture.check(ordered.can_place(origin, writer) == true, "allow the ordered TMX part at a valid origin");
+  fixture.check(capture.dungeon_checks == List<Vec2I>{overlap, {10, 24}, overlap, {11, 24}, overlap},
+      "check every tile in reader order, including brushless tiles and duplicates");
+  fixture.check(capture.open_checks == List<Vec2I>{{10, 24}}, "check the brushless tile's open rule");
+  auto painted = ordered.place(origin, Set<Vec2I>{overlap}, writer);
+  if (!check_dungeon_part_result(fixture, painted, "paint the ordered part")) return;
+  fixture.check(capture.starts == List<Vec2F>{{9, 24}, {11, 24}, {9, 24}},
+      "keep layer, object-group and map order with duplicates, skipping the preserved overdraw event");
+  writer.finish_part();
+  if (!check_dungeon_part_result(fixture, writer.flush(), "flush the ordered part")) return;
+  // Clear is from the last map, but precedes the first map's Wall/Mods.
+  fixture.check(capture.foreground[overlap] == biome2_material_id, "run the first map's Wall after the last map's Clear");
+  fixture.check(capture.foreground_mods[overlap] == biome_mod_id, "run Mods after the biome wall is staged");
+  fixture.check(capture.ids[overlap] == 33, "the last map's DungeonId paint wins");
+
+  fixture.check(invalid.anchor_point() == Vec2I(2, 3), "not-liquid raises the level constraint but not the anchor");
+  auto constraint = invalid.placement_level_constraint();
+  if (!fixture.check(!constraint, "report the invalid ground/air constraint only when requested")) return;
+  auto coordinates = Star::format("Ground {} can't be above air {}", Vec2I(1, 4), Vec2I(3, 1));
+  fixture.check(std::string_view(constraint.error().what()).contains(coordinates),
+      constraint.error().what());
+  fixture.check(offsets.anchor_point() == Vec2I(999999999, 6), "the occupied x sum exceeds INT_MAX but its average still fits");
+  fixture.check(offsets.placement_level_constraint() == 6, "the unconstrained placement starts at map height");
+  constexpr auto min = std::numeric_limits<int>::min(), max = std::numeric_limits<int>::max();
+  Vec2I const negative_edge{min + 1, 20};
+  fixture.check(bool(offsets.placement_bounds(negative_edge)), "only the brushless offset underflows");
+  capture.dungeon_checks.clear();
+  fixture.check(!offsets.can_place(negative_edge, writer), "reject the first brushless world coordinate before narrowing");
+  fixture.check(capture.dungeon_checks.empty(), "do not query the facade at the underflowing position");
+
+  Vec2I const positive_edge{max - 10, 20};
+  Vec2I const first_occupied{max - 11, 18};
+  Set<Vec2I> const empty;
+  fixture.check(!offsets.placement_bounds(positive_edge), "reject an overflowing paint offset even when nominal bounds fit");
+  fixture.check(!offsets.place(positive_edge, empty, writer), "reject paint before translating the overflowing positive offset");
+  fixture.check(!offsets.collides_with_places(positive_edge, empty), "report the overflowing collision position if reached");
+  fixture.check(offsets.collides_with_places(positive_edge, Set<Vec2I>{first_occupied}) == true,
+      "preserve the first collision before reaching the overflowing offset");
+  capture.blocked = Vec2I(max - 12, 22);
+  fixture.check(offsets.can_place(positive_edge, writer) == false, "an existing dungeon rejects the part before the overflow");
+  fixture.check(capture.dungeon_checks == List<Vec2I>{*capture.blocked}, "stop after the blocked tile");
+  capture.blocked.reset();
+  fixture.check(!offsets.can_place(positive_edge, writer), "report world coordinate overflow when no earlier tile blocks placement");
+  capture.dungeon_checks.clear();
+  fixture.check(always.can_place(positive_edge, writer) == true, "override allows anchor placement without world checks");
+  fixture.check(capture.dungeon_checks.empty(), "override never queries the facade");
+  fixture.check(always.collides_with_places(positive_edge, empty) == true, "the same override reports connector collisions");
+  fixture.check(!always.place(positive_edge, empty, writer), "override does not bypass coordinate safety when painting");
+
+  auto malformed = Json::parse(R"JSON({"metadata":{"name":"bad-local","species":"human","anchor":["bad"]},
+      "parts":[{"name":"bad","rules":[],"def":["tmx","bad-local.json"]}]})JSON");
+  if (!check_dungeon_part_result(fixture, malformed, "parse definition with an overflowing local TMX coordinate")) return;
+  auto data = malformed->to_object();
+  if (!check_dungeon_part_result(fixture, data, "decode malformed definition object")) return;
+  fixture.check(!DungeonDefinition::create(**root, *data, "/"), "reject a layer origin whose flipped local y overflows");
+});
+
+const GameTestRegistration dungeon_image_paint_plan("DungeonPartTest", "ImagePlanReplaysSeededBrushesAndDefersEmptyRandomError", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_dungeon_part_result(fixture, directory, "create image test directory")) return;
+  auto cleanup = make_scope_exit([&] { check_dungeon_part_result(fixture, File::remove_all(*directory), "remove image test directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "image-paint-plan");
+  if (!check_dungeon_part_result(fixture, settings, "configure isolated image root")) return;
+  auto const overlay = File::relative_to(*directory, "assets");
+  settings->assetDirectories.clear();
+  settings->assetSources = {overlay};
+  if (!check_dungeon_part_result(fixture, writeIsolationModules(overlay, {{"preload.config", "[]"}}), "write isolated preload config")) return;
+  Vec4B const red(255, 0, 0, 255), green(0, 255, 0, 255), blue(0, 0, 255, 255);
+  auto write_image = [&](String const& path, Vec4B first, Vec4B second) -> std::expected<void, StarException> {
+    Image image(2, 1, PixelFormat::RGBA32);
+    if (auto set = image.set(0, 0, first); !set) return set;
+    if (auto set = image.set(1, 0, second); !set) return set;
+    Buffer png;
+    if (auto encoded = image.write_png(fixture.root().logger(), png); !encoded) return encoded;
+    return File::write_file(png.take_data(), File::relative_to(overlay, path));
+  };
+  if (!check_dungeon_part_result(fixture, write_image("first.png", red, green), "write first layer image")) return;
+  if (!check_dungeon_part_result(fixture, write_image("second.png", green, red), "write second layer image")) return;
+  if (!check_dungeon_part_result(fixture, write_image("empty-random.png", blue, red), "write empty random brush image")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!check_dungeon_part_result(fixture, root, "create isolated image root")) return;
+  (*root)->random().seed(781);
+  auto config = Json::parse(R"JSON({
+    "metadata":{"name":"image-plan","species":"human","anchor":["ordered"]},
+    "tiles":[
+      {"value":[255,0,0,255],"brush":[["random",[["playerstart"],["biomeitems"]]]]},
+      {"value":[0,255,0,255],"brush":[]},
+      {"value":[0,0,255,255],"brush":[["random",[]]]}
+    ],
+    "parts":[
+      {"name":"ordered","rules":[],"def":["image",["first.png","second.png"]]},
+      {"name":"empty-random","rules":[],"def":["image","empty-random.png"]}
+    ]
+  })JSON");
+  if (!check_dungeon_part_result(fixture, config, "parse image dungeon definition")) return;
+  auto data = config->to_object();
+  if (!check_dungeon_part_result(fixture, data, "decode image dungeon definition object")) return;
+  auto definition = DungeonDefinition::create(**root, *data, "/");
+  if (!check_dungeon_part_result(fixture, definition, "load image parts before an empty RandomBrush can paint")) return;
+  auto ordered_entry = (*definition)->parts().get("ordered");
+  auto empty_entry = (*definition)->parts().get("empty-random");
+  if (!fixture.check(ordered_entry && empty_entry, "find both named image test parts")) return;
+  auto ordered = ordered_entry->get();
+  auto empty_random = empty_entry->get();
+  definition->reset(); // Keep just the parts and their readers alive.
+
+  using Dungeon::Phase;
+  constexpr std::array phases{Phase::ClearPhase, Phase::WallPhase, Phase::ModsPhase, Phase::ObjectPhase,
+    Phase::BiomeTreesPhase, Phase::BiomeItemsPhase, Phase::WirePhase, Phase::ItemPhase, Phase::NpcPhase, Phase::DungeonIdPhase};
+  for (Vec2I pos : {Vec2I(7, 9), Vec2I(18, 24), Vec2I(29, 35)}) {
+    DungeonPartCapture planned, reference;
+    Dungeon::DungeonGeneratorWriter writer(**root, planned, {}, {});
+    Dungeon::DungeonGeneratorWriter reader_writer(**root, reference, {}, {});
+    if (!check_dungeon_part_result(fixture, ordered->place(pos, {}, writer), "paint all ten phases through the plan")) return;
+    for (auto phase : phases) {
+      auto replayed = ordered->for_each_tile([&](Vec2I offset, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+        auto result = tile.place(pos + offset, phase, reader_writer);
+        if (!result) return std::unexpected(std::move(result.error()));
+        return false;
+      });
+      if (!check_dungeon_part_result(fixture, replayed, "replay every reader tile in this phase")) return;
+    }
+    if (!check_dungeon_part_result(fixture, writer.flush(), "flush the planned image paint")) return;
+    if (!check_dungeon_part_result(fixture, reader_writer.flush(), "flush the reference image paint")) return;
+    fixture.check(planned.starts == reference.starts, "plan and reader replay choose the same ordered spawn positions");
+    fixture.check(planned.biome_items == reference.biome_items, "plan and reader replay choose the same biome item positions");
+    fixture.check(planned.starts.size() + planned.biome_items.size() == 2u, "exactly two nonempty image events are painted");
+  }
+  DungeonPartCapture capture;
+  Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+  for (auto x : {10, std::numeric_limits<int>::max()}) {
+    // The first brush still fails before translating the second tile at x=max.
+    auto error = empty_random->place({x, 20}, {}, writer);
+    if (!fixture.check(!error, "empty RandomBrush fails at paint time")) return;
+    fixture.check(std::string_view(error.error().what()).contains("Random brush has no options"), error.error().what());
+  }
+  fixture.check(capture.starts.empty(), "the brush failure precedes player starts");
+  if (!check_dungeon_part_result(fixture, writer.flush(), "flush any event staged before the brush failure")) return;
+  fixture.check(capture.biome_items.empty(), "the brush failure precedes biome item paint");
+});
 
 class DeliveryTestStatisticsService final : public StatisticsService {
 public:
@@ -5170,7 +5447,7 @@ const GameTestRegistration simultaneousRoots("RootTest", "SimultaneousRoots", []
     WorldServer& world, Vec2I const& position, MaterialId material, bool collides) {
   auto generated = world.generateRegion(RectI::with_size(position - Vec2I(4, 4), Vec2I(9, 9)));
   if (!generated) return std::unexpected(std::move(generated.error()));
-  world.setTileProtectionEnabled(false);
+  world.set_tile_protection_enabled(false);
   auto tile = world.modifyServerTile(position, true);
   if (!tile) return std::unexpected(std::move(tile.error()));
   if (!*tile) return std::unexpected(StarException("Isolation material tile is unavailable"));
@@ -5363,7 +5640,7 @@ const GameTestRegistration monster_damage_sources("RootTest", "MonsterDamageSour
   ASSERT_TRUE(materials) << materials.error().what();
   auto dirt = (*materials)->material_id("dirt");
   ASSERT_TRUE(dirt) << dirt.error().what();
-  (*world)->setTileProtectionEnabled(false);
+  (*world)->set_tile_protection_enabled(false);
   for (int wall_x : {-4, 4}) {
     auto position = origin + Vec2I(wall_x, 0);
     auto tile = (*world)->modifyServerTile(position, true);

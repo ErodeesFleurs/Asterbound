@@ -162,19 +162,19 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
   if (auto written = Star::print(" done\n"); !written)
     return std::unexpected(std::move(written.error()));
 
-  auto dungeonArgument = options.arguments.first();
-  if (!dungeonArgument)
-    return std::unexpected(std::move(dungeonArgument.error()));
-  auto const& dungeon = dungeonArgument->get();
-  auto worldParameters = generateFloatingDungeonWorldParameters(*root, dungeon);
-  if (!worldParameters)
-    return std::unexpected(std::move(worldParameters.error()));
+  auto dungeon_argument = options.arguments.first();
+  if (!dungeon_argument)
+    return std::unexpected(std::move(dungeon_argument.error()));
+  auto const& dungeon = dungeon_argument->get();
+  auto world_parameters = generate_floating_dungeon_world_parameters(*root, dungeon);
+  if (!world_parameters)
+    return std::unexpected(std::move(world_parameters.error()));
   auto world_seed = numeric_option<std::uint64_t>(options, "seed", root->random().next_u64(), EmptyParameterList::Reject);
   if (!world_seed)
     return std::unexpected(std::move(world_seed.error()));
-  auto worldTemplate = WorldTemplate::create(*root, *worldParameters, SkyParameters(), *world_seed);
-  if (!worldTemplate)
-    return std::unexpected(std::move(worldTemplate.error()));
+  auto world_template = WorldTemplate::create(*root, *world_parameters, SkyParameters(), *world_seed);
+  if (!world_template)
+    return std::unexpected(std::move(world_template.error()));
 
   auto configuration = root->configuration();
   if (!configuration)
@@ -215,7 +215,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto storage = File::ephemeral_file(root->random());
     if (!storage)
       return std::unexpected(std::move(storage.error()));
-    auto server = WorldServer::create(*root, *worldTemplate, *storage);
+    auto server = WorldServer::create(*root, *world_template, *storage);
     if (!server)
       return std::unexpected(std::move(server.error()));
     auto& worldServer = **server;

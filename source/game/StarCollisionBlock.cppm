@@ -78,7 +78,7 @@ inline constexpr auto CollisionKindNames =
                                                                              {CollisionKind::Block, "Block"}}));
 
 bool isColliding(CollisionKind kind, CollisionSet const& collisionSet);
-bool isSolidColliding(CollisionKind kind);
+bool is_solid_colliding(CollisionKind kind);
 
 // Returns the highest priority collision kind, where Block > Slippery >
 // Dynamic > Platform > None > Null
@@ -122,7 +122,7 @@ inline bool isColliding(CollisionKind kind, CollisionSet const& collisionSet) {
   return collisionSet.contains(kind);
 }
 
-inline bool isSolidColliding(CollisionKind kind) {
+inline bool is_solid_colliding(CollisionKind kind) {
   return isColliding(kind, DefaultCollisionSet);
 }
 
@@ -151,7 +151,7 @@ export namespace Star {
   using ::Star::TileCollisionOverrideNames;
   using ::Star::CollisionKindNames;
   using ::Star::isColliding;
-  using ::Star::isSolidColliding;
+  using ::Star::is_solid_colliding;
   using ::Star::maxCollision;
   using ::Star::CollisionBlock;
 }

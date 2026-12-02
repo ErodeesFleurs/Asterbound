@@ -44,34 +44,34 @@ export namespace Star::Dungeon {
 class ImageTileset;
 
 class ImagePartReader : public PartReader {
-  Root& m_root;
+  Root& root_;
 public:
   ImagePartReader(Root& root, std::shared_ptr<ImageTileset const> tileset)
-      : m_root(root), m_tileset(std::move(tileset)) {}
+      : root_(root), tileset_(std::move(tileset)) {}
 
-  [[nodiscard]] std::expected<void, StarException> readAsset(String const& asset) override;
+  [[nodiscard]] std::expected<void, StarException> read_asset(String const& asset) override;
   Vec2U size() const override;
 
-  [[nodiscard]] std::expected<void, StarException> forEachTile(TileCallback const& callback) const override;
-  [[nodiscard]] std::expected<void, StarException> forEachTileAt(Vec2I pos,
-                                                                 TileCallback const& callback) const override;
+  [[nodiscard]] std::expected<void, StarException> for_each_tile(TileCallback const& callback) const override;
+  [[nodiscard]] std::expected<void, StarException> for_each_tile_at(Vec2I pos,
+                                                                    TileCallback const& callback) const override;
 
 private:
-  List<std::pair<String, std::shared_ptr<Image const>>> m_images;
-  std::shared_ptr<ImageTileset const> m_tileset;
+  List<std::pair<String, std::shared_ptr<Image const>>> images_;
+  std::shared_ptr<ImageTileset const> tileset_;
 };
 
 class ImageTileset {
 public:
   [[nodiscard]] static std::expected<std::shared_ptr<ImageTileset>, StarException> create(Root& root, Json const& tileset);
 
-  [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Tile const>>, StarException> getTile(Vec4B color) const;
+  [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Tile const>>, StarException> get_tile(Vec4B color) const;
 
 private:
   ImageTileset() = default;
-  unsigned colorAsInt(Vec4B color) const;
+  unsigned color_as_int(Vec4B color) const;
 
-  Map<unsigned, Tile> m_tiles;
+  Map<unsigned, Tile> tiles_;
 };
 
 }
@@ -80,29 +80,32 @@ namespace Star {
 
 namespace Dungeon {
 
-  [[nodiscard]] std::expected<void, StarException> ImagePartReader::readAsset(String const& asset) {
-    auto assets = m_root.assets();
+  [[nodiscard]] std::expected<void, StarException> ImagePartReader::read_asset(String const& asset) {
+    auto assets = root_.assets();
     if (!assets) return std::unexpected(std::move(assets.error()));
     auto image = (*assets)->image(asset);
     if (!image) return std::unexpected(std::move(image.error()));
-    m_images.push_back(std::make_pair(asset, std::move(*image)));
+    constexpr auto max_size = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1;
+    if ((*image)->width() > max_size || (*image)->height() > max_size)
+      return std::unexpected(DungeonException("Dungeon image tiles are outside the coordinate range"));
+    images_.push_back(std::make_pair(asset, std::move(*image)));
     return {};
   }
 
   Vec2U ImagePartReader::size() const {
-    if (m_images.empty())
+    if (images_.empty())
       return Vec2U{0, 0};
-    return m_images[0].second->size();
+    return images_[0].second->size();
   }
 
-  [[nodiscard]] std::expected<void, StarException> ImagePartReader::forEachTile(TileCallback const& callback) const {
-    for (auto const& entry : m_images) {
+  [[nodiscard]] std::expected<void, StarException> ImagePartReader::for_each_tile(TileCallback const& callback) const {
+    for (auto const& entry : images_) {
       auto const& image = entry.second;
       for (std::size_t y = 0; y < image->height(); y++) {
         for (std::size_t x = 0; x < image->width(); x++) {
           auto color = image->get(x, y);
           if (!color) return std::unexpected(std::move(color.error()));
-          auto tile = m_tileset->getTile(*color);
+          auto tile = tileset_->get_tile(*color);
           if (!tile) return std::unexpected(std::move(tile.error()));
           if (!*tile)
             return std::unexpected(StarException::format("Dungeon image {} uses unknown tile color: #{:02x}{:02x}{:02x}{:02x}",
@@ -117,11 +120,11 @@ namespace Dungeon {
     return {};
   }
 
-  [[nodiscard]] std::expected<void, StarException> ImagePartReader::forEachTileAt(Vec2I pos, TileCallback const& callback) const {
-    for (auto const& entry : m_images) {
+  [[nodiscard]] std::expected<void, StarException> ImagePartReader::for_each_tile_at(Vec2I pos, TileCallback const& callback) const {
+    for (auto const& entry : images_) {
       auto color = entry.second->get(pos.x(), pos.y());
       if (!color) return std::unexpected(std::move(color.error()));
-      auto tile = m_tileset->getTile(*color);
+      auto tile = tileset_->get_tile(*color);
       if (!tile) return std::unexpected(std::move(tile.error()));
       if (!*tile)
         return std::unexpected(StarException::format("Dungeon image {} uses unknown tile color: #{:02x}{:02x}{:02x}{:02x}",
@@ -134,51 +137,51 @@ namespace Dungeon {
     return {};
   }
 
-  String connectorColorValue(Vec4B const& color) {
+  String connector_color_value(Vec4B const& color) {
     return Star::format("{},{},{},{}", color[0], color[1], color[2], color[3]);
   }
 
-  [[nodiscard]] std::expected<Tile, StarException> variantMapToTile(Root& root, JsonObject const& tile) {
+  [[nodiscard]] std::expected<Tile, StarException> variant_map_to_tile(Root& root, JsonObject const& tile) {
     Tile result;
     if (auto brush = tile.maybe("brush")) {
-      auto brushes = Brush::readBrushes(root, *brush);
+      auto brushes = Brush::read_brushes(root, *brush);
       if (!brushes) return std::unexpected(std::move(brushes.error()));
       result.brushes = std::move(*brushes);
     }
     if (auto rule = tile.maybe("rules")) {
-      auto rules = Rule::readRules(root, *rule);
+      auto rules = Rule::read_rules(root, *rule);
       if (!rules) return std::unexpected(std::move(rules.error()));
       result.rules = std::move(*rules);
     }
-    if (auto connectorDef = tile.maybe("connector")) {
-      auto enabled = connectorDef->to_bool();
+    if (auto connector_def = tile.maybe("connector")) {
+      auto enabled = connector_def->to_bool();
       if (!enabled) return std::unexpected(std::move(enabled.error()));
       if (*enabled) {
         TileConnector connector;
-        connector.forwardOnly = false;
+        connector.forward_only = false;
         if (auto forward = tile.maybe("connectForwardOnly")) {
           auto value = forward->to_bool();
           if (!value) return std::unexpected(std::move(value.error()));
-          connector.forwardOnly = *value;
+          connector.forward_only = *value;
         }
         auto value = tile.get("value");
         if (!value) return std::unexpected(std::move(value.error()));
-        Json connectorValue = value->get();
-        if (auto customValue = tile.maybe("connector-value"))
-          connectorValue = *customValue;
-        if (connectorValue.is_type(Json::Type::String)) {
-          auto text = connectorValue.to_string();
+        Json connector_value = value->get();
+        if (auto custom_value = tile.maybe("connector-value"))
+          connector_value = *custom_value;
+        if (connector_value.is_type(Json::Type::String)) {
+          auto text = connector_value.to_string();
           if (!text) return std::unexpected(std::move(text.error()));
           connector.value = std::move(*text);
         } else {
-          auto color = json_to_vec4b(connectorValue);
+          auto color = json_to_vec4b(connector_value);
           if (!color) return std::unexpected(std::move(color.error()));
-          connector.value = connectorColorValue(*color);
+          connector.value = connector_color_value(*color);
         }
         if (auto direction = tile.maybe("direction")) {
           auto text = direction->to_string();
           if (!text) return std::unexpected(std::move(text.error()));
-          auto parsed = enum_value<DungeonDirectionNames>(*text);
+          auto parsed = enum_value<dungeon_direction_names>(*text);
           if (!parsed) return std::unexpected(std::move(parsed.error()));
           connector.direction = *parsed;
         }
@@ -199,24 +202,24 @@ namespace Dungeon {
       if (!color) return std::unexpected(std::move(color.error()));
       auto object = definition.to_object();
       if (!object) return std::unexpected(std::move(object.error()));
-      auto tile = variantMapToTile(root, *object);
+      auto tile = variant_map_to_tile(root, *object);
       if (!tile) return std::unexpected(std::move(tile.error()));
-      result->m_tiles.insert(result->colorAsInt(*color), std::move(*tile));
+      result->tiles_.insert(result->color_as_int(*color), std::move(*tile));
     }
     return result;
   }
 
-  [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Tile const>>, StarException> ImageTileset::getTile(Vec4B color) const {
+  [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Tile const>>, StarException> ImageTileset::get_tile(Vec4B color) const {
     if (color[3] == 0)
       color = Vec4B(255, 255, 255, 0);
     if (color[3] != 255)
       return std::nullopt;
-    auto tile = m_tiles.get(colorAsInt(color));
+    auto tile = tiles_.get(color_as_int(color));
     if (!tile) return std::unexpected(std::move(tile.error()));
     return std::optional{*tile};
   }
 
-  unsigned ImageTileset::colorAsInt(Vec4B color) const {
+  unsigned ImageTileset::color_as_int(Vec4B color) const {
     if ((color[3] != 0) && (color[3] != 255)) {
       if constexpr (Star::debug_enabled) {
         Star::star_assert_failed((false));

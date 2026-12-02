@@ -405,11 +405,11 @@ std::expected<List<std::pair<String, String>>, StarException> CelestialGraphics:
     auto horizons = (*assets)->json("/celestial.config:floatingDungeonHorizons");
     if (!horizons)
       return std::unexpected(std::move(horizons.error()));
-    auto contains = horizons->contains(dungeon->primaryDungeon);
+    auto contains = horizons->contains(dungeon->primary_dungeon);
     if (!contains)
       return std::unexpected(std::move(contains.error()));
     if (*contains) {
-      auto image = horizons->get(dungeon->primaryDungeon)
+      auto image = horizons->get(dungeon->primary_dungeon)
           .and_then([](Json const& value) { return value.to_string(); }).and_then(get_lr);
       if (!image)
         return std::unexpected(std::move(image.error()));

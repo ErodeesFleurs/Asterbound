@@ -245,7 +245,7 @@ namespace LuaBindings {
     [[nodiscard]] std::expected<bool, StarException> isVisibleToPlayer(WorldServer& world, RectF const& arg1);
     [[nodiscard]] std::expected<bool, StarException> loadRegion(WorldServer& world, RectF const& arg1);
     [[nodiscard]] std::expected<bool, StarException> regionActive(WorldServer& world, RectF const& arg1);
-    [[nodiscard]] std::expected<void, StarException> setTileProtection(WorldServer& world, DungeonId arg1, bool arg2);
+    [[nodiscard]] std::expected<void, StarException> set_tile_protection(WorldServer& world, DungeonId arg1, bool arg2);
     [[nodiscard]] std::expected<bool, StarException> isPlayerModified(WorldServer& world, RectI const& region);
     [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException> forceDestroyLiquid(WorldServer& world, Vec2F const& position);
     [[nodiscard]] std::expected<EntityId, StarException> loadUniqueEntity(WorldServer& world, String const& uniqueId);
@@ -921,8 +921,8 @@ namespace LuaBindings {
 
     if (auto result = callbacks.register_callback("dungeonId",
                                                  [&world](Vec2I position) -> std::expected<DungeonId, StarException> {
-                                                   if (auto serverWorld = as_ref<WorldServer>(world)) {
-                                                     return serverWorld->get().dungeonId(position);
+                                                   if (auto server_world = as_ref<WorldServer>(world)) {
+                                                     return server_world->get().dungeon_id(position);
                                                    } else {
                                                      auto clientWorld = convert_ref<WorldClient>(world);
                                                      if (!clientWorld)
@@ -1087,7 +1087,7 @@ namespace LuaBindings {
       if (auto result = callbacks.register_callback_with_signature<void, DungeonId, bool>(
             "setTileProtection",
             [serverWorld](DungeonId dungeon, bool protect) {
-              return ServerWorldCallbacks::setTileProtection(serverWorld->get(), dungeon, protect);
+              return ServerWorldCallbacks::set_tile_protection(serverWorld->get(), dungeon, protect);
             });
           !result)
         return std::unexpected(std::move(result.error()));
@@ -1205,12 +1205,12 @@ namespace LuaBindings {
         return std::unexpected(std::move(result.error()));
       if (auto result = callbacks.register_callback("universeFlagSet", [serverWorld](String const& flagName) { return serverWorld->get().universeSettings()->flags().contains(flagName); }); !result)
         return std::unexpected(std::move(result.error()));
-      if (auto result = callbacks.register_callback("placeDungeon", [serverWorld](String dungeonName, Vec2I position, std::optional<DungeonId> dungeonId) -> std::expected<bool, StarException> {
-        return serverWorld->get().placeDungeon(dungeonName, position, dungeonId);
+      if (auto result = callbacks.register_callback("placeDungeon", [serverWorld](String dungeon_name, Vec2I position, std::optional<DungeonId> dungeon_id) -> std::expected<bool, StarException> {
+        return serverWorld->get().place_dungeon(dungeon_name, position, dungeon_id);
       }); !result)
         return std::unexpected(std::move(result.error()));
-      if (auto result = callbacks.register_callback("tryPlaceDungeon", [serverWorld](String dungeonName, Vec2I position, std::optional<DungeonId> dungeonId) -> std::expected<bool, StarException> {
-        return serverWorld->get().placeDungeon(dungeonName, position, dungeonId, false);
+      if (auto result = callbacks.register_callback("tryPlaceDungeon", [serverWorld](String dungeon_name, Vec2I position, std::optional<DungeonId> dungeon_id) -> std::expected<bool, StarException> {
+        return serverWorld->get().place_dungeon(dungeon_name, position, dungeon_id, false);
       }); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1242,18 +1242,18 @@ namespace LuaBindings {
         }); !result)
         return std::unexpected(std::move(result.error()));
 
-      if (auto result = callbacks.register_callback("setDungeonGravity", [serverWorld](DungeonId dungeonId, std::optional<float> gravity) {
-          return serverWorld->get().setDungeonGravity(dungeonId, gravity);
+      if (auto result = callbacks.register_callback("setDungeonGravity", [serverWorld](DungeonId dungeon_id, std::optional<float> gravity) {
+          return serverWorld->get().set_dungeon_gravity(dungeon_id, gravity);
         }); !result)
         return std::unexpected(std::move(result.error()));
 
-      if (auto result = callbacks.register_callback("setDungeonBreathable", [serverWorld](DungeonId dungeonId, std::optional<bool> breathable) {
-          return serverWorld->get().setDungeonBreathable(dungeonId, breathable);
+      if (auto result = callbacks.register_callback("setDungeonBreathable", [serverWorld](DungeonId dungeon_id, std::optional<bool> breathable) {
+          return serverWorld->get().set_dungeon_breathable(dungeon_id, breathable);
         }); !result)
         return std::unexpected(std::move(result.error()));
 
-      if (auto result = callbacks.register_callback("setDungeonId", [serverWorld](RectI tileRegion, DungeonId dungeonId) {
-          return serverWorld->get().setDungeonId(tileRegion, dungeonId);
+      if (auto result = callbacks.register_callback("setDungeonId", [serverWorld](RectI tile_region, DungeonId dungeon_id) {
+          return serverWorld->get().set_dungeon_id(tile_region, dungeon_id);
         }); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -2878,10 +2878,10 @@ namespace LuaBindings {
     return world.regionActive(RectI::integral(arg1));
   }
 
-  std::expected<void, StarException> ServerWorldCallbacks::setTileProtection(WorldServer& world, DungeonId arg1, bool arg2) {
-    DungeonId dungeonId = arg1;
-    bool isProtected = arg2;
-    return world.setTileProtection(dungeonId, isProtected);
+  std::expected<void, StarException> ServerWorldCallbacks::set_tile_protection(WorldServer& world, DungeonId arg1, bool arg2) {
+    DungeonId dungeon_id = arg1;
+    bool is_protected = arg2;
+    return world.set_tile_protection(dungeon_id, is_protected);
   }
 
   std::expected<bool, StarException> ServerWorldCallbacks::isPlayerModified(WorldServer& world, RectI const& region) {

@@ -104,7 +104,7 @@ public:
 
   [[nodiscard]] static std::expected<WorldLayout, StarException> buildTerrestrialLayout(Root& root, TerrestrialWorldParameters const& terrestrialParameters, std::uint64_t seed);
   [[nodiscard]] static std::expected<WorldLayout, StarException> buildAsteroidsLayout(Root& root, AsteroidsWorldParameters const& asteroidParameters, std::uint64_t seed);
-  [[nodiscard]] static std::expected<WorldLayout, StarException> buildFloatingDungeonLayout(Root& root, FloatingDungeonWorldParameters const& floatingDungeonParameters, std::uint64_t seed);
+  [[nodiscard]] static std::expected<WorldLayout, StarException> build_floating_dungeon_layout(Root& root, FloatingDungeonWorldParameters const& floating_dungeon_parameters, std::uint64_t seed);
 
   WorldLayout(Root& root);
   [[nodiscard]] static std::expected<std::shared_ptr<WorldLayout>, StarException> create(Root& root, Json const& store);

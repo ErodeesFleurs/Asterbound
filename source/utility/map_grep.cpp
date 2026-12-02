@@ -26,22 +26,22 @@ struct SearchParameters {
   MatchCriteria criteria;
 };
 using MatchReporter = std::function<std::expected<void, StarException>(String const&, Vec2I const&)>;
-String const MapFilenameSuffix = ".json";
+String const map_filename_suffix = ".json";
 
 [[nodiscard]]
-std::expected<std::optional<String>, StarException> matchTile(SearchParameters const& search, Tiled::Tile const& tile) {
+std::expected<std::optional<String>, StarException> match_tile(SearchParameters const& search, Tiled::Tile const& tile) {
   auto const& properties = tile.properties;
   if (std::holds_alternative<TileName>(search.criteria)) {
-    auto const& namePattern = std::get<TileName>(search.criteria);
-    auto tileName = properties.opt<String>("//name");
-    if (!tileName)
-      return std::unexpected(std::move(tileName.error()));
-    if (*tileName) {
-      auto matches = (**tileName).regex_match(namePattern);
+    auto const& name_pattern = std::get<TileName>(search.criteria);
+    auto tile_name = properties.opt<String>("//name");
+    if (!tile_name)
+      return std::unexpected(std::move(tile_name.error()));
+    if (*tile_name) {
+      auto matches = (**tile_name).regex_match(name_pattern);
       if (!matches)
         return std::unexpected(std::move(matches.error()));
       if (*matches)
-        return std::move(*tileName);
+        return std::move(*tile_name);
     }
   } else if (std::holds_alternative<TileProperty>(search.criteria)) {
     auto const& property = std::get<TileProperty>(search.criteria);
@@ -64,9 +64,9 @@ std::expected<std::optional<String>, StarException> matchTile(SearchParameters c
 }
 
 [[nodiscard]]
-std::expected<void, StarException> grepTileLayer(SearchParameters const& search, TMXMap const& map, TMXTileLayer const& tileLayer, MatchReporter const& callback) {
-  auto visited = tileLayer.forEachTile(map, [&](Vec2I pos, Tile const& tile) -> std::expected<bool, StarException> {
-    auto name = matchTile(search, static_cast<Tiled::Tile const&>(tile));
+std::expected<void, StarException> grep_tile_layer(SearchParameters const& search, TmxMap const& map, TmxTileLayer const& tile_layer, MatchReporter const& callback) {
+  auto visited = tile_layer.for_each_tile(map, [&](Vec2I pos, Tile const& tile) -> std::expected<bool, StarException> {
+    auto name = match_tile(search, static_cast<Tiled::Tile const&>(tile));
     if (!name)
       return std::unexpected(std::move(name.error()));
     if (*name) {
@@ -82,9 +82,9 @@ std::expected<void, StarException> grepTileLayer(SearchParameters const& search,
 }
 
 [[nodiscard]]
-std::expected<void, StarException> grepObjectGroup(SearchParameters const& search, TMXObjectGroup const& group, MatchReporter const& callback) {
+std::expected<void, StarException> grep_object_group(SearchParameters const& search, TmxObjectGroup const& group, MatchReporter const& callback) {
   for (auto const& object : group.objects()) {
-    auto name = matchTile(search, object->tile());
+    auto name = match_tile(search, object->tile());
     if (!name)
       return std::unexpected(std::move(name.error()));
     if (*name) {
@@ -97,25 +97,25 @@ std::expected<void, StarException> grepObjectGroup(SearchParameters const& searc
 }
 
 [[nodiscard]]
-std::expected<void, StarException> grepMap(Root& root, SearchParameters const& search, String const& file) {
+std::expected<void, StarException> grep_map(Root& root, SearchParameters const& search, String const& file) {
   auto contents = File::read_file_string(file);
   if (!contents)
     return std::unexpected(std::move(contents.error()));
   auto json = Json::parse_json(*contents);
   if (!json)
     return std::unexpected(std::move(json.error()));
-  auto map = TMXMap::create(root, *json);
+  auto map = TmxMap::create(root, *json);
   if (!map)
     return std::unexpected(std::move(map.error()));
-  for (auto const& layer : (*map)->tileLayers()) {
-    auto searched = grepTileLayer(search, **map, *layer, [&](String const& name, Vec2I const& pos) {
+  for (auto const& layer : (*map)->tile_layers()) {
+    auto searched = grep_tile_layer(search, **map, *layer, [&](String const& name, Vec2I const& pos) {
       return Star::print("{}: {}: {} @ {}\n", file, layer->name(), name, pos);
     });
     if (!searched)
       return std::unexpected(std::move(searched.error()));
   }
-  for (auto const& group : (*map)->objectGroups()) {
-    auto searched = grepObjectGroup(search, *group, [&](String const& name, Vec2I const& pos) {
+  for (auto const& group : (*map)->object_groups()) {
+    auto searched = grep_object_group(search, *group, [&](String const& name, Vec2I const& pos) {
       return Star::print("{}: {}: {} @ {}\n", file, group->name(), name, pos);
     });
     if (!searched)
@@ -125,7 +125,7 @@ std::expected<void, StarException> grepMap(Root& root, SearchParameters const& s
 }
 
 [[nodiscard]]
-std::expected<void, StarException> grepDirectory(Root& root, SearchParameters const& search, String const& directory) {
+std::expected<void, StarException> grep_directory(Root& root, SearchParameters const& search, String const& directory) {
   auto entries = File::directory_entries(directory);
   if (!entries)
     return std::unexpected(std::move(entries.error()));
@@ -144,15 +144,15 @@ std::expected<void, StarException> grepDirectory(Root& root, SearchParameters co
       }
     }
     if (entry.second) {
-      auto searched = grepDirectory(root, search, path);
+      auto searched = grep_directory(root, search, path);
       if (!searched)
         return std::unexpected(std::move(searched.error()));
     } else {
-      auto matches = entry.first.ends_with(MapFilenameSuffix);
+      auto matches = entry.first.ends_with(map_filename_suffix);
       if (!matches)
         return std::unexpected(std::move(matches.error()));
       if (*matches) {
-        auto searched = grepMap(root, search, path);
+        auto searched = grep_map(root, search, path);
         if (!searched)
           return std::unexpected(std::move(searched.error()));
       }
@@ -162,22 +162,22 @@ std::expected<void, StarException> grepDirectory(Root& root, SearchParameters co
 }
 
 [[nodiscard]]
-std::expected<void, StarException> grepPath(Root& root, SearchParameters const& search, String const& path) {
+std::expected<void, StarException> grep_path(Root& root, SearchParameters const& search, String const& path) {
   auto file = File::is_regular_file(path);
   if (!file)
     return std::unexpected(std::move(file.error()));
   if (*file)
-    return grepMap(root, search, path);
+    return grep_map(root, search, path);
   auto directory = File::is_directory(path);
   if (!directory)
     return std::unexpected(std::move(directory.error()));
   if (*directory)
-    return grepDirectory(root, search, path);
+    return grep_directory(root, search, path);
   return {};
 }
 
 [[nodiscard]]
-std::expected<MatchCriteria, StarException> parseMatchCriteria(String const& text) {
+std::expected<MatchCriteria, StarException> parse_match_criteria(String const& text) {
   auto property = text.contains("=");
   if (!property)
     return std::unexpected(std::move(property.error()));
@@ -192,9 +192,9 @@ std::expected<MatchCriteria, StarException> parseMatchCriteria(String const& tex
 
 int main(int argc, char* argv[]) {
   auto run = [&]() -> std::expected<int, StarException> {
-    auto nativeRuntime = NativeRuntime::create();
-    if (!nativeRuntime)
-      return std::unexpected(std::move(nativeRuntime.error()));
+    auto native_runtime = NativeRuntime::create();
+    if (!native_runtime)
+      return std::unexpected(std::move(native_runtime.error()));
     auto root_loader = RootLoader::create({{}, {}, {}, LogLevel::Warn, false, {}});
     if (!root_loader)
       return std::unexpected(std::move(root_loader.error()));
@@ -205,12 +205,12 @@ int main(int argc, char* argv[]) {
     if (!initialized)
       return std::unexpected(std::move(initialized.error()));
     auto const& files = initialized->second.arguments;
-    auto criteria = parseMatchCriteria(files[0]);
+    auto criteria = parse_match_criteria(files[0]);
     if (!criteria)
       return std::unexpected(std::move(criteria.error()));
     SearchParameters search{std::move(*criteria)};
     for (std::size_t i = 1; i < files.size(); ++i) {
-      auto searched = grepPath(*initialized->first, search, files[i]);
+      auto searched = grep_path(*initialized->first, search, files[i]);
       if (!searched)
         return std::unexpected(std::move(searched.error()));
     }

@@ -544,7 +544,7 @@ namespace {
   // Hashes one tile together with its position.  The per sample hashes are
   // combined order independently, so that two worlds can be compared without
   // serialising all of them.
-  [[nodiscard]] std::expected<std::uint64_t, StarException> tileHash(Vec2I position, ServerTile const& tile) {
+  [[nodiscard]] std::expected<std::uint64_t, StarException> tile_hash(Vec2I position, ServerTile const& tile) {
     DataStreamBuffer buffer;
     auto positionWritten = buffer.write(position);
     if (!positionWritten)
@@ -561,14 +561,14 @@ namespace {
 
   // Samples a fixed grid around the surface of a world.  Reading a tile
   // generates the sector it is in, so only the sampled sectors are generated.
-  [[nodiscard]] std::expected<std::uint64_t, StarException> sampleWorld(WorldServer& world, float surfaceLevel) {
+  [[nodiscard]] std::expected<std::uint64_t, StarException> sample_world(WorldServer& world, float surface_level) {
     std::uint64_t hash = 0;
     for (int x : {0, 128, 256, 384, 512, 640, 768, 896}) {
-      for (int y = (int)surfaceLevel - 1280; y <= (int)surfaceLevel + 512; y += 128) {
+      for (int y = (int)surface_level - 1280; y <= (int)surface_level + 512; y += 128) {
         auto tile = world.getServerTile(Vec2I(x, y));
         if (!tile)
           return std::unexpected(std::move(tile.error()));
-        auto sample = tileHash(Vec2I(x, y), tile->get());
+        auto sample = tile_hash(Vec2I(x, y), tile->get());
         if (!sample)
           return std::unexpected(std::move(sample.error()));
         hash ^= *sample;
@@ -881,15 +881,15 @@ const GameTestRegistration compact_candidates_retain_names(
 // This configured asset/math-profile baseline catches unintended world changes.
 // Independently constructed worlds must also agree. Update the fixed hash only
 // for an intentional generation contract change, not to hide nondeterminism.
-const GameTestRegistration fixedCoordinateGenerationIsDeterministic(
+const GameTestRegistration fixed_coordinate_generation_is_deterministic(
   "WorldSnapshot", "FixedCoordinateGenerationIsDeterministic", [](GameTest& fixture) {
-    auto storagePath = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(storagePath) << storagePath.error().what();
-    auto finallyGuard = make_scope_exit([&storagePath]() { EXPECT_TRUE(File::remove_all(*storagePath)); });
+    auto storage_path = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(storage_path) << storage_path.error().what();
+    auto finally_guard = make_scope_exit([&storage_path]() { EXPECT_TRUE(File::remove_all(*storage_path)); });
     auto celestial_database =
-      CelestialMasterDatabase::create(fixture.root(), File::relative_to(*storagePath, "universe.chunks"));
+      CelestialMasterDatabase::create(fixture.root(), File::relative_to(*storage_path, "universe.chunks"));
     ASSERT_TRUE(celestial_database) << celestial_database.error().what();
-    auto closeDatabase = make_scope_exit([&]() { EXPECT_TRUE((*celestial_database)->close()); });
+    auto close_database = make_scope_exit([&]() { EXPECT_TRUE((*celestial_database)->close()); });
 
     // Find a real planet: the celestial generator places systems sparsely, and a
     // hand picked coordinate is most likely empty.
@@ -914,36 +914,36 @@ const GameTestRegistration fixedCoordinateGenerationIsDeterministic(
     ASSERT_TRUE(coordinate.has_value()) << "no planetary body found in the scanned region";
     // A separate template for the surface level: a template handed to a WorldServer
     // is modified by world generation.
-    auto surfaceTemplate = WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
-    ASSERT_TRUE(surfaceTemplate) << surfaceTemplate.error().what();
-    auto surfaceLevel = (*surfaceTemplate)->surfaceLevel();
+    auto surface_template = WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
+    ASSERT_TRUE(surface_template) << surface_template.error().what();
+    auto surface_level = (*surface_template)->surfaceLevel();
 
-    auto makeWorld = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
-      auto worldTemplate = WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
-      if (!worldTemplate)
-        return std::unexpected(std::move(worldTemplate.error()));
+    auto make_world = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
+      auto world_template = WorldTemplate::create(fixture.root(), *coordinate, *celestial_database);
+      if (!world_template)
+        return std::unexpected(std::move(world_template.error()));
       auto storage = File::ephemeral_file(fixture.root().random());
       if (!storage)
         return std::unexpected(std::move(storage.error()));
-      return WorldServer::create(fixture.root(), *worldTemplate, *storage);
+      return WorldServer::create(fixture.root(), *world_template, *storage);
     };
-    auto firstWorld = makeWorld();
-    ASSERT_TRUE(firstWorld) << firstWorld.error().what();
-    auto closeFirst = make_scope_exit([&]() { EXPECT_TRUE((*firstWorld)->close()); });
-    auto secondWorld = makeWorld();
-    ASSERT_TRUE(secondWorld) << secondWorld.error().what();
-    auto closeSecond = make_scope_exit([&]() { EXPECT_TRUE((*secondWorld)->close()); });
+    auto first_world = make_world();
+    ASSERT_TRUE(first_world) << first_world.error().what();
+    auto close_first = make_scope_exit([&]() { EXPECT_TRUE((*first_world)->close()); });
+    auto second_world = make_world();
+    ASSERT_TRUE(second_world) << second_world.error().what();
+    auto close_second = make_scope_exit([&]() { EXPECT_TRUE((*second_world)->close()); });
 
-    auto firstHash = sampleWorld(**firstWorld, surfaceLevel);
-    ASSERT_TRUE(firstHash) << firstHash.error().what();
-    auto secondHash = sampleWorld(**secondWorld, surfaceLevel);
-    ASSERT_TRUE(secondHash) << secondHash.error().what();
-    auto reported = Star::print(*stderr, "WorldSnapshot: {} hashes to 0x{:x}\n", coordinate->id(), *firstHash);
+    auto first_hash = sample_world(**first_world, surface_level);
+    ASSERT_TRUE(first_hash) << first_hash.error().what();
+    auto second_hash = sample_world(**second_world, surface_level);
+    ASSERT_TRUE(second_hash) << second_hash.error().what();
+    auto reported = Star::print(*stderr, "WorldSnapshot: {} hashes to 0x{:x}\n", coordinate->id(), *first_hash);
     ASSERT_TRUE(reported) << reported.error().what();
 
-    EXPECT_EQ(*firstHash, *secondHash);
+    EXPECT_EQ(*first_hash, *second_hash);
     // Bounded WeightedPool selection intentionally changes old dungeon choices.
-    EXPECT_EQ(*firstHash, 0xc45d53a5d2740da5ull) << "update the expected hash (printed above)";
+    EXPECT_EQ(*first_hash, 0xc45d53a5d2740da5ull) << "update the expected hash (printed above)";
   });
 
 const GameTestRegistration shipWorldIsDeterministic("WorldSnapshot", "ShipWorldIsDeterministic", [](GameTest& fixture) {
@@ -998,12 +998,12 @@ const GameTestRegistration shipWorldIsDeterministic("WorldSnapshot", "ShipWorldI
       Vec2I position = center + Vec2I(x, y);
       auto firstTile = (*firstWorld)->getServerTile(position);
       ASSERT_TRUE(firstTile) << firstTile.error().what();
-      auto firstSample = tileHash(position, firstTile->get());
+      auto firstSample = tile_hash(position, firstTile->get());
       ASSERT_TRUE(firstSample) << firstSample.error().what();
       firstHash ^= *firstSample;
       auto secondTile = (*secondWorld)->getServerTile(position);
       ASSERT_TRUE(secondTile) << secondTile.error().what();
-      auto secondSample = tileHash(position, secondTile->get());
+      auto secondSample = tile_hash(position, secondTile->get());
       ASSERT_TRUE(secondSample) << secondSample.error().what();
       secondHash ^= *secondSample;
       if (firstTile->get().foreground != empty_material_id)
@@ -1118,7 +1118,7 @@ const GameTestRegistration delayedExplosionOutlivesProjectile("ProjectileActions
   auto closeWorld = make_scope_exit([&]() { EXPECT_TRUE(world->close()); });
   Vec2I tilePosition(1024, 1024);
   ASSERT_TRUE(world->generateRegion(RectI::with_size(tilePosition - Vec2I(4, 4), Vec2I(9, 9))));
-  world->setTileProtectionEnabled(false);
+  world->set_tile_protection_enabled(false);
   auto material_database = root.material_database();
   ASSERT_TRUE(material_database) << material_database.error().what();
   auto dirt = (*material_database)->material_id("dirt");
@@ -1171,7 +1171,7 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce("ProjectileAc
   auto world = *created;
   auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
   world->setSpawningEnabled(false);
-  world->setTileProtectionEnabled(false);
+  world->set_tile_protection_enabled(false);
   Vec2I ground(1024, 1024);
   ASSERT_TRUE(world->generateRegion(RectI::with_size(ground - Vec2I(4, 4), Vec2I(9, 9))));
   auto materials = root.material_database();
@@ -1344,7 +1344,7 @@ const GameTestRegistration projectile_collision_action_cursor(
   auto& world = **created_world;
   auto close_world = make_scope_exit([&] { fixture.check(world.close().has_value(), "close projectile fixture world"); });
   world.setSpawningEnabled(false);
-  world.setTileProtectionEnabled(false);
+  world.set_tile_protection_enabled(false);
   Vec2I const ground(1024, 1024);
   if (!fixture.check(world.generateRegion(RectI::with_size(ground - Vec2I(4, 4), Vec2I(9, 9))).has_value(), "generate collision fixture"))
     return;

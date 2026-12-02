@@ -532,22 +532,22 @@ std::expected<WorldLayout, StarException> WorldLayout::buildAsteroidsLayout(Root
   return layout;
 }
 
-std::expected<WorldLayout, StarException> WorldLayout::buildFloatingDungeonLayout(Root& root, FloatingDungeonWorldParameters const& floatingDungeonParameters, std::uint64_t seed) {
-  auto autoassetsResult1 = root.assets();
-  if (!autoassetsResult1) return std::unexpected(std::move(autoassetsResult1.error()));
-  auto assets = std::move((*autoassetsResult1));
+std::expected<WorldLayout, StarException> WorldLayout::build_floating_dungeon_layout(Root& root, FloatingDungeonWorldParameters const& floating_dungeon_parameters, std::uint64_t seed) {
+  auto assets_result = root.assets();
+  if (!assets_result) return std::unexpected(std::move(assets_result.error()));
+  auto assets = std::move((*assets_result));
   auto biome_database_result = root.biome_database();
   if (!biome_database_result) return std::unexpected(std::move(biome_database_result.error()));
   auto biome_database = std::move((*biome_database_result));
 
-  RandomSource randSource(seed);
+  RandomSource rand_source(seed);
 
   WorldLayout layout(root);
-  layout.m_worldSize = floatingDungeonParameters.worldSize;
+  layout.m_worldSize = floating_dungeon_parameters.worldSize;
 
-  RegionParams biomeRegion{.baseHeight = floatingDungeonParameters.dungeonSurfaceHeight,
-                           .threatLevel = floatingDungeonParameters.threatLevel,
-                           .biomeName = floatingDungeonParameters.biome,
+  RegionParams biome_region{.baseHeight = floating_dungeon_parameters.dungeon_surface_height,
+                           .threatLevel = floating_dungeon_parameters.threatLevel,
+                           .biomeName = floating_dungeon_parameters.biome,
                            .terrainSelector = {},
                            .fgCaveSelector = {},
                            .bgCaveSelector = {},
@@ -562,11 +562,11 @@ std::expected<WorldLayout, StarException> WorldLayout::buildFloatingDungeonLayou
                                              .fillMicrodungeons = false}};
 
   {
-    auto added = layout.addLayer(seed, 0, biomeRegion);
+    auto added = layout.addLayer(seed, 0, biome_region);
     if (!added) return std::unexpected(std::move(added.error()));
   }
-  if (floatingDungeonParameters.biome) {
-    auto sky = biome_database->biome_sky_coloring(*floatingDungeonParameters.biome, seed);
+  if (floating_dungeon_parameters.biome) {
+    auto sky = biome_database->biome_sky_coloring(*floating_dungeon_parameters.biome, seed);
     if (!sky) return std::unexpected(std::move(sky.error()));
   } else {
     auto finalized = layout.finalize(Color::palette_black);

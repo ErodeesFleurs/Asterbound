@@ -165,7 +165,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   result->m_tileArray = std::make_shared<ServerTileSectorArray>(worldSize);
   result->m_entityMap = std::make_shared<EntityMap>(worldSize, min_server_entity_id, max_server_entity_id);
   result->m_generatorFacade = generatorFacade;
-  result->m_floatingDungeonWorld = false;
+  result->floating_dungeon_world_ = false;
   {
     auto operationResult1 = device->resize(0);
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
@@ -199,7 +199,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   if (!initialized) return std::unexpected(std::move(initialized.error()));
   auto& db = result->m_db;
   result->m_generatorFacade = generatorFacade;
-  result->m_floatingDungeonWorld = false;
+  result->floating_dungeon_world_ = false;
   {
     auto operationResult1 = open_database(db, device);
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
@@ -225,7 +225,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   if (!initialized) return std::unexpected(std::move(initialized.error()));
   auto& db = result->m_db;
   result->m_generatorFacade = generatorFacade;
-  result->m_floatingDungeonWorld = false;
+  result->floating_dungeon_world_ = false;
   {
     auto storage_file = File::ephemeral_file(root.random());
     if (!storage_file)
@@ -708,12 +708,12 @@ std::expected<WorldChunks, StarException> WorldStorage::readChunks() {
 }
 
 
-bool WorldStorage::floatingDungeonWorld() const {
-  return m_floatingDungeonWorld;
+bool WorldStorage::floating_dungeon_world() const {
+  return floating_dungeon_world_;
 }
 
-void WorldStorage::setFloatingDungeonWorld(bool floatingDungeonWorld) {
-  m_floatingDungeonWorld = floatingDungeonWorld;
+void WorldStorage::set_floating_dungeon_world(bool floating_dungeon_world) {
+  floating_dungeon_world_ = floating_dungeon_world;
 }
 
 WorldStorage::TileSectorStore::TileSectorStore()

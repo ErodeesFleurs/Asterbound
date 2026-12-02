@@ -335,7 +335,7 @@ std::expected<void, StarException> Root::reload_resources(std::optional<StringLi
       m_entity_factory, m_species_database, m_item_database,
       m_object_database, m_player_factory, m_npc_database, m_stagehand_database, m_vehicle_database,
       m_monster_database, m_plant_database, m_projectile_database,
-      m_biome_database, m_dungeon_definitions, m_tileset_database, m_statistics_database,
+      m_biome_database, dungeon_definitions_, tileset_database_, m_statistics_database,
       m_liquids_database, m_material_database,
       m_damage_database, m_effect_source_database, m_status_effect_database, m_treasure_database,
       m_codex_database, m_behavior_database, m_tech_database, m_ai_database, m_quest_template_database,
@@ -413,8 +413,8 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::entity_factory),
     add(&Root::biome_database),
     add(&Root::liquids_database),
-    add(&Root::dungeonDefinitions),
-    add(&Root::tilesetDatabase),
+    add(&Root::dungeon_definitions),
+    add(&Root::tileset_database),
   };
 
   std::optional<StarException> failure;
@@ -730,12 +730,12 @@ std::expected<std::shared_ptr<TreasureDatabase const>, StarException> Root::trea
   return load_resource(m_treasure_database, "TreasureDatabase");
 }
 
-std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> Root::dungeonDefinitions() {
-  return load_resource(m_dungeon_definitions, "DungeonDefinitions");
+std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> Root::dungeon_definitions() {
+  return load_resource(dungeon_definitions_, "DungeonDefinitions");
 }
 
-std::expected<std::shared_ptr<TilesetDatabase const>, StarException> Root::tilesetDatabase() {
-  return load_resource(m_tileset_database, "TilesetDatabase");
+std::expected<std::shared_ptr<TilesetDatabase const>, StarException> Root::tileset_database() {
+  return load_resource(tileset_database_, "TilesetDatabase");
 }
 
 std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> Root::statistics_database() {

@@ -691,6 +691,22 @@ binaries with the same assets, `-dungeonWorld`, `-repetitions` and `-reportevery
 Timing starts after loading Root and includes world creation, storage and server
 shutdown; it is not a measurement of an individual generation pass.
 
+For seeded comparisons, preserve the ordered list of tile events (including
+overlapping TMX layers), not just the final footprint. A rejected connector
+candidate still consumes its weighted draw. `overrideAllowAlways` skips the
+anchor's world checks; it does not exempt a connected candidate from the
+generator's collision rejection. Ordinary placements use the historical
+truncated integer distance, not a strict Euclidean radius.
+
+Native callers use `Root::dungeon_definitions()`, `DungeonDefinition::display_name()`
+and `DungeonDefinition::is_protected()`. Keep asset keys such as `displayName`
+and Lua entry points such as `world.placeDungeon` unchanged when migrating callers.
+
+`MicroDungeonPlacement.*` also exercises the server's Lua-facing placement path
+with tile protection initially on and off. A failed lookup and a successful
+placement must both restore the incoming setting. Resetting a reused dungeon
+writer discards buffered commands; it does not undo facade calls already made.
+
 ### Weighted selection compatibility
 
 `WeightedPool` retains original positive weights and entry order for JSON and

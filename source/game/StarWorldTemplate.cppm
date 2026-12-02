@@ -101,11 +101,11 @@ public:
 
   struct Dungeon {
     String dungeon;
-    int baseHeight;
-    int baseX;
-    int xVariance;
+    int base_height;
+    int base_x;
+    int x_variance;
     bool force;
-    bool blendWithTerrain;
+    bool blend_with_terrain;
   };
 
   struct BlockInfo {

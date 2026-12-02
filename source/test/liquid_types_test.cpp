@@ -53,6 +53,28 @@ TEST(DungeonLiquidTest, PressureTracksHighestConnectedCellOfSameLiquid) {
   EXPECT_EQ(cell(0, -2).level, 0.5f);
 }
 
+const GameTestRegistration dungeon_pressure_edges("DungeonLiquidLimitsTest", "CoordinateLimitsDoNotWrapOrLoseUnitPressure", [](GameTest& fixture) {
+  constexpr int low = std::numeric_limits<int>::min();
+  constexpr int high = std::numeric_limits<int>::max();
+  std::array const cells{
+      std::pair{Vec2I{low, 0}, 1.0f},
+      std::pair{Vec2I{high, 0}, 2.0f},
+      std::pair{Vec2I{high, 1}, 1.0f},
+      std::pair{Vec2I{3, low}, 2.0f},
+      std::pair{Vec2I{3, low + 1}, 1.0f},
+      std::pair{Vec2I{3, high - 1}, 2.0f},
+      std::pair{Vec2I{3, high}, 1.0f}};
+  Map<Vec2I, LiquidStore> liquids;
+  for (auto const& [position, pressure] : cells)
+    liquids[position] = LiquidStore::filled(1, 0.5f);
+  auto result = Dungeon::pressurize_liquids(liquids);
+  if (!fixture.check(result.has_value(), "pressurize liquid cells at coordinate limits")) return;
+  for (auto const& [position, pressure] : cells) {
+    auto liquid = liquids.find_ref(position);
+    fixture.check(liquid && liquid->get().pressure == pressure, "pressure follows actual neighbors, not wrapped coordinates");
+  }
+});
+
 const GameTestRegistration liquid_default_values("LiquidStoreTest", "DefaultsAndFactoriesPreserveEmptyAndSourceState", [](GameTest& fixture) {
   LiquidLevel level;
   fixture.check(level.liquid == empty_liquid_id && level.level == 0.0f, "default liquid level is empty");

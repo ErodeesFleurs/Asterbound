@@ -201,8 +201,8 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> effect_source_database();
   [[nodiscard]] std::expected<std::shared_ptr<FunctionDatabase const>, StarException> function_database();
   [[nodiscard]] std::expected<std::shared_ptr<TreasureDatabase const>, StarException> treasureDatabase();
-  [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> dungeonDefinitions();
-  [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException> tilesetDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> dungeon_definitions();
+  [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException> tileset_database();
   [[nodiscard]] std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> statistics_database();
   [[nodiscard]] std::expected<std::shared_ptr<EmoteProcessor const>, StarException> emoteProcessor();
   [[nodiscard]] std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> species_database();
@@ -335,8 +335,8 @@ private:
   ResourceSlot<EffectSourceDatabase> m_effect_source_database;
   ResourceSlot<FunctionDatabase> m_function_database;
   ResourceSlot<TreasureDatabase> m_treasure_database;
-  ResourceSlot<DungeonDefinitions> m_dungeon_definitions;
-  ResourceSlot<TilesetDatabase> m_tileset_database;
+  ResourceSlot<DungeonDefinitions> dungeon_definitions_;
+  ResourceSlot<TilesetDatabase> tileset_database_;
   ResourceSlot<StatisticsDatabase> m_statistics_database;
   ResourceSlot<EmoteProcessor> m_emote_processor;
   ResourceSlot<SpeciesDatabase> m_species_database;

@@ -61,7 +61,7 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
   world->setSpawningEnabled(false);
   ASSERT_TRUE(world->setFidelity(WorldServerFidelity::High));
   ASSERT_TRUE(world->generateRegion(RectI::with_size(Vec2I(992, 992), Vec2I(128, 64))));
-  world->setTileProtectionEnabled(false);
+  world->set_tile_protection_enabled(false);
   // A real background wall supplies attachment surfaces for the installed
   // wiring object. Both factory validation and Object::init choose orientation.
   for (int y = 992; y < 1056; ++y) {

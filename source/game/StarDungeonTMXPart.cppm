@@ -32,69 +32,69 @@ import star.tileset_database;
 export namespace Star {
 
 namespace Dungeon {
-  class TMXMap;
+  class TmxMap;
 
-  class TMXTilesets {
+  class TmxTilesets {
   public:
-    [[nodiscard]] static std::expected<std::shared_ptr<TMXTilesets>, StarException> create(Root& root, Json const& tmx);
+    [[nodiscard]] static std::expected<std::shared_ptr<TmxTilesets>, StarException> create(Root& root, Json const& tmx);
 
-    [[nodiscard]] std::expected<std::reference_wrapper<Tiled::Tile const>, StarException> getTile(unsigned gid, TileLayer layer) const;
+    [[nodiscard]] std::expected<std::reference_wrapper<Tiled::Tile const>, StarException> get_tile(unsigned gid, TileLayer layer) const;
 
-    Tiled::Tile const& nullTile() const {
-      return *m_nullTile;
+    Tiled::Tile const& null_tile() const {
+      return *null_tile_;
     }
 
   private:
-    TMXTilesets() = default;
+    TmxTilesets() = default;
 
     // The default empty background tile has clear=true.  (If you use the pink
     // tile in the background, clear will be false instead.) Analogous to
     // empty_material_id.
-    std::shared_ptr<Tiled::Tile const> m_emptyBackTile;
+    std::shared_ptr<Tiled::Tile const> empty_back_tile_;
     // The default foreground tile doesn't have a 'clear' property.  Also
     // returned by tile layers when given coordinates outside the bounds of the
     // layer.  Analogous to the null_material_id that mission maps are initially
     // filled with.
-    std::shared_ptr<Tiled::Tile const> m_nullTile;
+    std::shared_ptr<Tiled::Tile const> null_tile_;
 
-    List<std::shared_ptr<Tiled::Tileset const>> m_tilesets;
-    List<std::optional<std::reference_wrapper<Tiled::Tile const>>> m_foregroundTilesByGid;
-    List<std::optional<std::reference_wrapper<Tiled::Tile const>>> m_backgroundTilesByGid;
+    List<std::shared_ptr<Tiled::Tileset const>> tilesets_;
+    List<std::optional<std::reference_wrapper<Tiled::Tile const>>> foreground_tiles_by_gid_;
+    List<std::optional<std::reference_wrapper<Tiled::Tile const>>> background_tiles_by_gid_;
   };
 
-  class TMXTileLayer {
+  class TmxTileLayer {
   public:
-    [[nodiscard]] static std::expected<std::shared_ptr<TMXTileLayer>, StarException> create(Json const& tmx);
+    [[nodiscard]] static std::expected<std::shared_ptr<TmxTileLayer>, StarException> create(Json const& tmx);
 
-    [[nodiscard]] std::expected<std::reference_wrapper<Tiled::Tile const>, StarException> getTile(std::shared_ptr<TMXTilesets> const& tilesets, Vec2I pos) const;
+    [[nodiscard]] std::expected<std::reference_wrapper<Tiled::Tile const>, StarException> get_tile(std::shared_ptr<TmxTilesets> const& tilesets, Vec2I pos) const;
 
     unsigned width() const {
-      return m_rect.x_max() - m_rect.x_min() + 1;
+      return rect_.x_max() - rect_.x_min() + 1;
     }
     unsigned height() const {
-      return m_rect.y_max() - m_rect.y_min() + 1;
+      return rect_.y_max() - rect_.y_min() + 1;
     }
 
     RectI const& rect() const {
-      return m_rect;
+      return rect_;
     }
     String const& name() const {
-      return m_name;
+      return name_;
     }
 
     TileLayer layer() const {
-      return m_layer;
+      return layer_;
     }
 
-    [[nodiscard]] std::expected<bool, StarException> forEachTile(TMXMap const& map, TileCallback const& callback) const;
-    [[nodiscard]] std::expected<bool, StarException> forEachTileAt(Vec2I pos, TMXMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile(TmxMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback const& callback) const;
 
   private:
-    TMXTileLayer() = default;
-    RectI m_rect;
-    String m_name;
-    TileLayer m_layer;
-    List<unsigned> m_tileData;
+    TmxTileLayer() = default;
+    RectI rect_;
+    String name_;
+    TileLayer layer_;
+    List<unsigned> tile_data_;
   };
 
   enum class ObjectKind {
@@ -113,121 +113,121 @@ namespace Dungeon {
     AllBits = 0xe0000000u
   };
 
-  class TMXObject {
+  class TmxObject {
   public:
-    [[nodiscard]] static std::expected<std::shared_ptr<TMXObject>, StarException> create(Root& root, std::optional<Json> const& groupProperties, Json const& tmx, std::shared_ptr<TMXTilesets> tilesets);
+    [[nodiscard]] static std::expected<std::shared_ptr<TmxObject>, StarException> create(Root& root, std::optional<Json> const& group_properties, Json const& tmx, std::shared_ptr<TmxTilesets> tilesets);
 
     Vec2I const& pos() const {
-      return m_rect.min();
+      return rect_.min();
     }
     RectI const& rect() const {
-      return m_rect;
+      return rect_;
     }
     Tiled::Tile const& tile() const {
-      return *m_tile;
+      return *tile_;
     }
     ObjectKind kind() const {
-      return m_kind;
+      return kind_;
     }
 
-    [[nodiscard]] std::expected<bool, StarException> forEachTile(TMXMap const& map, TileCallback const& callback) const;
-    [[nodiscard]] std::expected<bool, StarException> forEachTileAt(Vec2I pos, TMXMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile(TmxMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback const& callback) const;
 
   private:
-    TMXObject() = default;
-    [[nodiscard]] std::expected<bool, StarException> visit_tiles(TMXMap const& map, std::optional<Vec2I> query, TileCallback const& callback) const;
+    TmxObject() = default;
+    [[nodiscard]] std::expected<bool, StarException> visit_tiles(TmxMap const& map, std::optional<Vec2I> query, TileCallback const& callback) const;
     // "Tile Objects" in Tiled are objects that contain an image from a tileset,
     // and have a bunch of their own Tile Object-specific properties.
     struct TileObjectInfo {
-      Tiled::Properties tileProperties;
-      unsigned flipBits;
+      Tiled::Properties tile_properties;
+      unsigned flip_bits;
     };
 
-    [[nodiscard]] static std::expected<Vec2I, StarException> getSize(Json const& tmx);
-    [[nodiscard]] static std::expected<Vec2I, StarException> getImagePosition(Tiled::Properties const& properties);
-    [[nodiscard]] static std::expected<ObjectKind, StarException> getObjectKind(Json const& tmx, std::optional<Json> const& objectProperties);
-    [[nodiscard]] static std::expected<std::optional<TileObjectInfo>, StarException> getTileObjectInfo(Json const& tmx, std::shared_ptr<TMXTilesets> tilesets, TileLayer layer);
-    [[nodiscard]] static std::expected<TileLayer, StarException> getLayer(std::optional<Json> const& groupProperties, std::optional<Json> const& objectProperties);
+    [[nodiscard]] static std::expected<Vec2I, StarException> read_size(Json const& tmx);
+    [[nodiscard]] static std::expected<Vec2I, StarException> read_image_position(Tiled::Properties const& properties);
+    [[nodiscard]] static std::expected<ObjectKind, StarException> get_object_kind(Json const& tmx, std::optional<Json> const& object_properties);
+    [[nodiscard]] static std::expected<std::optional<TileObjectInfo>, StarException> get_tile_object_info(Json const& tmx, std::shared_ptr<TmxTilesets> tilesets, TileLayer layer);
+    [[nodiscard]] static std::expected<TileLayer, StarException> get_layer(std::optional<Json> const& group_properties, std::optional<Json> const& object_properties);
 
-    [[nodiscard]] static std::expected<Vec2I, StarException> getPos(Json const& tmx);
-    static StarException tmxObjectError(Vec2I position, String const& msg);
+    [[nodiscard]] static std::expected<Vec2I, StarException> read_position(Json const& tmx);
+    static StarException tmx_object_error(Vec2I position, String const& msg);
 
-    RectI m_rect;
-    std::shared_ptr<Tiled::Tile const> m_tile;
-    TileLayer m_layer;
-    ObjectKind m_kind;
-    unsigned m_objectId;
-    List<Vec2I> m_polyline;
+    RectI rect_;
+    std::shared_ptr<Tiled::Tile const> tile_;
+    TileLayer layer_;
+    ObjectKind kind_;
+    unsigned object_id_;
+    List<Vec2I> polyline_;
   };
 
-  class TMXObjectGroup {
+  class TmxObjectGroup {
   public:
-    [[nodiscard]] static std::expected<std::shared_ptr<TMXObjectGroup>, StarException> create(Root& root, Json const& tmx, std::shared_ptr<TMXTilesets> tilesets);
+    [[nodiscard]] static std::expected<std::shared_ptr<TmxObjectGroup>, StarException> create(Root& root, Json const& tmx, std::shared_ptr<TmxTilesets> tilesets);
 
-    List<std::shared_ptr<TMXObject>> const& objects() const {
-      return m_objects;
+    List<std::shared_ptr<TmxObject>> const& objects() const {
+      return objects_;
     }
 
     String name() const;
 
-    [[nodiscard]] std::expected<bool, StarException> forEachTile(TMXMap const& map, TileCallback const& callback) const;
-    [[nodiscard]] std::expected<bool, StarException> forEachTileAt(Vec2I pos, TMXMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile(TmxMap const& map, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback const& callback) const;
 
   private:
-    TMXObjectGroup() = default;
-    String m_name;
-    List<std::shared_ptr<TMXObject>> m_objects;
+    TmxObjectGroup() = default;
+    String name_;
+    List<std::shared_ptr<TmxObject>> objects_;
   };
 
-  class TMXMap {
+  class TmxMap {
   // Factories report malformed maps and unavailable tilesets without publishing
   // a partially initialized map.
   public:
-    [[nodiscard]] static std::expected<std::shared_ptr<TMXMap>, StarException> create(Root& root, Json const& tmx);
+    [[nodiscard]] static std::expected<std::shared_ptr<TmxMap>, StarException> create(Root& root, Json const& tmx);
 
-    List<std::shared_ptr<TMXTileLayer>> const& tileLayers() const {
-      return m_tileLayers;
+    List<std::shared_ptr<TmxTileLayer>> const& tile_layers() const {
+      return tile_layers_;
     }
-    List<std::shared_ptr<TMXObjectGroup>> const& objectGroups() const {
-      return m_objectGroups;
+    List<std::shared_ptr<TmxObjectGroup>> const& object_groups() const {
+      return object_groups_;
     }
-    std::shared_ptr<TMXTilesets> const& tilesets() const {
-      return m_tilesets;
+    std::shared_ptr<TmxTilesets> const& tilesets() const {
+      return tilesets_;
     }
     unsigned width() const {
-      return m_width;
+      return width_;
     }
     unsigned height() const {
-      return m_height;
+      return height_;
     }
 
-    [[nodiscard]] std::expected<bool, StarException> forEachTile(TileCallback const& callback) const;
-    [[nodiscard]] std::expected<bool, StarException> forEachTileAt(Vec2I pos, TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile(TileCallback const& callback) const;
+    [[nodiscard]] std::expected<bool, StarException> for_each_tile_at(Vec2I pos, TileCallback const& callback) const;
 
   private:
-    TMXMap() = default;
-    List<std::shared_ptr<TMXTileLayer>> m_tileLayers;
-    List<std::shared_ptr<TMXObjectGroup>> m_objectGroups;
+    TmxMap() = default;
+    List<std::shared_ptr<TmxTileLayer>> tile_layers_;
+    List<std::shared_ptr<TmxObjectGroup>> object_groups_;
 
-    std::shared_ptr<TMXTilesets> m_tilesets;
-    unsigned m_width, m_height;
+    std::shared_ptr<TmxTilesets> tilesets_;
+    unsigned width_, height_;
   };
 
-  class TMXPartReader : public PartReader {
-    Root& m_root;
+  class TmxPartReader : public PartReader {
+    Root& root_;
   public:
-    explicit TMXPartReader(Root& root) : m_root(root) {}
-    [[nodiscard]] std::expected<void, StarException> readAsset(String const& asset) override;
+    explicit TmxPartReader(Root& root) : root_(root) {}
+    [[nodiscard]] std::expected<void, StarException> read_asset(String const& asset) override;
 
     Vec2U size() const override;
 
-    [[nodiscard]] std::expected<void, StarException> forEachTile(TileCallback const& callback) const override;
-    [[nodiscard]] std::expected<void, StarException> forEachTileAt(Vec2I pos,
-                                                                   TileCallback const& callback) const override;
+    [[nodiscard]] std::expected<void, StarException> for_each_tile(TileCallback const& callback) const override;
+    [[nodiscard]] std::expected<void, StarException> for_each_tile_at(Vec2I pos,
+                                                                      TileCallback const& callback) const override;
 
   private:
 
-    List<std::pair<String, std::shared_ptr<TMXMap const>>> m_maps;
+    List<std::pair<String, std::shared_ptr<TmxMap const>>> maps_;
   };
 }
 

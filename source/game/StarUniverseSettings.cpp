@@ -30,22 +30,22 @@ import star.universe_settings;
 import star.algorithm;
 namespace Star {
 
-std::expected<UniverseFlagAction, StarException> parseUniverseFlagAction(Json const& json) {
-  auto actionType = json.get_string("type");
-  if (!actionType)
-    return std::unexpected(std::move(actionType.error()));
-  if (*actionType != "placeDungeon")
-    return std::unexpected(StarException::format("Unsupported universe flag action type {}", *actionType));
+std::expected<UniverseFlagAction, StarException> parse_universe_flag_action(Json const& json) {
+  auto action_type = json.get_string("type");
+  if (!action_type)
+    return std::unexpected(std::move(action_type.error()));
+  if (*action_type != "placeDungeon")
+    return std::unexpected(StarException::format("Unsupported universe flag action type {}", *action_type));
   auto dungeon = json.get_string("dungeonId");
   if (!dungeon)
     return std::unexpected(std::move(dungeon.error()));
   auto instance = json.get_string("targetInstance");
   if (!instance)
     return std::unexpected(std::move(instance.error()));
-  auto positionData = json.get("targetPosition");
-  if (!positionData)
-    return std::unexpected(std::move(positionData.error()));
-  auto position = json_to_vec2i(*positionData);
+  auto position_data = json.get("targetPosition");
+  if (!position_data)
+    return std::unexpected(std::move(position_data.error()));
+  auto position = json_to_vec2i(*position_data);
   if (!position)
     return std::unexpected(std::move(position.error()));
   return PlaceDungeonFlagAction{std::move(*dungeon), std::move(*instance), *position};
@@ -135,12 +135,12 @@ List<UniverseFlagAction> UniverseSettings::currentFlagActions() const {
   return res;
 }
 
-List<UniverseFlagAction> UniverseSettings::currentFlagActionsForInstanceWorld(String const& instanceName) const {
+List<UniverseFlagAction> UniverseSettings::currentFlagActionsForInstanceWorld(String const& instance_name) const {
   List<UniverseFlagAction> res;
   for (String const& flag : m_flags) {
-    for (auto flagAction : m_flagActions.maybe(flag).value_or(List<UniverseFlagAction>{})) {
-      if (std::holds_alternative<PlaceDungeonFlagAction>(flagAction) && std::get<PlaceDungeonFlagAction>(flagAction).targetInstance == instanceName)
-        res.push_back(flagAction);
+    for (auto flag_action : m_flagActions.maybe(flag).value_or(List<UniverseFlagAction>{})) {
+      if (std::holds_alternative<PlaceDungeonFlagAction>(flag_action) && std::get<PlaceDungeonFlagAction>(flag_action).target_instance == instance_name)
+        res.push_back(flag_action);
     }
   }
   return res;
@@ -160,24 +160,24 @@ std::expected<void, StarException> UniverseSettings::loadFlagActions() {
   auto entries = config->iterate_object();
   if (!entries)
     return std::unexpected(std::move(entries.error()));
-  StringMap<List<UniverseFlagAction>> actionsByFlag;
+  StringMap<List<UniverseFlagAction>> actions_by_flag;
   for (auto const& entry : *entries) {
-    auto actionsData = entry.second.get("actions");
-    if (!actionsData)
-      return std::unexpected(std::move(actionsData.error()));
-    auto actionArray = actionsData->iterate_array();
-    if (!actionArray)
-      return std::unexpected(std::move(actionArray.error()));
+    auto actions_data = entry.second.get("actions");
+    if (!actions_data)
+      return std::unexpected(std::move(actions_data.error()));
+    auto action_array = actions_data->iterate_array();
+    if (!action_array)
+      return std::unexpected(std::move(action_array.error()));
     List<UniverseFlagAction> actions;
-    for (auto const& actionConfig : *actionArray) {
-      auto action = parseUniverseFlagAction(actionConfig);
+    for (auto const& action_config : *action_array) {
+      auto action = parse_universe_flag_action(action_config);
       if (!action)
         return std::unexpected(std::move(action.error()));
       actions.push_back(std::move(*action));
     }
-    actionsByFlag[entry.first] = std::move(actions);
+    actions_by_flag[entry.first] = std::move(actions);
   }
-  m_flagActions = std::move(actionsByFlag);
+  m_flagActions = std::move(actions_by_flag);
   return {};
 }
 

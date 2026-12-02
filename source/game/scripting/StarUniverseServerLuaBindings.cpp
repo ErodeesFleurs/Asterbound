@@ -381,10 +381,10 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeUniverseServerCallba
     } else if (auto dungeonMatch = worldType->equals_ignore_case("FloatingDungeon"); !dungeonMatch) {
       return std::unexpected(std::move(dungeonMatch.error()));
     } else if (*dungeonMatch) {
-      auto dungeonWorld = worldConfig.get_string("dungeonWorld");
-      if (!dungeonWorld)
-        return std::unexpected(std::move(dungeonWorld.error()));
-      worldParameters = generateFloatingDungeonWorldParameters(root, *dungeonWorld);
+      auto dungeon_world = worldConfig.get_string("dungeonWorld");
+      if (!dungeon_world)
+        return std::unexpected(std::move(dungeon_world.error()));
+      worldParameters = generate_floating_dungeon_world_parameters(root, *dungeon_world);
     } else {
       return std::unexpected(StarException::format("Unknown world type: '{}'\n", *worldType));
     }

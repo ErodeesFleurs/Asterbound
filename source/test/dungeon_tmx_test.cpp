@@ -18,7 +18,10 @@ import star.vector;
 import star.dungeon_generator;
 import star.dungeon_tmx_part;
 import star.micro_dungeon;
+import star.poly;
 import star.tileset_database;
+import star.vehicle;
+import star.world;
 import star.world_generation;
 import star.world_layout;
 import star.world_server;
@@ -33,7 +36,7 @@ using namespace Star::Dungeon;
 
 TEST(DungeonTmxLayerTest, ChecksFiniteLayerBoundsAndExactPayloadLength) {
   auto layer = [](std::int64_t w, std::int64_t h, std::int64_t x, std::int64_t y, Json data) {
-    return TMXTileLayer::create(JsonObject{{"name", "front"}, {"width", w}, {"height", h}, {"x", x}, {"y", y}, {"data", std::move(data)}});
+    return TmxTileLayer::create(JsonObject{{"name", "front"}, {"width", w}, {"height", h}, {"x", x}, {"y", y}, {"data", std::move(data)}});
   };
   constexpr auto last = std::numeric_limits<int>::max();
   EXPECT_TRUE(layer(1, 1, last, last, JsonArray{0}));
@@ -46,7 +49,7 @@ TEST(DungeonTmxLayerTest, ChecksFiniteLayerBoundsAndExactPayloadLength) {
   EXPECT_FALSE(layer(1, 1, 0, 0, JsonArray{0, 0}));
   EXPECT_FALSE(layer(1, 1, 0, 0, JsonArray{std::int64_t{1} << 32}));
   for (String const& data : {String("AAAA"), String("AQAA4CE="), String("AQAA4CEh"), String("AQAA4CEhIQ==")})
-    EXPECT_FALSE(TMXTileLayer::create(JsonObject{{"name", "front"}, {"width", 1}, {"height", 1}, {"compression", ""}, {"data", data}}));
+    EXPECT_FALSE(TmxTileLayer::create(JsonObject{{"name", "front"}, {"width", 1}, {"height", 1}, {"compression", ""}, {"data", data}}));
 }
 
 const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinatesCodecsAndMultiMapStop", [](GameTest& fixture) {
@@ -84,8 +87,8 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
   settings.logFile = {};
   auto root = Root::create(std::move(settings));
   ASSERT_TRUE(root) << root.error().what();
-  TMXPartReader reader(**root);
-  auto loaded = reader.readAsset("/first.json");
+  TmxPartReader reader(**root);
+  auto loaded = reader.read_asset("/first.json");
   ASSERT_TRUE(loaded) << loaded.error().what();
   using Event = std::pair<Vec2I, String>;
   std::vector<Event> events;
@@ -93,7 +96,7 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
     events.emplace_back(pos, tile.connector.value().value);
     return false;
   };
-  auto traversal = reader.forEachTile(collect);
+  auto traversal = reader.for_each_tile(collect);
   ASSERT_TRUE(traversal) << traversal.error().what();
   std::vector<Event> full(6, Event{Vec2I(2, 10), "layer"}); // Five layers and the bottom-anchored tile object.
   full.insert(full.end(), {{{2,9},"odd"}, {{2,9},"even"}, {{1,10},"rect"}, {{1,9},"rect"}, {{2,10},"rect"}, {{2,9},"rect"},
@@ -103,22 +106,22 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
     for (int x = -1; x <= 9; ++x) {
       Vec2I pos(x, y);
       events.clear();
-      ASSERT_TRUE(reader.forEachTileAt(pos, collect));
+      ASSERT_TRUE(reader.for_each_tile_at(pos, collect));
       std::vector<Event> filtered;
       std::ranges::copy_if(full, std::back_inserter(filtered), [&](Event const& event) { return event.first == pos; });
       EXPECT_EQ(events, filtered);
     }
   }
-  ASSERT_TRUE(reader.readAsset("/second.json"));
+  ASSERT_TRUE(reader.read_asset("/second.json"));
   unsigned calls = 0;
   auto stop = [&](Vec2I, Tile const&) { ++calls; return true; };
-  EXPECT_TRUE(reader.forEachTile(stop));
+  EXPECT_TRUE(reader.for_each_tile(stop));
   EXPECT_EQ(calls, 1u);
-  EXPECT_TRUE(reader.forEachTileAt(Vec2I(2, 10), stop));
+  EXPECT_TRUE(reader.for_each_tile_at(Vec2I(2, 10), stop));
   EXPECT_EQ(calls, 2u);
-  EXPECT_FALSE(reader.forEachTile(collect));
-  EXPECT_FALSE(reader.forEachTileAt(Vec2I(2, 10), collect));
-  EXPECT_FALSE(reader.forEachTileAt(Vec2I(4, 10), stop)); // First map misses altogether.
+  EXPECT_FALSE(reader.for_each_tile(collect));
+  EXPECT_FALSE(reader.for_each_tile_at(Vec2I(2, 10), collect));
+  EXPECT_FALSE(reader.for_each_tile_at(Vec2I(4, 10), stop)); // First map misses altogether.
   EXPECT_EQ(calls, 2u);
 });
 
@@ -291,25 +294,183 @@ class TracingDungeonWorld final : public DungeonGeneratorWorld {
 public:
   explicit TracingDungeonWorld(WorldServer& world) : DungeonGeneratorWorld(world, false) {}
 
-  std::expected<DungeonId, StarException> getDungeonIdAt(Vec2I const& position) override {
+  std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& position) override {
     probes.push_back(position);
     if (auto callback = std::exchange(on_probe, {}))
       callback();
     if (position == failing_probe)
       return std::unexpected(StarException("Microdungeon tile probe failed"));
-    return DungeonGeneratorWorld::getDungeonIdAt(position);
+    return DungeonGeneratorWorld::get_dungeon_id_at(position);
   }
 
-  std::expected<void, StarException> markRegion(RectI const& region) override {
+  std::expected<void, StarException> mark_region(RectI const& region) override {
     marked_regions.push_back(region);
-    return DungeonGeneratorWorld::markRegion(region);
+    return DungeonGeneratorWorld::mark_region(region);
+  }
+
+  std::expected<void, StarException> mark_space(PolyF const& region) override {
+    space_bounds.push_back(region.bounding_box());
+    return DungeonGeneratorWorld::mark_space(region);
+  }
+
+  std::expected<void, StarException> connect_wire_group(List<Vec2I> const& positions) override {
+    wire_groups.push_back(positions);
+    return DungeonGeneratorWorld::connect_wire_group(positions);
   }
 
   std::vector<Vec2I> probes;
   List<RectI> marked_regions;
+  List<RectF> space_bounds;
+  List<List<Vec2I>> wire_groups;
   std::function<void()> on_probe;
   std::optional<Vec2I> failing_probe;
 };
+
+const GameTestRegistration writer_reset("DungeonWriterTest", "ResetClearsStagingWithoutReplayingOrRollingBackWorldChanges", [](GameTest& fixture) {
+  auto checked = []<typename Value>(std::expected<Value, StarException> const& result,
+      std::string_view action, std::source_location location = std::source_location::current()) {
+    return GameTest::check(result.has_value(), result ? action : result.error().what(), location);
+  };
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!checked(directory, "create writer test directory")) return;
+  auto cleanup = make_scope_exit([&] { checked(File::remove_all(*directory), "remove writer test directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!checked(File::create_directory(overlay), "create writer asset overlay")) return;
+  if (!checked(File::write_file(String(R"({
+        "name":"dungeon-writer-probe", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
+        "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
+        "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+      })"), File::relative_to(overlay, "dungeon-writer-probe.vehicle")), "write writer test vehicle"))
+    return;
+
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile.reset();
+  settings.logDirectory.reset();
+  settings.logFile.reset();
+  settings.includeUGC = false;
+  auto root = Root::create(std::move(settings));
+  if (!checked(root, "load root with writer test vehicle")) return;
+  auto storage = File::ephemeral_file((*root)->random());
+  if (!checked(storage, "create temporary writer world storage")) return;
+  auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
+  if (!checked(world, "create writer test world")) return;
+  auto close_world = make_scope_exit([&] { checked((*world)->close(), "close writer test world"); });
+  if (!checked((*world)->generateRegion(RectI({12, 16}, {24, 32})), "generate writer test tiles")) return;
+
+  TracingDungeonWorld facade(**world);
+  DungeonGeneratorWriter writer(**root, facade, {}, {});
+  Vec2I const implicit_position{16, 22}, explicit_position{17, 22}, next_position{18, 22};
+  Vec2F const vehicle_position{16.5f, 25.25f};
+  constexpr DungeonId implicit_id = 41, explicit_id = 42, baseline_id = 43;
+  Json const payload = JsonArray{19, JsonObject{{"nested", true}}};
+  writer.set_mark_dungeon_id(implicit_id);
+  writer.mark_position(implicit_position);
+  writer.set_dungeon_id(explicit_position, explicit_id);
+  writer.place_vehicle(vehicle_position, "dungeon-writer-probe", JsonObject{{"writerProbe", payload}});
+  writer.request_wire(implicit_position, "shared", true);
+  writer.request_wire(implicit_position, "global", false);
+  writer.finish_part();
+  writer.request_wire(explicit_position, "shared", true);
+  writer.request_wire(explicit_position, "global", false);
+  writer.finish_part();
+  auto first_flush = writer.flush();
+  if (!checked(first_flush, "flush first writer build")) return;
+  fixture.check(facade.get_dungeon_id_at(implicit_position) == implicit_id && facade.get_dungeon_id_at(explicit_position) == explicit_id,
+      "write both implicit and explicit dungeon marks");
+  fixture.check(facade.wire_groups == List<List<Vec2I>>{{implicit_position, explicit_position}, {implicit_position}, {explicit_position}},
+      "keep global wire order and preserve the two part-local groups separately");
+  RectF const vehicle_area({12.0f, 16.0f}, {24.0f, 32.0f});
+  auto vehicles = (*world)->query<Vehicle>(vehicle_area);
+  if (!checked(vehicles, "query first-build writer vehicles") || !fixture.check(vehicles->size() == 1, "place exactly one vehicle")) return;
+  auto const& vehicle = (*vehicles)[0];
+  fixture.check(vehicle->position() == vehicle_position && vehicle->dynamic_config().get("writerProbe") == payload,
+      "place the vehicle with its original position and nested payload");
+
+  writer.reset();
+  for (auto position : {implicit_position, explicit_position, next_position})
+    if (!checked(facade.set_dungeon_id_at(position, baseline_id), "set post-flush world dungeon mark")) return;
+  writer.mark_position(next_position);
+  writer.finish_part();
+  auto next_flush = writer.flush();
+  if (!checked(next_flush, "flush reused writer")) return;
+  fixture.check(*next_flush == List<RectI>{RectI(next_position, next_position)}, "return only the bounds of the reused writer's build");
+  for (auto position : {implicit_position, explicit_position, next_position})
+    fixture.check(facade.get_dungeon_id_at(position) == baseline_id, "do not replay dungeon marks or retain implicit marking on reuse");
+  auto next_vehicles = (*world)->query<Vehicle>(vehicle_area);
+  fixture.check(next_vehicles && next_vehicles->size() == 1 && (*next_vehicles)[0] == vehicle, "do not replay the vehicle on reuse");
+  fixture.check(facade.wire_groups.size() == 3, "do not replay wire groups on reuse");
+
+  writer.reset();
+  auto materials = (*root)->material_database();
+  if (!checked(materials, "load materials for writer failure")) return;
+  auto dirt = (*materials)->material_id("dirt");
+  if (!checked(dirt, "get dirt material")) return;
+  if (!checked(facade.set_foreground_material(next_position, empty_material_id, 0, 0), "clear the test tile before staging")) return;
+  writer.set_foreground_material(next_position, *dirt, 0, 0);
+  writer.set_dungeon_id(next_position, explicit_id);
+  writer.place_vehicle(vehicle_position, "missing-dungeon-writer-vehicle", JsonObject{});
+  writer.finish_part();
+  auto failed = writer.flush();
+  fixture.check(!failed && std::string_view(failed.error().what()).contains("missing-dungeon-writer-vehicle"),
+      "report the real vehicle placement failure");
+  writer.reset();
+  auto written = (*world)->getServerTile(next_position);
+  fixture.check(written && written->get().foreground == *dirt && written->get().dungeonId == baseline_id,
+      "retain the foreground applied before the failed vehicle, but not the mark that would have followed it");
+  auto empty_flush = writer.flush();
+  fixture.check(empty_flush && empty_flush->empty(), "discard the failed build's remaining staging");
+});
+
+const GameTestRegistration writer_edges("DungeonWriterTest", "BiomeNeighborsAndSurfaceExtensionHandleCoordinateLimits", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto storage = File::ephemeral_file(root.random());
+  if (!fixture.check(storage.has_value(), "create writer edge world storage")) return;
+  auto world = WorldServer::create(root, Vec2U{128, 128}, *storage);
+  if (!fixture.check(world.has_value(), "create writer edge world")) return;
+  auto close_world = make_scope_exit([&] { fixture.check((*world)->close().has_value(), "close writer edge world"); });
+  TracingDungeonWorld facade(**world);
+  constexpr int low = std::numeric_limits<int>::min();
+  constexpr int high = std::numeric_limits<int>::max();
+
+  DungeonGeneratorWriter writer(root, facade, {}, {});
+  DungeonGeneratorWriter const& view = writer;
+  Vec2I const top{3, high}, bottom{3, low};
+  fixture.check(!view.needs_foreground_biome_mod(top) && !view.needs_background_biome_mod(top), "untouched cells request no biome mods");
+  for (auto position : {top, bottom}) {
+    writer.set_foreground_material(position, biome_material_id, 0, 0);
+    writer.set_background_material(position, biome_material_id, 0, 0);
+  }
+  fixture.check(view.needs_foreground_biome_mod(top) && view.needs_background_biome_mod(top),
+      "the top coordinate has no upper neighbor, even if the bottom coordinate is occupied");
+  Vec2I const above_bottom{3, low + 1};
+  writer.set_foreground_material(above_bottom, biome_material_id, 0, 0);
+  fixture.check(!view.needs_foreground_biome_mod(bottom) && !view.needs_background_biome_mod(bottom),
+      "foreground above a low coordinate blocks both surface mods");
+  writer.set_foreground_material(above_bottom, empty_material_id, 0, 0);
+  writer.set_background_material(above_bottom, biome_material_id, 0, 0);
+  fixture.check(view.needs_foreground_biome_mod(bottom) && !view.needs_background_biome_mod(bottom),
+      "background alone blocks only the background surface mod");
+  writer.set_background_material(above_bottom, empty_material_id, 0, 0);
+  fixture.check(view.needs_foreground_biome_mod(bottom) && view.needs_background_biome_mod(bottom),
+      "explicitly empty layers leave both surfaces exposed");
+
+  for (auto [part_top, extension] : {std::pair{20, high}, std::pair{-20, low}}) {
+    DungeonGeneratorWriter terrain_writer(root, facade, -30, extension);
+    int part_bottom = part_top - 4;
+    terrain_writer.mark_position(Vec2I{12, part_bottom});
+    terrain_writer.mark_position(Vec2I{17, part_top});
+    terrain_writer.finish_part();
+    facade.space_bounds.clear();
+    auto flushed = terrain_writer.flush();
+    if (!fixture.check(flushed && facade.space_bounds.size() == 1, "flush one space polygon for the part above its surface")) return;
+    float extended = static_cast<float>(std::int64_t{part_top} + extension);
+    float base = static_cast<float>(part_bottom);
+    fixture.check(facade.space_bounds[0] == RectF({12.0f, std::min(base, extended)}, {17.0f, std::max(base, extended)}),
+        "the space polygon uses the widened surface extension without wrapping");
+  }
+});
 
 const GameTestRegistration micro_dungeon_anchor("DungeonTmxTest", "MicroDungeonAnchorShiftOrderForceAndReentry", [](GameTest& fixture) {
   auto checked = [&](auto const& result, std::string_view action) {
@@ -370,7 +531,7 @@ const GameTestRegistration micro_dungeon_anchor("DungeonTmxTest", "MicroDungeonA
 
   constexpr DungeonId occupied_id = 41;
   for (int y = 18; y <= 23; ++y)
-    if (!checked(facade.setDungeonIdAt({0, y}, occupied_id), "mark occupied trial tile")) return;
+    if (!checked(facade.set_dungeon_id_at({0, y}, occupied_id), "mark occupied trial tile")) return;
   bool reentered = false;
   facade.on_probe = [&] {
     auto nested = generate(bounds, true);

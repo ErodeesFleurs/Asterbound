@@ -46,11 +46,11 @@ template <platform_world_callback Callback> void with_platform_world(GameTest& f
   auto world = *created;
   auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
   world->setSpawningEnabled(false);
-  world->setTileProtectionEnabled(false);
+  world->set_tile_protection_enabled(false);
   Vec2I origin(1024, 1024);
   ASSERT_TRUE(world->generateRegion(RectI::with_size(origin - Vec2I(20, 16), Vec2I(40, 40))));
-  ASSERT_TRUE(world->setDungeonGravity(no_dungeon_id, 60.0f));
-  ASSERT_TRUE(world->setDungeonGravity(construction_dungeon_id, 60.0f));
+  ASSERT_TRUE(world->set_dungeon_gravity(no_dungeon_id, 60.0f));
+  ASSERT_TRUE(world->set_dungeon_gravity(construction_dungeon_id, 60.0f));
   auto materials = root.material_database();
   ASSERT_TRUE(materials) << materials.error().what();
   auto dirt = (*materials)->material_id("dirt");

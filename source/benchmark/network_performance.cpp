@@ -329,7 +329,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
   if (!seeded_liquid)
     return std::unexpected(std::move(seeded_liquid.error()));
   fixture.world->setSpawningEnabled(false);
-  fixture.world->setTileProtectionEnabled(false);
+  fixture.world->set_tile_protection_enabled(false);
   auto fidelity = fixture.world->setFidelity(WorldServerFidelity::High);
   if (!fidelity)
     return std::unexpected(std::move(fidelity.error()));

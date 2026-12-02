@@ -162,28 +162,28 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
   auto const& dungeon_world_name = dungeon_world ? dungeon_world->get() : default_dungeon_world;
 
   auto start = std::chrono::steady_clock::now();
-  auto lastReport = std::chrono::steady_clock::now();
+  auto last_report = std::chrono::steady_clock::now();
   if (auto written = Star::print("testing {} generations of dungeonWorld {}\n", *repetitions, dungeon_world_name); !written)
     return std::unexpected(std::move(written.error()));
 
   for (unsigned i = 0; i < *repetitions; ++i) {
     if (i > 0 && i % *report_every == 0) {
-      float gps = *report_every / std::chrono::duration<double>(std::chrono::steady_clock::now() - lastReport).count();
-      lastReport = std::chrono::steady_clock::now();
+      float gps = *report_every / std::chrono::duration<double>(std::chrono::steady_clock::now() - last_report).count();
+      last_report = std::chrono::steady_clock::now();
       if (auto written = Star::print("[{}] {}s | Generations Per Second: {}\n", i, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), gps); !written)
         return std::unexpected(std::move(written.error()));
     }
 
-    auto worldParameters = generateFloatingDungeonWorldParameters(*root, dungeon_world_name);
-    if (!worldParameters)
-      return std::unexpected(std::move(worldParameters.error()));
-    auto worldTemplate = WorldTemplate::create(*root, *worldParameters, SkyParameters(), 1234);
-    if (!worldTemplate)
-      return std::unexpected(std::move(worldTemplate.error()));
+    auto world_parameters = generate_floating_dungeon_world_parameters(*root, dungeon_world_name);
+    if (!world_parameters)
+      return std::unexpected(std::move(world_parameters.error()));
+    auto world_template = WorldTemplate::create(*root, *world_parameters, SkyParameters(), 1234);
+    if (!world_template)
+      return std::unexpected(std::move(world_template.error()));
     auto storage = File::ephemeral_file(root->random());
     if (!storage)
       return std::unexpected(std::move(storage.error()));
-    auto server = WorldServer::create(*root, std::move(*worldTemplate), *storage);
+    auto server = WorldServer::create(*root, std::move(*world_template), *storage);
     if (!server)
       return std::unexpected(std::move(server.error()));
     auto closed = (*server)->close();

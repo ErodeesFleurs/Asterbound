@@ -91,7 +91,7 @@ const GameTestRegistration sky_derived_parameters(
   auto asteroids = std::make_shared<AsteroidsWorldParameters>();
   asteroids->ambientLightLevel = Color::rgba(20, 40, 60, 255);
   auto dungeon = std::make_shared<FloatingDungeonWorldParameters>();
-  dungeon->ambientLightLevel = Color::rgba(80, 100, 120, 255);
+  dungeon->ambient_light_level = Color::rgba(80, 100, 120, 255);
   auto check_barren = [&](std::shared_ptr<VisitableWorldParameters const> const& world, Color expected_light) {
     SkyParameters derived(original, world);
     auto light = derived.sky_coloring.maybe_right_ref();
@@ -102,7 +102,7 @@ const GameTestRegistration sky_derived_parameters(
         && derived.horizon_images == original.horizon_images, "derivation retains independent sky fields");
   };
   check_barren(asteroids, asteroids->ambientLightLevel);
-  check_barren(dungeon, dungeon->ambientLightLevel);
+  check_barren(dungeon, dungeon->ambient_light_level);
   check_barren({}, Color::palette_black);
 });
 

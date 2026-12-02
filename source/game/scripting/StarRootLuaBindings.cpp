@@ -728,9 +728,9 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("dungeonMetadata", [&root](String const& name) -> std::expected<JsonObject, StarException> {
-    auto database = root.dungeonDefinitions();
+    auto database = root.dungeon_definitions();
     if (!database) return std::unexpected(std::move(database.error()));
-    return (*database)->getMetadata(name);
+    return (*database)->get_metadata(name);
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("systemObjectTypeConfig", [&root](String const& name) -> std::expected<Json, StarException> {

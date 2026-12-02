@@ -94,14 +94,14 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
     auto world = *created;
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
     world->setSpawningEnabled(false);
-    world->setTileProtectionEnabled(false);
+    world->set_tile_protection_enabled(false);
     Vec2I origin(1024, 1024);
     ASSERT_TRUE(world->generateRegion(RectI::with_size(origin - Vec2I(16, 16), Vec2I(40, 40))));
-    ASSERT_TRUE(world->setDungeonGravity(no_dungeon_id, 60.0f));
+    ASSERT_TRUE(world->set_dungeon_gravity(no_dungeon_id, 60.0f));
     // Material placement marks constructed tiles with construction_dungeon_id.
     // gravity() rounds the final position, so the corner can sample the wall
     // rather than the neighboring empty tile. Keep both domain gravities fixed.
-    ASSERT_TRUE(world->setDungeonGravity(construction_dungeon_id, 60.0f));
+    ASSERT_TRUE(world->set_dungeon_gravity(construction_dungeon_id, 60.0f));
     auto materials = root.material_database();
     ASSERT_TRUE(materials) << materials.error().what();
     auto dirt = (*materials)->material_id("dirt");

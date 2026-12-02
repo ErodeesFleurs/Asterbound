@@ -1753,7 +1753,7 @@ const GameTestRegistration object_placement_transaction("ItemTest", "ObjectPlace
   auto world = WorldServer::create(**root, {2048, 2048}, *storage);
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-  (*world)->setTileProtectionEnabled(false);
+  (*world)->set_tile_protection_enabled(false);
   ASSERT_TRUE((*world)->generateRegion(RectI(1008, 1008, 1040, 1040)));
 
   auto factory = (*root)->player_factory();
@@ -1905,7 +1905,7 @@ const GameTestRegistration liquid_collection_overflow("ItemTest", "LiquidCollect
   auto world = *created;
   auto close = make_scope_exit([&] { fixture.check(bool(world->close()), "close ephemeral world"); });
   world->setSpawningEnabled(false);
-  world->setTileProtectionEnabled(false);
+  world->set_tile_protection_enabled(false);
   if (!fixture.check(bool(world->generateRegion(RectI(1008, 1008, 1040, 1040))), "load test region")) return;
 
   constexpr LiquidId liquid_id = 247;

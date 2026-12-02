@@ -1291,11 +1291,11 @@ std::expected<void, StarException> UniverseServer::processUniverseFlags() {
     for (auto const& action : *actions) {
       if (std::holds_alternative<PlaceDungeonFlagAction>(action)) {
         auto const& dungeon = std::get<PlaceDungeonFlagAction>(action);
-        auto active = instanceWorldStoredOrActive(dungeon.targetInstance);
+        auto active = instanceWorldStoredOrActive(dungeon.target_instance);
         if (!active)
           return std::unexpected(std::move(active.error()));
         if (*active)
-          m_pendingFlagActions.push_back({InstanceWorldId(dungeon.targetInstance), action});
+          m_pendingFlagActions.push_back({InstanceWorldId(dungeon.target_instance), action});
       }
     }
   }
@@ -1322,7 +1322,7 @@ std::expected<void, StarException> UniverseServer::processUniverseFlags() {
       auto const& dungeon = std::get<PlaceDungeonFlagAction>(it->second);
       locker.unlock();
       auto placed = (**created)->executeAction([&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
-        auto result = world.placeDungeon(dungeon.dungeonId, dungeon.targetPosition, 0);
+        auto result = world.place_dungeon(dungeon.dungeon_id, dungeon.target_position, 0);
         if (!result)
           return std::unexpected(std::move(result.error()));
         return {};
@@ -2881,7 +2881,7 @@ std::expected<std::optional<CelestialCoordinate>, StarException> UniverseServer:
           return std::unexpected(std::move(dungeon.error()));
         if (*dungeon) {
           auto floating = as<FloatingDungeonWorldParameters>(visitable);
-          if (!floating || **dungeon != floating->primaryDungeon)
+          if (!floating || **dungeon != floating->primary_dungeon)
             return false;
         }
         return true;
@@ -4592,7 +4592,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         auto dungeon = config->get_string("dungeonWorld");
         if (!dungeon)
           return std::unexpected(std::move(dungeon.error()));
-        auto generated = generateFloatingDungeonWorldParameters(m_root, *dungeon);
+        auto generated = generate_floating_dungeon_world_parameters(m_root, *dungeon);
         if (!generated)
           return std::unexpected(std::move(generated.error()));
         parameters = std::move(*generated);
@@ -4752,7 +4752,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       for (auto const& action : m_universeSettings->currentFlagActionsForInstanceWorld(id.instance)) {
         if (std::holds_alternative<PlaceDungeonFlagAction>(action)) {
           auto const& dungeon = std::get<PlaceDungeonFlagAction>(action);
-          if (auto placed = world->placeDungeon(dungeon.dungeonId, dungeon.targetPosition, 0); !placed)
+          if (auto placed = world->place_dungeon(dungeon.dungeon_id, dungeon.target_position, 0); !placed)
             return std::unexpected(std::move(placed.error()));
         }
       }

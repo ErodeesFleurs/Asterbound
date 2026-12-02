@@ -251,8 +251,8 @@ public:
 
   // if this is set, all terrain generation is assumed to be handled by dungeon placement
   // and steps such as microdungeons, biome objects and grass mods will be skipped
-  bool floatingDungeonWorld() const;
-  void setFloatingDungeonWorld(bool floatingDungeonWorld);
+  bool floating_dungeon_world() const;
+  void set_floating_dungeon_world(bool floating_dungeon_world);
 
 private:
   enum class StoreType : std::uint8_t {
@@ -371,7 +371,7 @@ private:
   std::shared_ptr<EntityMap> m_entityMap;
   std::shared_ptr<WorldGeneratorFacade> m_generatorFacade;
 
-  bool m_floatingDungeonWorld;
+  bool floating_dungeon_world_;
 
   StableHashMap<Sector, SectorMetadata> m_sectorMetadata;
   OrderedHashMap<Sector, float> m_generationQueue;

@@ -126,43 +126,43 @@ private:
 
 class DungeonGeneratorWorld : public DungeonGeneratorWorldFacade {
 public:
-  DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation);
+  DungeonGeneratorWorld(WorldServer& world_server, bool mark_for_activation);
 
-  [[nodiscard]] std::expected<void, StarException> markRegion(RectI const& region) override;
-  [[nodiscard]] std::expected<void, StarException> markTerrain(PolyF const& region) override;
-  [[nodiscard]] std::expected<void, StarException> markSpace(PolyF const& region) override;
+  [[nodiscard]] std::expected<void, StarException> mark_region(RectI const& region) override;
+  [[nodiscard]] std::expected<void, StarException> mark_terrain(PolyF const& region) override;
+  [[nodiscard]] std::expected<void, StarException> mark_space(PolyF const& region) override;
 
-  [[nodiscard]] std::expected<void, StarException> setForegroundMaterial(Vec2I const& position, MaterialId material, MaterialHue hueshift, MaterialColorVariant colorVariant) override;
-  [[nodiscard]] std::expected<void, StarException> setBackgroundMaterial(Vec2I const& position, MaterialId material, MaterialHue hueshift, MaterialColorVariant colorVariant) override;
-  [[nodiscard]] std::expected<void, StarException> setForegroundMod(Vec2I const& position, ModId mod, MaterialHue hueshift) override;
-  [[nodiscard]] std::expected<void, StarException> setBackgroundMod(Vec2I const& position, ModId mod, MaterialHue hueshift) override;
-  [[nodiscard]] std::expected<void, StarException> placeObject(
-      Vec2I const& pos, String const& objectName, Star::Direction direction, Json const& parameters) override;
-  [[nodiscard]] std::expected<void, StarException> placeVehicle(Vec2F const& pos, String const& vehicleName, Json const& parameters) override;
-  [[nodiscard]] std::expected<void, StarException> placeSurfaceBiomeItems(Vec2I const& pos) override;
-  [[nodiscard]] std::expected<void, StarException> placeBiomeTree(Vec2I const& pos) override;
-  [[nodiscard]] std::expected<void, StarException> addDrop(Vec2F const& position, ItemDescriptor const& item) override;
-  [[nodiscard]] std::expected<void, StarException> spawnNpc(Vec2F const& position, Json const& parameters) override;
+  [[nodiscard]] std::expected<void, StarException> set_foreground_material(Vec2I const& position, MaterialId material, MaterialHue hue_shift, MaterialColorVariant color_variant) override;
+  [[nodiscard]] std::expected<void, StarException> set_background_material(Vec2I const& position, MaterialId material, MaterialHue hue_shift, MaterialColorVariant color_variant) override;
+  [[nodiscard]] std::expected<void, StarException> set_foreground_mod(Vec2I const& position, ModId mod, MaterialHue hue_shift) override;
+  [[nodiscard]] std::expected<void, StarException> set_background_mod(Vec2I const& position, ModId mod, MaterialHue hue_shift) override;
+  [[nodiscard]] std::expected<void, StarException> place_object(
+      Vec2I const& pos, String const& object_name, Star::Direction direction, Json const& parameters) override;
+  [[nodiscard]] std::expected<void, StarException> place_vehicle(Vec2F const& pos, String const& vehicle_name, Json const& parameters) override;
+  [[nodiscard]] std::expected<void, StarException> place_surface_biome_items(Vec2I const& pos) override;
+  [[nodiscard]] std::expected<void, StarException> place_biome_tree(Vec2I const& pos) override;
+  [[nodiscard]] std::expected<void, StarException> add_drop(Vec2F const& position, ItemDescriptor const& item) override;
+  [[nodiscard]] std::expected<void, StarException> spawn_npc(Vec2F const& position, Json const& parameters) override;
   [[nodiscard]] std::expected<void, StarException> spawn_stagehand(Vec2F const& position, Json const& definition) override;
-  [[nodiscard]] std::expected<void, StarException> setLiquid(Vec2I const& pos, LiquidStore const& liquid) override;
-  [[nodiscard]] std::expected<void, StarException> setPlayerStart(Vec2F const& startPosition) override;
-  [[nodiscard]] std::expected<void, StarException> connectWireGroup(List<Vec2I> const& wireGroup) override;
-  [[nodiscard]] std::expected<void, StarException> setTileProtection(DungeonId dungeonId, bool isProtected) override;
-  [[nodiscard]] std::expected<bool, StarException> checkSolid(Vec2I const& position, TileLayer layer) override;
-  [[nodiscard]] std::expected<bool, StarException> checkOpen(Vec2I const& position, TileLayer open) override;
-  [[nodiscard]] std::expected<bool, StarException> checkOceanLiquid(Vec2I const& position) override;
-  [[nodiscard]] std::expected<DungeonId, StarException> getDungeonIdAt(Vec2I const& position) override;
-  [[nodiscard]] std::expected<void, StarException> setDungeonIdAt(Vec2I const& position, DungeonId dungeonId) override;
-  [[nodiscard]] std::expected<void, StarException> clearTileEntities(RectI const& bounds, Set<Vec2I> const& positions, bool clearAnchoredObjects) override;
+  [[nodiscard]] std::expected<void, StarException> set_liquid(Vec2I const& pos, LiquidStore const& liquid) override;
+  [[nodiscard]] std::expected<void, StarException> set_player_start(Vec2F const& start_position) override;
+  [[nodiscard]] std::expected<void, StarException> connect_wire_group(List<Vec2I> const& wire_group) override;
+  [[nodiscard]] std::expected<void, StarException> set_tile_protection(DungeonId dungeon_id, bool is_protected) override;
+  [[nodiscard]] std::expected<bool, StarException> check_solid(Vec2I const& position, TileLayer layer) override;
+  [[nodiscard]] std::expected<bool, StarException> check_open(Vec2I const& position, TileLayer open) override;
+  [[nodiscard]] std::expected<bool, StarException> check_ocean_liquid(Vec2I const& position) override;
+  [[nodiscard]] std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& position) override;
+  [[nodiscard]] std::expected<void, StarException> set_dungeon_id_at(Vec2I const& position, DungeonId dungeon_id) override;
+  [[nodiscard]] std::expected<void, StarException> clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions, bool clear_anchored_objects) override;
 
-  WorldGeometry getWorldGeometry() const override;
+  WorldGeometry get_world_geometry() const override;
 
 private:
-  [[nodiscard]] std::expected<void, StarException> placePlant(std::shared_ptr<Plant> const& plant, Vec2I const& position);
+  [[nodiscard]] std::expected<void, StarException> place_plant(std::shared_ptr<Plant> const& plant, Vec2I const& position);
   [[nodiscard]] std::expected<void, StarException> place_biome_items(Vec2I const& pos, List<BiomeItemPlacement>& potential_items);
 
-  WorldServer& m_worldServer;
-  bool m_markForActivation;
+  WorldServer& world_server_;
+  bool mark_for_activation_;
 };
 
 class SpawnerWorld : public SpawnerFacade {
@@ -235,7 +235,7 @@ private:
   };
 
   [[nodiscard]] std::expected<void, StarException> prepareTiles(WorldStorage& worldStorage, Sector const& sector);
-  [[nodiscard]] std::expected<void, StarException> generate_micro_dungeons(WorldStorage& worldStorage, Sector const& sector);
+  [[nodiscard]] std::expected<void, StarException> generate_micro_dungeons(WorldStorage& world_storage, Sector const& sector);
   [[nodiscard]] std::expected<void, StarException> collect_micro_dungeon_trials(WorldTemplate const& world_template,
       RectI const& sector_tiles, MicroDungeonProgress& progress) const;
   [[nodiscard]] std::expected<void, StarException> run_micro_dungeon_trials(WorldTemplate const& world_template,
@@ -257,10 +257,10 @@ private:
   [[nodiscard]] std::expected<bool, StarException> placePlant(WorldStorage& worldStorage, std::shared_ptr<Plant> const& plant, Vec2I const& position);
 
   WorldServer& m_worldServer;
-  MicroDungeonFactory m_micro_dungeon_factory;
-  List<std::shared_ptr<QueuedPlacement>> m_queued_placements;
-  std::optional<std::reference_wrapper<ActiveMicroDungeonSector const>> m_active_micro_dungeon_sector;
-  std::map<Sector, MicroDungeonProgress> m_micro_dungeon_retries;
+  MicroDungeonFactory micro_dungeon_factory_;
+  List<std::shared_ptr<QueuedPlacement>> queued_placements_;
+  std::optional<std::reference_wrapper<ActiveMicroDungeonSector const>> active_micro_dungeon_sector_;
+  std::map<Sector, MicroDungeonProgress> micro_dungeon_retries_;
 };
 
 }

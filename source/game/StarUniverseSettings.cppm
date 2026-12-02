@@ -16,14 +16,14 @@ namespace Star {
 class Root;
 
 struct PlaceDungeonFlagAction {
-  String dungeonId;
-  String targetInstance;
-  Vec2I targetPosition;
+  String dungeon_id;
+  String target_instance;
+  Vec2I target_position;
 };
 
 using UniverseFlagAction = std::variant<std::monostate, PlaceDungeonFlagAction>;
 
-[[nodiscard]] std::expected<UniverseFlagAction, StarException> parseUniverseFlagAction(Json const& json);
+[[nodiscard]] std::expected<UniverseFlagAction, StarException> parse_universe_flag_action(Json const& json);
 
 class UniverseSettings {
 public:
@@ -62,6 +62,6 @@ export module star.universe_settings;
 export namespace Star {
   using ::Star::PlaceDungeonFlagAction;
   using ::Star::UniverseFlagAction;
-  using ::Star::parseUniverseFlagAction;
+  using ::Star::parse_universe_flag_action;
   using ::Star::UniverseSettings;
 }

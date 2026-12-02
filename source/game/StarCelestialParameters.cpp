@@ -99,7 +99,7 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(
       auto dungeon_name = dungeon_json->to_string();
       if (!dungeon_name)
         return std::unexpected(std::move(dungeon_name.error()));
-      auto visitable = generateFloatingDungeonWorldParameters(root, *dungeon_name);
+      auto visitable = generate_floating_dungeon_world_parameters(root, *dungeon_name);
       if (!visitable)
         return std::unexpected(std::move(visitable.error()));
       result.m_visitable_parameters = std::move(*visitable);

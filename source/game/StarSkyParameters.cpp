@@ -340,7 +340,7 @@ void SkyParameters::read_visitable_parameters(std::shared_ptr<VisitableWorldPara
     if (auto asteroids_parameters = as<AsteroidsWorldParameters>(visitable_parameters)) {
       sky_coloring.set_right(asteroids_parameters->ambientLightLevel);
     } else if (auto floating_dungeon_parameters = as<FloatingDungeonWorldParameters>(visitable_parameters)) {
-      sky_coloring.set_right(floating_dungeon_parameters->ambientLightLevel);
+      sky_coloring.set_right(floating_dungeon_parameters->ambient_light_level);
     } else {
       sky_coloring.set_right(Color::palette_black);
     }

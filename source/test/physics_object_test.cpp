@@ -812,7 +812,7 @@ const GameTestRegistration moving_platform_detachment("MovementController", "Mov
   if (!fixture.check(bool(world), "create platform world")) return;
   auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close platform world"); });
   if (!fixture.check(bool((*world)->generateRegion(RectI(1008, 1008, 1040, 1040))), "generate platform region")) return;
-  if (!fixture.check(bool((*world)->setDungeonGravity(no_dungeon_id, 60)), "set deck gravity")) return;
+  if (!fixture.check(bool((*world)->set_dungeon_gravity(no_dungeon_id, 60)), "set deck gravity")) return;
   auto shapes = Json::parse(R"({"deck":{"collision":[[-2,0],[2,0],[2,1],[-2,1]]}})");
   if (!fixture.check(bool(shapes), "parse platform shape")) return;
   auto deck = PhysicsObject::create(root, unanchored_physics_config(), JsonObject{{"physicsCollisions", *shapes}});

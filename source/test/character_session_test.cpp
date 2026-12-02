@@ -753,11 +753,11 @@ const GameTestRegistration owned_refunds("CharacterSession", "RejectedTileEditsR
   constexpr DungeonId protected_area = 59;
   auto protected_tiles = universe.server()->executeForClient(client->client_context()->connection_id(),
       [&](WorldServer& server, std::shared_ptr<Player>) -> std::expected<void, StarException> {
-        server.setTileProtectionEnabled(true);
-        if (auto enabled = server.setTileProtection(protected_area, true); !enabled)
+        server.set_tile_protection_enabled(true);
+        if (auto enabled = server.set_tile_protection(protected_area, true); !enabled)
           return enabled;
         for (auto const& pos : positions) {
-          if (auto set = server.setDungeonId(RectI::with_size(*pos, {1, 1}), protected_area); !set)
+          if (auto set = server.set_dungeon_id(RectI::with_size(*pos, {1, 1}), protected_area); !set)
             return set;
           if (!server.isTileProtected(*pos))
             return std::unexpected(StarException("Placement fixture tile was not loaded on the server"));

@@ -360,14 +360,14 @@ std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException> Terres
     auto layerBaseHeightValue1 = config.get_int("layerBaseHeight");
     if (!layerBaseHeightValue1) return std::unexpected(std::move(layerBaseHeightValue1.error()));
     layer.layerBaseHeight = static_cast<int>((*layerBaseHeightValue1));
-    auto dungeonsValue1 = config.get("dungeons");
-    if (!dungeonsValue1) return std::unexpected(std::move(dungeonsValue1.error()));
-    auto dungeonsValue2 = json_to_string_list((*dungeonsValue1));
-    if (!dungeonsValue2) return std::unexpected(std::move(dungeonsValue2.error()));
-    layer.dungeons = std::move(*dungeonsValue2);
-    auto dungeonXVarianceValue1 = config.get_int("dungeonXVariance");
-    if (!dungeonXVarianceValue1) return std::unexpected(std::move(dungeonXVarianceValue1.error()));
-    layer.dungeonXVariance = static_cast<int>((*dungeonXVarianceValue1));
+    auto dungeons_value1 = config.get("dungeons");
+    if (!dungeons_value1) return std::unexpected(std::move(dungeons_value1.error()));
+    auto dungeons_value2 = json_to_string_list((*dungeons_value1));
+    if (!dungeons_value2) return std::unexpected(std::move(dungeons_value2.error()));
+    layer.dungeons = std::move(*dungeons_value2);
+    auto dungeon_x_variance_value1 = config.get_int("dungeonXVariance");
+    if (!dungeon_x_variance_value1) return std::unexpected(std::move(dungeon_x_variance_value1.error()));
+    layer.dungeon_x_variance = static_cast<int>((*dungeon_x_variance_value1));
     auto primaryRegionValue1 = config.get("primaryRegion");
     if (!primaryRegionValue1) return std::unexpected(std::move(primaryRegionValue1.error()));
     auto primaryRegionValue2 = loadTerrestrialRegion((*primaryRegionValue1));
@@ -515,7 +515,7 @@ std::expected<Json, StarException> TerrestrialWorldParameters::store() const {
     return JsonObject{{"layerMinHeight", layer.layerMinHeight},
         {"layerBaseHeight", layer.layerBaseHeight},
         {"dungeons", json_from_string_list(layer.dungeons)},
-        {"dungeonXVariance", layer.dungeonXVariance},
+        {"dungeonXVariance", layer.dungeon_x_variance},
         {"primaryRegion", storeTerrestrialRegion(layer.primaryRegion)},
         {"primarySubRegion", storeTerrestrialRegion(layer.primarySubRegion)},
         {"secondaryRegions", layer.secondaryRegions.transformed(storeTerrestrialRegion)},
@@ -617,7 +617,7 @@ std::expected<void, StarException> TerrestrialWorldParameters::read(DataStream& 
       if (!result) return std::unexpected(std::move(result.error()));
     }
     {
-      auto result = ds >> layer.dungeonXVariance;
+      auto result = ds >> layer.dungeon_x_variance;
       if (!result) return std::unexpected(std::move(result.error()));
     }
     {
@@ -791,7 +791,7 @@ std::expected<void, StarException> TerrestrialWorldParameters::write(DataStream&
       if (!result) return std::unexpected(std::move(result.error()));
     }
     {
-      auto result = ds << layer.dungeonXVariance;
+      auto result = ds << layer.dungeon_x_variance;
       if (!result) return std::unexpected(std::move(result.error()));
     }
     {
@@ -999,26 +999,26 @@ std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> Fl
   auto result = std::make_shared<FloatingDungeonWorldParameters>();
   auto base = result->load(store);
   if (!base) return std::unexpected(std::move(base.error()));
-  auto dungeonBaseHeightValue1 = store.get_int("dungeonBaseHeight");
-  if (!dungeonBaseHeightValue1) return std::unexpected(std::move(dungeonBaseHeightValue1.error()));
-  result->dungeonBaseHeight = static_cast<int>((*dungeonBaseHeightValue1));
-  auto dungeonSurfaceHeightValue1 = store.get_int("dungeonSurfaceHeight");
-  if (!dungeonSurfaceHeightValue1) return std::unexpected(std::move(dungeonSurfaceHeightValue1.error()));
-  result->dungeonSurfaceHeight = static_cast<int>((*dungeonSurfaceHeightValue1));
-  auto dungeonUndergroundLevelValue1 = store.get_int("dungeonUndergroundLevel");
-  if (!dungeonUndergroundLevelValue1) return std::unexpected(std::move(dungeonUndergroundLevelValue1.error()));
-  result->dungeonUndergroundLevel = static_cast<int>((*dungeonUndergroundLevelValue1));
-  auto primaryDungeonValue1 = store.get_string("primaryDungeon");
-  if (!primaryDungeonValue1) return std::unexpected(std::move(primaryDungeonValue1.error()));
-  result->primaryDungeon = (*primaryDungeonValue1);
-  auto biomeValue1 = store.opt_string("biome");
-  if (!biomeValue1) return std::unexpected(std::move(biomeValue1.error()));
-  result->biome = (*biomeValue1);
-  auto ambientLightLevelValue1 = store.get("ambientLightLevel");
-  if (!ambientLightLevelValue1) return std::unexpected(std::move(ambientLightLevelValue1.error()));
-  auto ambientLightLevelValue2 = json_to_color((*ambientLightLevelValue1));
-  if (!ambientLightLevelValue2) return std::unexpected(std::move(ambientLightLevelValue2.error()));
-  result->ambientLightLevel = (*ambientLightLevelValue2);
+  auto dungeon_base_height_value1 = store.get_int("dungeonBaseHeight");
+  if (!dungeon_base_height_value1) return std::unexpected(std::move(dungeon_base_height_value1.error()));
+  result->dungeon_base_height = static_cast<int>((*dungeon_base_height_value1));
+  auto dungeon_surface_height_value1 = store.get_int("dungeonSurfaceHeight");
+  if (!dungeon_surface_height_value1) return std::unexpected(std::move(dungeon_surface_height_value1.error()));
+  result->dungeon_surface_height = static_cast<int>((*dungeon_surface_height_value1));
+  auto dungeon_underground_level_value1 = store.get_int("dungeonUndergroundLevel");
+  if (!dungeon_underground_level_value1) return std::unexpected(std::move(dungeon_underground_level_value1.error()));
+  result->dungeon_underground_level = static_cast<int>((*dungeon_underground_level_value1));
+  auto primary_dungeon_value1 = store.get_string("primaryDungeon");
+  if (!primary_dungeon_value1) return std::unexpected(std::move(primary_dungeon_value1.error()));
+  result->primary_dungeon = (*primary_dungeon_value1);
+  auto biome_value1 = store.opt_string("biome");
+  if (!biome_value1) return std::unexpected(std::move(biome_value1.error()));
+  result->biome = (*biome_value1);
+  auto ambient_light_level_value1 = store.get("ambientLightLevel");
+  if (!ambient_light_level_value1) return std::unexpected(std::move(ambient_light_level_value1.error()));
+  auto ambient_light_level_value2 = json_to_color((*ambient_light_level_value1));
+  if (!ambient_light_level_value2) return std::unexpected(std::move(ambient_light_level_value2.error()));
+  result->ambient_light_level = (*ambient_light_level_value2);
   auto day_music = store.opt_string("dayMusicTrack");
   if (!day_music) return std::unexpected(std::move(day_music.error()));
   result->day_music_track = std::move(*day_music);
@@ -1041,12 +1041,12 @@ WorldParametersType FloatingDungeonWorldParameters::type() const {
 std::expected<Json, StarException> FloatingDungeonWorldParameters::store() const {
   auto base = VisitableWorldParameters::store();
   if (!base) return std::unexpected(std::move(base.error()));
-  return base->set_all(JsonObject{{"dungeonBaseHeight", dungeonBaseHeight},
-                                  {"dungeonSurfaceHeight", dungeonSurfaceHeight},
-                                  {"dungeonUndergroundLevel", dungeonUndergroundLevel},
-                                  {"primaryDungeon", primaryDungeon},
+  return base->set_all(JsonObject{{"dungeonBaseHeight", dungeon_base_height},
+                                  {"dungeonSurfaceHeight", dungeon_surface_height},
+                                  {"dungeonUndergroundLevel", dungeon_underground_level},
+                                  {"primaryDungeon", primary_dungeon},
                                   {"biome", json_from_optional(biome)},
-                                  {"ambientLightLevel", json_from_color(ambientLightLevel)},
+                                  {"ambientLightLevel", json_from_color(ambient_light_level)},
                                   {"dayMusicTrack", json_from_optional(day_music_track)},
                                   {"nightMusicTrack", json_from_optional(night_music_track)},
                                   {"dayAmbientNoises", json_from_optional(day_ambient_noises)},
@@ -1062,19 +1062,19 @@ std::expected<void, StarException> FloatingDungeonWorldParameters::read(DataStre
 
   }
   {
-    auto result = ds >> dungeonBaseHeight;
+    auto result = ds >> dungeon_base_height;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds >> dungeonSurfaceHeight;
+    auto result = ds >> dungeon_surface_height;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds >> dungeonUndergroundLevel;
+    auto result = ds >> dungeon_underground_level;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds >> primaryDungeon;
+    auto result = ds >> primary_dungeon;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
@@ -1082,7 +1082,7 @@ std::expected<void, StarException> FloatingDungeonWorldParameters::read(DataStre
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds >> ambientLightLevel;
+    auto result = ds >> ambient_light_level;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
@@ -1113,19 +1113,19 @@ std::expected<void, StarException> FloatingDungeonWorldParameters::write(DataStr
 
   }
   {
-    auto result = ds << dungeonBaseHeight;
+    auto result = ds << dungeon_base_height;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds << dungeonSurfaceHeight;
+    auto result = ds << dungeon_surface_height;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds << dungeonUndergroundLevel;
+    auto result = ds << dungeon_underground_level;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds << primaryDungeon;
+    auto result = ds << primary_dungeon;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
@@ -1133,7 +1133,7 @@ std::expected<void, StarException> FloatingDungeonWorldParameters::write(DataStr
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
-    auto result = ds << ambientLightLevel;
+    auto result = ds << ambient_light_level;
     if (!result) return std::unexpected(std::move(result.error()));
   }
   {
@@ -1546,29 +1546,29 @@ std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException> genera
     auto layersubRegionSizeRangeResult2 = json_to_vec2f((*layersubRegionSizeRangeResult1));
     if (!layersubRegionSizeRangeResult2) return std::unexpected(std::move(layersubRegionSizeRangeResult2.error()));
     layer.subRegionSizeRange = std::move((*layersubRegionSizeRangeResult2));
-    auto WeightedPoolStringdungeonPoolResult1 = layerConfig.get("dungeons");
-    if (!WeightedPoolStringdungeonPoolResult1) return std::unexpected(std::move(WeightedPoolStringdungeonPoolResult1.error()));
-    auto WeightedPoolStringdungeonPoolResult2 = json_to_weighted_pool<String>((*WeightedPoolStringdungeonPoolResult1));
-    if (!WeightedPoolStringdungeonPoolResult2) return std::unexpected(std::move(WeightedPoolStringdungeonPoolResult2.error()));
-    WeightedPool<String> dungeonPool = std::move((*WeightedPoolStringdungeonPoolResult2));
-    Vec2U dungeonCountRange{};
-    auto rangeJson = layerConfig.opt("dungeonCountRange");
-    if (!rangeJson) return std::unexpected(std::move(rangeJson.error()));
-    if (*rangeJson) {
-      auto dungeonCountRangeResult1 = json_to_vec2u(**rangeJson);
-      if (!dungeonCountRangeResult1) return std::unexpected(std::move(dungeonCountRangeResult1.error()));
-      dungeonCountRange = std::move((*dungeonCountRangeResult1));
+    auto dungeon_pool_json = layerConfig.get("dungeons");
+    if (!dungeon_pool_json) return std::unexpected(std::move(dungeon_pool_json.error()));
+    auto dungeon_pool_result = json_to_weighted_pool<String>((*dungeon_pool_json));
+    if (!dungeon_pool_result) return std::unexpected(std::move(dungeon_pool_result.error()));
+    WeightedPool<String> dungeon_pool = std::move((*dungeon_pool_result));
+    Vec2U dungeon_count_range{};
+    auto range_json = layerConfig.opt("dungeonCountRange");
+    if (!range_json) return std::unexpected(std::move(range_json.error()));
+    if (*range_json) {
+      auto dungeon_count_range_result1 = json_to_vec2u(**range_json);
+      if (!dungeon_count_range_result1) return std::unexpected(std::move(dungeon_count_range_result1.error()));
+      dungeon_count_range = std::move((*dungeon_count_range_result1));
     }
     auto dungeon_count =
-      static_random_u32_range(dungeonCountRange[0], dungeonCountRange[1], seed, layerName, "DungeonCount");
+      static_random_u32_range(dungeon_count_range[0], dungeon_count_range[1], seed, layerName, "DungeonCount");
     if (!dungeon_count)
       return std::unexpected(std::move(dungeon_count.error()));
-    unsigned dungeonCount = *dungeon_count;
+    unsigned selected_dungeon_count = *dungeon_count;
     layer.dungeons.append_range(
-      dungeonPool.select_unique(dungeonCount, static_random_hash64(seed, layerName, "DungeonChoice")));
-    auto layerdungeonXVarianceResult1 = layerConfig.get_int("dungeonXVariance", 0);
-    if (!layerdungeonXVarianceResult1) return std::unexpected(std::move(layerdungeonXVarianceResult1.error()));
-    layer.dungeonXVariance = std::move(static_cast<int>((*layerdungeonXVarianceResult1)));
+      dungeon_pool.select_unique(selected_dungeon_count, static_random_hash64(seed, layerName, "DungeonChoice")));
+    auto dungeon_x_variance_result = layerConfig.get_int("dungeonXVariance", 0);
+    if (!dungeon_x_variance_result) return std::unexpected(std::move(dungeon_x_variance_result.error()));
+    layer.dungeon_x_variance = std::move(static_cast<int>((*dungeon_x_variance_result)));
     return layer;
   };
 
@@ -1782,61 +1782,61 @@ std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException> generate
   return parameters;
 }
 
-std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> generateFloatingDungeonWorldParameters(Root& root, String const& dungeonWorldName) {
+std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> generate_floating_dungeon_world_parameters(Root& root, String const& dungeon_world_name) {
 
 
-  auto autoassetsResult1 = root.assets();
-  if (!autoassetsResult1) return std::unexpected(std::move(autoassetsResult1.error()));
-  auto assets = std::move((*autoassetsResult1));
+  auto assets_result = root.assets();
+  if (!assets_result) return std::unexpected(std::move(assets_result.error()));
+  auto assets = std::move((*assets_result));
 
-  auto autoworldConfigResult1 = assets->json("/dungeon_worlds.config:" + dungeonWorldName);
-  if (!autoworldConfigResult1) return std::unexpected(std::move(autoworldConfigResult1.error()));
-  auto worldConfig = std::move((*autoworldConfigResult1));
+  auto world_config_result = assets->json("/dungeon_worlds.config:" + dungeon_world_name);
+  if (!world_config_result) return std::unexpected(std::move(world_config_result.error()));
+  auto world_config = std::move((*world_config_result));
 
   auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
 
-  auto parametersthreatLevelResult1 = worldConfig.get_float("threatLevel", 0);
-  if (!parametersthreatLevelResult1) return std::unexpected(std::move(parametersthreatLevelResult1.error()));
-  parameters->threatLevel = std::move((*parametersthreatLevelResult1));
-  parameters->typeName = std::move(dungeonWorldName);
-  auto parametersworldSizeResult1 = worldConfig.get("worldSize");
-  if (!parametersworldSizeResult1) return std::unexpected(std::move(parametersworldSizeResult1.error()));
-  auto parametersworldSizeResult2 = json_to_vec2u((*parametersworldSizeResult1));
-  if (!parametersworldSizeResult2) return std::unexpected(std::move(parametersworldSizeResult2.error()));
-  parameters->worldSize = std::move((*parametersworldSizeResult2));
-  auto parametersgravityResult1 = worldConfig.get_float("gravity");
-  if (!parametersgravityResult1) return std::unexpected(std::move(parametersgravityResult1.error()));
-  parameters->gravity = std::move(*parametersgravityResult1);
-  auto parametersairlessResult1 = worldConfig.get_bool("airless", false);
-  if (!parametersairlessResult1) return std::unexpected(std::move(parametersairlessResult1.error()));
-  parameters->airless = std::move((*parametersairlessResult1));
-  auto parametersenvironmentStatusEffectsResult1 = worldConfig.get_array("environmentStatusEffects", JsonArray());
-  if (!parametersenvironmentStatusEffectsResult1) return std::unexpected(std::move(parametersenvironmentStatusEffectsResult1.error()));
-  auto parametersenvironmentStatusEffectsResult2 = json_to_string_list((*parametersenvironmentStatusEffectsResult1));
-  if (!parametersenvironmentStatusEffectsResult2) return std::unexpected(std::move(parametersenvironmentStatusEffectsResult2.error()));
-  parameters->environmentStatusEffects = std::move((*parametersenvironmentStatusEffectsResult2));
-  auto parametersoverrideTechJson = worldConfig.opt("overrideTech");
-  if (!parametersoverrideTechJson) return std::unexpected(std::move(parametersoverrideTechJson.error()));
-  if (*parametersoverrideTechJson) {
-    auto value = json_to_string_list(**parametersoverrideTechJson);
+  auto threat_level_result = world_config.get_float("threatLevel", 0);
+  if (!threat_level_result) return std::unexpected(std::move(threat_level_result.error()));
+  parameters->threatLevel = std::move((*threat_level_result));
+  parameters->typeName = std::move(dungeon_world_name);
+  auto world_size_json = world_config.get("worldSize");
+  if (!world_size_json) return std::unexpected(std::move(world_size_json.error()));
+  auto world_size_result = json_to_vec2u((*world_size_json));
+  if (!world_size_result) return std::unexpected(std::move(world_size_result.error()));
+  parameters->worldSize = std::move((*world_size_result));
+  auto gravity_result = world_config.get_float("gravity");
+  if (!gravity_result) return std::unexpected(std::move(gravity_result.error()));
+  parameters->gravity = std::move(*gravity_result);
+  auto airless_result = world_config.get_bool("airless", false);
+  if (!airless_result) return std::unexpected(std::move(airless_result.error()));
+  parameters->airless = std::move((*airless_result));
+  auto environment_status_effects_json = world_config.get_array("environmentStatusEffects", JsonArray());
+  if (!environment_status_effects_json) return std::unexpected(std::move(environment_status_effects_json.error()));
+  auto environment_status_effects_result = json_to_string_list((*environment_status_effects_json));
+  if (!environment_status_effects_result) return std::unexpected(std::move(environment_status_effects_result.error()));
+  parameters->environmentStatusEffects = std::move((*environment_status_effects_result));
+  auto override_tech_json = world_config.opt("overrideTech");
+  if (!override_tech_json) return std::unexpected(std::move(override_tech_json.error()));
+  if (*override_tech_json) {
+    auto value = json_to_string_list(**override_tech_json);
     if (!value) return std::unexpected(std::move(value.error()));
     parameters->overrideTech = std::move(*value);
   }
-  auto parametersglobalDirectivesJson = worldConfig.opt("globalDirectives");
-  if (!parametersglobalDirectivesJson) return std::unexpected(std::move(parametersglobalDirectivesJson.error()));
-  if (*parametersglobalDirectivesJson) {
-    auto value = json_to_directives_list(**parametersglobalDirectivesJson);
+  auto global_directives_json = world_config.opt("globalDirectives");
+  if (!global_directives_json) return std::unexpected(std::move(global_directives_json.error()));
+  if (*global_directives_json) {
+    auto value = json_to_directives_list(**global_directives_json);
     if (!value) return std::unexpected(std::move(value.error()));
     parameters->globalDirectives = std::move(*value);
   }
-  auto weatherPoolConfig = worldConfig.opt_array("weatherPool");
-  if (!weatherPoolConfig) return std::unexpected(std::move(weatherPoolConfig.error()));
-  if (*weatherPoolConfig) {
-    auto parametersweatherPoolResult1 = json_to_weighted_pool<String>(**weatherPoolConfig);
-    if (!parametersweatherPoolResult1) return std::unexpected(std::move(parametersweatherPoolResult1.error()));
-    parameters->weatherPool = std::move((*parametersweatherPoolResult1));
+  auto weather_pool_config = world_config.opt_array("weatherPool");
+  if (!weather_pool_config) return std::unexpected(std::move(weather_pool_config.error()));
+  if (*weather_pool_config) {
+    auto weather_pool_result = json_to_weighted_pool<String>(**weather_pool_config);
+    if (!weather_pool_result) return std::unexpected(std::move(weather_pool_result.error()));
+    parameters->weatherPool = std::move((*weather_pool_result));
   }
-  auto beam_rule_name = worldConfig.get_string("beamUpRule", "Surface");
+  auto beam_rule_name = world_config.get_string("beamUpRule", "Surface");
   if (!beam_rule_name)
     return std::unexpected(std::move(beam_rule_name.error()));
   if (!BeamUpRuleNames) return std::unexpected(BeamUpRuleNames.error());
@@ -1844,10 +1844,10 @@ std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> ge
   if (!beam_rule)
     return std::unexpected(std::move(beam_rule.error()));
   parameters->beamUpRule = beam_rule->get();
-  auto parametersdisableDeathDropsResult1 = worldConfig.get_bool("disableDeathDrops", false);
-  if (!parametersdisableDeathDropsResult1) return std::unexpected(std::move(parametersdisableDeathDropsResult1.error()));
-  parameters->disableDeathDrops = std::move((*parametersdisableDeathDropsResult1));
-  auto edge_region_name = worldConfig.get_string("worldEdgeForceRegions", "Top");
+  auto disable_death_drops_result = world_config.get_bool("disableDeathDrops", false);
+  if (!disable_death_drops_result) return std::unexpected(std::move(disable_death_drops_result.error()));
+  parameters->disableDeathDrops = std::move((*disable_death_drops_result));
+  auto edge_region_name = world_config.get_string("worldEdgeForceRegions", "Top");
   if (!edge_region_name)
     return std::unexpected(std::move(edge_region_name.error()));
   if (!world_edge_force_region_type_names) return std::unexpected(world_edge_force_region_type_names.error());
@@ -1856,27 +1856,27 @@ std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> ge
     return std::unexpected(std::move(edge_region.error()));
   parameters->world_edge_force_regions = edge_region->get();
 
-  auto parametersdungeonBaseHeightResult1 = worldConfig.get_int("dungeonBaseHeight");
-  if (!parametersdungeonBaseHeightResult1) return std::unexpected(std::move(parametersdungeonBaseHeightResult1.error()));
-  parameters->dungeonBaseHeight = std::move(static_cast<int>((*parametersdungeonBaseHeightResult1)));
-  auto parametersdungeonSurfaceHeightResult1 = worldConfig.get_int("dungeonSurfaceHeight", parameters->dungeonBaseHeight);
-  if (!parametersdungeonSurfaceHeightResult1) return std::unexpected(std::move(parametersdungeonSurfaceHeightResult1.error()));
-  parameters->dungeonSurfaceHeight = std::move(static_cast<int>((*parametersdungeonSurfaceHeightResult1)));
-  auto parametersdungeonUndergroundLevelResult1 = worldConfig.get_int("dungeonUndergroundLevel", 0);
-  if (!parametersdungeonUndergroundLevelResult1) return std::unexpected(std::move(parametersdungeonUndergroundLevelResult1.error()));
-  parameters->dungeonUndergroundLevel = std::move(static_cast<int>((*parametersdungeonUndergroundLevelResult1)));
-  auto parametersprimaryDungeonResult1 = worldConfig.get_string("primaryDungeon");
-  if (!parametersprimaryDungeonResult1) return std::unexpected(std::move(parametersprimaryDungeonResult1.error()));
-  parameters->primaryDungeon = std::move((*parametersprimaryDungeonResult1));
-  auto parametersbiomeResult1 = worldConfig.opt_string("biome");
-  if (!parametersbiomeResult1) return std::unexpected(std::move(parametersbiomeResult1.error()));
-  parameters->biome = std::move((*parametersbiomeResult1));
-  auto parametersambientLightLevelResult1 = worldConfig.get("ambientLightLevel");
-  if (!parametersambientLightLevelResult1) return std::unexpected(std::move(parametersambientLightLevelResult1.error()));
-  auto parametersambientLightLevelResult2 = json_to_color((*parametersambientLightLevelResult1));
-  if (!parametersambientLightLevelResult2) return std::unexpected(std::move(parametersambientLightLevelResult2.error()));
-  parameters->ambientLightLevel = std::move((*parametersambientLightLevelResult2));
-  auto read_tracks = [&config = worldConfig](String const& all_key, String const& day_key, String const& night_key,
+  auto dungeon_base_height_result = world_config.get_int("dungeonBaseHeight");
+  if (!dungeon_base_height_result) return std::unexpected(std::move(dungeon_base_height_result.error()));
+  parameters->dungeon_base_height = std::move(static_cast<int>((*dungeon_base_height_result)));
+  auto dungeon_surface_height_result = world_config.get_int("dungeonSurfaceHeight", parameters->dungeon_base_height);
+  if (!dungeon_surface_height_result) return std::unexpected(std::move(dungeon_surface_height_result.error()));
+  parameters->dungeon_surface_height = std::move(static_cast<int>((*dungeon_surface_height_result)));
+  auto dungeon_underground_level_result = world_config.get_int("dungeonUndergroundLevel", 0);
+  if (!dungeon_underground_level_result) return std::unexpected(std::move(dungeon_underground_level_result.error()));
+  parameters->dungeon_underground_level = std::move(static_cast<int>((*dungeon_underground_level_result)));
+  auto primary_dungeon_result = world_config.get_string("primaryDungeon");
+  if (!primary_dungeon_result) return std::unexpected(std::move(primary_dungeon_result.error()));
+  parameters->primary_dungeon = std::move((*primary_dungeon_result));
+  auto biome_result = world_config.opt_string("biome");
+  if (!biome_result) return std::unexpected(std::move(biome_result.error()));
+  parameters->biome = std::move((*biome_result));
+  auto ambient_light_level_json = world_config.get("ambientLightLevel");
+  if (!ambient_light_level_json) return std::unexpected(std::move(ambient_light_level_json.error()));
+  auto ambient_light_level_result = json_to_color((*ambient_light_level_json));
+  if (!ambient_light_level_result) return std::unexpected(std::move(ambient_light_level_result.error()));
+  parameters->ambient_light_level = std::move((*ambient_light_level_result));
+  auto read_tracks = [&config = world_config](String const& all_key, String const& day_key, String const& night_key,
       std::optional<String>& day, std::optional<String>& night) -> std::expected<void, StarException> {
     auto has_shared = config.contains(all_key);
     if (!has_shared) return std::unexpected(std::move(has_shared.error()));

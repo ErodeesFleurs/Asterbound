@@ -119,7 +119,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
     if (!layout) return std::unexpected(std::move(layout.error()));
     result->m_layout = std::make_shared<WorldLayout>(std::move(*layout));
   } else if (auto parameters = as<FloatingDungeonWorldParameters>(result->m_worldParameters)) {
-    auto layout = WorldLayout::buildFloatingDungeonLayout(root, *parameters, result->m_seed);
+    auto layout = WorldLayout::build_floating_dungeon_layout(root, *parameters, result->m_seed);
     if (!layout) return std::unexpected(std::move(layout.error()));
     result->m_layout = std::make_shared<WorldLayout>(std::move(*layout));
   }
@@ -149,7 +149,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
     if (!layout) return std::unexpected(std::move(layout.error()));
     result->m_layout = std::make_shared<WorldLayout>(std::move(*layout));
   } else if (auto parameters = as<FloatingDungeonWorldParameters>(worldParameters)) {
-    auto layout = WorldLayout::buildFloatingDungeonLayout(root, *parameters, seed);
+    auto layout = WorldLayout::build_floating_dungeon_layout(root, *parameters, seed);
     if (!layout) return std::unexpected(std::move(layout.error()));
     result->m_layout = std::make_shared<WorldLayout>(std::move(*layout));
   }
@@ -303,8 +303,8 @@ float WorldTemplate::surfaceLevel() const {
 float WorldTemplate::undergroundLevel() const {
   if (auto terrestrialParameters = as<TerrestrialWorldParameters>(m_worldParameters))
     return terrestrialParameters->surfaceLayer.layerMinHeight;
-  else if (auto floatingDungeonParameters = as<FloatingDungeonWorldParameters>(m_worldParameters))
-    return floatingDungeonParameters->dungeonUndergroundLevel;
+  else if (auto floating_dungeon_parameters = as<FloatingDungeonWorldParameters>(m_worldParameters))
+    return floating_dungeon_parameters->dungeon_underground_level;
   return 0.0f;
 }
 
@@ -415,64 +415,64 @@ std::expected<void, StarException> WorldTemplate::expandBiomeRegion(Vec2I const&
 }
 
 std::expected<List<WorldTemplate::Dungeon>, StarException> WorldTemplate::dungeons() const {
-  List<Dungeon> dungeonList;
+  List<Dungeon> dungeon_list;
 
-  if (auto floatingDungeonParameters = as<FloatingDungeonWorldParameters>(m_worldParameters)) {
-    dungeonList.push_back({.dungeon = floatingDungeonParameters->primaryDungeon,
-                           .baseHeight = floatingDungeonParameters->dungeonBaseHeight,
-                           .baseX = 0,
-                           .xVariance = 0,
+  if (auto floating_dungeon_parameters = as<FloatingDungeonWorldParameters>(m_worldParameters)) {
+    dungeon_list.push_back({.dungeon = floating_dungeon_parameters->primary_dungeon,
+                           .base_height = floating_dungeon_parameters->dungeon_base_height,
+                           .base_x = 0,
+                           .x_variance = 0,
                            .force = true,
-                           .blendWithTerrain = false});
-  } else if (auto terrestrialParameters = as<TerrestrialWorldParameters>(m_worldParameters)) {
-    auto addLayerDungeons = [&geometry = m_geometry, seed = m_seed, &dungeonList](TerrestrialWorldParameters::TerrestrialLayer const& layer) -> std::expected<void, StarException> {
+                           .blend_with_terrain = false});
+  } else if (auto terrestrial_parameters = as<TerrestrialWorldParameters>(m_worldParameters)) {
+    auto add_layer_dungeons = [&geometry = m_geometry, seed = m_seed, &dungeon_list](TerrestrialWorldParameters::TerrestrialLayer const& layer) -> std::expected<void, StarException> {
       if (layer.dungeons.size() > 0) {
-        int dungeonSpacing = std::floor(geometry.width() / layer.dungeons.size());
+        int dungeon_spacing = std::floor(geometry.width() / layer.dungeons.size());
         auto offset = static_random_u32_range(0, geometry.width(), seed, layer.layerBaseHeight);
         if (!offset)
           return std::unexpected(std::move(offset.error()));
-        std::uint32_t dungeonOffset = *offset;
+        std::uint32_t dungeon_offset = *offset;
         for (auto const& dungeon : layer.dungeons) {
-          dungeonList.push_back({.dungeon = dungeon,
-                                 .baseHeight = layer.layerBaseHeight,
-                                 .baseX = static_cast<int>(dungeonOffset),
-                                 .xVariance = layer.dungeonXVariance,
+          dungeon_list.push_back({.dungeon = dungeon,
+                                 .base_height = layer.layerBaseHeight,
+                                 .base_x = static_cast<int>(dungeon_offset),
+                                 .x_variance = layer.dungeon_x_variance,
                                  .force = false,
-                                 .blendWithTerrain = true});
-          dungeonOffset = (dungeonOffset + dungeonSpacing) % geometry.width();
+                                 .blend_with_terrain = true});
+          dungeon_offset = (dungeon_offset + dungeon_spacing) % geometry.width();
         }
       }
       return {};
     };
 
     {
-      auto added = addLayerDungeons(terrestrialParameters->spaceLayer);
+      auto added = add_layer_dungeons(terrestrial_parameters->spaceLayer);
       if (!added) return std::unexpected(std::move(added.error()));
     }
     {
-      auto added = addLayerDungeons(terrestrialParameters->atmosphereLayer);
+      auto added = add_layer_dungeons(terrestrial_parameters->atmosphereLayer);
       if (!added) return std::unexpected(std::move(added.error()));
     }
     {
-      auto added = addLayerDungeons(terrestrialParameters->surfaceLayer);
+      auto added = add_layer_dungeons(terrestrial_parameters->surfaceLayer);
       if (!added) return std::unexpected(std::move(added.error()));
     }
     {
-      auto added = addLayerDungeons(terrestrialParameters->subsurfaceLayer);
+      auto added = add_layer_dungeons(terrestrial_parameters->subsurfaceLayer);
       if (!added) return std::unexpected(std::move(added.error()));
     }
-    for (auto const& ul : terrestrialParameters->undergroundLayers)
+    for (auto const& ul : terrestrial_parameters->undergroundLayers)
       {
-      auto added = addLayerDungeons(ul);
+      auto added = add_layer_dungeons(ul);
       if (!added) return std::unexpected(std::move(added.error()));
     }
     {
-      auto added = addLayerDungeons(terrestrialParameters->coreLayer);
+      auto added = add_layer_dungeons(terrestrial_parameters->coreLayer);
       if (!added) return std::unexpected(std::move(added.error()));
     }
   }
 
-  return dungeonList;
+  return dungeon_list;
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException> WorldTemplate::blockInfo(int x, int y) const {
@@ -860,11 +860,11 @@ std::expected<void, StarException> WorldTemplate::determineWorldName() {
   if (m_celestial_parameters) {
     m_worldName = m_celestial_parameters->name();
   } else if (auto parameters = as<FloatingDungeonWorldParameters>(m_worldParameters)) {
-    auto definitions = this->root().dungeonDefinitions();
+    auto definitions = this->root().dungeon_definitions();
     if (!definitions) return std::unexpected(std::move(definitions.error()));
-    auto dungeon = (*definitions)->get(parameters->primaryDungeon);
+    auto dungeon = (*definitions)->get(parameters->primary_dungeon);
     if (!dungeon) return std::unexpected(std::move(dungeon.error()));
-    m_worldName = (*dungeon)->displayName();
+    m_worldName = (*dungeon)->display_name();
   } else {
     m_worldName = "";
   }
@@ -953,7 +953,7 @@ std::expected<WorldTemplate::WorldParametersUpdate, StarException> WorldTemplate
       };
       update.ambient_override = make_override(floating.day_ambient_noises, floating.night_ambient_noises);
       update.music_override = make_override(floating.day_music_track, floating.night_music_track);
-      effects_min_height = static_cast<int>(static_cast<float>(floating.dungeonUndergroundLevel));
+      effects_min_height = static_cast<int>(static_cast<float>(floating.dungeon_underground_level));
     }
     update.weather_domains.push_back(
       {.name = "surface", .pool = update.parameters->weatherPool, .effectsMinHeight = effects_min_height});

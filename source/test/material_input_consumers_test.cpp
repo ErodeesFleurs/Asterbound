@@ -154,8 +154,8 @@ const GameTestRegistration tiled_material_settings("TilesetMaterialInput", "Tile
   for (auto brush : {"material", "front", "back"}) {
     auto valid = create(brush, JsonObject{{"colorVariant", "255"}, {"hueshift", "-45"}, {"modhueshift", "720"}, {"mod", "forward-mod"}});
     if (check_result(valid, "accept raw variant byte, signed degree and forward references")) {
-      auto foreground = (*valid)->getTile(0, TileLayer::Foreground);
-      auto background = (*valid)->getTile(0, TileLayer::Background);
+      auto foreground = (*valid)->get_tile(0, TileLayer::Foreground);
+      auto background = (*valid)->get_tile(0, TileLayer::Background);
       check(foreground && *foreground && (*foreground)->brushes.size() == 1 &&
               background && *background && (*background)->brushes.size() == 2,
           "foreground material and background clear/material retain the legacy tile layout");

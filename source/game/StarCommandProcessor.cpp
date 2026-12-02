@@ -611,7 +611,7 @@ std::expected<String, StarException> CommandProcessor::set_tile_protection(Conne
     }
     std::size_t changed = 0;
     auto executed = m_universe.executeForClient(connection_id, [&](WorldServer& world, std::shared_ptr<Player> const&) -> std::expected<void, StarException> {
-       auto count = world.setTileProtection(dungeon_ids, is_protected);
+       auto count = world.set_tile_protection(dungeon_ids, is_protected);
        if (!count) return std::unexpected(std::move(count.error()));
        changed = *count;
        return {};
@@ -645,7 +645,7 @@ std::expected<String, StarException> CommandProcessor::set_dungeon_id(Connection
     auto done = m_universe.executeForClient(connection_id, [dungeon_id](WorldServer& world, std::shared_ptr<Player> const& player) -> std::expected<void, StarException> {
         auto aim_position = player->aim_position();
         if (!aim_position) return std::unexpected(std::move(aim_position.error()));
-        return world.setDungeonId(RectI::with_size(Vec2I((*aim_position)), Vec2I(1, 1)), dungeon_id);
+        return world.set_dungeon_id(RectI::with_size(Vec2I((*aim_position)), Vec2I(1, 1)), dungeon_id);
       });
 
     if (!done) return std::unexpected(std::move(done.error()));
@@ -1203,7 +1203,7 @@ std::expected<String, StarException> CommandProcessor::place_dungeon(ConnectionI
       [dungeon_name, target_position](WorldServer& world, std::shared_ptr<Player> const& player) -> std::expected<void, StarException> {
         auto aim_position = player->aim_position();
         if (!aim_position) return std::unexpected(std::move(aim_position.error()));
-        auto placed = world.placeDungeon(dungeon_name, target_position.value_or(Vec2I::floor((*aim_position))), true);
+        auto placed = world.place_dungeon(dungeon_name, target_position.value_or(Vec2I::floor((*aim_position))), true);
         if (!placed) return std::unexpected(std::move(placed.error()));
         return {};
       });

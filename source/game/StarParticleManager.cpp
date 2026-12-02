@@ -16,8 +16,8 @@ import star.world_tiles;
 namespace Star {
 
 ParticleManager::ParticleManager(Root& root, WorldGeometry const& world_geometry,
-    std::shared_ptr<ClientTileSectorArray> const& tile_sector_array)
-  : m_root(root), m_world_geometry(world_geometry), m_tile_sector_array(tile_sector_array) {}
+                                 std::shared_ptr<ClientTileSectorArray> const& tile_sector_array)
+    : m_root(root), m_world_geometry(world_geometry), m_tile_sector_array(tile_sector_array) {}
 
 void ParticleManager::append_particle(Particle&& particle, std::uint64_t identity) {
   if (!m_first_uninitialized_animation && particle.type == Particle::Type::Animated && !particle.animation)
@@ -39,9 +39,7 @@ void ParticleManager::add_particles(List<Particle>&& particles) {
   particles.clear();
 }
 
-std::size_t ParticleManager::count() const {
-  return m_particles.size();
-}
+std::size_t ParticleManager::count() const { return m_particles.size(); }
 
 void ParticleManager::clear() {
   m_particles.clear();
@@ -52,12 +50,13 @@ void ParticleManager::clear() {
   m_prepared_particles.clear();
 }
 
-ParticleManager::TileInteraction ParticleManager::tile_interaction(Particle const& particle, Vec2F const& position) const {
+ParticleManager::TileInteraction ParticleManager::tile_interaction(Particle const& particle,
+                                                                   Vec2F const& position) const {
   if (!particle.collides_foreground && !particle.collides_liquid && !particle.underwater_only)
     return TileInteraction::None;
 
   auto const& tile = m_tile_sector_array->tile(Vec2I(position.floor()));
-  if (isSolidColliding(tile.getCollision()))
+  if (is_solid_colliding(tile.getCollision()))
     return particle.collides_foreground ? TileInteraction::Foreground : TileInteraction::None;
   if (tile.liquid.level > 0.5f)
     return particle.collides_liquid ? TileInteraction::Kill : TileInteraction::None;
@@ -91,7 +90,7 @@ void ParticleManager::finish_particle(Particle& particle, PresentationHistory&& 
     trail.time_to_live = 0;
     trail.velocity = {};
     m_next_presentation_history.push_back(
-        {trail.presentation_state(), 0.0f, s_next_presentation_identity.fetch_add(1, std::memory_order_relaxed)});
+      {trail.presentation_state(), 0.0f, s_next_presentation_identity.fetch_add(1, std::memory_order_relaxed)});
     m_next_particles.emplace_back(std::move(trail));
   }
 
@@ -194,16 +193,14 @@ std::expected<void, StarException> ParticleManager::update(float dt, RectF const
   return {};
 }
 
-List<Particle> const& ParticleManager::particles() const {
-  return m_particles;
-}
+List<Particle> const& ParticleManager::particles() const { return m_particles; }
 
 void ParticleManager::sample_particles(float interpolation, List<Particle>& samples) const {
   samples.resize(m_particles.size());
   for (std::size_t i = 0; i != m_particles.size(); ++i) {
     auto const& history = m_presentation_history[i];
-    samples[i].sample_presentation(m_particles[i], history.previous, m_world_geometry,
-        interpolation, history.timestep, history.identity);
+    samples[i].sample_presentation(m_particles[i], history.previous, m_world_geometry, interpolation, history.timestep,
+                                   history.identity);
   }
 }
 
@@ -214,5 +211,4 @@ void ParticleManager::reset_presentation() {
   }
 }
 
-
-}
+}// namespace Star

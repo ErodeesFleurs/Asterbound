@@ -294,17 +294,17 @@ public:
   
   [[nodiscard]] std::expected<void, StarException> wire(Vec2I const& outputPosition, std::size_t outputIndex, Vec2I const& inputPosition, std::size_t inputIndex);
 
-  bool getTileProtection(DungeonId dungeonId) const;
-  [[nodiscard]] std::expected<void, StarException> setTileProtection(DungeonId dungeonId, bool isProtected);
+  bool get_tile_protection(DungeonId dungeon_id) const;
+  [[nodiscard]] std::expected<void, StarException> set_tile_protection(DungeonId dungeon_id, bool is_protected);
   // sets a provided list of DungeonIds all at once and returns how many were changed
-  [[nodiscard]] std::expected<std::size_t, StarException> setTileProtection(List<DungeonId> const& dungeonIds, bool isProtected);
+  [[nodiscard]] std::expected<std::size_t, StarException> set_tile_protection(List<DungeonId> const& dungeon_ids, bool is_protected);
   // used to globally, temporarily disable protection for certain operations
-  void setTileProtectionEnabled(bool enabled);
+  void set_tile_protection_enabled(bool enabled);
 
-  [[nodiscard]] std::expected<void, StarException> setDungeonGravity(DungeonId dungeonId, std::optional<float> gravity);
-  [[nodiscard]] std::expected<void, StarException> setDungeonBreathable(DungeonId dungeonId, std::optional<bool> breathable);
+  [[nodiscard]] std::expected<void, StarException> set_dungeon_gravity(DungeonId dungeon_id, std::optional<float> gravity);
+  [[nodiscard]] std::expected<void, StarException> set_dungeon_breathable(DungeonId dungeon_id, std::optional<bool> breathable);
 
-  [[nodiscard]] std::expected<void, StarException> setDungeonId(RectI const& tileRegion, DungeonId dungeonId);
+  [[nodiscard]] std::expected<void, StarException> set_dungeon_id(RectI const& tile_region, DungeonId dungeon_id);
 
   // Signal a region to load / generate, returns true if it is now fully loaded
   // and generated
@@ -360,13 +360,13 @@ public:
   [[nodiscard]] std::expected<bool, StarException> forceModifyTile(Vec2I const& pos, TileModification const& modification, bool allowEntityOverlap);
   [[nodiscard]] std::expected<TileModificationList, StarException> forceApplyTileModifications(TileModificationList const& modificationList, bool allowEntityOverlap);
 
-  DungeonId dungeonId(Vec2I const& pos) const;
+  DungeonId dungeon_id(Vec2I const& pos) const;
 
   [[nodiscard]] std::expected<bool, StarException> isPlayerModified(RectI const& region) const;
 
   [[nodiscard]] std::expected<ItemDescriptor, StarException> collect_liquid(List<Vec2I> const& tile_positions, LiquidId liquid_id);
 
-  [[nodiscard]] std::expected<bool, StarException> placeDungeon(String const& dungeonName, Vec2I const& position, std::optional<DungeonId> dungeonId = {}, bool forcePlacement = true);
+  [[nodiscard]] std::expected<bool, StarException> place_dungeon(String const& dungeon_name, Vec2I const& position, std::optional<DungeonId> dungeon_id = {}, bool force_placement = true);
 
   [[nodiscard]] std::expected<void, StarException> addBiomeRegion(Vec2I const& position, String const& biomeName, String const& subBlockSelector, int width);
   [[nodiscard]] std::expected<void, StarException> expandBiomeRegion(Vec2I const& position, int newWidth);
@@ -449,7 +449,7 @@ private:
 
   using ServerTileGetter = std::function<std::expected<std::reference_wrapper<ServerTile const>, StarException>(Vec2I)>;
 
-  [[nodiscard]] std::expected<void, StarException> init(bool firstTime);
+  [[nodiscard]] std::expected<void, StarException> init(bool first_time);
 
   // Parse each field on first actual use, retaining the configured interval as
   // the elapsed tick count when this step matches its interval and offset.
@@ -482,7 +482,7 @@ private:
   [[nodiscard]] std::expected<void, StarException> writeMetadata();
   [[nodiscard]] std::expected<float, StarException> gravityFromTile(ServerTile const& tile) const;
 
-  bool isFloatingDungeonWorld() const;
+  bool is_floating_dungeon_world() const;
 
   [[nodiscard]] std::expected<void, StarException> setup_force_regions();
   struct WeatherDomains {
@@ -563,11 +563,11 @@ private:
 
   bool m_needs_global_break_check = false;
 
-  bool m_generatingDungeon = false;
-  HashMap<DungeonId, float> m_dungeonIdGravity;
-  HashMap<DungeonId, bool> m_dungeonIdBreathable;
-  StableHashSet<DungeonId> m_protectedDungeonIds;
-  bool m_tileProtectionEnabled = true;
+  bool generating_dungeon_ = false;
+  HashMap<DungeonId, float> dungeon_id_gravity_;
+  HashMap<DungeonId, bool> dungeon_id_breathable_;
+  StableHashSet<DungeonId> protected_dungeon_ids_;
+  bool tile_protection_enabled_ = true;
 
   struct ClientEntityReply {
     ConnectionId requester;

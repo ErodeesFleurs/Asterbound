@@ -120,7 +120,7 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
     int layerBaseHeight;
 
     StringList dungeons;
-    int dungeonXVariance;
+    int dungeon_x_variance;
 
     TerrestrialRegion primaryRegion;
     TerrestrialRegion primarySubRegion;
@@ -206,11 +206,11 @@ struct FloatingDungeonWorldParameters : VisitableWorldParameters {
   [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
   [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-  int dungeonBaseHeight;
-  int dungeonSurfaceHeight;
-  int dungeonUndergroundLevel;
-  String primaryDungeon;
-  Color ambientLightLevel;
+  int dungeon_base_height;
+  int dungeon_surface_height;
+  int dungeon_underground_level;
+  String primary_dungeon;
+  Color ambient_light_level;
   std::optional<String> biome;
   std::optional<String> day_music_track;
   std::optional<String> night_music_track;
@@ -226,7 +226,7 @@ struct FloatingDungeonWorldParameters : VisitableWorldParameters {
 
 [[nodiscard]] std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException> generateTerrestrialWorldParameters(Root& root, String const& typeName, String const& sizeName, std::uint64_t seed);
 [[nodiscard]] std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException> generateAsteroidsWorldParameters(Root& root, std::uint64_t seed);
-[[nodiscard]] std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> generateFloatingDungeonWorldParameters(Root& root, String const& dungeonWorldName);
+[[nodiscard]] std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> generate_floating_dungeon_world_parameters(Root& root, String const& dungeon_world_name);
 
 }
 
@@ -244,7 +244,7 @@ export namespace Star {
   using ::Star::net_load_visitable_world_parameters;
   using ::Star::generateTerrestrialWorldParameters;
   using ::Star::generateAsteroidsWorldParameters;
-  using ::Star::generateFloatingDungeonWorldParameters;
+  using ::Star::generate_floating_dungeon_world_parameters;
   using ::Star::VisitableWorldParameters;
   using ::Star::TerrestrialWorldParameters;
   using ::Star::AsteroidsWorldParameters;

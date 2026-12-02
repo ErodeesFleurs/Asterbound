@@ -488,14 +488,15 @@ public:
   std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
     if (level == LogLevel::Debug && message == "Flushing dungeon into the worldgen.") {
       ++draws;
-      if (draws == 3)
-        return on_third_draw();
+      if (draws == notify_draw)
+        return on_draw();
     }
     return {};
   }
 
   unsigned draws = 0;
-  std::function<std::expected<void, StarException>()> on_third_draw;
+  unsigned notify_draw = 3;
+  std::function<std::expected<void, StarException>()> on_draw;
 };
 
 template<typename Result>
@@ -628,7 +629,7 @@ const GameTestRegistration micro_dungeon_retry("MicroDungeonPlacement", "DrawAnd
   std::optional<RpcPromise<Vec2I>> appended;
   auto observer = std::make_shared<MicroDungeonFlushObserver>();
   observer->set_level(LogLevel::Debug);
-  observer->on_third_draw = [&]() -> std::expected<void, StarException> {
+  observer->on_draw = [&]() -> std::expected<void, StarException> {
     if (generate(original))
       return std::unexpected(StarException("same-sector reentry returned success"));
     auto added = generator.enqueue_placement({std::move(*queued_reentrant)}, 103);
@@ -682,6 +683,37 @@ const GameTestRegistration micro_dungeon_retry("MicroDungeonPlacement", "DrawAnd
   for (int x = 105; x <= 107; ++x)
     fixture.check(observer->draws == 6 && painted({x, painted_y}, biome_micro_dungeon_id),
         "resolve natural tiles exactly once with native dungeon IDs");
+
+  Vec2I const protected_position{40, painted_y};
+  // The small world's startup region can already include every sector.
+  if (!checked(storage.unloadAll(true), "retire loaded sectors before the activation probe")
+      || !checked(storage.loadSector(original), "reload the protected tile's sector")
+      || !checked(world.set_tile_protection(77, true), "protect the probe tile")) return;
+  tile_at(protected_position).dungeonId = 77;
+  Vec2I const probe_position{0, 127};
+  auto const probe_sector = storage.tileArray()->sector_for(probe_position);
+  if (!fixture.check(!storage.tileArray()->is_sector_loaded(probe_sector), "reserve an unloaded sector for nested activation")) return;
+  observer->notify_draw = observer->draws + 1;
+  observer->on_draw = [&]() -> std::expected<void, StarException> {
+    if (world.place_dungeon("asterboundAbsentDungeon", {110, 48}) || world.isTileProtected(protected_position))
+      return std::unexpected(StarException("Nested placement did not preserve the outer generation scope"));
+    auto signalled = world.signalRegion(RectI::with_size(probe_position, {1, 1}));
+    if (!signalled) return std::unexpected(std::move(signalled.error()));
+    return {};
+  };
+  for (bool protection_enabled : {false, true}) {
+    world.set_tile_protection_enabled(protection_enabled);
+    if (!fixture.check(world.isTileProtected(protected_position) == protection_enabled, "establish incoming tile protection")) return;
+    auto missing = world.place_dungeon("asterboundAbsentDungeon", {110, 48});
+    if (!fixture.check(!missing && world.isTileProtected(protected_position) == protection_enabled,
+        "a failed definition lookup must restore the caller's protection setting")) return;
+    auto placed = world.place_dungeon("asterboundTestMicroRetry", {110, 48}, 103);
+    if (!checked(placed, "place a real dungeon through the server")) return;
+    fixture.check(*placed && world.isTileProtected(protected_position) == protection_enabled,
+        "successful placement must restore the caller's protection setting");
+  }
+  fixture.check(storage.tileArray()->is_sector_loaded(probe_sector),
+      "after a nested failure the outer placement should still load signalled sectors synchronously");
 });
 
 }
@@ -787,8 +819,8 @@ const GameTestRegistration falling_block_protection("FallingBlocksWorld", "Prote
   auto& target = (*target_tile)->get();
   target.dungeonId = 17;
   target.foreground = empty_material_id;
-  world.setTileProtectionEnabled(true);
-  ASSERT_TRUE(world.setTileProtection(17, true));
+  world.set_tile_protection_enabled(true);
+  ASSERT_TRUE(world.set_tile_protection(17, true));
   auto materials = fixture.root().material_database();
   ASSERT_TRUE(materials);
   auto sand = (*materials)->material_id("sand");
@@ -897,8 +929,8 @@ const GameTestRegistration falling_block_partial_drop("FallingBlocksWorld", "Ret
   auto& target = (*target_tile)->get();
   target.dungeonId = 17;
   target.foreground = empty_material_id;
-  world.setTileProtectionEnabled(true);
-  ASSERT_TRUE(world.setTileProtection(17, true));
+  world.set_tile_protection_enabled(true);
+  ASSERT_TRUE(world.set_tile_protection(17, true));
   auto materials = (*root)->material_database();
   ASSERT_TRUE(materials);
   auto sand = (*materials)->material_id("sand");
