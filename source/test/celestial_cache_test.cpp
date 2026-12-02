@@ -1,11 +1,15 @@
 import std;
 import star.algorithm;
 import star.assets;
+import star.byte_array;
+import star.casting;
 import star.celestial_coordinate;
 import star.celestial_database;
 import star.celestial_graphics;
 import star.celestial_parameters;
 import star.celestial_types;
+import star.data_stream;
+import star.data_stream_devices;
 import star.either;
 import star.file;
 import star.format;
@@ -15,12 +19,14 @@ import star.json;
 import star.list;
 import star.map;
 import star.net_packets;
+import star.player_universe_map;
 import star.rect;
 import star.root;
 import star.sky_parameters;
 import star.static_random;
 import star.string;
 import star.system_world;
+import star.system_world_client;
 import star.system_world_server;
 import star.system_world_server_thread;
 import star.time;
@@ -44,22 +50,36 @@ void expect_system_request(CelestialSlaveDatabase& database, Vec3I const& locati
     EXPECT_EQ(requests[0].right_ref(), location);
 }
 
-void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world) {
+struct SystemFixtureSettings {
+    std::shared_ptr<Clock> clock = std::make_shared<Clock>(false);
+    double spawnInterval = 1e10;
+    bool innerPlanet = true;
+    bool outerAsteroids = false;
+};
+
+void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world,
+                         SystemFixtureSettings settings = {}) {
     Vec3I const location{1, 1, 7};
     auto assets = root.assets();
     ASSERT_TRUE(assets);
     auto database = CelestialSlaveDatabase::create(*assets, root.random(), base_info());
     ASSERT_TRUE(database);
     auto star = CelestialParameters::create(root, CelestialCoordinate{location}, 5, "Star",
-                                            JsonObject{{"spaceThreatLevel", 1}});
+                                            JsonObject{{"spaceThreatLevel", 1},
+                                                       {"typeName", "whitestar"}});
     ASSERT_TRUE(star);
     CelestialChunk chunk;
     chunk.chunkIndex = {0, 0};
     chunk.systemParameters[location] = std::move(*star);
     CelestialSystemObjects bodies{location, {}};
     for (int orbit : {3, 1}) {
+        if (orbit == 1 && !settings.innerPlanet)
+            continue;
+        JsonObject parameters;
+        if (orbit == 3 && settings.outerAsteroids)
+            parameters["worldType"] = "Asteroids";
         auto planet = CelestialParameters::create(root, CelestialCoordinate{location, orbit}, orbit,
-                                                  "Planet", JsonObject{});
+                                                  "Planet", std::move(parameters));
         ASSERT_TRUE(planet);
         bodies.planets[orbit].planetParameters = std::move(*planet);
     }
@@ -67,8 +87,8 @@ void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world) 
                                              make_right(std::move(bodies))}));
     auto loaded = SystemWorldServer::create(root,
         JsonObject{{"location", JsonArray{1, 1, 7}}, {"objects", JsonArray{}},
-                   {"lastSpawn", 0}, {"objectSpawnTime", 1e10}},
-        std::make_shared<Clock>(false), *database);
+                   {"lastSpawn", 0}, {"objectSpawnTime", settings.spawnInterval}},
+        std::move(settings.clock), *database);
     ASSERT_TRUE(loaded) << loaded.error().what();
     world = std::move(*loaded);
 }
@@ -148,6 +168,442 @@ const GameTestRegistration REUSED_CONNECTION(
         ASSERT_TRUE(thread.update());
         EXPECT_TRUE(thread.active_instance_worlds().empty());
         EXPECT_EQ(snapshot, expected);
+    });
+
+std::expected<std::shared_ptr<SystemWorldClient>, StarException> make_system_replica(Root& root) {
+    auto map = std::make_shared<PlayerUniverseMap>();
+    map->set_server_uuid(Uuid::nil());
+    return SystemWorldClient::create(root, std::make_shared<Clock>(false), {}, std::move(map));
+}
+
+void apply_system_packets(SystemWorldClient& client,
+                          List<std::shared_ptr<Packet>> const& packets) {
+    for (auto const& packet : packets) {
+        auto handled = client.handle_incoming_packet(packet);
+        ASSERT_TRUE(handled) << handled.error().what();
+        ASSERT_TRUE(*handled);
+    }
+}
+
+void expect_state_kind(ByteArray const& state, bool full) {
+    DataStreamReader reader(state.span());
+    EXPECT_EQ(reader.read<bool>(), full);
+}
+
+std::expected<ByteArray, StarException> packet_bytes(Packet const& packet) {
+    DataStreamBuffer stream;
+    return packet.write(stream).transform([&] { return stream.take_data(); });
+}
+
+const GameTestRegistration MULTIPLAYER_REPLICATION(
+    "SystemWorld", "MultiplayerReplicationKeepsPacketOrderAndBytes", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        for (auto [hex, position] : std::array{
+                 std::pair{"00000000000000000000000000000011", Vec2F{20, 0}},
+                 std::pair{"00000000000000000000000000000012", Vec2F{40, 0}}}) {
+            auto id = Uuid::from_hex(hex);
+            ASSERT_TRUE(id) << id.error().what();
+            auto const& uuid = *id;
+            auto config = world->system_object_config("playerstation", uuid);
+            ASSERT_TRUE(config) << config.error().what();
+            auto station = SystemObject::create(root, std::move(*config), uuid, position);
+            ASSERT_TRUE(station) << station.error().what();
+            (*station)->enter_orbit(CelestialCoordinate(world->location()), Vec2F{}, 0);
+            ASSERT_EQ(world->add_object(*station), true);
+        }
+        List<ByteArray> objectStores;
+        for (auto const& uuid : world->object_keys()) {
+            auto store = world->get_object(uuid)->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            objectStores.push_back(std::move(*store));
+        }
+
+        constexpr std::size_t INITIAL_CLIENTS = 5, TOTAL_CLIENTS = INITIAL_CLIENTS + 1;
+        auto connection = [](std::size_t index) {
+            return static_cast<ConnectionId>(MIN_CLIENT_CONNECTION_ID + index);
+        };
+        std::array<std::shared_ptr<SystemWorldClient>, TOTAL_CLIENTS> clients;
+        List<std::pair<Uuid, SystemLocation>> ships;
+        List<ByteArray> shipStores;
+        auto join = [&](std::size_t index) {
+            std::array<char, UUID_SIZE> bytes{};
+            bytes.back() = static_cast<char>(index + 1);
+            auto uuid = Uuid::from_bytes(bytes);
+            ASSERT_TRUE(uuid) << uuid.error().what();
+            SystemLocation const location{Vec2F{100 + static_cast<float>(index), 20}};
+            ASSERT_TRUE(world->add_client_ship(connection(index), *uuid, 1, location));
+            auto replica = make_system_replica(root);
+            ASSERT_TRUE(replica) << replica.error().what();
+            clients[index] = std::move(*replica);
+            ships.emplace_back(*uuid, location);
+            auto store = world->client_ship(connection(index))->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            shipStores.push_back(std::move(*store));
+        };
+        for (std::size_t index = 0; index < INITIAL_CLIENTS; ++index)
+            ASSERT_NO_FATAL_FAILURE(join(index));
+
+        auto expect_start = [&](Packet const& packet, std::size_t index) {
+            auto start = as_ref<SystemWorldStartPacket>(packet);
+            ASSERT_TRUE(start);
+            EXPECT_EQ(start->get().location, world->location());
+            EXPECT_EQ(start->get().clientShip, ships[index]);
+            EXPECT_EQ(start->get().objectStores, objectStores);
+            EXPECT_TRUE(std::ranges::is_permutation(
+                start->get().shipStores, std::views::take(shipStores, index)));
+        };
+        auto expect_create = [&](Packet const& packet, std::size_t index) {
+            auto create = as_ref<SystemShipCreatePacket>(packet);
+            ASSERT_TRUE(create);
+            EXPECT_EQ(create->get().shipStore, shipStores[index]);
+        };
+        auto expect_full_update = [&](SystemWorldUpdatePacket const& update, std::size_t count) {
+            ASSERT_EQ(update.objectUpdates.size(), objectStores.size());
+            for (auto const& uuid : world->object_keys()) {
+                auto state = update.objectUpdates.find_ref(uuid);
+                ASSERT_TRUE(state);
+                expect_state_kind(state->get(), true);
+            }
+            ASSERT_EQ(update.shipUpdates.size(), count);
+            for (std::size_t index = 0; index < count; ++index) {
+                auto state = update.shipUpdates.find_ref(ships[index].first);
+                ASSERT_TRUE(state);
+                expect_state_kind(state->get(), true);
+            }
+        };
+        ASSERT_TRUE(world->update(0));
+        std::optional<ByteArray> firstUpdateBytes;
+        for (std::size_t index = 0; index < INITIAL_CLIENTS; ++index) {
+            SCOPED_TRACE(index);
+            auto packets = world->pull_outgoing_packets(connection(index));
+            ASSERT_EQ(packets.size(), INITIAL_CLIENTS - index + 1);
+            ASSERT_NO_FATAL_FAILURE(expect_start(*packets.front(), index));
+            for (std::size_t other = index + 1; other < INITIAL_CLIENTS; ++other)
+                ASSERT_NO_FATAL_FAILURE(expect_create(*packets[other - index], other));
+            auto update = as<SystemWorldUpdatePacket>(packets.back());
+            ASSERT_TRUE(update);
+            ASSERT_NO_FATAL_FAILURE(expect_full_update(*update, INITIAL_CLIENTS));
+            auto wire = packet_bytes(*update);
+            ASSERT_TRUE(wire) << wire.error().what();
+            if (!firstUpdateBytes)
+                firstUpdateBytes = std::move(*wire);
+            else
+                EXPECT_EQ(*wire, *firstUpdateBytes);
+            ASSERT_NO_FATAL_FAILURE(apply_system_packets(*clients[index], packets));
+            EXPECT_EQ(clients[index]->ship_location(), ships[index].second);
+            for (auto const& uuid : world->object_keys()) {
+                auto object = clients[index]->get_object(uuid);
+                ASSERT_TRUE(object);
+                auto serverObject = world->get_object(uuid);
+                EXPECT_EQ(object->position(), serverObject->position());
+                EXPECT_EQ(object->orbit(), serverObject->orbit());
+            }
+        }
+
+        ASSERT_NO_FATAL_FAILURE(join(INITIAL_CLIENTS));
+        // Existing clients need only the departing ship's delta and the newcomer's full
+        // state; the newcomer needs full state for every entity on that same tick.
+        ASSERT_TRUE(world->set_client_destination(connection(0), Vec2F{200, 100}));
+        ASSERT_TRUE(world->update(0));
+        std::optional<ByteArray> mixedUpdateBytes;
+        for (std::size_t index = 0; index < TOTAL_CLIENTS; ++index) {
+            SCOPED_TRACE(index);
+            auto packets = world->pull_outgoing_packets(connection(index));
+            ASSERT_EQ(packets.size(), 2u);
+            auto update = as<SystemWorldUpdatePacket>(packets.back());
+            ASSERT_TRUE(update);
+            if (index == INITIAL_CLIENTS) {
+                ASSERT_NO_FATAL_FAILURE(expect_start(*packets.front(), index));
+                ASSERT_NO_FATAL_FAILURE(expect_full_update(*update, TOTAL_CLIENTS));
+            } else {
+                ASSERT_NO_FATAL_FAILURE(expect_create(*packets.front(), INITIAL_CLIENTS));
+                ASSERT_TRUE(update->objectUpdates.empty());
+                ASSERT_EQ(update->shipUpdates.size(), 2u);
+                auto changed = update->shipUpdates.find_ref(ships.front().first);
+                auto joined = update->shipUpdates.find_ref(ships.back().first);
+                ASSERT_TRUE(changed && joined);
+                expect_state_kind(changed->get(), false);
+                expect_state_kind(joined->get(), true);
+                auto wire = packet_bytes(*update);
+                ASSERT_TRUE(wire) << wire.error().what();
+                if (!mixedUpdateBytes)
+                    mixedUpdateBytes = std::move(*wire);
+                else
+                    EXPECT_EQ(*wire, *mixedUpdateBytes);
+            }
+            ASSERT_NO_FATAL_FAILURE(apply_system_packets(*clients[index], packets));
+            if (index == 0) {
+                EXPECT_TRUE(clients[index]->flying());
+            } else {
+                auto moving = clients[index]->get_ship(ships.front().first);
+                ASSERT_TRUE(moving);
+                EXPECT_TRUE(moving->flying());
+            }
+        }
+
+        ASSERT_TRUE(world->update(0));
+        for (std::size_t index = 0; index < TOTAL_CLIENTS; ++index) {
+            SCOPED_TRACE(index);
+            auto packets = world->pull_outgoing_packets(connection(index));
+            ASSERT_EQ(packets.size(), 1u);
+            auto stable = as<SystemWorldUpdatePacket>(packets.front());
+            ASSERT_TRUE(stable);
+            EXPECT_TRUE(stable->shipUpdates.empty());
+            EXPECT_TRUE(stable->objectUpdates.empty());
+            ASSERT_NO_FATAL_FAILURE(apply_system_packets(*clients[index], packets));
+        }
+    });
+
+const GameTestRegistration REJOINED_UUID(
+    "SystemWorld", "RejoinedUuidRecreatesPeerWithoutDeferredDestroy", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        auto replica = make_system_replica(root);
+        ASSERT_TRUE(replica) << replica.error().what();
+        constexpr ConnectionId PEER = MIN_CLIENT_CONNECTION_ID, ORIGINAL = PEER + 1,
+                               REJOINED = PEER + 2;
+        Uuid const peer{root.random()}, ship{root.random()};
+        SystemLocation const oldPosition{Vec2F{11, 12}}, newPosition{Vec2F{21, 22}};
+        ASSERT_TRUE(world->add_client_ship(PEER, peer, 1, Vec2F{1, 2}));
+        ASSERT_TRUE(world->add_client_ship(ORIGINAL, ship, 1, oldPosition));
+        ASSERT_TRUE(world->update(0));
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, world->pull_outgoing_packets(PEER)));
+        auto original = (*replica)->get_ship(ship);
+        ASSERT_TRUE(original);
+        ASSERT_EQ(original->system_location(), oldPosition);
+
+        ASSERT_TRUE(world->remove_client_ship(ORIGINAL));
+        ASSERT_TRUE(world->add_client_ship(REJOINED, ship, 1, newPosition));
+        ASSERT_TRUE(world->update(0));
+        auto packets = world->pull_outgoing_packets(PEER);
+        ASSERT_EQ(packets.size(), 2u) << "A stale destroy must not follow the replacement state";
+        auto create = as<SystemShipCreatePacket>(packets[0]);
+        auto update = as<SystemWorldUpdatePacket>(packets[1]);
+        ASSERT_TRUE(create && update);
+        ASSERT_EQ(update->shipUpdates.size(), 1u);
+        auto state = update->shipUpdates.find_ref(ship);
+        ASSERT_TRUE(state);
+        expect_state_kind(state->get(), true);
+        auto serverShip = world->client_ship(REJOINED);
+        ASSERT_TRUE(serverShip);
+        auto store = serverShip->net_store();
+        ASSERT_TRUE(store) << store.error().what();
+        EXPECT_EQ(create->shipStore, *store);
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, packets));
+        auto replacement = (*replica)->get_ship(ship);
+        ASSERT_TRUE(replacement);
+        EXPECT_NE(replacement, original);
+        EXPECT_EQ(replacement->system_location(), newPosition);
+        EXPECT_EQ(world->client_ship_location(REJOINED), newPosition);
+
+        ASSERT_TRUE(world->remove_client_ship(REJOINED));
+        ASSERT_TRUE(world->update(0));
+        packets = world->pull_outgoing_packets(PEER);
+        ASSERT_EQ(packets.size(), 2u);
+        ASSERT_TRUE(as<SystemWorldUpdatePacket>(packets[0]));
+        auto destroy = as<SystemShipDestroyPacket>(packets[1]);
+        ASSERT_TRUE(destroy);
+        EXPECT_EQ(destroy->shipUuid, ship);
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, packets));
+        EXPECT_FALSE((*replica)->get_ship(ship));
+        ASSERT_TRUE(world->update(0));
+        packets = world->pull_outgoing_packets(PEER);
+        ASSERT_EQ(packets.size(), 1u);
+        ASSERT_TRUE(as<SystemWorldUpdatePacket>(packets[0]));
+    });
+
+const GameTestRegistration EXPLICIT_SPAWN_RANGE(
+    "SystemWorld", "ExplicitObjectSpawnHonorsInclusiveRangeAndStrictClearances",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world, {.innerPlanet = false}));
+        CelestialCoordinate const planet{world->location(), 3};
+        auto distance = world->planet_orbit_distance(planet);
+        auto size = world->cluster_size(planet);
+        ASSERT_TRUE(distance && size);
+        auto const& config = world->system_config();
+        float const padding = config.clientObjectSpawnPadding;
+        float const minRange = config.starSize / 2 + padding;
+        float const clearance = *size / 2 + padding;
+        float const innerEdge = *distance - clearance, outerEdge = *distance + clearance;
+        float const maxRange = outerEdge + padding;
+        constexpr float STEP = 0.25f;
+        float const stationRadius = std::midpoint(minRange, innerEdge);
+        ASSERT_GT(stationRadius - padding - STEP, minRange);
+        ASSERT_LT(stationRadius + padding + STEP, innerEdge);
+
+        Uuid const stationId{root.random()};
+        auto stationConfig = world->system_object_config("playerstation", stationId);
+        ASSERT_TRUE(stationConfig) << stationConfig.error().what();
+        stationConfig->permanent = true;
+        auto station =
+            SystemObject::create(root, std::move(*stationConfig), stationId, {stationRadius, 0});
+        ASSERT_TRUE(station) << station.error().what();
+        ASSERT_EQ(world->add_object(*station), true);
+        for (auto [radius, accepted] : std::array{
+                 std::pair{minRange - STEP, false}, std::pair{minRange, true},
+                 std::pair{stationRadius - padding, true},
+                 std::pair{stationRadius - padding + STEP, false},
+                 std::pair{stationRadius + padding - STEP, false},
+                 std::pair{stationRadius + padding, true}, std::pair{innerEdge, true},
+                 std::pair{innerEdge + STEP, false}, std::pair{outerEdge - STEP, false},
+                 std::pair{outerEdge, true}, std::pair{maxRange, true},
+                 std::pair{maxRange + STEP, false}}) {
+            SCOPED_TRACE(radius);
+            Uuid const uuid{root.random()};
+            Vec2F const position{radius, 0};
+            auto packet = std::make_shared<SystemObjectSpawnPacket>("researchship", uuid, position,
+                                                                    JsonObject{});
+            ASSERT_TRUE(world->handle_incoming_packet(MIN_CLIENT_CONNECTION_ID, packet));
+            auto spawned = world->get_object(uuid);
+            ASSERT_EQ(bool(spawned), accepted);
+            if (spawned)
+                EXPECT_EQ(spawned->position(), position);
+        }
+    });
+
+const GameTestRegistration ASTEROID_SPACE_PRESENTATION(
+    "SystemWorld", "FreeSpaceAsteroidEdgePublishesMatchingWarpAndSky", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world, {.outerAsteroids = true}));
+        CelestialCoordinate const rockBelt{world->location(), 3}, planet{world->location(), 1};
+        auto beltPosition = world->planet_position(rockBelt);
+        auto planetPosition = world->planet_position(planet);
+        ASSERT_TRUE(beltPosition && planetPosition);
+        float const outerEdge = beltPosition->magnitude() + world->system_config().asteroidBeamDistance;
+        auto emptySky = world->system_config().emptySkyParameters.to_json();
+        ASSERT_TRUE(emptySky) << emptySky.error().what();
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto size = (*assets)->json("/asteroids_worlds.config:worldSize");
+        ASSERT_TRUE(size) << size.error().what();
+        auto width = size->get_int(0);
+        ASSERT_TRUE(width) << width.error().what();
+
+        SystemWorldServerThread thread{world->location(), world, {}};
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        constexpr ConnectionId NON_ASTEROID = MIN_CLIENT_CONNECTION_ID, EDGE = NON_ASTEROID + 1,
+                               OUTSIDE = EDGE + 1;
+        SystemLocation const edge{Vec2F{0, -outerEdge}};
+        ASSERT_TRUE(thread.add_client(NON_ASTEROID, Uuid{root.random()}, 1, *planetPosition));
+        ASSERT_TRUE(thread.add_client(EDGE, Uuid{root.random()}, 1, edge));
+        ASSERT_TRUE(thread.add_client(OUTSIDE, Uuid{root.random()}, 1, Vec2F{0, -outerEdge - 0.25f}));
+        ASSERT_TRUE(thread.update());
+
+        for (auto client : {NON_ASTEROID, OUTSIDE}) {
+            EXPECT_FALSE(thread.client_warp_action(client));
+            auto sky = thread.client_sky_parameters(client);
+            ASSERT_TRUE(sky) << sky.error().what();
+            EXPECT_EQ(sky->to_json(), *emptySky);
+        }
+        EXPECT_EQ(thread.client_ship_location(EDGE), edge);
+        auto warp = thread.client_warp_action(EDGE);
+        ASSERT_TRUE(warp);
+        EXPECT_EQ(warp->second, WarpMode::DeployOnly);
+        ASSERT_TRUE(std::holds_alternative<WarpToWorld>(warp->first));
+        auto const& worldWarp = std::get<WarpToWorld>(warp->first);
+        EXPECT_EQ(worldWarp.world, WorldId{CelestialWorldId{rockBelt}});
+        ASSERT_TRUE(std::holds_alternative<SpawnTargetX>(worldWarp.target));
+        EXPECT_FLOAT_EQ(std::get<SpawnTargetX>(worldWarp.target).value, -float(*width) / 4.0f);
+        auto sky = thread.client_sky_parameters(EDGE);
+        ASSERT_TRUE(sky) << sky.error().what();
+        EXPECT_EQ(sky->seed, static_random_u64(std::uint64_t{3}, "SkySeed"));
+        EXPECT_EQ(sky->sunType, "whitestar");
+        EXPECT_FALSE(sky->horizonImages.empty());
+    });
+
+const GameTestRegistration TIMED_SPAWN_CATCH_UP(
+    "SystemWorld", "TimedSpawnCatchUpCapsHistoryAndPublishesCreatesBeforeState",
+    [](GameTest& fixture) {
+        constexpr double FIRST_INTERVAL = 10;
+        auto& root = fixture.root();
+        auto clock = std::make_shared<Clock>(false);
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(
+            root, world, {.clock = clock, .spawnInterval = FIRST_INTERVAL}));
+        auto const& config = world->system_config();
+        ASSERT_GT(config.objectSpawnCycle, FIRST_INTERVAL + config.objectSpawnInterval[1]);
+        ASSERT_GT(config.objectSpawnInterval[0], 0);
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_TRUE(world->add_client_ship(CLIENT, Uuid{root.random()}, 1, Vec2F{0, 0}));
+        auto replica = make_system_replica(root);
+        ASSERT_TRUE(replica) << replica.error().what();
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(
+            **replica, world->pull_outgoing_packets(CLIENT)));
+
+        clock->set_time(FIRST_INTERVAL);
+        ASSERT_TRUE(world->update(0));
+        auto waiting = world->pull_outgoing_packets(CLIENT);
+        ASSERT_EQ(waiting.size(), 1u);
+        ASSERT_TRUE(as<SystemWorldUpdatePacket>(waiting.front()));
+        EXPECT_TRUE(world->objects().empty());
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, waiting));
+
+        clock->set_time(2 * config.objectSpawnCycle);
+        ASSERT_TRUE(world->update(0));
+        auto packets = world->pull_outgoing_packets(CLIENT);
+        ASSERT_GE(packets.size(), 3u);
+        auto update = as<SystemWorldUpdatePacket>(packets.back());
+        ASSERT_TRUE(update);
+        ASSERT_EQ(update->objectUpdates.size(), packets.size() - 1);
+        double lastSpawn = clock->time() - config.objectSpawnCycle;
+        std::set<CelestialCoordinate> occupiedOrbits;
+        std::shared_ptr<SystemObject> newest;
+        for (std::size_t index = 0; index + 1 < packets.size(); ++index) {
+            SCOPED_TRACE(index);
+            auto create = as<SystemObjectCreatePacket>(packets[index]);
+            ASSERT_TRUE(create);
+            DataStreamReader store(create->objectStore.span());
+            auto uuid = store.read<Uuid>();
+            ASSERT_TRUE(uuid) << uuid.error().what();
+            auto state = update->objectUpdates.find_ref(*uuid);
+            ASSERT_TRUE(state);
+            expect_state_kind(state->get(), true);
+            newest = world->get_object(*uuid);
+            ASSERT_TRUE(newest);
+            auto type = SystemWorld::system_object_type_config(root, newest->name());
+            ASSERT_TRUE(type) << type.error().what();
+            auto moving = type->get_bool("moving");
+            ASSERT_TRUE(moving) << moving.error().what();
+            auto target = newest->orbit_target();
+            bool const hasLaterSpawn = index + 2 < packets.size();
+            ASSERT_EQ(bool(target), hasLaterSpawn && *moving && occupiedOrbits.size() < 2);
+            if (target) {
+                EXPECT_TRUE(*target == CelestialCoordinate(world->location(), 1) ||
+                            *target == CelestialCoordinate(world->location(), 3));
+                EXPECT_TRUE(occupiedOrbits.insert(*target).second);
+            }
+            auto disk = newest->disk_store();
+            ASSERT_TRUE(disk) << disk.error().what();
+            auto spawn = disk->get_double("spawnTime");
+            ASSERT_TRUE(spawn) << spawn.error().what();
+            if (index == 0) {
+                EXPECT_DOUBLE_EQ(*spawn, lastSpawn + FIRST_INTERVAL);
+            } else {
+                EXPECT_GE(*spawn - lastSpawn, config.objectSpawnInterval[0]);
+                EXPECT_LE(*spawn - lastSpawn, config.objectSpawnInterval[1]);
+            }
+            EXPECT_LT(*spawn, clock->time());
+            lastSpawn = *spawn;
+        }
+        ASSERT_TRUE(newest);
+        EXPECT_FALSE(newest->orbit_target());
+        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, packets));
+        EXPECT_EQ((*replica)->object_keys().size(), packets.size() - 1);
+        auto saved = world->disk_store();
+        ASSERT_TRUE(saved) << saved.error().what();
+        auto savedLast = saved->get_double("lastSpawn");
+        auto nextInterval = saved->get_double("objectSpawnTime");
+        ASSERT_TRUE(savedLast && nextInterval);
+        EXPECT_DOUBLE_EQ(*savedLast, lastSpawn);
+        EXPECT_LE(clock->time() - *savedLast, *nextInterval);
+        EXPECT_GE(*nextInterval, config.objectSpawnInterval[0]);
+        EXPECT_LE(*nextInterval, config.objectSpawnInterval[1]);
     });
 
 const GameTestRegistration IN_FLIGHT_REQUESTS(

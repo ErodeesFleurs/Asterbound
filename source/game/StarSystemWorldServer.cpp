@@ -213,30 +213,14 @@ SystemWorldServer::client_warp_action(ConnectionId clientId) const {
                                             WarpMode::BeamOrDeploy));
     } else if (std::holds_alternative<Vec2F>(location)) {
         auto const& position = std::get<Vec2F>(location);
-        auto allPlanets = planets();
-        if (!allPlanets)
-            return std::unexpected(std::move(allPlanets.error()));
-        for (auto const& planet : *allPlanets) {
-            auto planetPos = planet_position(planet);
-            if (!planetPos)
-                return std::unexpected(std::move(planetPos.error()));
-            if (std::abs(planetPos->magnitude() - position.magnitude()) >
-                system_config().asteroidBeamDistance)
-                continue;
-            auto parameters = celestialDatabase->parameters(planet);
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
-            if (*parameters) {
-                if (auto asteroids =
-                        as<AsteroidsWorldParameters>((**parameters).visitable_parameters())) {
-                    float targetX =
-                        (position.angle() / (2 * std::numbers::pi)) * asteroids->worldSize[0];
-                    return std::optional(
-                        std::pair<WarpAction, WarpMode>(WarpToWorld(CelestialWorldId(planet),
-                                                                    SpawnTargetX(targetX)),
-                                                        WarpMode::DeployOnly));
-                }
-            }
+        auto match = match_asteroid_(position);
+        if (!match)
+            return std::unexpected(std::move(match.error()));
+        if (*match) {
+            float targetX = (position.angle() / (2 * std::numbers::pi)) * (*match)->worldWidth;
+            return std::optional(std::pair<WarpAction, WarpMode>(
+                WarpToWorld(CelestialWorldId((*match)->coordinate), SpawnTargetX(targetX)),
+                WarpMode::DeployOnly));
         }
     }
     return std::optional<std::pair<WarpAction, WarpMode>>{};
@@ -267,10 +251,16 @@ std::expected<void, StarException> SystemWorldServer::add_client_ship(Connection
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto ship = std::move(*created);
-    clientShips_.set(clientId, ship->uuid());
-    ships_.set(ship->uuid(), ship);
+    clientShips_.set(clientId, uuid);
+    bool const inserted = ships_.insert_or_assign(uuid, ship).second;
     clientNetVersions_.set(clientId, {{}, {}});
     outgoingPackets_.set(clientId, {});
+    if (!inserted) {
+        // A replacement must survive pending destruction and start a fresh net history.
+        shipDestroyQueue_.filter([&](Uuid const& queuedUuid) { return queuedUuid != uuid; });
+        for (auto&& versions : clientNetVersions_.value_view())
+            versions.ships.remove(uuid);
+    }
     List<ByteArray> objectStores;
     objectStores.reserve(objects_.size());
     for (auto const& object : objects_.value_view()) {
@@ -293,14 +283,18 @@ std::expected<void, StarException> SystemWorldServer::add_client_ship(Connection
     outgoingPackets_[clientId].push_back(
         std::make_shared<SystemWorldStartPacket>(systemLocation, std::move(objectStores),
                                                  std::move(shipStores), std::move(clientShip)));
-    for (auto otherClient : clientShips_.keys()) {
-        if (otherClient != clientId) {
-            auto store = ship->net_store();
-            if (!store)
-                return std::unexpected(std::move(store.error()));
-            outgoingPackets_[otherClient].push_back(
-                std::make_shared<SystemShipCreatePacket>(std::move(*store)));
-        }
+    auto remaining = clientShips_.size() - 1;
+    if (remaining == 0)
+        return {};
+    auto store = ship->net_store();
+    if (!store)
+        return std::unexpected(std::move(store.error()));
+    for (auto otherClient : clientShips_.key_view()) {
+        if (otherClient == clientId)
+            continue;
+        outgoingPackets_[otherClient].push_back(
+            --remaining == 0 ? std::make_shared<SystemShipCreatePacket>(std::move(*store))
+                             : std::make_shared<SystemShipCreatePacket>(*store));
     }
     return {};
 }
@@ -385,7 +379,10 @@ SystemWorldServer::add_object(std::shared_ptr<SystemObject> object, bool doRange
         auto allPlanets = planets();
         if (!allPlanets)
             return std::unexpected(std::move(allPlanets.error()));
-        List<std::pair<float, float>> distances;
+        float const radius = object->position().magnitude();
+        float const padding = system_config().clientObjectSpawnPadding;
+        bool blocked = false;
+        std::optional<std::pair<float, float>> outerGeometry;
         for (auto const& planet : *allPlanets) {
             auto distance = planet_orbit_distance(planet);
             if (!distance)
@@ -393,31 +390,40 @@ SystemWorldServer::add_object(std::shared_ptr<SystemObject> object, bool doRange
             auto size = cluster_size(planet);
             if (!size)
                 return std::unexpected(std::move(size.error()));
-            distances.push_back({*distance, *size / 2.0});
+            if (!outerGeometry && planet == *outer)
+                outerGeometry.emplace(*distance, *size);
+            // The exclusion test used a float half-size, unlike the outer-bound expression.
+            float const halfSize = *size / 2.0;
+            blocked = blocked || std::abs(radius - *distance) < halfSize + padding;
         }
-        for (auto const& existing : objects_ | std::views::values)
-            if (existing->permanent())
-                distances.push_back({existing->position().magnitude(), 0});
-        auto outerDistance = planet_orbit_distance(*outer);
-        if (!outerDistance)
-            return std::unexpected(std::move(outerDistance.error()));
-        auto outerSize = cluster_size(*outer);
-        if (!outerSize)
-            return std::unexpected(std::move(outerSize.error()));
-        float maxRange =
-            *outerDistance + *outerSize / 2.0 + system_config().clientObjectSpawnPadding;
-        maxRange += system_config().clientObjectSpawnPadding;
+        if (!blocked) {
+            for (auto const& existing : objects_.value_view()) {
+                if (existing->permanent() &&
+                    std::abs(radius - existing->position().magnitude()) < padding) {
+                    blocked = true;
+                    break;
+                }
+            }
+        }
+        // The two database queries need not agree on which planets are present.
+        if (!outerGeometry) {
+            auto distance = planet_orbit_distance(*outer);
+            if (!distance)
+                return std::unexpected(std::move(distance.error()));
+            auto size = cluster_size(*outer);
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            outerGeometry.emplace(*distance, *size);
+        }
+        auto const [outerDistance, outerSize] = *outerGeometry;
+        float maxRange = outerDistance + outerSize / 2.0 + padding;
+        maxRange += padding;
         auto starSize = planet_size(system);
         if (!starSize)
             return std::unexpected(std::move(starSize.error()));
-        float minRange = *starSize / 2.0 + system_config().clientObjectSpawnPadding;
-        float radius = object->position().magnitude();
-        if (radius > maxRange || radius < minRange)
+        float const minRange = *starSize / 2.0 + padding;
+        if (radius > maxRange || radius < minRange || blocked)
             return false;
-        for (auto const& distance : distances)
-            if (std::abs(radius - distance.first) <
-                distance.second + system_config().clientObjectSpawnPadding)
-                return false;
     }
     objects_.set(object->uuid(), object);
     auto store = object->net_store();
@@ -485,26 +491,31 @@ std::shared_ptr<SystemObject> SystemWorldServer::get_object(Uuid const& uuid) co
 }
 
 std::expected<void, StarException> SystemWorldServer::queue_update_packets_() {
-    for (auto clientId : clientNetVersions_.keys()) {
-        auto& versions = clientNetVersions_.find_ref(clientId)->get();
+    auto collectDeltas = [](auto const& entities, HashMap<Uuid, std::uint64_t>& versions,
+                            HashMap<Uuid, ByteArray>& updates) -> std::expected<void, StarException> {
+        for (auto const& [uuid, entity] : entities) {
+            auto version = versions.find(uuid);
+            bool const known = version != versions.end();
+            auto update = entity->write_net_state(known ? version->second : 0, {});
+            if (!update)
+                return std::unexpected(std::move(update.error()));
+            if (known)
+                version->second = update->second;
+            else
+                versions.try_emplace(uuid, update->second);
+            if (!update->first.empty())
+                updates.try_emplace(uuid, std::move(update->first));
+        }
+        return {};
+    };
+
+    for (auto&& [clientId, versions] : clientNetVersions_) {
         HashMap<Uuid, ByteArray> shipUpdates;
-        for (auto const& ship : ships_.value_view()) {
-            auto update = ship->write_net_state(versions.ships.value(ship->uuid(), 0), {});
-            if (!update)
-                return std::unexpected(std::move(update.error()));
-            versions.ships.set(ship->uuid(), update->second);
-            if (!update->first.empty())
-                shipUpdates.set(ship->uuid(), std::move(update->first));
-        }
+        if (auto collected = collectDeltas(ships_, versions.ships, shipUpdates); !collected)
+            return std::unexpected(std::move(collected.error()));
         HashMap<Uuid, ByteArray> objectUpdates;
-        for (auto const& object : objects_.value_view()) {
-            auto update = object->write_net_state(versions.objects.value(object->uuid(), 0), {});
-            if (!update)
-                return std::unexpected(std::move(update.error()));
-            versions.objects.set(object->uuid(), update->second);
-            if (!update->first.empty())
-                objectUpdates.set(object->uuid(), std::move(update->first));
-        }
+        if (auto collected = collectDeltas(objects_, versions.objects, objectUpdates); !collected)
+            return std::unexpected(std::move(collected.error()));
         outgoingPackets_[clientId].push_back(
             std::make_shared<SystemWorldUpdatePacket>(std::move(objectUpdates),
                                                       std::move(shipUpdates)));
@@ -607,6 +618,8 @@ std::expected<void, StarException> SystemWorldServer::place_initial_objects_() {
 std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
     double diff = std::min(system_config().objectSpawnCycle, time() - lastSpawn_);
     lastSpawn_ = time() - diff;
+    WeightedPool<String> pool;
+    std::weak_ptr<JsonArray const> poolSource;
     while (diff > objectSpawnTime_) {
         lastSpawn_ += objectSpawnTime_;
         auto interval = root().random().uniform_float(system_config().objectSpawnInterval[0],
@@ -621,13 +634,19 @@ std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
         auto poolJson = (*assets)->json("/systemworld.config:objectSpawnPool");
         if (!poolJson)
             return std::unexpected(std::move(poolJson.error()));
-        auto poolArray = poolJson->to_array();
+        auto poolArray = poolJson->array_ptr();
         if (!poolArray)
             return std::unexpected(std::move(poolArray.error()));
-        auto pool = json_to_weighted_pool<String>(*poolArray);
-        if (!pool)
-            return std::unexpected(std::move(pool.error()));
-        String name = pool->select(root().random());
+        // Keep the asset lookup (and its errors) on each iteration. A reload replaces the
+        // immutable array; a weak identity also lets normal asset cache cleanup proceed.
+        if (poolSource.owner_before(*poolArray) || poolArray->owner_before(poolSource)) {
+            auto parsed = json_to_weighted_pool<String>(*poolJson);
+            if (!parsed)
+                return std::unexpected(std::move(parsed.error()));
+            pool = std::move(*parsed);
+            poolSource = *poolArray;
+        }
+        String name = pool.select(root().random());
         Uuid uuid(root().random());
         auto config = system_object_config(name, uuid);
         if (!config)
@@ -715,6 +734,32 @@ SystemWorldServer::random_object_spawn_position_(RandomSource& random) const {
                              range[0] + random.uniform_float() * (range[1] - range[0]));
 }
 
+std::expected<std::optional<SystemWorldServer::AsteroidMatch>, StarException>
+SystemWorldServer::match_asteroid_(Vec2F const& position) const {
+    float const radius = position.magnitude();
+    float const beamDistance = system_config().asteroidBeamDistance;
+    auto allPlanets = planets();
+    if (!allPlanets)
+        return std::unexpected(std::move(allPlanets.error()));
+    for (auto& planet : *allPlanets) {
+        auto planetPosition = planet_position(planet);
+        if (!planetPosition)
+            return std::unexpected(std::move(planetPosition.error()));
+        if (std::abs(radius - planetPosition->magnitude()) > beamDistance)
+            continue;
+        auto parameters = celestialDatabase->parameters(planet);
+        if (!parameters)
+            return std::unexpected(std::move(parameters.error()));
+        if (*parameters) {
+            if (auto asteroids = as<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
+                return std::optional<AsteroidMatch>(std::in_place, std::move(planet),
+                                                     std::move(**parameters),
+                                                     asteroids->worldSize[0]);
+        }
+    }
+    return std::nullopt;
+}
+
 std::expected<SkyParameters, StarException>
 SystemWorldServer::location_sky_parameters_(SystemLocation const& location) const {
     if (std::holds_alternative<CelestialCoordinate>(location))
@@ -723,22 +768,12 @@ SystemWorldServer::location_sky_parameters_(SystemLocation const& location) cons
 
     auto const& config = system_config();
     if (std::holds_alternative<Vec2F>(location)) {
-        auto radius = std::get<Vec2F>(location).magnitude();
-        auto allPlanets = planets();
-        if (!allPlanets)
-            return std::unexpected(std::move(allPlanets.error()));
-        for (auto const& planet : *allPlanets) {
-            auto planetPosition = planet_position(planet);
-            if (!planetPosition)
-                return std::unexpected(std::move(planetPosition.error()));
-            if (std::abs(radius - planetPosition->magnitude()) > config.asteroidBeamDistance)
-                continue;
-            auto parameters = celestialDatabase->parameters(planet);
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
-            if (*parameters && is<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
-                return SkyParameters::create(root(), planet, *celestialDatabase, **parameters);
-        }
+        auto match = match_asteroid_(std::get<Vec2F>(location));
+        if (!match)
+            return std::unexpected(std::move(match.error()));
+        if (*match)
+            return SkyParameters::create(root(), (*match)->coordinate, *celestialDatabase,
+                                         (*match)->parameters);
         return config.emptySkyParameters;
     }
 

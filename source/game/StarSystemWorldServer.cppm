@@ -96,6 +96,11 @@ private:
         HashMap<Uuid, std::uint64_t> ships;
         HashMap<Uuid, std::uint64_t> objects;
     };
+    struct AsteroidMatch {
+        CelestialCoordinate coordinate;
+        CelestialParameters parameters;
+        unsigned worldWidth;
+    };
 
     [[nodiscard]] std::expected<void, StarException> queue_update_packets_();
 
@@ -105,6 +110,8 @@ private:
     [[nodiscard]] std::expected<Vec2F, StarException>
     random_object_spawn_position_(RandomSource& rand) const;
 
+    [[nodiscard]] std::expected<std::optional<AsteroidMatch>, StarException>
+    match_asteroid_(Vec2F const& position) const;
     [[nodiscard]] std::expected<SkyParameters, StarException>
     location_sky_parameters_(SystemLocation const& location) const;
 
