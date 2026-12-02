@@ -52,16 +52,35 @@ TEST(DungeonTmxLayerTest, ChecksFiniteLayerBoundsAndExactPayloadLength) {
     EXPECT_FALSE(TmxTileLayer::create(JsonObject{{"name", "front"}, {"width", 1}, {"height", 1}, {"compression", ""}, {"data", data}}));
 }
 
+std::expected<std::unique_ptr<Root>, StarException> tmx_test_root(GameTest const& fixture, String const& directory,
+    std::initializer_list<std::pair<String, String>> files) {
+  auto overlay = File::relative_to(directory, "assets");
+  if (auto created = File::create_directory(overlay); !created)
+    return std::unexpected(std::move(created.error()));
+  if (auto written = File::write_file(String("[]"), File::relative_to(overlay, "preload.config")); !written)
+    return std::unexpected(std::move(written.error()));
+  for (auto const& [name, contents] : files) {
+    if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
+      return std::unexpected(std::move(written.error()));
+  }
+  auto settings = fixture.rootSettings();
+  settings.assetDirectories.clear();
+  settings.assetSources = {overlay};
+  settings.includeUGC = false;
+  settings.storageDirectory = File::relative_to(directory, "storage");
+  settings.runtimeConfigFile.reset();
+  settings.logDirectory.reset();
+  settings.logFile.reset();
+  return Root::create(std::move(settings));
+}
+
 const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinatesCodecsAndMultiMapStop", [](GameTest& fixture) {
   auto dir = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(dir);
   auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*dir)); });
-  auto overlay = File::relative_to(*dir, "assets");
-  ASSERT_TRUE(File::create_directory(overlay));
-  auto write_asset = [&](String const& name, String const& text) { return File::write_file(text, File::relative_to(overlay, name)); };
-  ASSERT_TRUE(write_asset("preload.config", "[]"));
-  ASSERT_TRUE(write_asset("tileset.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"layer"}}})"));
-  String first = R"({"width":9,"height":12,"tilewidth":8,"tileheight":8,"tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+  auto root = tmx_test_root(fixture, *dir, {
+    {"tileset.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"layer"}}})"},
+    {"first.json", R"({"width":9,"height":12,"tilewidth":8,"tileheight":8,"tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
     {"type":"tilelayer","name":"front","x":2,"y":1,"width":1,"height":1,"data":[3758096385]},
     {"type":"tilelayer","name":"front","x":2,"y":1,"width":1,"height":1,"compression":"","data":"AQAA4A=="},
     {"type":"tilelayer","name":"front","x":2,"y":1,"width":1,"height":1,"compression":"gzip","data":"H4sIAAAAAAAC/2NkYHgAAAFa8jkEAAAA"},
@@ -73,23 +92,15 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
       {"id":3,"x":8,"y":16,"width":16,"height":16,"properties":{"stagehand":"test","connector":"even"}},
       {"id":4,"x":16,"y":8,"width":16,"height":16,"properties":{"imagePositionX":"8","connector":"rect"}},
       {"id":5,"x":16,"y":8,"polyline":[{"x":0,"y":0},{"x":8,"y":0},{"x":0,"y":0}],"properties":{"connector":"wire"}}
-    ]}]})";
-  ASSERT_TRUE(write_asset("first.json", first));
-  ASSERT_TRUE(write_asset("second.json", R"({"width":9,"height":12,"tilewidth":8,"tileheight":8,"tilesets":[],"layers":[
-    {"type":"tilelayer","name":"front","x":2,"y":1,"width":3,"height":1,"data":[9,9,9]}]})"));
-  auto settings = fixture.rootSettings();
-  settings.assetDirectories.clear();
-  settings.assetSources = {overlay};
-  settings.includeUGC = false;
-  settings.storageDirectory = File::relative_to(*dir, "storage");
-  settings.runtimeConfigFile = {};
-  settings.logDirectory = {};
-  settings.logFile = {};
-  auto root = Root::create(std::move(settings));
+    ]}]})"},
+    {"second.json", R"({"width":7,"height":14,"tilewidth":8,"tileheight":8,"tilesets":[],"layers":[
+    {"type":"tilelayer","name":"front","x":2,"y":3,"width":3,"height":1,"data":[9,9,9]}]})"},
+  });
   ASSERT_TRUE(root) << root.error().what();
   TmxPartReader reader(**root);
   auto loaded = reader.read_asset("/first.json");
   ASSERT_TRUE(loaded) << loaded.error().what();
+  fixture.check(reader.size() == Vec2U(9, 12), "report the first map's size before loading another");
   using Event = std::pair<Vec2I, String>;
   std::vector<Event> events;
   auto collect = [&](Vec2I pos, Tile const& tile) {
@@ -113,6 +124,7 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
     }
   }
   ASSERT_TRUE(reader.read_asset("/second.json"));
+  fixture.check(reader.size() == Vec2U(7, 14), "report the last loaded map's width and height");
   unsigned calls = 0;
   auto stop = [&](Vec2I, Tile const&) { ++calls; return true; };
   EXPECT_TRUE(reader.for_each_tile(stop));
@@ -123,6 +135,169 @@ const GameTestRegistration tmx_reader("DungeonTmxTest", "OrderedObjectCoordinate
   EXPECT_FALSE(reader.for_each_tile_at(Vec2I(2, 10), collect));
   EXPECT_FALSE(reader.for_each_tile_at(Vec2I(4, 10), stop)); // First map misses altogether.
   EXPECT_EQ(calls, 2u);
+});
+
+const GameTestRegistration sparse_tmx_gids("DungeonTmxTest", "SparseGidsRespectLayerFallbackOverlapAndBounds", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(directory.has_value(), "create temporary TMX tileset directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(File::remove_all(*directory).has_value(), "remove temporary TMX tileset directory"); });
+  auto root = tmx_test_root(fixture, *directory, {
+    {"base.json", R"({"tilecount":4,"tileproperties":{"0":{"connector":"base"},"1":{"connector":"replaced"},"2":{"connector":"erased"}}})"},
+    {"overlap.json", R"({"tilecount":2,"tileproperties":{"0":{"connector":"later"}}})"},
+    {"last.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"max"}}})"},
+  });
+  if (!fixture.check(root.has_value(), root ? "load TMX tileset overlay" : root.error().what())) return;
+
+  constexpr auto max_raw_gid = std::numeric_limits<std::uint32_t>::max();
+  constexpr auto max_gid = max_raw_gid & ~static_cast<std::uint32_t>(TileFlip::AllBits);
+  auto tileset = [](String const& source, std::int64_t first_gid) {
+    return JsonObject{{"source", source}, {"firstgid", first_gid}};
+  };
+  JsonArray const data{1, 2, 3, 4, std::int64_t{max_gid} - 1, std::int64_t{max_raw_gid}};
+  auto map = TmxMap::create(**root, JsonObject{
+    {"width", 3}, {"height", 2}, {"tilewidth", 8}, {"tileheight", 8},
+    {"tilesets", JsonArray{tileset("/base.json", 1), tileset("/overlap.json", 2), tileset("/last.json", max_gid)}},
+    {"layers", JsonArray{
+      JsonObject{{"type", "tilelayer"}, {"name", "front"}, {"width", 3}, {"height", 2}, {"data", data}},
+      JsonObject{{"type", "tilelayer"}, {"name", "back"}, {"width", 3}, {"height", 2}, {"data", data}},
+    }},
+  });
+  if (!fixture.check(map.has_value(), map ? "create sparse TMX map" : map.error().what())) return;
+
+  using Event = std::tuple<Vec2I, String, std::size_t>;
+  std::vector<Event> seen;
+  auto collect = [&](Vec2I pos, Tile const& tile) {
+    seen.emplace_back(pos, tile.connector ? tile.connector->value : String{}, tile.brushes.size());
+    return false;
+  };
+  auto visited = map->for_each_tile(collect);
+  fixture.check(visited == false, "visit both tile layers without stopping");
+  std::vector<Event> const expected{
+    {{0, 1}, "base", 0}, {{1, 1}, "later", 0}, {{2, 1}, "", 0},
+    {{0, 0}, "", 0}, {{1, 0}, "", 0}, {{2, 0}, "max", 0},
+    {{0, 1}, "base", 1}, {{1, 1}, "later", 1}, {{2, 1}, "", 1},
+    {{0, 0}, "", 1}, {{1, 0}, "", 1}, {{2, 0}, "max", 1},
+  };
+  fixture.check(seen == expected, "preserve row order, mask flip bits, and let later defined and empty slots override earlier tiles");
+  seen.clear();
+  visited = map->for_each_tile_at({1, 0}, collect);
+  fixture.check(visited == false && seen == std::vector<Event>{{{1, 0}, "", 0}, {{1, 0}, "", 1}},
+      "point lookup treats a sparse gap as foreground null and background clear");
+
+  auto const& tilesets = map->tilesets();
+  auto zero_front = tilesets.get_tile(0, TileLayer::Foreground);
+  auto zero_back = tilesets.get_tile(0, TileLayer::Background);
+  fixture.check(zero_front && zero_front->get().brushes.empty() && zero_back && zero_back->get().properties.get<bool>("clear") == true,
+      "an unassigned zero GID has the same layer-specific fallbacks");
+  fixture.check(!tilesets.get_tile(max_gid + 1, TileLayer::Foreground), "an out-of-range GID is not a hole");
+
+  auto zero_tileset = TmxTilesets::create(**root, JsonArray{tileset("/last.json", 0)});
+  if (!fixture.check(zero_tileset.has_value(), "allow zero as an explicit firstgid")) return;
+  auto assigned_zero = zero_tileset->get_tile(0, TileLayer::Foreground);
+  fixture.check(assigned_zero && assigned_zero->get().connector && assigned_zero->get().connector->value == "max",
+      "an explicitly assigned zero GID keeps its tile");
+  auto past_end = zero_tileset->get_tile(1, TileLayer::Background);
+  fixture.check(!past_end, "a GID immediately above the last range is rejected, even below the mask limit");
+  fixture.check(!TmxTilesets::create(**root, JsonArray{tileset("/base.json", max_gid)}),
+      "reject a legal firstgid whose range endpoint overflows the GID domain");
+  fixture.check(!TmxTilesets::create(**root, JsonArray{tileset("/last.json", std::int64_t{max_gid} + 1)}),
+      "reject a firstgid that occupies a flip bit");
+  fixture.check(!TmxObject::create(**root, {}, JsonObject{{"id", 1}, {"x", 0}, {"y", 0}, {"gid", std::int64_t{max_raw_gid} + 2}}, tilesets),
+      "reject a raw object GID above uint32 rather than narrowing it to the valid GID 1");
+});
+
+const GameTestRegistration tmx_property_precedence("DungeonTmxTest", "InheritMixedPropertyFormsAndPreserveWideWireId", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(directory.has_value(), "create temporary TMX property directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(File::remove_all(*directory).has_value(), "remove temporary TMX property directory"); });
+  auto root = tmx_test_root(fixture, *directory, {
+    {"defaults.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"tile","broadcastArea":"[2,3,4,5]"}}})"},
+  });
+  if (!fixture.check(root.has_value(), root ? "load TMX property overlay" : root.error().what())) return;
+  auto definition = Json::parse_json(R"({
+    "width":8,"height":8,"tilewidth":8,"tileheight":8,"tilesets":[{"source":"/defaults.json","firstgid":1}],
+    "layers":[
+      {"type":"objectgroup","name":"array","properties":[
+        {"name":"connector","value":"group"},{"name":"broadcastArea","value":"[3,4,5,6]"},
+        {"name":"wire","value":"group-wire"},{"name":"local","value":"false"}
+      ],"objects":[
+        {"id":1,"x":0,"y":0,"width":16,"height":16,"gid":1,"properties":[
+          {"name":"stagehand","value":"test"},{"name":"connector","value":"earlier"},
+          {"name":"connector","value":"object"},{"name":"broadcastArea","value":"[1,2,3,4]"}
+        ]},
+        {"id":2,"x":16,"y":0,"width":16,"height":16,"gid":1,"properties":{"stagehand":"test"}},
+        {"id":3,"x":32,"y":0,"width":16,"height":16,"properties":{"stagehand":"test"}},
+        {"id":4,"x":0,"y":16,"polyline":[{"x":0,"y":0},{"x":8,"y":0}],"properties":{"wire":"object-wire"}},
+        {"id":5,"x":0,"y":24,"polyline":[{"x":0,"y":0},{"x":8,"y":0}]}
+      ]},
+      {"type":"objectgroup","name":"dictionary","properties":{"connector":"wire"},"objects":[
+        {"id":4294967297,"x":0,"y":32,"polyline":[{"x":0,"y":0},{"x":8,"y":0}],"properties":[{"name":"local","value":"false"}]}
+      ]}
+    ]
+  })");
+  if (!fixture.check(definition.has_value(), "parse mixed-form object properties")) return;
+  auto map = TmxMap::create(**root, *definition);
+  if (!fixture.check(map.has_value(), map ? "build map with mixed object properties" : map.error().what())) return;
+  auto const& groups = map->object_groups();
+  if (!fixture.check(groups.size() == 2 && groups[0].objects().size() == 5 && groups[1].objects().size() == 1,
+      "read each object once in its original group")) return;
+  auto const& objects = groups[0].objects();
+  auto check_stagehand = [&](TmxObject const& object, String const& connector, Json const& area, std::string_view message) {
+    auto const& tile = object.tile();
+    fixture.check(object.kind() == ObjectKind::Stagehand && tile.connector && tile.connector->value == connector
+        && tile.properties.get<Json>("broadcastArea") == area && !tile.brushes.empty(), message);
+  };
+  check_stagehand(objects[0], "object", JsonArray{1, 2, 3, 4}, "the last duplicate object property wins over tile, group, and computed properties");
+  check_stagehand(objects[1], "tile", JsonArray{2, 3, 4, 5}, "tile properties win over group and computed properties");
+  check_stagehand(objects[2], "group", JsonArray{3, 4, 5, 6}, "group properties win over computed properties");
+  auto const& object_wire = objects[3].tile().properties;
+  auto const& group_wire = objects[4].tile().properties;
+  fixture.check(object_wire.get<String>("wire") == String("object-wire") && object_wire.get<bool>("local") == false,
+      "an object's wire and inherited local flag take priority over polyline defaults");
+  fixture.check(group_wire.get<String>("wire") == String("group-wire") && group_wire.get<bool>("local") == false,
+      "the array-form group overrides both computed wire properties");
+  auto const& wide_wire = groups[1].objects()[0].tile();
+  fixture.check(wide_wire.connector && wide_wire.connector->value == "wire"
+      && wide_wire.properties.get<String>("wire") == String("_polylineWire4294967297")
+      && wide_wire.properties.get<bool>("local") == false && wide_wire.brushes.size() == 1,
+      "inherit dictionary group properties and preserve the complete wire ID without overriding the array-form local flag");
+});
+
+const GameTestRegistration tmx_stagehand_centers("DungeonTmxTest", "StagehandCentersUseExactSignedRounding", [](GameTest& fixture) {
+  constexpr int low = std::numeric_limits<int>::min();
+  constexpr int high = std::numeric_limits<int>::max();
+  auto stagehand = [](int id, int x, int y) {
+    return JsonObject{{"id", id}, {"x", std::int64_t{x} * 8}, {"y", std::int64_t{y} * 8},
+      {"width", 24}, {"height", 24}, {"properties", JsonObject{{"stagehand", "test"}}}};
+  };
+  auto map = TmxMap::create(fixture.root(), JsonObject{
+    {"width", 12}, {"height", 12}, {"tilewidth", 8}, {"tileheight", 8}, {"tilesets", JsonArray{}},
+    {"layers", JsonArray{JsonObject{{"type", "objectgroup"}, {"name", "stagehands"},
+      {"objects", JsonArray{stagehand(1, -4, -5), stagehand(2, high - 3, high - 4), stagehand(3, low, low + 31)}}}}},
+  });
+  if (!fixture.check(map.has_value(), map ? "build map with signed Stagehand bounds" : map.error().what())) return;
+  std::vector<Vec2I> const expected{{-2, 15}, {high - 2, 14 - high}, {low + 2, high - 20}};
+  std::vector<Vec2I> positions;
+  auto collect = [&](Vec2I pos, Tile const&) {
+    positions.push_back(pos);
+    return false;
+  };
+  auto visited = map->for_each_tile(collect);
+  fixture.check(visited == false && positions == expected, "truncate the signed X midpoint and ceil the Y midpoint before flipping Y");
+  for (Vec2I pos : expected) {
+    positions.clear();
+    visited = map->for_each_tile_at(pos, collect);
+    fixture.check(visited == false && positions == std::vector<Vec2I>{pos}, "exact point lookup finds the same Stagehand anchor");
+  }
+  auto const& groups = map->object_groups();
+  if (!fixture.check(groups.size() == 1 && groups[0].objects().size() == 3, "retain all signed Stagehand rectangles")) return;
+  auto const& objects = groups[0].objects();
+  Json const negative_area = JsonArray{-2, -2, 1, 1};
+  Json const positive_area = JsonArray{-1, -1, 2, 2};
+  fixture.check(objects[0].tile().properties.get<Json>("broadcastArea") == negative_area
+      && objects[1].tile().properties.get<Json>("broadcastArea") == positive_area
+      && objects[2].tile().properties.get<Json>("broadcastArea") == negative_area,
+      "compute broadcast bounds relative to the exact truncated midpoint on both axes");
 });
 
 const GameTestRegistration brush_boundaries("DungeonTmxTest", "RejectInvalidBrushMaterialFieldsBeforePainting", [](GameTest& fixture) {

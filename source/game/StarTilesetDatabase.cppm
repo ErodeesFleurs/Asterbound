@@ -56,9 +56,10 @@ namespace Tiled {
     [[nodiscard]] static std::expected<std::shared_ptr<Tileset>, StarException> create(Root& root, Json const& json);
     [[nodiscard]] std::expected<std::shared_ptr<Tile const>, StarException> get_tile(std::size_t id, TileLayer layer) const;
     std::size_t size() const;
+    // Borrow while the tileset is alive. Empty entries are intentional TMX holes.
+    List<std::shared_ptr<Tile const>> const& tiles(TileLayer layer) const;
   private:
     Tileset() = default;
-    List<std::shared_ptr<Tile const>> const& tiles(TileLayer layer) const;
     List<std::shared_ptr<Tile const>> tiles_back_, tiles_front_;
   };
 }

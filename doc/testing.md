@@ -709,6 +709,14 @@ Non-opaque palette definitions still parse their rules and brushes, but cannot
 alias opaque white or black; duplicate opaque entries keep the first tile.
 An unmapped pixel reports its original RGBA, PNG path and local coordinate.
 
+For TMX parts, the **last** map supplies the nominal dimensions. The three flip
+bits are not part of a tileset's GID range. Later definitions replace overlaps,
+including empty entries. Holes within the covered extent use the layer's empty
+tile; a GID beyond the extent fails only when visited. Compare dense and sparse
+tileset construction separately from object parsing and repeated `can_place`
+on a loaded part. `map_grep` reports each matching object once, not once per
+covered tile.
+
 `MicroDungeonPlacement.*` also exercises the server's Lua-facing placement path
 with tile protection initially on and off. A failed lookup and a successful
 placement must both restore the incoming setting. Resetting a reused dungeon

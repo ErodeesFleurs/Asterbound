@@ -84,11 +84,11 @@ std::expected<void, StarException> grep_tile_layer(SearchParameters const& searc
 [[nodiscard]]
 std::expected<void, StarException> grep_object_group(SearchParameters const& search, TmxObjectGroup const& group, MatchReporter const& callback) {
   for (auto const& object : group.objects()) {
-    auto name = match_tile(search, object->tile());
+    auto name = match_tile(search, object.tile());
     if (!name)
       return std::unexpected(std::move(name.error()));
     if (*name) {
-      auto reported = callback(**name, object->pos());
+      auto reported = callback(**name, object.pos());
       if (!reported)
         return std::unexpected(std::move(reported.error()));
     }
@@ -107,16 +107,16 @@ std::expected<void, StarException> grep_map(Root& root, SearchParameters const& 
   auto map = TmxMap::create(root, *json);
   if (!map)
     return std::unexpected(std::move(map.error()));
-  for (auto const& layer : (*map)->tile_layers()) {
-    auto searched = grep_tile_layer(search, **map, *layer, [&](String const& name, Vec2I const& pos) {
-      return Star::print("{}: {}: {} @ {}\n", file, layer->name(), name, pos);
+  for (auto const& layer : map->tile_layers()) {
+    auto searched = grep_tile_layer(search, *map, layer, [&](String const& name, Vec2I const& pos) {
+      return Star::print("{}: {}: {} @ {}\n", file, layer.name(), name, pos);
     });
     if (!searched)
       return std::unexpected(std::move(searched.error()));
   }
-  for (auto const& group : (*map)->object_groups()) {
-    auto searched = grep_object_group(search, *group, [&](String const& name, Vec2I const& pos) {
-      return Star::print("{}: {}: {} @ {}\n", file, group->name(), name, pos);
+  for (auto const& group : map->object_groups()) {
+    auto searched = grep_object_group(search, group, [&](String const& name, Vec2I const& pos) {
+      return Star::print("{}: {}: {} @ {}\n", file, group.name(), name, pos);
     });
     if (!searched)
       return std::unexpected(std::move(searched.error()));
