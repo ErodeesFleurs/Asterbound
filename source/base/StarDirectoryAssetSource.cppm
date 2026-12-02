@@ -18,13 +18,13 @@ class DirectoryAssetSource : public AssetSource {
         explicit ConstructionKey() = default;
     };
 public:
-    DirectoryAssetSource(ConstructionKey, String base_directory);
+    DirectoryAssetSource(ConstructionKey, String baseDirectory);
     DirectoryAssetSource(DirectoryAssetSource const&) = delete;
     DirectoryAssetSource& operator=(DirectoryAssetSource const&) = delete;
 
     // Ignore matching files, not directories. Patterns are reached in declaration order.
     [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
-    create(Logger& logger, String base_directory, StringList const& ignore_patterns = {});
+    create(Logger& logger, String baseDirectory, StringList const& ignorePatterns = {});
 
     JsonObject const& metadata() const& override;
     JsonObject const& metadata() const&& = delete;
@@ -49,19 +49,19 @@ public:
 private:
     friend class Assets;
     [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
-    scan_source(Logger& logger, String base_directory,
-                std::optional<std::reference_wrapper<StringList const>> ignore_patterns);
+    scan_source_(Logger& logger, String baseDirectory,
+                 std::optional<std::reference_wrapper<StringList const>> ignorePatterns);
     [[nodiscard]] std::expected<void, StarException>
-    finish_paths(StringList const& ignore_patterns);
+    finish_paths_(StringList const& ignorePatterns);
     [[nodiscard]] std::expected<void, StarException>
-    visit_paths(PathVisitor const& visit) const override;
+    visit_paths_(PathVisitor const& visit) const override;
     [[nodiscard]] std::expected<void, StarException>
-    scan(Logger& logger, std::optional<std::reference_wrapper<StringList const>> ignore_patterns);
+    scan_(Logger& logger, std::optional<std::reference_wrapper<StringList const>> ignorePatterns);
 
-    String m_base_directory;
-    bool m_uses_dot_metadata = false;
-    JsonObject m_metadata;
-    StringList m_asset_paths;
+    String baseDirectory_;
+    bool usesDotMetadata_ = false;
+    JsonObject metadata_;
+    StringList assetPaths_;
 };
 
 }  // namespace Star

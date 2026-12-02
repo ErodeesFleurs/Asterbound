@@ -25,62 +25,62 @@ std::expected<std::filesystem::path, StarException> native_path(String const& pa
 
 class DirectoryPathFilter {
 public:
-    explicit DirectoryPathFilter(StringList const& patterns) : m_patterns(patterns) {}
+    explicit DirectoryPathFilter(StringList const& patterns) : patterns_(patterns) {}
 
-    [[nodiscard]] std::expected<bool, StarException> ignores(String const& asset_path) {
-        constexpr std::array<std::string_view, 2> metadata_patterns{"^/_metadata$",
+    [[nodiscard]] std::expected<bool, StarException> ignores(String const& assetPath) {
+        constexpr std::array<std::string_view, 2> METADATA_PATTERNS{"^/_metadata$",
                                                                     "^/\\.metadata$"};
-        auto count = m_patterns.size() + metadata_patterns.size();
+        auto count = patterns_.size() + METADATA_PATTERNS.size();
         for (std::size_t i = 0; i != count; ++i) {
-            if (i == m_compiled.size()) {
+            if (i == compiled_.size()) {
                 // Never compile an unreachable suffix: an earlier match can mask an invalid regex.
                 if (i == 0)
-                    m_compiled.reserve(count);
+                    compiled_.reserve(count);
                 auto pattern =
-                    i < m_patterns.size()
-                        ? CompiledRegex::compile(m_patterns[i], false)
-                        : CompiledRegex::compile(String(metadata_patterns[i - m_patterns.size()]),
+                    i < patterns_.size()
+                        ? CompiledRegex::compile(patterns_[i], false)
+                        : CompiledRegex::compile(String(METADATA_PATTERNS[i - patterns_.size()]),
                                                  false);
                 if (!pattern)
                     return std::unexpected(std::move(pattern.error()));
-                m_compiled.push_back(std::move(*pattern));
+                compiled_.push_back(std::move(*pattern));
             }
-            if (m_compiled[i].matches(asset_path, false))
+            if (compiled_[i].matches(assetPath, false))
                 return true;
         }
         return false;
     }
 private:
-    StringList const& m_patterns;
-    std::vector<CompiledRegex> m_compiled;
+    StringList const& patterns_;
+    std::vector<CompiledRegex> compiled_;
 };
 }  // namespace
 
-DirectoryAssetSource::DirectoryAssetSource(ConstructionKey, String base_directory)
-    : m_base_directory(std::move(base_directory)) {}
+DirectoryAssetSource::DirectoryAssetSource(ConstructionKey, String baseDirectory)
+    : baseDirectory_(std::move(baseDirectory)) {}
 
 std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
-DirectoryAssetSource::create(Logger& logger, String base_directory,
-                             StringList const& ignore_patterns) {
-    return scan_source(logger, std::move(base_directory), std::cref(ignore_patterns));
+DirectoryAssetSource::create(Logger& logger, String baseDirectory,
+                             StringList const& ignorePatterns) {
+    return scan_source_(logger, std::move(baseDirectory), std::cref(ignorePatterns));
 }
 
 std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
-DirectoryAssetSource::scan_source(
-    Logger& logger, String base_directory,
-    std::optional<std::reference_wrapper<StringList const>> ignore_patterns) {
+DirectoryAssetSource::scan_source_(
+    Logger& logger, String baseDirectory,
+    std::optional<std::reference_wrapper<StringList const>> ignorePatterns) {
     auto source =
-        std::make_shared<DirectoryAssetSource>(ConstructionKey{}, std::move(base_directory));
+        std::make_shared<DirectoryAssetSource>(ConstructionKey{}, std::move(baseDirectory));
     // Load metadata from either /_metadata or /.metadata, in that order.
-    for (auto file_name : std::array<std::string_view, 2>{"/_metadata", "/.metadata"}) {
-        auto metadata_file = source->to_filesystem(String(file_name));
-        if (!metadata_file)
-            return std::unexpected(std::move(metadata_file.error()));
-        auto exists = File::is_regular_file(*metadata_file);
+    for (auto fileName : std::array<std::string_view, 2>{"/_metadata", "/.metadata"}) {
+        auto metadataFile = source->to_filesystem(String(fileName));
+        if (!metadataFile)
+            return std::unexpected(std::move(metadataFile.error()));
+        auto exists = File::is_regular_file(*metadataFile);
         if (!exists)
             return std::unexpected(std::move(exists.error()));
         if (*exists) {
-            auto contents = File::read_file_string(*metadata_file);
+            auto contents = File::read_file_string(*metadataFile);
             if (!contents)
                 return std::unexpected(std::move(contents.error()));
             auto parsed = Json::parse_json(*contents);
@@ -88,51 +88,51 @@ DirectoryAssetSource::scan_source(
                 return std::unexpected(
                     AssetSourceException(Star::
                                              format("Could not load metadata file '{}' from assets",
-                                                    *metadata_file),
+                                                    *metadataFile),
                                          parsed.error()));
             auto metadata = parsed->to_object();
             if (!metadata)
                 return std::unexpected(
                     AssetSourceException(Star::
                                              format("Could not load metadata file '{}' from assets",
-                                                    *metadata_file),
+                                                    *metadataFile),
                                          metadata.error()));
-            source->m_uses_dot_metadata = file_name == "/.metadata";
-            source->m_metadata = std::move(*metadata);
+            source->usesDotMetadata_ = fileName == "/.metadata";
+            source->metadata_ = std::move(*metadata);
             break;
         }
     }
-    auto scanned = source->scan(logger, ignore_patterns);
+    auto scanned = source->scan_(logger, ignorePatterns);
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
-    if (ignore_patterns)
-        source->m_asset_paths.sort();
+    if (ignorePatterns)
+        source->assetPaths_.sort();
     return source;
 }
 
 JsonObject const& DirectoryAssetSource::metadata() const& {
-    return m_metadata;
+    return metadata_;
 }
 std::size_t DirectoryAssetSource::size() const {
-    return m_asset_paths.size();
+    return assetPaths_.size();
 }
 StringList DirectoryAssetSource::asset_paths() const {
-    return m_asset_paths;
+    return assetPaths_;
 }
 std::span<String const> DirectoryAssetSource::path_view() const& {
-    return {m_asset_paths.data(), m_asset_paths.size()};
+    return {assetPaths_.data(), assetPaths_.size()};
 }
 
 std::expected<void, StarException>
-DirectoryAssetSource::visit_paths(PathVisitor const& visit) const {
-    for (auto const& path : m_asset_paths)
+DirectoryAssetSource::visit_paths_(PathVisitor const& visit) const {
+    for (auto const& path : assetPaths_)
         if (auto visited = visit(path); !visited)
             return visited;
     return {};
 }
 
 bool DirectoryAssetSource::contains(String const& path) const {
-    return std::binary_search(m_asset_paths.begin(), m_asset_paths.end(), path);
+    return std::binary_search(assetPaths_.begin(), assetPaths_.end(), path);
 }
 
 std::expected<StreamOffset, StarException> DirectoryAssetSource::file_size(String const& path) {
@@ -198,13 +198,13 @@ std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String 
     auto relative = path.substr(1);
     if (!relative)
         return std::unexpected(std::move(relative.error()));
-    return File::relative_to(m_base_directory, File::convert_dir_separators(*relative));
+    return File::relative_to(baseDirectory_, File::convert_dir_separators(*relative));
 }
 
 std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject metadata) {
-    if (metadata != m_metadata) {
+    if (metadata != metadata_) {
         auto filesystem =
-            to_filesystem(m_uses_dot_metadata ? String("/.metadata") : String("/_metadata"));
+            to_filesystem(usesDotMetadata_ ? String("/.metadata") : String("/_metadata"));
         if (!filesystem)
             return std::unexpected(std::move(filesystem.error()));
         if (metadata.empty()) {
@@ -219,18 +219,18 @@ std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject
             if (!written)
                 return std::unexpected(std::move(written.error()));
         }
-        m_metadata = std::move(metadata);
+        metadata_ = std::move(metadata);
     }
     return {};
 }
 
 std::expected<void, StarException>
-DirectoryAssetSource::finish_paths(StringList const& ignore_patterns) {
-    DirectoryPathFilter filter(ignore_patterns);
-    auto destination = m_asset_paths.begin();
+DirectoryAssetSource::finish_paths_(StringList const& ignorePatterns) {
+    DirectoryPathFilter filter(ignorePatterns);
+    auto destination = assetPaths_.begin();
     // Preserve filesystem visitation order until after applying the regexes,
     // just as when filtering during a direct scan.
-    for (auto path = m_asset_paths.begin(); path != m_asset_paths.end(); ++path) {
+    for (auto path = assetPaths_.begin(); path != assetPaths_.end(); ++path) {
         auto ignored = filter.ignores(*path);
         if (!ignored)
             return std::unexpected(std::move(ignored.error()));
@@ -240,36 +240,36 @@ DirectoryAssetSource::finish_paths(StringList const& ignore_patterns) {
             ++destination;
         }
     }
-    m_asset_paths.erase(destination, m_asset_paths.end());
-    m_asset_paths.sort();
+    assetPaths_.erase(destination, assetPaths_.end());
+    assetPaths_.sort();
     return {};
 }
 
-std::expected<void, StarException> DirectoryAssetSource::scan(
-    Logger& logger, std::optional<std::reference_wrapper<StringList const>> ignore_patterns) {
+std::expected<void, StarException> DirectoryAssetSource::scan_(
+    Logger& logger, std::optional<std::reference_wrapper<StringList const>> ignorePatterns) {
     auto root = to_filesystem("/");
     if (!root)
         return std::unexpected(std::move(root.error()));
-    auto native_root = native_path(*root);
-    if (!native_root)
-        return std::unexpected(std::move(native_root.error()));
+    auto nativeRoot = native_path(*root);
+    if (!nativeRoot)
+        return std::unexpected(std::move(nativeRoot.error()));
     std::vector<std::filesystem::path> ancestors;
-    ancestors.push_back(std::move(*native_root));
+    ancestors.push_back(std::move(*nativeRoot));
 
     std::optional<DirectoryPathFilter> filter;
-    if (ignore_patterns)
-        filter.emplace(ignore_patterns->get());
+    if (ignorePatterns)
+        filter.emplace(ignorePatterns->get());
 
-    auto scan_directory =
-        [&](this auto const& recurse, String const& asset_directory,
-            String const& filesystem_directory) -> std::expected<void, StarException> {
-        auto entries = File::directory_entries(filesystem_directory);
+    auto scanDirectory =
+        [&](this auto const& recurse, String const& assetDirectory,
+            String const& filesystemDirectory) -> std::expected<void, StarException> {
+        auto entries = File::directory_entries(filesystemDirectory);
         if (!entries)
             return std::unexpected(std::move(entries.error()));
-        for (auto const& [name, is_directory] : *entries) {
-            String asset_path = asset_directory + name;
-            if (is_directory) {
-                auto filesystem = to_filesystem(asset_path);
+        for (auto const& [name, isDirectory] : *entries) {
+            String assetPath = assetDirectory + name;
+            if (isDirectory) {
+                auto filesystem = to_filesystem(assetPath);
                 if (!filesystem)
                     return std::unexpected(std::move(filesystem.error()));
                 auto native = native_path(*filesystem);
@@ -282,30 +282,30 @@ std::expected<void, StarException> DirectoryAssetSource::scan(
                     })) {
                     auto warned = logger.warn("DirectoryAssetSource: '{}' resolves to one of its "
                                               "own parent directories, not scanning it",
-                                              asset_path);
+                                              assetPath);
                     if (!warned)
                         return std::unexpected(std::move(warned.error()));
                     continue;
                 }
                 ancestors.push_back(std::move(*native));
-                asset_path += "/";
-                auto scanned = recurse(asset_path, *filesystem);
+                assetPath += "/";
+                auto scanned = recurse(assetPath, *filesystem);
                 ancestors.pop_back();
                 if (!scanned)
                     return scanned;
             } else {
                 if (filter) {
-                    auto ignored = filter->ignores(asset_path);
+                    auto ignored = filter->ignores(assetPath);
                     if (!ignored)
                         return std::unexpected(std::move(ignored.error()));
                     if (*ignored)
                         continue;
                 }
-                m_asset_paths.push_back(std::move(asset_path));
+                assetPaths_.push_back(std::move(assetPath));
             }
         }
         return {};
     };
-    return scan_directory("/", *root);
+    return scanDirectory("/", *root);
 }
 }  // namespace Star

@@ -444,7 +444,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> reset_local_animation(Pose&& pose) {
         auto staged = sample(1.f);
         if (auto finished =
-                m_animated_parts.stage_finished_states(staged.m_presentation.get().parts);
+                m_animated_parts.stage_finished_states_(staged.m_presentation.get().parts);
             !finished)
             return finished;
         if (auto applied = pose(staged); !applied)

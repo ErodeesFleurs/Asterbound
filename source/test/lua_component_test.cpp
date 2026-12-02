@@ -1524,7 +1524,7 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
     auto settings = fixture.rootSettings();
     settings.assetDirectories.clear();
     settings.assetSources = {assets};
-    settings.assetsSettings.worker_pool_size = 1;
+    settings.assetsSettings.workerPoolSize = 1;
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = String("input.config");
     settings.logFile = {};
@@ -2487,7 +2487,7 @@ const GameTestRegistration
         ASSERT_TRUE(put("b.behavior", R"({"name":"B","root":{"type":"Module","name":"A"}})"));
         auto create = [&]() -> std::expected<std::shared_ptr<BehaviorDatabase>, StarException> {
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
+            settings.workerPoolSize = 1;
             auto assets =
                 Assets::create(root.logger(), root.random(), root.logMap(), settings, {*directory});
             if (!assets)

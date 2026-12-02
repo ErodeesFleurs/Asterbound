@@ -75,45 +75,45 @@ import star.algorithm;
 namespace Star {
 struct AssetWorkerTestAccess {
     static bool cached_frame_miss(Assets const& assets, String const& path) {
-        std::lock_guard lock(assets.m_assets_mutex);
-        auto file = assets.m_frame_files_by_image.find_ref(path);
+        std::lock_guard lock(assets.assetsMutex_);
+        auto file = assets.frameFilesByImage_.find_ref(path);
         return file && file->get().path.empty();
     }
 
     static List<Assets::AssetId> queued_ids(Assets const& assets) {
-        std::lock_guard lock(assets.m_assets_mutex);
-        return assets.m_queue.keys();
+        std::lock_guard lock(assets.assetsMutex_);
+        return assets.queue_.keys();
     }
 
     static auto take_worker_task(Assets& assets) {
-        std::lock_guard lock(assets.m_assets_mutex);
-        return assets.next_worker_task();
+        std::lock_guard lock(assets.assetsMutex_);
+        return assets.next_worker_task_();
     }
 
     static std::expected<std::shared_ptr<Assets::AssetData>, StarException>
     decode_post(Assets& assets, Assets::WorkerTask const& task) {
         if (!task.post)
             return std::unexpected(StarException("Expected an audio post-processing task"));
-        return assets.post_process_audio(*task.post);
+        return assets.post_process_audio_(*task.post);
     }
 
     static std::expected<bool, StarException>
     finish_post(Assets& assets, Assets::WorkerTask task,
                 std::expected<std::shared_ptr<Assets::AssetData>, StarException> processed) {
-        std::lock_guard lock(assets.m_assets_mutex);
-        return assets.publish_post(task.id, std::move(*task.post), std::move(processed));
+        std::lock_guard lock(assets.assetsMutex_);
+        return assets.publish_post_(task.id, std::move(*task.post), std::move(processed));
     }
 
     static std::expected<void, StarException> drain(Assets& assets) {
-        std::unique_lock lock(assets.m_assets_mutex);
-        if (!assets.m_assets_done.wait_for(lock, std::chrono::seconds(60), [&] {
-                return assets.m_queue.empty() || assets.m_worker_error ||
-                       assets.m_worker_stop_source.stop_requested();
+        std::unique_lock lock(assets.assetsMutex_);
+        if (!assets.assetsDone_.wait_for(lock, std::chrono::seconds(60), [&] {
+                return assets.queue_.empty() || assets.workerError_ ||
+                       assets.workerStopSource_.stop_requested();
             }))
             return std::unexpected(StarException("Asset queue regression did not drain"));
-        if (assets.m_worker_error)
-            return std::unexpected(*assets.m_worker_error);
-        if (assets.m_worker_stop_source.stop_requested())
+        if (assets.workerError_)
+            return std::unexpected(*assets.workerError_);
+        if (assets.workerStopSource_.stop_requested())
             return std::unexpected(StarException("Asset queue stopped before draining"));
         return {};
     }
@@ -122,7 +122,7 @@ struct AssetWorkerTestAccess {
     static std::expected<ByteArray, StarException> reader_digest(Assets const& assets) {
         Sha256Hasher digest;
         StringList paths;
-        for (auto const& entry : assets.m_files) {
+        for (auto const& entry : assets.files_) {
             auto lower = entry.first.string().to_lower();
             if (!lower)
                 return std::unexpected(std::move(lower.error()));
@@ -131,7 +131,7 @@ struct AssetWorkerTestAccess {
         paths.sort();
         for (auto const& path : paths) {
             bool ignored = false;
-            for (auto const& pattern : assets.m_settings.digest_ignore) {
+            for (auto const& pattern : assets.settings_.digestIgnore) {
                 auto matches = path.regex_match(pattern, false, false);
                 if (!matches)
                     return std::unexpected(std::move(matches.error()));
@@ -145,11 +145,11 @@ struct AssetWorkerTestAccess {
             auto key = CaseInsensitiveStringView::create(path);
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            auto descriptor = assets.m_files.get(*key);
+            auto descriptor = assets.files_.get(*key);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             digest.push(path);
-            auto device = descriptor->get().source->open(descriptor->get().source_name);
+            auto device = descriptor->get().source->open(descriptor->get().sourceName);
             if (!device)
                 return std::unexpected(std::move(device.error()));
             auto size = (*device)->size();
@@ -159,7 +159,7 @@ struct AssetWorkerTestAccess {
             if (!bytes)
                 return std::unexpected(std::move(bytes.error()));
             digest.push(*bytes);
-            for (auto const& patch : descriptor->get().patch_sources) {
+            for (auto const& patch : descriptor->get().patchSources) {
                 auto patch_device = patch.second->open(AssetPath::remove_sub_path(patch.first));
                 if (!patch_device)
                     return std::unexpected(std::move(patch_device.error()));
@@ -349,7 +349,7 @@ effect_test_root(GameTest& fixture, String const& directory,
     settings.logFile = {};
     settings.includeUGC = false;
     settings.mix_random_entropy = false;
-    settings.assetsSettings.missing_audio = {};
+    settings.assetsSettings.missingAudio = {};
     return Root::create(std::move(settings));
 }
 
@@ -490,7 +490,7 @@ const GameTestRegistration discovery_mixed_order_and_digest(
 
         auto& host = fixture.root();
         Assets::Settings settings{};
-        settings.path_ignore = {"^/Ignored\\.json$"};
+        settings.pathIgnore = {"^/Ignored\\.json$"};
         auto root_settings = fixture.rootSettings();
         root_settings.assetsSettings = settings;
         root_settings.assetDirectories = {mods};
@@ -852,7 +852,7 @@ const GameTestRegistration drawable_directives_retry(
         settings.runtimeConfigFile = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.assetsSettings.missing_image = {};
+        settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
@@ -1924,7 +1924,7 @@ const GameTestRegistration assetMetadataLengths(
         expect_batch_matches_scalar(**source, requests);
 
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
                                      fixture.root().logMap(), settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -2344,8 +2344,8 @@ const GameTestRegistration assetMetadataDigest(
              std::array{std::pair{original, patch_directory},
                         std::pair{packed_path, packed_patch_path}}) {
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
-            settings.digest_ignore = {"^/ignored\\.txt$"};
+            settings.workerPoolSize = 1;
+            settings.digestIgnore = {"^/ignored\\.txt$"};
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
                                fixture.root().logMap(), settings, {source_path, patch_path});
@@ -2376,8 +2376,8 @@ const GameTestRegistration digest_ignore_pattern_order(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         ASSERT_TRUE(File::write_file(String("hello"), File::relative_to(*directory, "mixed.txt")));
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
-        settings.digest_ignore = {"IXE", "LOAD", "[", "("};
+        settings.workerPoolSize = 1;
+        settings.digestIgnore = {"IXE", "LOAD", "[", "("};
         auto build = [&] {
             return Assets::create(fixture.root().logger(), fixture.root().random(),
                                   fixture.root().logMap(), settings, {*directory});
@@ -2397,7 +2397,7 @@ const GameTestRegistration digest_ignore_pattern_order(
         EXPECT_TRUE(rejected.error().is<StringException>());
         EXPECT_EQ(rejected.error().what(), first_error.error().what());
 
-        settings.digest_ignore = {"IXE", "LOAD"};
+        settings.digestIgnore = {"IXE", "LOAD"};
         auto assets = build();
         ASSERT_TRUE(assets) << assets.error().what();
         auto historical = AssetWorkerTestAccess::reader_digest(**assets);
@@ -2442,7 +2442,7 @@ assets.add('/target.json.patch', '[{"op":"add","path":"/memory","value":9}]')
         for (auto const& [source_path, patch_path] :
              std::array{std::pair{original, patches}, std::pair{packed, packed_patches}}) {
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
+            settings.workerPoolSize = 1;
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
                                fixture.root().logMap(), settings, {source_path, patch_path});
@@ -2515,7 +2515,7 @@ const GameTestRegistration assetBatchDigestErrorOrder(
                           ->file_size(scenario == 0 ? String("/a.json.patch") : String("/b.json"));
             ASSERT_FALSE(expected_error);
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
+            settings.workerPoolSize = 1;
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
                                fixture.root().logMap(), settings, {first_path, second_path});
@@ -2560,14 +2560,14 @@ const GameTestRegistration assetsConstAnimationCachesRefreshFramesAndParts(
         auto partResult = frozen.active_part("body");
         ASSERT_TRUE(partResult);
         auto const& part = partResult->get();
-        ASSERT_TRUE(part.active_state);
-        EXPECT_EQ(part.active_state->frame, 1u);
+        ASSERT_TRUE(part.activeState);
+        EXPECT_EQ(part.activeState->frame, 1u);
         auto partFrame = part.properties.get("partFrame");
         ASSERT_TRUE(partFrame);
         auto partFrameValue = partFrame->get().to_int();
         ASSERT_TRUE(partFrameValue);
         EXPECT_EQ(*partFrameValue, 40);
-        auto nextPartFrame = part.next_properties.get("partFrame");
+        auto nextPartFrame = part.nextProperties.get("partFrame");
         ASSERT_TRUE(nextPartFrame);
         auto nextPartFrameValue = nextPartFrame->get().to_int();
         ASSERT_TRUE(nextPartFrameValue);
@@ -2576,8 +2576,8 @@ const GameTestRegistration assetsConstAnimationCachesRefreshFramesAndParts(
         ASSERT_TRUE(stateResult);
         auto const& state = stateResult->get();
         EXPECT_EQ(state.frame, 1u);
-        EXPECT_EQ(state.next_frame, 0u);
-        EXPECT_FLOAT_EQ(state.frame_progress, 0.5f);
+        EXPECT_EQ(state.nextFrame, 0u);
+        EXPECT_FLOAT_EQ(state.frameProgress, 0.5f);
         auto stateFrame = state.properties.get("stateFrame");
         ASSERT_TRUE(stateFrame);
         auto stateFrameValue = stateFrame->get().to_int();
@@ -2612,8 +2612,8 @@ const GameTestRegistration assetsConstAnimationCachesRefreshFramesAndParts(
 
         auto writablePart = animation.parts().get("body");
         ASSERT_TRUE(writablePart);
-        writablePart->get().part_properties["base"] = false;
-        writablePart->get().active_part_dirty = true;
+        writablePart->get().partProperties["base"] = false;
+        writablePart->get().activePartDirty = true;
         auto updatedPart = animation.active_part("body");
         ASSERT_TRUE(updatedPart);
         auto base = updatedPart->get().properties.get("base");
@@ -2624,7 +2624,7 @@ const GameTestRegistration assetsConstAnimationCachesRefreshFramesAndParts(
         ASSERT_TRUE(animation.set_state_type_enabled("movement", false));
         auto disabledPart = animation.active_part("body");
         ASSERT_TRUE(disabledPart);
-        EXPECT_FALSE(disabledPart->get().active_state);
+        EXPECT_FALSE(disabledPart->get().activeState);
     });
 
 const GameTestRegistration assetsAnimationTransformCenters(
@@ -2636,32 +2636,32 @@ const GameTestRegistration assetsAnimationTransformCenters(
         ASSERT_TRUE(animation);
         auto part = animation->active_part("body");
         ASSERT_TRUE(part);
-        EXPECT_FLOAT_EQ(part->get().x_scale_animation, 2);
-        EXPECT_FLOAT_EQ(part->get().y_scale_animation, 3);
-        EXPECT_FLOAT_EQ(part->get().x_translation_animation, 0);
-        EXPECT_FLOAT_EQ(part->get().y_translation_animation, 0);
+        EXPECT_FLOAT_EQ(part->get().xScaleAnimation, 2);
+        EXPECT_FLOAT_EQ(part->get().yScaleAnimation, 3);
+        EXPECT_FLOAT_EQ(part->get().xTranslationAnimation, 0);
+        EXPECT_FLOAT_EQ(part->get().yTranslationAnimation, 0);
         auto definition = animation->parts().get("body");
         ASSERT_TRUE(definition);
-        definition->get().part_properties["transforms"] =
+        definition->get().partProperties["transforms"] =
             JsonArray{JsonArray{"reset"}, JsonArray{"scale", JsonArray{2, 3}, JsonArray{1, 2}}};
-        definition->get().part_properties["scalingCenter"] = JsonArray{"unused invalid coordinate"};
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["scalingCenter"] = JsonArray{"unused invalid coordinate"};
+        definition->get().activePartDirty = true;
         auto explicitCenter = animation->active_part("body");
         ASSERT_TRUE(explicitCenter);
-        EXPECT_FLOAT_EQ(explicitCenter->get().x_translation_animation, -1);
-        EXPECT_FLOAT_EQ(explicitCenter->get().y_translation_animation, -4);
+        EXPECT_FLOAT_EQ(explicitCenter->get().xTranslationAnimation, -1);
+        EXPECT_FLOAT_EQ(explicitCenter->get().yTranslationAnimation, -4);
         // A supplied default's array type is still checked before using an explicit center.
-        definition->get().part_properties["scalingCenter"] = 7;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["scalingCenter"] = 7;
+        definition->get().activePartDirty = true;
         auto invalidDefault = animation->active_part("body");
         ASSERT_FALSE(invalidDefault);
         EXPECT_TRUE(invalidDefault.error().is<JsonException>());
-        definition->get().part_properties["scalingCenter"] = JsonArray{0, 0};
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["scalingCenter"] = JsonArray{0, 0};
+        definition->get().activePartDirty = true;
         auto recovered = animation->active_part("body");
         ASSERT_TRUE(recovered);
-        EXPECT_FLOAT_EQ(recovered->get().x_translation_animation, -1);
-        EXPECT_FLOAT_EQ(recovered->get().y_translation_animation, -4);
+        EXPECT_FLOAT_EQ(recovered->get().xTranslationAnimation, -1);
+        EXPECT_FLOAT_EQ(recovered->get().yTranslationAnimation, -4);
     });
 
 const GameTestRegistration assetsSampleDiscreteProperties(
@@ -2713,15 +2713,15 @@ const GameTestRegistration assetsSampleDiscreteProperties(
             auto result = animation->active_part("body", sample);
             ASSERT_TRUE(result);
             auto const& part = result->get();
-            ASSERT_TRUE(part.active_state);
-            EXPECT_EQ(part.active_state->frame, frame);
+            ASSERT_TRUE(part.activeState);
+            EXPECT_EQ(part.activeState->frame, frame);
             auto currentValue = part.properties.get("value");
-            auto nextValue = part.next_properties.get("value");
+            auto nextValue = part.nextProperties.get("value");
             ASSERT_TRUE(currentValue);
             ASSERT_TRUE(nextValue);
             EXPECT_EQ(currentValue->get(), Json(value));
             EXPECT_EQ(nextValue->get(), Json(next));
-            EXPECT_NEAR(part.x_translation_animation, translation, 0.0001f);
+            EXPECT_NEAR(part.xTranslationAnimation, translation, 0.0001f);
             auto base = part.properties.get("baseOnly");
             ASSERT_TRUE(base);
             EXPECT_EQ(base->get(), Json(true));
@@ -2736,7 +2736,7 @@ const GameTestRegistration assetsSampleDiscreteProperties(
         auto state = animation->active_state("movement", early);
         ASSERT_TRUE(state);
         auto stateValue = state->get().properties.get("value");
-        auto nextStateValue = state->get().next_properties.get("value");
+        auto nextStateValue = state->get().nextProperties.get("value");
         ASSERT_TRUE(stateValue);
         ASSERT_TRUE(nextStateValue);
         EXPECT_EQ(stateValue->get(), Json("state0"));
@@ -2750,7 +2750,7 @@ const GameTestRegistration assetsSampleDiscreteProperties(
         check(late, 0, "part0", "part1", 6);
         auto logical = animation->active_state("movement");
         ASSERT_TRUE(logical);
-        EXPECT_EQ(logical->get().state_name, "walk");
+        EXPECT_EQ(logical->get().stateName, "walk");
         animation->prepare_sample(early, 0.5f);
         check(early, 0, "part0", "part1", 4);
 
@@ -2765,7 +2765,7 @@ const GameTestRegistration assetsSampleDiscreteProperties(
         check(early, 1, "part1", "part0", 4);
         auto reversed = animation->active_part("body", early);
         ASSERT_TRUE(reversed);
-        EXPECT_TRUE(reversed->get().active_state->reverse);
+        EXPECT_TRUE(reversed->get().activeState->reverse);
 
         ASSERT_TRUE(animation->set_state_type_enabled("overlay", true));
         animation->prepare_sample(early, 0.5f);
@@ -2809,31 +2809,31 @@ const GameTestRegistration assetsSampleRetainedMutableDefinitions(
         auto& retainedParts = animation->parts();
         auto definition = retainedParts.get("body");
         ASSERT_TRUE(definition);
-        definition->get().part_properties["value"] = 2;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["value"] = 2;
+        definition->get().activePartDirty = true;
         check(*animation, 2);
         // No further parts() call: a reference escaped before the previous prepare.
-        definition->get().part_properties["value"] = 3;
-        definition->get().part_properties["scalingCenter"] = 7;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["value"] = 3;
+        definition->get().partProperties["scalingCenter"] = 7;
+        definition->get().activePartDirty = true;
         animation->prepare_sample(sample, 0.5f);
         auto invalid = animation->active_part("body", sample);
         ASSERT_FALSE(invalid);
         EXPECT_TRUE(invalid.error().is<JsonException>());
-        definition->get().part_properties["scalingCenter"] = JsonArray{0, 0};
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["scalingCenter"] = JsonArray{0, 0};
+        definition->get().activePartDirty = true;
         // A failed query remains retryable even without preparing again.
         auto recovered = animation->active_part("body", sample);
         ASSERT_TRUE(recovered);
         auto recoveredValue = recovered->get().properties.get("value");
         ASSERT_TRUE(recoveredValue);
         EXPECT_EQ(recoveredValue->get(), Json(3));
-        EXPECT_FLOAT_EQ(recovered->get().x_scale_animation, 2);
+        EXPECT_FLOAT_EQ(recovered->get().xScaleAnimation, 2);
         check(*animation, 3);
         AnimatedPartSet copy = *animation;
         check(copy, 3);
-        definition->get().part_properties["value"] = 4;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["value"] = 4;
+        definition->get().activePartDirty = true;
         check(*animation, 4);
         check(copy, 3);
 
@@ -2843,8 +2843,8 @@ const GameTestRegistration assetsSampleRetainedMutableDefinitions(
         check(*animation, 9);
         auto replacement = retainedParts.get("body");
         ASSERT_TRUE(replacement);
-        replacement->get().part_properties["value"] = 10;
-        replacement->get().active_part_dirty = true;
+        replacement->get().partProperties["value"] = 10;
+        replacement->get().activePartDirty = true;
         check(*animation, 10);
         auto fresh = AnimatedPartSet::create(*otherConfig, 1);
         ASSERT_TRUE(fresh);
@@ -2852,8 +2852,8 @@ const GameTestRegistration assetsSampleRetainedMutableDefinitions(
         check(*animation, 9);
         replacement = retainedParts.get("body");
         ASSERT_TRUE(replacement);
-        replacement->get().part_properties["value"] = 11;
-        replacement->get().active_part_dirty = true;
+        replacement->get().partProperties["value"] = 11;
+        replacement->get().activePartDirty = true;
         check(*animation, 11);
         check(*other, 9);
     });
@@ -2927,7 +2927,7 @@ const GameTestRegistration assets_animation_duration_limits(
         auto frame = set->active_state("movement", sample);
         ASSERT_TRUE(frame);
         EXPECT_EQ(frame->get().frame, 0u);
-        EXPECT_FLOAT_EQ(frame->get().frame_progress, 0.f);
+        EXPECT_FLOAT_EQ(frame->get().frameProgress, 0.f);
     });
 
 const GameTestRegistration assets_animation_sample_validation(
@@ -2985,22 +2985,22 @@ const GameTestRegistration assetsSampleDeferredFrameValidation(
         animation->prepare_sample(sample, 1);
         auto currentOnly = animation->active_part("body", sample);
         ASSERT_TRUE(currentOnly);
-        EXPECT_FLOAT_EQ(currentOnly->get().x_translation_animation, 10);
+        EXPECT_FLOAT_EQ(currentOnly->get().xTranslationAnimation, 10);
         animation->prepare_sample(sample, 1);
         ASSERT_TRUE(animation->active_part("body", sample));
         auto definition = animation->parts().get("body");
         ASSERT_TRUE(definition);
-        definition->get().part_properties["interpolated"] = true;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["interpolated"] = true;
+        definition->get().activePartDirty = true;
         animation->prepare_sample(sample, 1);
         auto invalidNext = animation->active_part("body", sample);
         ASSERT_FALSE(invalidNext);
         EXPECT_TRUE(invalidNext.error().is<JsonException>());
-        definition->get().part_properties["interpolated"] = false;
-        definition->get().active_part_dirty = true;
+        definition->get().partProperties["interpolated"] = false;
+        definition->get().activePartDirty = true;
         auto recovered = animation->active_part("body", sample);
         ASSERT_TRUE(recovered);
-        EXPECT_FLOAT_EQ(recovered->get().x_translation_animation, 10);
+        EXPECT_FLOAT_EQ(recovered->get().xTranslationAnimation, 10);
         ASSERT_TRUE(animation->update(1));
         animation->prepare_sample(sample, 1);
         auto invalidCurrent = animation->active_part("body", sample);
@@ -3010,8 +3010,8 @@ const GameTestRegistration assetsSampleDeferredFrameValidation(
         animation->prepare_sample(sample, 1);
         auto unused = animation->active_part("body", sample);
         ASSERT_TRUE(unused);
-        EXPECT_FALSE(unused->get().active_state);
-        EXPECT_FLOAT_EQ(unused->get().x_translation_animation, 0);
+        EXPECT_FALSE(unused->get().activeState);
+        EXPECT_FLOAT_EQ(unused->get().xTranslationAnimation, 0);
     });
 
 const GameTestRegistration effectSourceParticleCache(
@@ -4053,8 +4053,8 @@ const GameTestRegistration assetsFailedStartupJoinsWorkers(
         auto tempDir = std::move(*directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(tempDir)); });
         Assets::Settings settings{};
-        settings.worker_pool_size = 4;
-        settings.asset_time_to_live = 10;
+        settings.workerPoolSize = 4;
+        settings.assetTimeToLive = 10;
         // Fail after worker launch, including completed preload work followed by failure.
         Logger logger;
         for (unsigned attempt = 0; attempt < 4; ++attempt) {
@@ -4108,8 +4108,8 @@ const GameTestRegistration assetsShutdownWithQueuedImageDependencies(
         ASSERT_TRUE(bytes);
         ASSERT_TRUE(File::write_file(*bytes, File::relative_to(tempDir, "sample.png")));
         Assets::Settings settings{};
-        settings.worker_pool_size = 4;
-        settings.asset_time_to_live = 10;
+        settings.workerPoolSize = 4;
+        settings.assetTimeToLive = 10;
         for (unsigned attempt = 0; attempt < 16; ++attempt) {
             auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
                                          fixture.root().logMap(), settings, {tempDir});
@@ -4149,8 +4149,8 @@ const GameTestRegistration assetsQueuedLuaPatches(
             paths.push_back("/" + name);
         }
         Assets::Settings settings{};
-        settings.worker_pool_size = 4;
-        settings.asset_time_to_live = 600;
+        settings.workerPoolSize = 4;
+        settings.assetTimeToLive = 600;
         Logger logger;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {*directory});
@@ -4205,8 +4205,8 @@ end
                                      File::relative_to(*directory, "shared.lua")));
         for (unsigned workerCount : {1u, 4u}) {
             Assets::Settings settings{};
-            settings.worker_pool_size = workerCount;
-            settings.asset_time_to_live = 600;
+            settings.workerPoolSize = workerCount;
+            settings.assetTimeToLive = 600;
             Logger logger;
             auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                          settings, {*directory});
@@ -4484,7 +4484,7 @@ const GameTestRegistration reload_during_lua_patch(
                 auto gate = std::make_shared<PatchGate>();
                 logger.add_sink(gate);
                 Assets::Settings settings{};
-                settings.worker_pool_size = worker ? 1 : 0;
+                settings.workerPoolSize = worker ? 1 : 0;
                 auto assets = Assets::create(logger, fixture.root().random(),
                                              fixture.root().logMap(), settings, {*directory});
                 ASSERT_TRUE(assets) << assets.error().what();
@@ -4547,8 +4547,8 @@ const GameTestRegistration reload_during_audio_post(
         ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "test.ogg")));
         Assets::Settings settings{};
         // Drive production worker selection and decoding on two threads at known boundaries.
-        settings.worker_pool_size = 0;
-        settings.audio_decompress_limit = 600;
+        settings.workerPoolSize = 0;
+        settings.audioDecompressLimit = 600;
         auto service = Assets::create(fixture.root().logger(), fixture.root().random(),
                                       fixture.root().logMap(), settings, {*directory});
         ASSERT_TRUE(service) << service.error().what();
@@ -4659,8 +4659,8 @@ const GameTestRegistration assetsFailureCacheReload(
         ASSERT_TRUE(File::write_file(String(R"({"following":17})"),
                                      File::relative_to(*directory, "following.json")));
         Assets::Settings settings{};
-        settings.worker_pool_size = 2;
-        settings.asset_time_to_live = 600;
+        settings.workerPoolSize = 2;
+        settings.assetTimeToLive = 600;
         Logger logger;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {*directory});
@@ -4744,7 +4744,7 @@ const GameTestRegistration recoverableDatabaseProvider(
         auto errors = std::make_shared<Errors>();
         logger.add_sink(errors);
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
@@ -4777,7 +4777,7 @@ const GameTestRegistration
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         std::string long_binding(160, 'x');
         long_binding.front() = 'y';  // Its 1.60 length bonus beats "x" one codepoint later.
         // The later "x" is at codepoint 1 but byte 3 in both messages.
@@ -4946,7 +4946,7 @@ const GameTestRegistration
                                      File::relative_to(*directory, "poses.dance")));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);

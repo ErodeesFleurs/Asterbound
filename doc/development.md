@@ -78,6 +78,15 @@ standard-library protocols (`value_type`, `begin`), SDK overrides, ABI entry poi
 and the established `Star` namespace keep their required names. Keep module
 imports and exports consistent. Lua names, configuration and save keys, asset
 paths, packet encodings, and third-party code are not C++ style targets.
+
+In `source/base`, these rules apply to native declarations, including aggregate
+designators and fields read by friend test/benchmark fixtures. For example, use
+`Assets::Settings::workerPoolSize` and `AnimatedPartSet::ActiveStateInformation::nextFrame`.
+Keep the `star.*` module names (imports), enum enumerators (existing convention),
+`LuaUserDataMethods<Image>::make` (Lua binding protocol), and `IODevice` override
+names (base-class contract). The Lua method `drawInto` and the embedded-asset
+`framespath` marker are data consumed outside C++; they are not rename targets.
+
 Use names such as `size()` and `data()` only when the contracts match the standard library.
 Use spans for bounded ranges, references for required borrows and optional
 reference wrappers for nullable borrows. Confine raw addresses to the native

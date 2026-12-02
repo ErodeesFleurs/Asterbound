@@ -2400,7 +2400,7 @@ const GameTestRegistration semanticPartSampling(
         parts->prepare_sample(sample, .5f);
         sampled = parts->active_state("movement", sample);
         ASSERT_TRUE(sampled);
-        EXPECT_EQ(sampled->get().state_name, "stop");
+        EXPECT_EQ(sampled->get().stateName, "stop");
         EXPECT_FLOAT_EQ(sampled->get().timer, 0);
         ASSERT_TRUE(parts->set_active_state("movement", "walk", true, true));
         ASSERT_TRUE(parts->update(.4f));
@@ -2408,8 +2408,8 @@ const GameTestRegistration semanticPartSampling(
         sampled = parts->active_state("movement", sample);
         ASSERT_TRUE(sampled);
         EXPECT_EQ(sampled->get().frame, 1u);
-        EXPECT_EQ(sampled->get().next_frame, 0u);
-        EXPECT_NEAR(sampled->get().frame_progress, .4f, 1e-5f);
+        EXPECT_EQ(sampled->get().nextFrame, 0u);
+        EXPECT_NEAR(sampled->get().frameProgress, .4f, 1e-5f);
     });
 
 const GameTestRegistration animator_include_chain(
@@ -3461,7 +3461,7 @@ static void exercise_dummy_preview(Root& root, Json const& config) {
         check_restored();
         if (animated) {
             // Fail after the sample received B's tags, not during armor parsing.
-            auto& props = animator->get().parts().get("frontArm").value().get().part_properties;
+            auto& props = animator->get().parts().get("frontArm").value().get().partProperties;
             auto center = props.get("rotationCenter").value().get();
             props.set("rotationCenter", false);
             EXPECT_FALSE(model.render_dummy(gender, std::cref(*head_b)));
@@ -3544,7 +3544,7 @@ const GameTestRegistration emote_transaction(
             auto transform = animator.get_local_transformation_group("headRotation").value();
             auto arm = animator.parts().get("frontArm");
             ASSERT_TRUE(arm);
-            auto& properties = arm->get().part_properties;
+            auto& properties = arm->get().partProperties;
             auto center = properties.get("rotationCenter").value().get();
             properties.set("rotationCenter", false);
             EXPECT_FALSE(model.reset_animation());
@@ -3941,7 +3941,7 @@ const GameTestRegistration animator_sound_retry(
             return;
         auto settings = fixture.rootSettings();
         settings.assetSources.push_back(overlay);
-        settings.assetsSettings.missing_audio.reset();
+        settings.assetsSettings.missingAudio.reset();
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
@@ -4299,7 +4299,7 @@ const GameTestRegistration projectile_presentation(
             return;
         auto settings = fixture.rootSettings();
         settings.assetSources.push_back(overlay);
-        settings.assetsSettings.missing_image.reset();
+        settings.assetsSettings.missingImage.reset();
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};

@@ -61,12 +61,12 @@ const GameTestRegistration
         if (!check_result(first, "parse fractional TTLs and integral floating-point counts"))
             return;
         auto const& settings = first->first;
-        fixture.check(settings.assetsSettings.asset_time_to_live == 0.25f,
+        fixture.check(settings.assetsSettings.assetTimeToLive == 0.25f,
                       "retain a fractional asset TTL");
-        fixture.check(settings.assetsSettings.reference_image_time_to_live == 12.75f,
+        fixture.check(settings.assetsSettings.referenceImageTimeToLive == 12.75f,
                       "retain a fractional reference image TTL");
-        fixture.check(settings.assetsSettings.worker_pool_size == 3 &&
-                          settings.assetsSettings.reference_image_pixel_budget == 123,
+        fixture.check(settings.assetsSettings.workerPoolSize == 3 &&
+                          settings.assetsSettings.referenceImagePixelBudget == 123,
                       "accept integral floating-point asset counts without changing their values");
         fixture.check(settings.logFileBackups == 4 &&
                           settings.logFileSizeLimit == (std::uint64_t{1} << 63),
@@ -87,8 +87,8 @@ const GameTestRegistration
         fixture.check(settings.storageDirectory == "first-storage" &&
                           zeros->first.storageDirectory == "second-storage",
                       "reread the boot file without modifying earlier results");
-        fixture.check(zeros->first.assetsSettings.worker_pool_size == 0 &&
-                          zeros->first.assetsSettings.reference_image_pixel_budget == 0,
+        fixture.check(zeros->first.assetsSettings.workerPoolSize == 0 &&
+                          zeros->first.assetsSettings.referenceImagePixelBudget == 0,
                       "preserve zero worker and pixel counts");
         fixture.check(zeros->first.logFileBackups == 0 && zeros->first.logFileSizeLimit == 0,
                       "preserve zero log counts rather than falling back to defaults");
@@ -217,13 +217,13 @@ const GameTestRegistration boot_defaults_layering(
         fixture.check(settings.logFileBackups == 10 &&
                           settings.logFileSizeLimit == 32u * 1024u * 1024u,
                       "default omitted boot log counts");
-        fixture.check(settings.assetsSettings.worker_pool_size == 7 &&
-                          settings.assetsSettings.reference_image_pixel_budget == 123 &&
-                          settings.assetsSettings.asset_time_to_live == 30,
+        fixture.check(settings.assetsSettings.workerPoolSize == 7 &&
+                          settings.assetsSettings.referenceImagePixelBudget == 123 &&
+                          settings.assetsSettings.assetTimeToLive == 30,
                       "layer base, factory and boot asset scalars in that order");
-        fixture.check(settings.assetsSettings.path_ignore == StringList{"boot-path"},
+        fixture.check(settings.assetsSettings.pathIgnore == StringList{"boot-path"},
                       "replace the inherited asset array");
-        fixture.check(settings.assetsSettings.digest_ignore ==
+        fixture.check(settings.assetsSettings.digestIgnore ==
                           StringList{R"(\.ogg$)", R"(\.wav$)", R"(\.abc$)"},
                       "inherit the asset array when the boot asset override is null");
         fixture.check(settings.defaultConfiguration.get_int("maxPlayers") == 12,

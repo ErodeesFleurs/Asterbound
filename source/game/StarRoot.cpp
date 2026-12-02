@@ -491,8 +491,8 @@ std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
                                         auto directories = m_settings.assetDirectories;
                                         directories.append_range(m_mod_directories);
                                         auto settings = m_settings.assetsSettings;
-                                        settings.allow_remote_assets =
-                                            settings.allow_remote_assets && allow_remote;
+                                        settings.allowRemoteAssets =
+                                            settings.allowRemoteAssets && allow_remote;
                                         auto loaded =
                                             Assets::create_discovered(m_logger, m_random, m_logMap,
                                                                       std::move(settings),

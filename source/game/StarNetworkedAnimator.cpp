@@ -1120,7 +1120,7 @@ std::expected<String, StarException> NetworkedAnimator::query_state(String const
                : m_animated_parts.active_state(state_type);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    return state->get().state_name;
+    return state->get().stateName;
 }
 std::expected<int, StarException> NetworkedAnimator::query_state_frame(String const& state_type,
                                                                        SampleView sample) const {
@@ -1138,7 +1138,7 @@ NetworkedAnimator::query_state_next_frame(String const& state_type, SampleView s
                : m_animated_parts.active_state(state_type);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    return state->get().next_frame;
+    return state->get().nextFrame;
 }
 std::expected<float, StarException>
 NetworkedAnimator::query_state_frame_progress(String const& state_type, SampleView sample) const {
@@ -1147,7 +1147,7 @@ NetworkedAnimator::query_state_frame_progress(String const& state_type, SampleVi
                : m_animated_parts.active_state(state_type);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    return state->get().frame_progress;
+    return state->get().frameProgress;
 }
 std::expected<float, StarException> NetworkedAnimator::query_state_timer(String const& state_type,
                                                                          SampleView sample) const {
@@ -1177,7 +1177,7 @@ NetworkedAnimator::query_state_cycle(String const& state_type, std::optional<Str
     if (!active)
         return std::unexpected(std::move(active.error()));
     auto selected =
-        m_animated_parts.get_state(state_type, state ? *state : active->get().state_name);
+        m_animated_parts.get_state(state_type, state ? *state : active->get().stateName);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     return selected->get().cycle;
@@ -1191,7 +1191,7 @@ std::expected<int, StarException> NetworkedAnimator::query_state_frames(String c
     if (!active)
         return std::unexpected(std::move(active.error()));
     auto selected =
-        m_animated_parts.get_state(state_type, state ? *state : active->get().state_name);
+        m_animated_parts.get_state(state_type, state ? *state : active->get().stateName);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     return selected->get().frames;
@@ -1249,7 +1249,7 @@ NetworkedAnimator::query_state_next_property(String const& state_type, String co
                : m_animated_parts.active_state(state_type);
     if (!active)
         return std::unexpected(std::move(active.error()));
-    return active->get().next_properties.value(property_name);
+    return active->get().nextProperties.value(property_name);
 }
 
 std::expected<Json, StarException> NetworkedAnimator::query_part_property(
@@ -1277,7 +1277,7 @@ NetworkedAnimator::query_part_next_property(String const& part_name, String cons
                : m_animated_parts.active_part(part_name);
     if (!active)
         return std::unexpected(std::move(active.error()));
-    return active->get().next_properties.value(property_name);
+    return active->get().nextProperties.value(property_name);
 }
 
 Mat3F NetworkedAnimator::global_transformation() const {
@@ -1306,12 +1306,11 @@ NetworkedAnimator::animation_group_transformation(String const& name,
             if (!matrix)
                 return std::unexpected(std::move(matrix.error()));
             if (group.interpolated) {
-                if (auto next = active.next_properties.find_ref(name)) {
-                    auto next_matrix =
-                        process_transforms(base, next->get(), active.next_properties);
+                if (auto next = active.nextProperties.find_ref(name)) {
+                    auto next_matrix = process_transforms(base, next->get(), active.nextProperties);
                     if (!next_matrix)
                         return std::unexpected(std::move(next_matrix.error()));
-                    return sample_affine(active.frame_progress, *matrix, *next_matrix);
+                    return sample_affine(active.frameProgress, *matrix, *next_matrix);
                 }
             }
             return matrix;
@@ -1332,7 +1331,7 @@ NetworkedAnimator::query_group_transformation(std::span<String const> groups,
         if (sample) {
             auto& presentation = sample->get().m_presentation.get();
             auto& cache = presentation.groups[value.presentation_index];
-            if (presentation.parts.logical_reset) {
+            if (presentation.parts.logicalReset) {
                 mat = cache.transform * cache.local_transform * value.animation_affine_transform() *
                       mat;
             } else {
@@ -1365,9 +1364,9 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
     std::optional<std::reference_wrapper<Presentation::PartTransform>> cache;
     if (sample) {
         auto& presentation = sample->get().m_presentation.get();
-        if (entry.presentation_index >= presentation.part_transforms.size())
+        if (entry.presentationIndex >= presentation.part_transforms.size())
             return std::unexpected(AnimatedPartSetException("Invalid animation part index"));
-        auto& cached = presentation.part_transforms[entry.presentation_index];
+        auto& cached = presentation.part_transforms[entry.presentationIndex];
         if (cached.pose_generation == presentation.pose_generation)
             return cached.transform;
         cache = std::ref(cached);
@@ -1562,7 +1561,7 @@ NetworkedAnimator::animation_tags(SampleView sample) const {
             auto const& state = active->get();
             tags.set(name + "_frame", static_cast<String>(Star::to_string(state.frame + 1)));
             tags.set(name + "_frameIndex", static_cast<String>(Star::to_string(state.frame)));
-            tags.set(name + "_state", state.state_name);
+            tags.set(name + "_state", state.stateName);
             if (auto property = state.properties.find_ref("animationTags")) {
                 auto authored = property->get().iterate_object();
                 if (!authored)
@@ -1641,7 +1640,7 @@ NetworkedAnimator::query_apply_part_tags(String const& part_name, String apply,
     auto tags = animation_tags(sample);
     if (!tags)
         return std::unexpected(std::move(tags.error()));
-    auto const& state = active->get().active_state;
+    auto const& state = active->get().activeState;
     PartTagContext context(*tags, part_tags->get(), m_global_tags,
                            state ? std::optional<unsigned>{state->frame} : std::nullopt);
     auto applied =
@@ -2191,7 +2190,7 @@ NetworkedAnimator::collect_drawables(Vec2F const& position, SampleView sample) c
         auto part_tags = m_part_tags.get(name);
         if (!part_tags)
             return std::unexpected(std::move(part_tags.error()));
-        auto const& state = active.active_state;
+        auto const& state = active.activeState;
         PartTagContext context(*tags, part_tags->get(), m_global_tags,
                                state ? std::optional<unsigned>{state->frame} : std::nullopt);
         auto processing =
@@ -2782,7 +2781,7 @@ std::expected<void, StarException> NetworkedAnimator::finish_animations() {
 
 void NetworkedAnimator::commit_local_reset(Sample const& staged) {
     auto const& presentation = staged.m_presentation.get();
-    m_animated_parts.commit_finished_states(presentation.parts);
+    m_animated_parts.commit_finished_states_(presentation.parts);
     for (auto& [name, group] : m_transformation_groups)
         group.set_local_affine_transform(
             presentation.groups[group.presentation_index].local_transform);

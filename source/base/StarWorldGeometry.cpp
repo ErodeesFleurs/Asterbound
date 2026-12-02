@@ -15,9 +15,9 @@ std::function<float(float, float)> WorldGeometry::x_diff_function() const {
     if (width() == 0) {
         return [](float x1, float x2) -> float { return x1 - x2; };
     } else {
-        unsigned world_width = width();
-        return [world_width](float x1, float x2) -> float {
-            return wrap_difference<float>(x1, x2, world_width);
+        unsigned worldWidth = width();
+        return [worldWidth](float x1, float x2) -> float {
+            return wrap_difference<float>(x1, x2, worldWidth);
         };
     }
 }
@@ -26,22 +26,22 @@ std::function<Vec2F(Vec2F, Vec2F)> WorldGeometry::diff_function() const {
     if (width() == 0) {
         return [](Vec2F const& a, Vec2F const& b) -> Vec2F { return a - b; };
     } else {
-        unsigned world_width = width();
-        return [world_width](Vec2F const& a, Vec2F const& b) -> Vec2F {
-            return Vec2F(wrap_difference<float>(a[0], b[0], world_width), a[1] - b[1]);
+        unsigned worldWidth = width();
+        return [worldWidth](Vec2F const& a, Vec2F const& b) -> Vec2F {
+            return Vec2F(wrap_difference<float>(a[0], b[0], worldWidth), a[1] - b[1]);
         };
     }
 }
 
 std::function<float(float, float, float)>
-WorldGeometry::x_lerp_function(std::optional<float> discontinuity_threshold) const {
+WorldGeometry::x_lerp_function(std::optional<float> discontinuityThreshold) const {
     if (width() == 0) {
         return [](float, float min, float) -> float { return min; };
     } else {
-        unsigned world_width = width();
-        return [discontinuity_threshold, world_width](float offset, float min, float max) -> float {
-            float distance = wrap_difference<float>(max, min, world_width);
-            if (discontinuity_threshold && std::abs(distance) > *discontinuity_threshold)
+        unsigned worldWidth = width();
+        return [discontinuityThreshold, worldWidth](float offset, float min, float max) -> float {
+            float distance = wrap_difference<float>(max, min, worldWidth);
+            if (discontinuityThreshold && std::abs(distance) > *discontinuityThreshold)
                 return min + distance;
             return min + offset * distance;
         };
@@ -49,16 +49,16 @@ WorldGeometry::x_lerp_function(std::optional<float> discontinuity_threshold) con
 }
 
 std::function<Vec2F(float, Vec2F, Vec2F)>
-WorldGeometry::lerp_function(std::optional<float> discontinuity_threshold) const {
+WorldGeometry::lerp_function(std::optional<float> discontinuityThreshold) const {
     if (width() == 0) {
         return [](float, Vec2F const& min, Vec2F const&) -> Vec2F { return min; };
     } else {
-        unsigned world_width = width();
-        return [discontinuity_threshold, world_width](float offset, Vec2F const& min,
-                                                      Vec2F const& max) -> Vec2F {
+        unsigned worldWidth = width();
+        return [discontinuityThreshold, worldWidth](float offset, Vec2F const& min,
+                                                    Vec2F const& max) -> Vec2F {
             Vec2F distance =
-                Vec2F(wrap_difference<float>(max[0], min[0], world_width), max[1] - min[1]);
-            if (discontinuity_threshold && distance.magnitude() > *discontinuity_threshold)
+                Vec2F(wrap_difference<float>(max[0], min[0], worldWidth), max[1] - min[1]);
+            if (discontinuityThreshold && distance.magnitude() > *discontinuityThreshold)
                 return min + distance;
             return min + offset * distance;
         };
@@ -73,13 +73,13 @@ concept interval_coordinate = std::same_as<T, int> || std::same_as<T, float>;
 enum class IntervalSource { Rectangle, Region };
 
 template <IntervalSource source, interval_coordinate T, std::invocable<T, T> MakePiece>
-auto split_x_interval(WorldGeometry const& geometry, T min, T max, MakePiece make_piece)
+auto split_x_interval(WorldGeometry const& geometry, T min, T max, MakePiece makePiece)
     -> std::expected<StaticList<std::invoke_result_t<MakePiece, T, T>, 2>, StarException> {
     using Pieces = StaticList<std::invoke_result_t<MakePiece, T, T>, 2>;
     using Wide = std::conditional_t<std::same_as<T, int>, std::int64_t, float>;
     Wide width = geometry.width();
     if (width == 0)
-        return Pieces::create({make_piece(min, max)});
+        return Pieces::create({makePiece(min, max)});
 
     Wide length = static_cast<Wide>(max) - min;
     if constexpr (Star::debug_enabled) {
@@ -111,9 +111,9 @@ auto split_x_interval(WorldGeometry const& geometry, T min, T max, MakePiece mak
                 "Wrapped interval boundary is outside the integer coordinate range"));
     }
     if (crosses)
-        return Pieces::create({make_piece(static_cast<T>(start), static_cast<T>(width)),
-                               make_piece(T{}, static_cast<T>(end))});
-    return Pieces::create({make_piece(static_cast<T>(start), static_cast<T>(end))});
+        return Pieces::create({makePiece(static_cast<T>(start), static_cast<T>(width)),
+                               makePiece(T{}, static_cast<T>(end))});
+    return Pieces::create({makePiece(static_cast<T>(start), static_cast<T>(end))});
 }
 
 template <interval_coordinate T>
@@ -149,33 +149,33 @@ std::expected<StaticList<RectI, 2>, StarException> WorldGeometry::split_rect(Rec
 }
 
 std::expected<StaticList<Line2F, 2>, StarException>
-WorldGeometry::split_line(Line2F line, bool preserve_direction) const {
+WorldGeometry::split_line(Line2F line, bool preserveDirection) const {
     if (width() == 0)
         return StaticList<Line2F, 2>::create({line});
 
-    bool swap_direction = line.make_positive() && preserve_direction;
-    Vec2F wrapped_min = xwrap(line.min());
-    Line2F wrapped_line(wrapped_min, wrapped_min + line.diff());
-    float world_width = static_cast<float>(width());
-    if (wrapped_line.max()[0] > world_width) {
+    bool swapDirection = line.make_positive() && preserveDirection;
+    Vec2F wrappedMin = xwrap(line.min());
+    Line2F wrappedLine(wrappedMin, wrappedMin + line.diff());
+    float worldWidth = static_cast<float>(width());
+    if (wrappedLine.max()[0] > worldWidth) {
         Vec2F intersection =
-            wrapped_line.intersection(Line2F(Vec2F(world_width, 0), Vec2F(size())), true).point;
-        Vec2F end = wrapped_line.max() - Vec2F(world_width, 0);
+            wrappedLine.intersection(Line2F(Vec2F(worldWidth, 0), Vec2F(size())), true).point;
+        Vec2F end = wrappedLine.max() - Vec2F(worldWidth, 0);
         Vec2F left(0, intersection[1]);
-        Vec2F right(world_width, intersection[1]);
-        if (swap_direction)
-            return StaticList<Line2F, 2>::create({Line2F(end, left), Line2F(right, wrapped_min)});
-        return StaticList<Line2F, 2>::create({Line2F(wrapped_min, right), Line2F(left, end)});
+        Vec2F right(worldWidth, intersection[1]);
+        if (swapDirection)
+            return StaticList<Line2F, 2>::create({Line2F(end, left), Line2F(right, wrappedMin)});
+        return StaticList<Line2F, 2>::create({Line2F(wrappedMin, right), Line2F(left, end)});
     }
-    if (swap_direction)
-        wrapped_line.reverse();
-    return StaticList<Line2F, 2>::create({wrapped_line});
+    if (swapDirection)
+        wrappedLine.reverse();
+    return StaticList<Line2F, 2>::create({wrappedLine});
 }
 
 std::expected<StaticList<Line2F, 2>, StarException>
-WorldGeometry::split_line(Line2F line, Vec2F const& position, bool preserve_direction) const {
+WorldGeometry::split_line(Line2F line, Vec2F const& position, bool preserveDirection) const {
     line.translate(position);
-    return split_line(line, preserve_direction);
+    return split_line(line, preserveDirection);
 }
 
 namespace {
@@ -196,23 +196,23 @@ std::span<PolyF> split_polygon(PolyF const& poly, float width, PolygonStorage& s
 
     // The edge entering the first outside vertex may cross the seam. All
     // earlier edges are canonical; copy that prefix instead of scanning it again.
-    auto first_edge = outside == vertices.begin() ? outside : std::prev(outside);
+    auto firstEdge = outside == vertices.begin() ? outside : std::prev(outside);
     auto& prefix = storage[0].vertices();
-    prefix.insert(prefix.end(), vertices.begin(), first_edge);
+    prefix.insert(prefix.end(), vertices.begin(), firstEdge);
     bool selected = false;
     Vec2F shift(width, 0);
-    for (std::size_t i = first_edge - vertices.begin(); i < vertices.size(); ++i) {
+    for (std::size_t i = firstEdge - vertices.begin(); i < vertices.size(); ++i) {
         Line2F edge = poly.side(i);
         auto const& start = edge.min();
-        float end_x = edge.max()[0];
-        bool left = (start[0] < 0) != (end_x < 0);
-        bool right = (start[0] > width) != (end_x > width);
+        float endX = edge.max()[0];
+        bool left = (start[0] < 0) != (endX < 0);
+        bool right = (start[0] > width) != (endX > width);
         if (left || right) {
             float seam = left ? 0 : width;
             float other = left ? width : 0;
-            bool starts_outside = left ? start[0] < 0 : start[0] > width;
+            bool startsOutside = left ? start[0] < 0 : start[0] > width;
             float y = edge.intersection(Line2F({seam, 0}, {seam, 1}), true).point[1];
-            if (starts_outside) {
+            if (startsOutside) {
                 storage[selected].add(left ? start + shift : start - shift);
                 std::swap(seam, other);
             } else {
@@ -267,16 +267,16 @@ WorldGeometry::split_poly(PolyF poly, Vec2F const& position) const {
 }
 
 std::expected<StaticList<Vec2I, 2>, StarException>
-WorldGeometry::split_x_region(Vec2I const& x_region) const {
-    return split_x_interval<IntervalSource::Region>(*this, x_region[0], x_region[1],
+WorldGeometry::split_x_region(Vec2I const& xRegion) const {
+    return split_x_interval<IntervalSource::Region>(*this, xRegion[0], xRegion[1],
                                                     [](int min, int max) {
                                                         return Vec2I(min, max);
                                                     });
 }
 
 std::expected<StaticList<Vec2F, 2>, StarException>
-WorldGeometry::split_x_region(Vec2F const& x_region) const {
-    return split_x_interval<IntervalSource::Region>(*this, x_region[0], x_region[1],
+WorldGeometry::split_x_region(Vec2F const& xRegion) const {
+    return split_x_interval<IntervalSource::Region>(*this, xRegion[0], xRegion[1],
                                                     [](float min, float max) {
                                                         return Vec2F(min, max);
                                                     });
@@ -284,12 +284,12 @@ WorldGeometry::split_x_region(Vec2F const& x_region) const {
 
 std::expected<bool, StarException> WorldGeometry::rect_contains(RectF const& rect,
                                                                 Vec2F const& pos) const {
-    auto wrapped_pos = xwrap(pos);
+    auto wrappedPos = xwrap(pos);
     auto pieces = split_rect(rect);
     if (!pieces)
         return std::unexpected(std::move(pieces.error()));
     for (auto const& r : *pieces) {
-        if (r.contains(wrapped_pos))
+        if (r.contains(wrappedPos))
             return true;
     }
     return false;
@@ -318,10 +318,10 @@ RectF WorldGeometry::rect_overlap(RectF const& rect1, RectF const& rect2) const 
 
 std::expected<bool, StarException> WorldGeometry::poly_contains(PolyF const& poly,
                                                                 Vec2F const& pos) const {
-    auto wrapped_pos = xwrap(pos);
+    auto wrappedPos = xwrap(pos);
     PolygonStorage storage;
     for (auto const& p : polygon_parts(poly, width(), storage)) {
-        if (p.contains(wrapped_pos))
+        if (p.contains(wrappedPos))
             return true;
     }
     return false;
@@ -330,9 +330,9 @@ std::expected<bool, StarException> WorldGeometry::poly_contains(PolyF const& pol
 std::expected<float, StarException> WorldGeometry::poly_overlap_area(PolyF const& poly1,
                                                                      PolyF const& poly2) const {
     float area = 0.0f;
-    PolygonStorage first_storage, second_storage;
-    auto first = polygon_parts(poly1, width(), first_storage);
-    auto second = polygon_parts(poly2, width(), second_storage);
+    PolygonStorage firstStorage, secondStorage;
+    auto first = polygon_parts(poly1, width(), firstStorage);
+    auto second = polygon_parts(poly2, width(), secondStorage);
     for (auto const& p1 : first) {
         for (auto const& p2 : second)
             area += PolyF::clip(p1, p2).signed_area();
@@ -374,11 +374,11 @@ std::expected<bool, StarException> WorldGeometry::line_intersects_poly(Line2F co
     return false;
 }
 
-std::expected<bool, StarException> WorldGeometry::poly_intersects_poly(PolyF const& poly_a,
-                                                                       PolyF const& poly_b) const {
-    PolygonStorage first_storage, second_storage;
-    auto first = polygon_parts(poly_a, width(), first_storage);
-    auto second = polygon_parts(poly_b, width(), second_storage);
+std::expected<bool, StarException> WorldGeometry::poly_intersects_poly(PolyF const& polyA,
+                                                                       PolyF const& polyB) const {
+    PolygonStorage firstStorage, secondStorage;
+    auto first = polygon_parts(polyA, width(), firstStorage);
+    auto second = polygon_parts(polyB, width(), secondStorage);
     for (auto const& a : first) {
         for (auto const& b : second) {
             if (b.intersects(a))

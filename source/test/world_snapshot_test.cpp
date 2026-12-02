@@ -252,7 +252,7 @@ const GameTestRegistration plant_geometry(
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.assetsSettings.missing_image = {};
+        settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
@@ -701,8 +701,8 @@ const GameTestRegistration terrainNamedSelector(
         ASSERT_TRUE(File::write_file(String(R"({"name":"badType","type":"unknown-selector-type"})"),
                                      File::relative_to(*directory, "bad.terrain")));
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
-        settings.asset_time_to_live = 10;
+        settings.workerPoolSize = 1;
+        settings.assetTimeToLive = 10;
         Logger logger;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {*directory});

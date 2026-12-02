@@ -21,7 +21,7 @@ struct ConfigurationSnapshot {
 
 class Configuration {
 public:
-    Configuration(Json default_configuration, Json current_configuration);
+    Configuration(Json defaultConfiguration, Json currentConfiguration);
 
     [[nodiscard]] Json current_configuration() const;
     [[nodiscard]] ConfigurationSnapshot snapshot() const;
@@ -41,12 +41,12 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_object_path(std::span<std::reference_wrapper<String const> const> keys, Json value);
 private:
-    mutable std::mutex m_mutex;
+    mutable std::mutex mutex_;
 
-    Json const m_defaults;
-    ConfigurationSnapshot m_current;
-    // Decoded under m_mutex; only committed writes to this key invalidate it.
-    mutable std::optional<std::expected<bool, StarException>> m_humanoid_head_rotation;
+    Json const defaults_;
+    ConfigurationSnapshot current_;
+    // Decoded under mutex_; only committed writes to this key invalidate it.
+    mutable std::optional<std::expected<bool, StarException>> humanoidHeadRotation_;
 };
 
 }  // namespace Star

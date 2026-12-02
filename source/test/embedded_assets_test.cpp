@@ -69,11 +69,11 @@ struct EmbeddedFixture {
         if (!written)
             return std::unexpected(std::move(written.error()));
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
-        settings.asset_time_to_live = std::numeric_limits<float>::max();
-        settings.missing_image = {};
-        settings.missing_audio = {};
-        settings.allow_remote_assets = allowRemote;
+        settings.workerPoolSize = 1;
+        settings.assetTimeToLive = std::numeric_limits<float>::max();
+        settings.missingImage = {};
+        settings.missingAudio = {};
+        settings.allowRemoteAssets = allowRemote;
         auto sources = installedSources ? fixture.rootSettings().assetSources : StringList{};
         sources.push_back(directory);
         auto createdAssets = Assets::create(logger, random, logMap, settings, std::move(sources));
@@ -143,9 +143,9 @@ embeddedRootSettings(GameTest& fixture, String const& directory, bool allowRemot
     settings.logFile = {};
     settings.quiet = true;
     settings.includeUGC = false;
-    settings.assetsSettings.missing_image = {};
-    settings.assetsSettings.missing_audio = {};
-    settings.assetsSettings.asset_time_to_live = std::numeric_limits<float>::max();
+    settings.assetsSettings.missingImage = {};
+    settings.assetsSettings.missingAudio = {};
+    settings.assetsSettings.assetTimeToLive = std::numeric_limits<float>::max();
     settings.assetSources.push_back(directory);
     auto config = settings.defaultConfiguration.set_path("safe.allowRemoteAssets", allowRemote);
     if (!config)

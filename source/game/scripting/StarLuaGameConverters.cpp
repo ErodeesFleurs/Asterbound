@@ -1096,7 +1096,7 @@ LuaUserDataMethods<std::shared_ptr<AudioInstance>>::make() {
         methods.register_method("mixerGroup",
                                 [](std::shared_ptr<AudioInstance> const& audio)
                                     -> std::expected<String, StarException> {
-                                    return enum_name<mixer_group_names>(audio->mixer_group())
+                                    return enum_name<MIXER_GROUP_NAMES>(audio->mixer_group())
                                         .transform(
                                             [](std::string_view name) { return String(name); });
                                 });
@@ -1106,7 +1106,7 @@ LuaUserDataMethods<std::shared_ptr<AudioInstance>>::make() {
         methods.register_method("setMixerGroup",
                                 [](std::shared_ptr<AudioInstance> const& audio,
                                    String const& group) -> std::expected<void, StarException> {
-                                    auto converted = enum_value<mixer_group_names>(group);
+                                    auto converted = enum_value<MIXER_GROUP_NAMES>(group);
                                     if (!converted)
                                         return std::unexpected(std::move(converted.error()));
                                     audio->set_mixer_group(*converted);

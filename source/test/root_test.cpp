@@ -661,7 +661,7 @@ const GameTestRegistration codex_catalog(
         Logger logger;
         auto load_catalog = [&]() -> std::expected<std::shared_ptr<CodexDatabase>, StarException> {
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
+            settings.workerPoolSize = 1;
             auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                          settings, {*directory});
             if (!assets)
@@ -739,7 +739,7 @@ isolation_settings(Root::Settings const& base, String const& directory, String c
     settings.assetSources.push_back(overlay);
     // Isolate explicit reload invalidation from maintenance-thread TTL eviction
     // while loading the real pak on slower test hosts.
-    settings.assetsSettings.asset_time_to_live = std::numeric_limits<float>::max();
+    settings.assetsSettings.assetTimeToLive = std::numeric_limits<float>::max();
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = String("root-isolation.config");
     settings.logDirectory = {};
@@ -780,7 +780,7 @@ const GameTestRegistration stored_function_duplicate(
 
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto load_assets = [&] {
             return Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                   settings, {*directory});
@@ -2494,7 +2494,7 @@ const GameTestRegistration mod_publication(
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
         settings.logFile = {};
-        settings.assetsSettings.allow_remote_assets = true;
+        settings.assetsSettings.allowRemoteAssets = true;
         auto defaults = settings.defaultConfiguration.set_path("safe.allowRemoteAssets", true);
         if (!fixture.check(bool(defaults), "install initial asset policy"))
             return;

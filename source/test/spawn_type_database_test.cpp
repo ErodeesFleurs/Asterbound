@@ -47,8 +47,8 @@ void with_catalog_assets(GameTest& test, std::initializer_list<String> paths, Bo
         if (!checked(test, write_asset(*directory, path, "[]"), "write indexed spawn fixture file"))
             return;
     Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.asset_time_to_live = 10;
+    settings.workerPoolSize = 1;
+    settings.assetTimeToLive = 10;
     Logger logger;
     auto assets =
         Assets::create(logger, test.root().random(), test.root().logMap(), settings, {*directory});

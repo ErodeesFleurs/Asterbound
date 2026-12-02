@@ -799,9 +799,9 @@ std::expected<CacheFixture, StarException> prepareCache(BenchmarkSession& sessio
     auto settings = root.settings().assetsSettings;
     // Expiry is deterministic without sleeping or touching private cache state.
     // This independent real Assets instance is not serviced by Root maintenance.
-    settings.asset_time_to_live = -1.0f;
-    settings.missing_image.reset();
-    settings.missing_audio.reset();
+    settings.assetTimeToLive = -1.0f;
+    settings.missingImage.reset();
+    settings.missingAudio.reset();
     auto assets = Assets::create(root.logger(), root.random(), root.logMap(), settings,
                                  (*rootAssets)->asset_sources());
     if (!assets)

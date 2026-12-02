@@ -42,8 +42,8 @@ writeJsonPatchFixture(String const& directory, String const& suffix, String cons
 std::expected<std::shared_ptr<Assets>, StarException>
 patchTestAssets(GameTest& fixture, String const& directory, Logger& logger) {
     Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.asset_time_to_live = 600;
+    settings.workerPoolSize = 1;
+    settings.assetTimeToLive = 600;
     return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
                           {directory});
 }
@@ -145,7 +145,7 @@ const GameTestRegistration shared_frame_files(
         ASSERT_TRUE(assets) << assets.error().what();
         auto first = (*assets)->image_frames("/first.png");
         ASSERT_TRUE(first && *first);
-        EXPECT_EQ((*first)->frames_file, "/default.frames");
+        EXPECT_EQ((*first)->framesFile, "/default.frames");
         // A different image in a descendant directory must not re-read the same file.
         ASSERT_TRUE(File::write_file(String("{broken"), File::relative_to(base, "default.frames")));
         auto sibling = (*assets)->image_frames("/nested/second.png");
@@ -153,13 +153,13 @@ const GameTestRegistration shared_frame_files(
         EXPECT_EQ(*first, *sibling);
         auto unique = (*assets)->image_frames("/nested/unique.png");
         ASSERT_TRUE(unique && *unique);
-        EXPECT_EQ((*unique)->frames_file, "/unique.frames");
+        EXPECT_EQ((*unique)->framesFile, "/unique.frames");
         EXPECT_NE(*unique, *first);
         EXPECT_FALSE((*assets)->image_frames("/broken.png"));
         ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(base, "broken.frames")));
         auto repaired = (*assets)->image_frames("/broken.png");
         ASSERT_TRUE(repaired && *repaired);
-        EXPECT_EQ((*repaired)->frames_file, "/broken.frames");
+        EXPECT_EQ((*repaired)->framesFile, "/broken.frames");
         (*assets)->hot_reload();
         EXPECT_FALSE((*assets)->image_frames("/first.png"));
         ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(base, "default.frames")));
@@ -506,8 +506,8 @@ const GameTestRegistration assetsLuaPatchProvider(
                                      File::relative_to(*target, "caller.json.patch.lua")));
                 Logger logger;
                 Assets::Settings settings{};
-                settings.worker_pool_size = 1;
-                settings.asset_time_to_live = 600;
+                settings.workerPoolSize = 1;
+                settings.assetTimeToLive = 600;
                 auto assets =
                     Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                    settings, {*target, *failing, *shadow});
@@ -656,8 +656,8 @@ const GameTestRegistration assetsSourceSpecificPatchReplacement(
       )"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
-        settings.asset_time_to_live = 600;
+        settings.workerPoolSize = 1;
+        settings.assetTimeToLive = 600;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {base, original, shadow, repair});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -699,7 +699,7 @@ const GameTestRegistration assetsReplacePreviouslyFailedPatch(
       )"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {base, repair});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -736,7 +736,7 @@ const GameTestRegistration assetsReplacementPatchProvider(
              {"replacement.lua", "function patch(data) return data end"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {base, replacement, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -789,7 +789,7 @@ const GameTestRegistration assetsSourceBytesReadFailure(
                                 {"raw.txt", "shadow bytes"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {original, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -859,7 +859,7 @@ const GameTestRegistration assetsRetargetSourceSpecificPatch(
       )"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {base, original, foreign, repair});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -939,7 +939,7 @@ const GameTestRegistration assetsLoadScriptReplacement(
       )lua"}}));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {original, shadow, repair});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -1018,7 +1018,7 @@ const GameTestRegistration assetsLoadScriptReplacementProvider(
             auto errors = std::make_shared<Errors>();
             logger.add_sink(errors);
             Assets::Settings settings{};
-            settings.worker_pool_size = 1;
+            settings.workerPoolSize = 1;
             auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                          settings, {original, replacement, shadow});
             ASSERT_TRUE(assets) << assets.error().what();
@@ -1084,7 +1084,7 @@ const GameTestRegistration assetsPackedSourceBytes(
         auto built = PackedAssetSource::build(**source, packed, {}, {});
         ASSERT_TRUE(built) << built.error().what();
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {packed, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -1165,7 +1165,7 @@ const GameTestRegistration guardedCollectionRepairs(
                                                                         group))));
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
                                      settings, {known, future, foreign, repair});
         ASSERT_TRUE(assets) << assets.error().what();

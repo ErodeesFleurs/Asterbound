@@ -232,7 +232,7 @@ const GameTestRegistration timeout_reregistration(
         ASSERT_TRUE(File::write_file(String(R"({"requestTimeout":0})"),
                                      File::relative_to(*directory, "celestial.config")));
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets =
             Assets::create(root.logger(), root.random(), root.logMap(), settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
@@ -375,7 +375,7 @@ const GameTestRegistration invalid_geometry(
             settings.logDirectory = {};
             settings.logFile = {};
             settings.includeUGC = false;
-            settings.assetsSettings.worker_pool_size = 1;
+            settings.assetsSettings.workerPoolSize = 1;
             auto root = Root::create(std::move(settings));
             ASSERT_TRUE(root) << root.error().what();
             auto master = CelestialMasterDatabase::create(**root);

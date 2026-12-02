@@ -391,8 +391,8 @@ open_liquid_fixture_assets(GameTest& fixture, String const& directory, Logger& l
     if (!preload)
         return std::unexpected(std::move(preload.error()));
     Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.asset_time_to_live = 10;
+    settings.workerPoolSize = 1;
+    settings.assetTimeToLive = 10;
     return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
                           {directory});
 }
@@ -573,20 +573,20 @@ const GameTestRegistration liquid_engine_fields(
         if (!fixture.check(bool(valid), valid ? "load liquid engine fields" : valid.error().what()))
             return;
         auto parameters = (*valid)->liquid_engine_parameters();
-        fixture.check(parameters.lateral_move_factor == 1, "read lateralMoveFactor");
-        fixture.check(parameters.spread_overfill_up_factor == 2, "read spreadOverfillUpFactor");
-        fixture.check(parameters.spread_overfill_lateral_factor == 3,
+        fixture.check(parameters.lateralMoveFactor == 1, "read lateralMoveFactor");
+        fixture.check(parameters.spreadOverfillUpFactor == 2, "read spreadOverfillUpFactor");
+        fixture.check(parameters.spreadOverfillLateralFactor == 3,
                       "read spreadOverfillLateralFactor");
-        fixture.check(parameters.spread_overfill_down_factor == 4, "read spreadOverfillDownFactor");
-        fixture.check(parameters.pressure_equalize_factor == 5, "read pressureEqualizeFactor");
-        fixture.check(parameters.pressure_move_factor == 6, "read pressureMoveFactor");
-        fixture.check(parameters.maximum_pressure_level_imbalance == 7,
+        fixture.check(parameters.spreadOverfillDownFactor == 4, "read spreadOverfillDownFactor");
+        fixture.check(parameters.pressureEqualizeFactor == 5, "read pressureEqualizeFactor");
+        fixture.check(parameters.pressureMoveFactor == 6, "read pressureMoveFactor");
+        fixture.check(parameters.maximumPressureLevelImbalance == 7,
                       "read maximumPressureLevelImbalance");
-        fixture.check(parameters.minimum_liven_pressure_change == 8,
+        fixture.check(parameters.minimumLivenPressureChange == 8,
                       "read minimumLivenPressureChange");
-        fixture.check(parameters.minimum_liven_level_change == 9, "read minimumLivenLevelChange");
-        fixture.check(parameters.minimum_liquid_level == 10, "read minimumLiquidLevel");
-        fixture.check(parameters.interact_transformation_level == 11,
+        fixture.check(parameters.minimumLivenLevelChange == 9, "read minimumLivenLevelChange");
+        fixture.check(parameters.minimumLiquidLevel == 10, "read minimumLiquidLevel");
+        fixture.check(parameters.interactTransformationLevel == 11,
                       "read interactTransformationLevel");
         fixture.check((*valid)->background_drain() == 12, "read backgroundDrain");
 
@@ -667,7 +667,7 @@ const GameTestRegistration liquid_conflict_providers(
 
         Logger logger;
         Assets::Settings settings{};
-        settings.worker_pool_size = 1;
+        settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, root.random(), root.logMap(), settings, {a, b});
         ASSERT_TRUE(assets) << assets.error().what();
         auto materials = root.material_database();
@@ -884,7 +884,7 @@ const GameTestRegistration
                                ASSERT_TRUE(water) << water.error().what();
                                auto parameters = (*database)->liquid_engine_parameters();
                                // A closed basin has no drain or sub-threshold evaporation.
-                               parameters.minimum_liquid_level = 0;
+                               parameters.minimumLiquidLevel = 0;
                                auto basin = std::make_shared<LiquidBasin>();
                                basin->cells[2 * LiquidBasin::width] = {*water, 2.0f, 0.0f};
                                LiquidCellEngine<LiquidId> engine(43, parameters, basin);
@@ -1027,7 +1027,7 @@ const GameTestRegistration liquid_callback_recovery(
 
         auto emitting = std::make_shared<CallbackLiquidBasin>(*water, *lava);
         LiquidCellEngineParameters source_parameters{};
-        source_parameters.lateral_move_factor = 0.5f;
+        source_parameters.lateralMoveFactor = 0.5f;
         LiquidCellEngine<LiquidId> source_engine(43, source_parameters, emitting);
         source_engine.visit_region(RectI(0, 0, 3, 1));
         ASSERT_TRUE(source_engine.update());
@@ -1231,7 +1231,7 @@ const GameTestRegistration liquid_cache_moves(
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
         auto parameters = (*database)->liquid_engine_parameters();
-        parameters.minimum_liquid_level = 0;
+        parameters.minimumLiquidLevel = 0;
         auto basin = std::make_shared<LiquidBasin>();
         basin->cells[0] = {*water, 2.0f, 0.0f};
         LiquidCellEngine<LiquidId> original(43, parameters, basin);

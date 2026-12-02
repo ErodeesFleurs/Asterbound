@@ -45,7 +45,7 @@ public:
     // Wraps and clamps position
     Vec2F limit(Vec2F const& pos) const;
 
-    bool crosses_wrap(float x_min, float x_max) const;
+    bool crosses_wrap(float xMin, float xMax) const;
 
     // Do these two indices point to the same location?
     bool equal(Vec2I const& p1, Vec2I const& p2) const;
@@ -75,9 +75,9 @@ public:
     std::function<float(float, float)> x_diff_function() const;
     std::function<Vec2F(Vec2F, Vec2F)> diff_function() const;
     std::function<float(float, float, float)>
-    x_lerp_function(std::optional<float> discontinuity_threshold = {}) const;
+    x_lerp_function(std::optional<float> discontinuityThreshold = {}) const;
     std::function<Vec2F(float, Vec2F, Vec2F)>
-    lerp_function(std::optional<float> discontinuity_threshold = {}) const;
+    lerp_function(std::optional<float> discontinuityThreshold = {}) const;
 
     // Objects wider than half the world may not have an unambiguous shortest image.
 
@@ -93,9 +93,9 @@ public:
 
     // Same but for Line
     [[nodiscard]] std::expected<StaticList<Line2F, 2>, StarException>
-    split_line(Line2F line, bool preserve_direction = false) const;
+    split_line(Line2F line, bool preserveDirection = false) const;
     [[nodiscard]] std::expected<StaticList<Line2F, 2>, StarException>
-    split_line(Line2F line, Vec2F const& position, bool preserve_direction = false) const;
+    split_line(Line2F line, Vec2F const& position, bool preserveDirection = false) const;
 
     // Same but for Poly
     [[nodiscard]] std::expected<StaticList<PolyF, 2>, StarException>
@@ -105,9 +105,9 @@ public:
 
     // Split a horizontal region of the world across the world wrap point.
     [[nodiscard]] std::expected<StaticList<Vec2I, 2>, StarException>
-    split_x_region(Vec2I const& x_region) const;
+    split_x_region(Vec2I const& xRegion) const;
     [[nodiscard]] std::expected<StaticList<Vec2F, 2>, StarException>
-    split_x_region(Vec2F const& x_region) const;
+    split_x_region(Vec2F const& xRegion) const;
 
     [[nodiscard]] std::expected<bool, StarException> rect_contains(RectF const& rect1,
                                                                    Vec2F const& pos) const;
@@ -146,7 +146,7 @@ public:
     Vec2F nearest_coord_in_box(RectF const& box, Vec2F const& pos) const;
     Vec2F diff_to_nearest_coord_in_box(RectF const& box, Vec2F const& pos) const;
 private:
-    static int saturate_int(std::int64_t value) {
+    static int saturate_int_(std::int64_t value) {
         return static_cast<int>(std::clamp<std::int64_t>(value, std::numeric_limits<int>::min(),
                                                          std::numeric_limits<int>::max()));
     }
@@ -154,47 +154,47 @@ private:
     // Nonzero period; value is a coordinate or a difference of two int coordinates.
     // For negative values, count backwards from period - 1. Both magnitudes
     // then fit in unsigned and do not require a wide division.
-    static unsigned wrapped_index(std::int64_t value, unsigned period) {
+    static unsigned wrapped_index_(std::int64_t value, unsigned period) {
         unsigned offset = static_cast<unsigned>(value < 0 ? -1 - value : value);
         if (offset >= period)
             offset %= period;
         return value < 0 ? period - 1 - offset : offset;
     }
 
-    Vec2U m_size;
+    Vec2U size_;
 };
 
-inline WorldGeometry::WorldGeometry(unsigned width, unsigned height) : m_size(width, height) {}
+inline WorldGeometry::WorldGeometry(unsigned width, unsigned height) : size_(width, height) {}
 
-inline WorldGeometry::WorldGeometry(Vec2U const& size) : m_size(size) {}
+inline WorldGeometry::WorldGeometry(Vec2U const& size) : size_(size) {}
 
 inline bool WorldGeometry::is_null() const {
-    return m_size == Vec2U();
+    return size_ == Vec2U();
 }
 
 inline unsigned WorldGeometry::width() const {
-    return m_size[0];
+    return size_[0];
 }
 
 inline unsigned WorldGeometry::height() const {
-    return m_size[1];
+    return size_[1];
 }
 
 inline Vec2U WorldGeometry::size() const {
-    return m_size;
+    return size_;
 }
 
 inline int WorldGeometry::xwrap(int x) const {
     if (width() == 0)
         return x;
-    return saturate_int(wrapped_index(x, width()));
+    return saturate_int_(wrapped_index_(x, width()));
 }
 
 inline float WorldGeometry::xwrap(float x) const {
-    if (m_size[0] == 0)
+    if (size_[0] == 0)
         return x;
     else
-        return positive_mod<float>(x, m_size[0]);
+        return positive_mod<float>(x, size_[0]);
 }
 
 inline Vec2F WorldGeometry::xwrap(Vec2F const& pos) const {
@@ -206,15 +206,15 @@ inline Vec2I WorldGeometry::xwrap(Vec2I const& pos) const {
 }
 
 inline float WorldGeometry::yclamp(float y) const {
-    return std::clamp<float>(y, 0, std::nextafter(m_size[1], 0.0f));
+    return std::clamp<float>(y, 0, std::nextafter(size_[1], 0.0f));
 }
 
 inline Vec2F WorldGeometry::limit(Vec2F const& pos) const {
     return {xwrap(pos[0]), yclamp(pos[1])};
 }
 
-inline bool WorldGeometry::crosses_wrap(float x_min, float x_max) const {
-    return xwrap(x_max) < xwrap(x_min);
+inline bool WorldGeometry::crosses_wrap(float xMin, float xMax) const {
+    return xwrap(xMax) < xwrap(xMin);
 }
 
 inline bool WorldGeometry::equal(Vec2I const& p1, Vec2I const& p2) const {
@@ -222,7 +222,7 @@ inline bool WorldGeometry::equal(Vec2I const& p1, Vec2I const& p2) const {
 }
 
 inline unsigned WorldGeometry::index(int x) const {
-    return width() ? wrapped_index(x, width()) : static_cast<unsigned>(x);
+    return width() ? wrapped_index_(x, width()) : static_cast<unsigned>(x);
 }
 
 inline Vec2U WorldGeometry::index(Vec2I const& i) const {
@@ -232,21 +232,21 @@ inline Vec2U WorldGeometry::index(Vec2I const& i) const {
 inline int WorldGeometry::pdiff(int x1, int x2) const {
     auto delta = static_cast<std::int64_t>(x1) - x2;
     if (width() == 0)
-        return saturate_int(delta);
-    return saturate_int(wrapped_index(delta, width()));
+        return saturate_int_(delta);
+    return saturate_int_(wrapped_index_(delta, width()));
 }
 
 inline float WorldGeometry::diff(float x1, float x2) const {
-    if (m_size[0] == 0)
+    if (size_[0] == 0)
         return x1 - x2;
     else
-        return wrap_difference<float>(x1, x2, m_size[0]);
+        return wrap_difference<float>(x1, x2, size_[0]);
 }
 
 inline int WorldGeometry::diff(int x1, int x2) const {
     auto delta = static_cast<std::int64_t>(x1) - x2;
     if (width() == 0)
-        return saturate_int(delta);
+        return saturate_int_(delta);
     // No reduction is necessary strictly inside half a turn. At a tie, reduce
     // both coordinates first: shifting just one endpoint may reverse the sign.
     if (2 * std::abs(delta) < width())
@@ -261,7 +261,7 @@ inline Vec2F WorldGeometry::diff(Vec2F const& p1, Vec2F const& p2) const {
 }
 
 inline Vec2I WorldGeometry::diff(Vec2I const& p1, Vec2I const& p2) const {
-    return {diff(p1[0], p2[0]), saturate_int(static_cast<std::int64_t>(p1[1]) - p2[1])};
+    return {diff(p1[0], p2[0]), saturate_int_(static_cast<std::int64_t>(p1[1]) - p2[1])};
 }
 
 inline Vec2F WorldGeometry::midpoint(Vec2F const& p1, Vec2F const& p2) const {
@@ -271,11 +271,11 @@ inline Vec2F WorldGeometry::midpoint(Vec2F const& p1, Vec2F const& p2) const {
 inline int WorldGeometry::nearest_to(int source, int target) const {
     if (width() == 0)
         return target;
-    return saturate_int(static_cast<std::int64_t>(source) + diff(target, source));
+    return saturate_int_(static_cast<std::int64_t>(source) + diff(target, source));
 }
 
 inline float WorldGeometry::nearest_to(float source, float target) const {
-    if (std::abs(target - source) < static_cast<float>((m_size[0] / 2)))
+    if (std::abs(target - source) < static_cast<float>((size_[0] / 2)))
         return target;
     else
         return diff(target, source) + source;

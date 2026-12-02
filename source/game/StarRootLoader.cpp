@@ -176,15 +176,15 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
     auto digests = read_string_list(settings, "digestIgnore", true);
     if (!digests)
         return std::unexpected(std::move(digests.error()));
-    return Assets::Settings{.asset_time_to_live = *ttl,
-                            .audio_decompress_limit = *decompress,
-                            .worker_pool_size = *workers,
-                            .missing_image = std::move(*image),
-                            .missing_audio = std::move(*audio),
-                            .path_ignore = std::move(*paths),
-                            .digest_ignore = std::move(*digests),
-                            .reference_image_time_to_live = *reference_ttl,
-                            .reference_image_pixel_budget = *budget};
+    return Assets::Settings{.assetTimeToLive = *ttl,
+                            .audioDecompressLimit = *decompress,
+                            .workerPoolSize = *workers,
+                            .missingImage = std::move(*image),
+                            .missingAudio = std::move(*audio),
+                            .pathIgnore = std::move(*paths),
+                            .digestIgnore = std::move(*digests),
+                            .referenceImageTimeToLive = *reference_ttl,
+                            .referenceImagePixelBudget = *budget};
 }
 
 std::expected<Root::Settings, StarException>

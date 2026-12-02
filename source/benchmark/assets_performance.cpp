@@ -23,41 +23,41 @@ namespace Star {
 
 struct AssetWorkerBenchmarkAccess {
     static std::size_t queued_count(Assets& assets) {
-        std::lock_guard lock(assets.m_assets_mutex);
-        return assets.m_queue.size();
+        std::lock_guard lock(assets.assetsMutex_);
+        return assets.queue_.size();
     }
 
     static auto hold_lua(Assets& assets) {
-        return std::unique_lock(assets.m_lua_mutex);
+        return std::unique_lock(assets.luaMutex_);
     }
 
     static bool await_queue_size(Assets& assets, std::size_t size) {
-        std::unique_lock lock(assets.m_assets_mutex);
-        return assets.m_assets_done.wait_for(lock, std::chrono::seconds(10),
-                                             [&] { return assets.m_queue.size() == size; });
+        std::unique_lock lock(assets.assetsMutex_);
+        return assets.assetsDone_.wait_for(lock, std::chrono::seconds(10),
+                                           [&] { return assets.queue_.size() == size; });
     }
 
     static std::expected<std::size_t, StarException> finish(Assets& assets) {
-        std::unique_lock lock(assets.m_assets_mutex);
-        if (!assets.m_assets_done.wait_for(lock, std::chrono::seconds(60), [&] {
-                return assets.m_queue.empty() || assets.m_worker_error ||
-                       assets.m_worker_stop_source.stop_requested();
+        std::unique_lock lock(assets.assetsMutex_);
+        if (!assets.assetsDone_.wait_for(lock, std::chrono::seconds(60), [&] {
+                return assets.queue_.empty() || assets.workerError_ ||
+                       assets.workerStopSource_.stop_requested();
             }))
             return std::unexpected(
                 StarException("Asset worker benchmark did not finish queued work"));
-        if (assets.m_worker_error)
-            return std::unexpected(*assets.m_worker_error);
-        if (assets.m_worker_stop_source.stop_requested())
+        if (assets.workerError_)
+            return std::unexpected(*assets.workerError_);
+        if (assets.workerStopSource_.stop_requested())
             return std::unexpected(
                 StarException("Asset worker stopped before benchmark completion"));
         lock.unlock();
-        std::lock_guard lua_lock(assets.m_lua_mutex);
-        return assets.m_lua_engine->memory_usage();
+        std::lock_guard lua_lock(assets.luaMutex_);
+        return assets.luaEngine_->memory_usage();
     }
 
     static std::expected<std::size_t, StarException> collect(Assets& assets) {
-        std::lock_guard lock(assets.m_lua_mutex);
-        auto& engine = *assets.m_lua_engine;
+        std::lock_guard lock(assets.luaMutex_);
+        auto& engine = *assets.luaEngine_;
         auto collected = engine.collect_garbage();
         if (!collected)
             return std::unexpected(std::move(collected.error()));
@@ -115,8 +115,8 @@ end
         paths.push_back("/" + name);
     }
     Assets::Settings settings{};
-    settings.worker_pool_size = static_cast<unsigned>(state.range(1));
-    settings.asset_time_to_live = 600;
+    settings.workerPoolSize = static_cast<unsigned>(state.range(1));
+    settings.assetTimeToLive = 600;
     std::size_t heapAfterQueue = 0;
     std::size_t heapAfterCollect = 0;
     for (auto _ : state) {
@@ -212,7 +212,7 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
         state.PauseTiming();
         Assets::Settings settings{};
         // One worker may already be collecting Lua when the VM is held.
-        settings.worker_pool_size = 2;
+        settings.workerPoolSize = 2;
         auto assets = Assets::create(session.root.logger(), session.root.random(),
                                      session.root.logMap(), settings, {*directory});
         if (!assets)
@@ -325,8 +325,8 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
             return session.fail(state, stored.error());
     }
     Assets::Settings settings{};
-    settings.asset_time_to_live = -1;
-    settings.reference_image_pixel_budget = 4 * (count / 2);
+    settings.assetTimeToLive = -1;
+    settings.referenceImagePixelBudget = 4 * (count / 2);
     auto assets = Assets::create(session.root.logger(), session.root.random(),
                                  session.root.logMap(), settings, {*directory});
     if (!assets)

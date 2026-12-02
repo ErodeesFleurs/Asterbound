@@ -280,8 +280,8 @@ void filtered_directory(benchmark::State& state, bool scan_only) {
         return;
     }
     Star::Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.digest_ignore = {R"(^/interface/)", R"(\.(png|frames)$)", R"(\.(ogg|wav)$)"};
+    settings.workerPoolSize = 1;
+    settings.digestIgnore = {R"(^/interface/)", R"(\.(png|frames)$)", R"(\.(ogg|wav)$)"};
     Star::StringList sources{*directory};
     for (auto _ : state) {
         auto assets = Star::Assets::create(logger, random, log_map, settings, sources);

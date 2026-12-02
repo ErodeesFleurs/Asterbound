@@ -1729,7 +1729,7 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(
         File::write_file(*encoded, File::relative_to(configs, "playerinventory.config.patch")));
     auto settings = fixture.rootSettings();
-    settings.assetsSettings.missing_image.reset();
+    settings.assetsSettings.missingImage.reset();
     auto private_root =
         createPrivateOverlayRoot(std::move(settings), *directory, overlay, "inventory-pets.config");
     ASSERT_TRUE(private_root) << private_root.error().what();
@@ -1976,7 +1976,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         return;
 
     auto settings = fixture.rootSettings();
-    settings.assetsSettings.missing_image.reset();
+    settings.assetsSettings.missingImage.reset();
     auto private_root = createPrivateOverlayRoot(std::move(settings), *directory, overlay,
                                                  "inventory-tech-icons.config");
     if (!succeeded(private_root, "create the private inventory root"))

@@ -87,7 +87,7 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                 .register_method("process",
                                  [](Image& image, LuaEngine& engine, String const& directives)
                                      -> std::expected<Image, StarException> {
-                                     List<std::shared_ptr<Image const>> resolved_images;
+                                     List<std::shared_ptr<Image const>> resolvedImages;
                                      return process_image_operations(
                                          parse_image_operations(directives), image,
                                          [&](String const& path)
@@ -101,7 +101,7 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                                  return std::unexpected(
                                                      std::move(resolved.error()));
                                              auto result = optional_ref(*resolved);
-                                             resolved_images.push_back(std::move(*resolved));
+                                             resolvedImages.push_back(std::move(*resolved));
                                              return result;
                                          });
                                  });
@@ -113,7 +113,7 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                 .register_method("embed",
                                  [](Image const& image, String const& compression,
                                     std::optional<std::variant<String, Json>> const& frames,
-                                    std::optional<String> const& frames_compression)
+                                    std::optional<String> const& framesCompression)
                                      -> std::expected<String, StarException> {
                                      auto method = embedded_compression_method(compression);
                                      if (!method)
@@ -155,8 +155,8 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                          }
                                      } else {
                                          auto const& json = std::get<Json>(*frames);
-                                         if (frames_compression &&
-                                             std::ranges::equal(frames_compression->utf8(),
+                                         if (framesCompression &&
+                                             std::ranges::equal(framesCompression->utf8(),
                                                                 std::string_view("text"),
                                                                 [](char a, char b) {
                                                                     return (a >= 'A' && a <= 'Z'
@@ -176,14 +176,14 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                                  !escaped)
                                                  return std::unexpected(std::move(escaped.error()));
                                          } else {
-                                             auto frames_method = *method;
-                                             if (frames_compression) {
+                                             auto framesMethod = *method;
+                                             if (framesCompression) {
                                                  auto parsed = embedded_compression_method(
-                                                     *frames_compression);
+                                                     *framesCompression);
                                                  if (!parsed)
                                                      return std::unexpected(
                                                          std::move(parsed.error()));
-                                                 frames_method = *parsed;
+                                                 framesMethod = *parsed;
                                              }
                                              DataStreamBuffer stream;
                                              if (auto written = stream.write(json); !written)
@@ -191,7 +191,7 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                              output.append(";frames;json;");
                                              if (auto encoded =
                                                      append_embedded_data(output, stream.span(),
-                                                                          frames_method);
+                                                                          framesMethod);
                                                  !encoded)
                                                  return std::unexpected(std::move(encoded.error()));
                                          }

@@ -29,7 +29,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> initialize();
     [[nodiscard]] std::span<String const> command_arguments(std::span<String const> argv);
 private:
-    String m_version_name;
+    String versionName_;
 };
 
 }  // namespace Star

@@ -107,17 +107,17 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& material_d
             return std::unexpected(std::move(engine.error()));
         auto& parameters = result->m_liquid_engine_parameters;
         const std::pair<std::string_view, std::reference_wrapper<float>> fields[] =
-            {{"lateralMoveFactor", parameters.lateral_move_factor},
-             {"spreadOverfillUpFactor", parameters.spread_overfill_up_factor},
-             {"spreadOverfillLateralFactor", parameters.spread_overfill_lateral_factor},
-             {"spreadOverfillDownFactor", parameters.spread_overfill_down_factor},
-             {"pressureEqualizeFactor", parameters.pressure_equalize_factor},
-             {"pressureMoveFactor", parameters.pressure_move_factor},
-             {"maximumPressureLevelImbalance", parameters.maximum_pressure_level_imbalance},
-             {"minimumLivenPressureChange", parameters.minimum_liven_pressure_change},
-             {"minimumLivenLevelChange", parameters.minimum_liven_level_change},
-             {"minimumLiquidLevel", parameters.minimum_liquid_level},
-             {"interactTransformationLevel", parameters.interact_transformation_level}};
+            {{"lateralMoveFactor", parameters.lateralMoveFactor},
+             {"spreadOverfillUpFactor", parameters.spreadOverfillUpFactor},
+             {"spreadOverfillLateralFactor", parameters.spreadOverfillLateralFactor},
+             {"spreadOverfillDownFactor", parameters.spreadOverfillDownFactor},
+             {"pressureEqualizeFactor", parameters.pressureEqualizeFactor},
+             {"pressureMoveFactor", parameters.pressureMoveFactor},
+             {"maximumPressureLevelImbalance", parameters.maximumPressureLevelImbalance},
+             {"minimumLivenPressureChange", parameters.minimumLivenPressureChange},
+             {"minimumLivenLevelChange", parameters.minimumLivenLevelChange},
+             {"minimumLiquidLevel", parameters.minimumLiquidLevel},
+             {"interactTransformationLevel", parameters.interactTransformationLevel}};
         for (auto const& [name, member] : fields) {
             auto value = engine->get_float(name);
             if (!value)

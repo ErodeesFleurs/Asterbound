@@ -21,39 +21,39 @@ class Image;
 // Shared cursor for read-only slices. End offsets count backwards from size.
 class BoundedReadCursor {
 public:
-    explicit BoundedReadCursor(StreamOffset size) : m_size(size) {}
+    explicit BoundedReadCursor(StreamOffset size) : size_(size) {}
 
     StreamOffset size() const noexcept {
-        return m_size;
+        return size_;
     }
     StreamOffset pos() const noexcept {
-        return m_position;
+        return position_;
     }
     bool at_end() const noexcept {
-        return m_position == m_size;
+        return position_ == size_;
     }
     std::size_t available(std::size_t request) const noexcept {
-        return std::min<std::uint64_t>(request, m_size - m_position);
+        return std::min<std::uint64_t>(request, size_ - position_);
     }
     // The caller advances only after successfully reading at most available(request).
     void advance(std::size_t consumed) noexcept {
-        m_position += static_cast<StreamOffset>(consumed);
+        position_ += static_cast<StreamOffset>(consumed);
     }
     [[nodiscard]] std::expected<void, StarException> seek(StreamOffset offset, IOSeek mode) {
         if (mode == IOSeek::Absolute) {
-            if (offset < 0 || offset > m_size)
+            if (offset < 0 || offset > size_)
                 return std::unexpected(IOException("Asset seek position is out of range"));
-            m_position = offset;
+            position_ = offset;
         } else if (mode == IOSeek::Relative) {
-            m_position += std::clamp(offset, -m_position, m_size - m_position);
+            position_ += std::clamp(offset, -position_, size_ - position_);
         } else {
-            m_position = m_size - std::clamp<StreamOffset>(offset, 0, m_size);
+            position_ = size_ - std::clamp<StreamOffset>(offset, 0, size_);
         }
         return {};
     }
 private:
-    StreamOffset m_size;
-    StreamOffset m_position = 0;
+    StreamOffset size_;
+    StreamOffset position_ = 0;
 };
 
 template <typename Visitor>
@@ -84,7 +84,7 @@ public:
                       std::is_pointer_v<std::remove_reference_t<Visitor>>)
             if (!visit)
                 return std::unexpected(AssetSourceException("Empty asset path visitor"));
-        return visit_paths(std::ref(visit));
+        return visit_paths_(std::ref(visit));
     }
 
     // Optional provider capabilities. A null image falls back to stream decoding.
@@ -125,7 +125,7 @@ public:
     // Read the entirety of the given path into a buffer.
     [[nodiscard]] virtual std::expected<ByteArray, StarException> read(String const& path) = 0;
 private:
-    virtual std::expected<void, StarException> visit_paths(PathVisitor const& visit) const = 0;
+    virtual std::expected<void, StarException> visit_paths_(PathVisitor const& visit) const = 0;
 };
 
 }  // namespace Star

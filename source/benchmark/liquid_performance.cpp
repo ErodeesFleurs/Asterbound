@@ -180,7 +180,7 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
         return std::unexpected(std::move(lava.error()));
     auto parameters = (*database)->liquid_engine_parameters();
     // Closed-basin mass conservation includes arbitrarily small residual levels.
-    parameters.minimum_liquid_level = 0;
+    parameters.minimumLiquidLevel = 0;
     for (auto scenario :
          {LiquidScenario{"Liquid/LowBudget/16384", 256, 64, 8, false, false, false},
           LiquidScenario{"Liquid/LowBudget/65536", 1024, 64, 8, false, false, false},

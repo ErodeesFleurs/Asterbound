@@ -357,8 +357,8 @@ load_material_fixtures(GameTest& fixture, String const& directory, Logger& logge
     if (!image_metadata)
         return std::unexpected(std::move(image_metadata.error()));
     Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.asset_time_to_live = 10;
+    settings.workerPoolSize = 1;
+    settings.assetTimeToLive = 10;
     auto assets = Assets::create(logger, root.random(), root.logMap(), settings, {directory});
     if (!assets)
         return std::unexpected(std::move(assets.error()));

@@ -22,7 +22,7 @@ struct RampedValue {
 };
 
 enum class MixerGroup : std::uint8_t { Effects, Music, Cinematic, Instruments };
-inline constexpr auto mixer_group_names =
+inline constexpr auto MIXER_GROUP_NAMES =
     sorted_enum_names(std::to_array<std::pair<MixerGroup, std::string_view>>(
         {{MixerGroup::Effects, "Effects"},
          {MixerGroup::Music, "Music"},
@@ -45,10 +45,10 @@ public:
     void translate(Vec2F const& distance);
 
     float range_multiplier() const;
-    void set_range_multiplier(float range_multiplier);
+    void set_range_multiplier(float rangeMultiplier);
 
-    void set_volume(float target_value, float ramp_time = 0.0f);
-    void set_pitch_multiplier(float target_value, float ramp_time = 0.0f);
+    void set_volume(float targetValue, float rampTime = 0.0f);
+    void set_pitch_multiplier(float targetValue, float rampTime = 0.0f);
 
     // Returns the currently remaining loops
     int loops() const;
@@ -64,39 +64,38 @@ public:
 
     // The MixerGroup defaults to Effects
     MixerGroup mixer_group() const;
-    void set_mixer_group(MixerGroup mixer_group);
+    void set_mixer_group(MixerGroup mixerGroup);
 
     // If set, uses wall clock time in milliseconds to set precise start and stop
     // times for the AudioInstance
-    void set_clock_start(std::optional<std::int64_t> clock_start_time);
-    void set_clock_stop(std::optional<std::int64_t> clock_stop_time,
-                        std::int64_t fade_out_time = 0);
+    void set_clock_start(std::optional<std::int64_t> clockStartTime);
+    void set_clock_stop(std::optional<std::int64_t> clockStopTime, std::int64_t fadeOutTime = 0);
 
-    void stop(float ramp_time = 0.0f);
+    void stop(float rampTime = 0.0f);
     bool finished() const;
 private:
     friend class Mixer;
 
-    mutable std::mutex m_mutex;
+    mutable std::mutex mutex_;
 
-    Audio m_audio;
+    Audio audio_;
 
-    MixerGroup m_mixer_group;
+    MixerGroup mixerGroup_;
 
-    RampedValue m_volume;
+    RampedValue volume_;
 
-    RampedValue m_pitch_multiplier;
+    RampedValue pitchMultiplier_;
 
-    int m_loops;
-    bool m_stopping;
-    bool m_finished;
+    int loops_;
+    bool stopping_;
+    bool finished_;
 
-    std::optional<Vec2F> m_position;
-    float m_range_multiplier;
+    std::optional<Vec2F> position_;
+    float rangeMultiplier_;
 
-    std::optional<std::int64_t> m_clock_start;
-    std::optional<std::int64_t> m_clock_stop;
-    std::int64_t m_clock_stop_fade_out;
+    std::optional<std::int64_t> clockStart_;
+    std::optional<std::int64_t> clockStop_;
+    std::int64_t clockStopFadeOut_;
 };
 
 // Thread safe mixer class with basic effects support.
@@ -109,50 +108,50 @@ public:
         std::function<std::expected<void, StarException>(std::span<std::int16_t> buffer,
                                                          std::size_t frames, unsigned channels)>;
     using PositionalAttenuationFunction =
-        std::function<std::expected<void, StarException>(Vec2F position, float range_multiplier,
+        std::function<std::expected<void, StarException>(Vec2F position, float rangeMultiplier,
                                                          std::span<float> attenuation)>;
 
-    Mixer(Logger& logger, unsigned sample_rate, unsigned channels);
+    Mixer(Logger& logger, unsigned sampleRate, unsigned channels);
 
     unsigned sample_rate() const;
     unsigned channels() const;
 
     // Moving-average low-pass filter with zero-padded history.
-    EffectFunction low_pass(std::size_t average_size) const;
+    EffectFunction low_pass(std::size_t averageSize) const;
     // Construct a very simple echo filter.
     EffectFunction echo(float time, float dry, float wet) const;
 
     // Adds / removes effects that affect all playback.
     [[nodiscard]] std::expected<void, StarException>
-    add_effect(String const& effect_name, EffectFunction effect_function, float ramp_time);
-    void remove_effect(String const& effect_name, float ramp_time);
+    add_effect(String const& effectName, EffectFunction effectFunction, float rampTime);
+    void remove_effect(String const& effectName, float rampTime);
     StringList current_effects();
-    bool has_effect(String const& effect_name);
+    bool has_effect(String const& effectName);
 
     // Global speed. Zero pauses Effects/Instruments cursors, not fades or wall clocks.
     void set_speed(float speed);
 
     // Global volume
-    void set_volume(float volume, float ramp_time);
+    void set_volume(float volume, float rampTime);
 
     // per mixer group volume
-    void set_group_volume(MixerGroup group, float target_value, float ramp_time = 0.0f);
+    void set_group_volume(MixerGroup group, float targetValue, float rampTime = 0.0f);
 
     [[nodiscard]] std::expected<void, StarException> play(std::shared_ptr<AudioInstance> sample);
 
     // Reads pending audio data.  This is thread safe with the other Mixer
     // methods, but only one call to read may be active at a time.
     [[nodiscard]] std::expected<void, StarException> read(std::span<std::int16_t> samples,
-                                                          std::size_t frame_count,
-                                                          ExtraMixFunction extra_mix_function = {});
+                                                          std::size_t frameCount,
+                                                          ExtraMixFunction extraMixFunction = {});
 
     // Call within the main loop of the program using Mixer, calculates
     // positional attenuation of audio and does cleanup.
     [[nodiscard]] std::expected<void, StarException>
-    update(float dt, PositionalAttenuationFunction positional_attenuation_function = {});
+    update(float dt, PositionalAttenuationFunction positionalAttenuationFunction = {});
 private:
     struct EffectInfo {
-        EffectFunction effect_function;
+        EffectFunction effectFunction;
         float amount;
         float velocity;
         bool finished;
@@ -160,34 +159,34 @@ private:
 
     struct AudioState {
         std::shared_ptr<AudioInstance> audio;
-        // Protected by audio->m_mutex, together with the corresponding instance state.
-        std::vector<float> positional_channel_volumes;
+        // Protected by audio->mutex_, together with the corresponding instance state.
+        std::vector<float> positionalChannelVolumes;
     };
 
-    Logger& m_logger;
-    std::mutex m_mutex;
-    unsigned m_sample_rate;
-    unsigned m_channels;
+    Logger& logger_;
+    std::mutex mutex_;
+    unsigned sampleRate_;
+    unsigned channels_;
 
-    RampedValue m_volume;
+    RampedValue volume_;
 
-    std::mutex m_queue_mutex;
-    HashMap<std::shared_ptr<AudioInstance>, std::shared_ptr<AudioState>> m_audios;
+    std::mutex queueMutex_;
+    HashMap<std::shared_ptr<AudioInstance>, std::shared_ptr<AudioState>> audios_;
 
-    std::mutex m_effects_mutex;
-    StringMap<std::shared_ptr<EffectInfo>> m_effects;
+    std::mutex effectsMutex_;
+    StringMap<std::shared_ptr<EffectInfo>> effects_;
 
-    List<std::int16_t> m_mix_buffer;
+    List<std::int16_t> mixBuffer_;
     // Single-reader scratch: retain capacity and owning states, never borrowed map slots.
-    std::vector<std::shared_ptr<AudioState>> m_read_audios;
-    std::vector<std::shared_ptr<EffectInfo>> m_read_effects;
+    std::vector<std::shared_ptr<AudioState>> readAudios_;
+    std::vector<std::shared_ptr<EffectInfo>> readEffects_;
 
-    std::mutex m_update_mutex;
-    std::vector<std::shared_ptr<AudioState>> m_update_audios;
-    std::vector<float> m_attenuation_buffer;
+    std::mutex updateMutex_;
+    std::vector<std::shared_ptr<AudioState>> updateAudios_;
+    std::vector<float> attenuationBuffer_;
 
-    std::array<RampedValue, 4> m_group_volumes;
-    std::atomic<float> m_speed;
+    std::array<RampedValue, 4> groupVolumes_;
+    std::atomic<float> speed_;
 };
 
 }  // namespace Star
@@ -197,7 +196,7 @@ export module star.mixer;
 export namespace Star {
 using ::Star::AudioInstance;
 using ::Star::Mixer;
-using ::Star::mixer_group_names;
+using ::Star::MIXER_GROUP_NAMES;
 using ::Star::MixerGroup;
 using ::Star::RampedValue;
 }  // namespace Star

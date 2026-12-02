@@ -26,10 +26,10 @@ using namespace Star;
 namespace {
 Assets::Settings referenceCacheSettings(std::uint64_t budget = 8, float referenceTtl = 300) {
     Assets::Settings settings{};
-    settings.asset_time_to_live = -1;
-    settings.worker_pool_size = 0;
-    settings.reference_image_time_to_live = referenceTtl;
-    settings.reference_image_pixel_budget = budget;
+    settings.assetTimeToLive = -1;
+    settings.workerPoolSize = 0;
+    settings.referenceImageTimeToLive = referenceTtl;
+    settings.referenceImagePixelBudget = budget;
     return settings;
 }
 
@@ -106,7 +106,7 @@ const GameTestRegistration metadata_directive_alpha(
         settings.runtimeConfigFile = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.assetsSettings.missing_image = {};
+        settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
@@ -209,8 +209,8 @@ const GameTestRegistration assetsReferenceCacheExtensionCanBeDisabled(
              std::array{referenceCacheSettings(0), referenceCacheSettings(4, -1),
                         referenceCacheSettings(4, -2)}) {
             SCOPED_TRACE(::testing::Message()
-                         << "budget=" << settings.reference_image_pixel_budget
-                         << " reference TTL=" << settings.reference_image_time_to_live);
+                         << "budget=" << settings.referenceImagePixelBudget
+                         << " reference TTL=" << settings.referenceImageTimeToLive);
             auto assets = referenceCacheAssets(fixture, *directory, settings);
             ASSERT_TRUE(assets) << assets.error().what();
             std::weak_ptr<Image const> reference, result;

@@ -53,7 +53,7 @@ struct FramesSpecification {
     // Converts to Json.
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
     // The full path to the .frames file from which this was loaded.
-    String frames_file;
+    String framesFile;
     // Named sub-frames
     StringMap<RectU> frames;
     // Aliases for named sub-frames, always points to a valid frame name in the
@@ -77,36 +77,36 @@ class Assets {
 public:
     struct Settings {
         // TTL for cached assets
-        float asset_time_to_live;
+        float assetTimeToLive;
 
         // Audio under this length will be automatically decompressed
-        float audio_decompress_limit;
+        float audioDecompressLimit;
 
         // Number of background worker threads
-        unsigned worker_pool_size;
+        unsigned workerPoolSize;
 
         // If given, if an image is unable to load, will log the error and load
         // this path instead
-        std::optional<String> missing_image;
+        std::optional<String> missingImage;
 
         // Same, but for audio
-        std::optional<String> missing_audio;
+        std::optional<String> missingAudio;
 
         // When loading assets from a directory, will automatically ignore any
         // files whose asset paths matching any of the given patterns.
-        StringList path_ignore;
+        StringList pathIgnore;
 
         // Same, but only ignores the file for the purposes of calculating the
         // digest.
-        StringList digest_ignore;
+        StringList digestIgnore;
 
         // Longer lifetime for recently referenced blend/mask images. The pixel
         // budget limits this extension, not total cache or externally held memory.
-        float reference_image_time_to_live = 300;
-        std::uint64_t reference_image_pixel_budget = 16 * 1024 * 1024;
+        float referenceImageTimeToLive = 300;
+        std::uint64_t referenceImagePixelBudget = 16 * 1024 * 1024;
 
         // Remote paths contain data, never scripts or implicitly readable bytes.
-        bool allow_remote_assets = true;
+        bool allowRemoteAssets = true;
     };
 
     enum class QueuePriority { None, Working, PostProcess, Load };
@@ -117,7 +117,7 @@ public:
         AssetType type;
         AssetPath path;
 
-        bool operator==(AssetId const& asset_id) const;
+        bool operator==(AssetId const& assetId) const;
     };
 
     struct AssetIdHash {
@@ -138,15 +138,15 @@ public:
 
         // Keep absolute seconds at double precision before computing cache ages.
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> time{};
-        bool needs_post_processing = false;
-        bool force_persist = false;
+        bool needsPostProcessing = false;
+        bool forcePersist = false;
         // Recomputed under the cache mutex for each reference-image budget pass.
-        bool extended_ttl = false;
+        bool extendedTtl = false;
     };
 
     struct JsonData final : AssetData {
-        static constexpr AssetType kind = AssetType::Json;
-        JsonData() noexcept : AssetData(kind) {}
+        static constexpr AssetType KIND = AssetType::Json;
+        JsonData() noexcept : AssetData(KIND) {}
 
         bool should_persist() const override;
 
@@ -155,8 +155,8 @@ public:
 
     // Image data for an image, sub-frame, or post-processed image.
     struct ImageData final : AssetData {
-        static constexpr AssetType kind = AssetType::Image;
-        ImageData() noexcept : AssetData(kind) {}
+        static constexpr AssetType KIND = AssetType::Image;
+        ImageData() noexcept : AssetData(KIND) {}
 
         bool should_persist() const override;
 
@@ -171,12 +171,12 @@ public:
         // target can be removed from the cache).
         bool alias = false;
 
-        bool is_reference = false;
+        bool isReference = false;
     };
 
     struct AudioData final : AssetData {
-        static constexpr AssetType kind = AssetType::Audio;
-        AudioData() noexcept : AssetData(kind) {}
+        static constexpr AssetType KIND = AssetType::Audio;
+        AudioData() noexcept : AssetData(KIND) {}
 
         bool should_persist() const override;
 
@@ -184,8 +184,8 @@ public:
     };
 
     struct FontData final : AssetData {
-        static constexpr AssetType kind = AssetType::Font;
-        FontData() noexcept : AssetData(kind) {}
+        static constexpr AssetType KIND = AssetType::Font;
+        FontData() noexcept : AssetData(KIND) {}
 
         bool should_persist() const override;
 
@@ -193,8 +193,8 @@ public:
     };
 
     struct BytesData final : AssetData {
-        static constexpr AssetType kind = AssetType::Bytes;
-        BytesData() noexcept : AssetData(kind) {}
+        static constexpr AssetType KIND = AssetType::Bytes;
+        BytesData() noexcept : AssetData(KIND) {}
 
         bool should_persist() const override;
 
@@ -203,20 +203,20 @@ public:
 
     struct AssetFileDescriptor {
         // The mixed case original source name;
-        String source_name;
+        String sourceName;
         // The source that has the primary asset copy
         std::shared_ptr<AssetSource> source;
         // List of source names and sources for patches to this file.
-        List<std::pair<String, std::shared_ptr<AssetSource>>> patch_sources;
+        List<std::pair<String, std::shared_ptr<AssetSource>>> patchSources;
     };
 
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
-    create(Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
-           StringList asset_sources);
+    create(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
+           StringList assetSources);
     // Discover, validate, and order sources before installing them. Reuse their
     // indexes until a nonempty onLoad group may have changed pending sources.
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
-    create_discovered(Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
+    create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
                       StringList const& directories, StringList const& manual);
     ~Assets();
 
@@ -229,7 +229,7 @@ public:
 
     // Return metadata for the given loaded asset source path
     [[nodiscard]] std::expected<JsonObject, StarException>
-    asset_source_metadata(String const& source_path) const;
+    asset_source_metadata(String const& sourcePath) const;
 
     // Exact metadata name lookup in load order, excluding generated providers.
     // The returned path is borrowed from this Assets generation.
@@ -259,7 +259,7 @@ public:
     // Missing or invalid optional metadata falls back to the physical source path.
     static std::string
     source_diagnostic(AssetSource const& source,
-                      std::optional<std::reference_wrapper<String const>> source_path);
+                      std::optional<std::reference_wrapper<String const>> sourcePath);
     StarException with_asset_context(StarException error, String const& path,
                                      std::string_view operation) const;
     StarException with_original_declaration(StarException error, String const& path,
@@ -293,7 +293,7 @@ public:
     // JSON selectors preload just the base document.
     [[nodiscard]] std::expected<void, StarException>
     queue_jsons(asset_path_range auto const& paths) const {
-        return queue_batch(AssetType::Json, paths);
+        return queue_batch_(AssetType::Json, paths);
     }
 
     // Returns *either* an image asset or a sub-frame.  Frame files are JSON
@@ -312,7 +312,7 @@ public:
     // Load images using background processing.
     [[nodiscard]] std::expected<void, StarException>
     queue_images(asset_path_range auto const& paths) const {
-        return queue_batch(AssetType::Image, paths);
+        return queue_batch_(AssetType::Image, paths);
     }
     // A successful null result means the image was queued for loading.
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
@@ -329,7 +329,7 @@ public:
     audio(String const& path) const;
     [[nodiscard]] std::expected<void, StarException>
     queue_audios(asset_path_range auto const& paths) const {
-        return queue_batch(AssetType::Audio, paths);
+        return queue_batch_(AssetType::Audio, paths);
     }
     // A successful null result means the audio was queued for loading.
     [[nodiscard]] std::expected<std::shared_ptr<Audio const>, StarException>
@@ -341,11 +341,11 @@ public:
 
     // Embedded bytes require explicit permission, even after a cache hit.
     [[nodiscard]] std::expected<std::shared_ptr<ByteArray const>, StarException>
-    bytes(String const& path, bool allow_remote = false) const;
+    bytes(String const& path, bool allowRemote = false) const;
 
     // Bypass asset caching and open an asset file directly.
     [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException>
-    open_file(String const& base_path) const;
+    open_file(String const& basePath) const;
 
     // Clear all cached assets that are not queued, persistent, or broken.
     void clear_cache();
@@ -359,54 +359,54 @@ private:
     explicit Assets(Logger& logger);
     struct PreparedSource {
         std::shared_ptr<AssetSource> provider;
-        bool paths_unfiltered = false;
+        bool pathsUnfiltered = false;
     };
     struct SourceSelection {
         StringList paths;
         std::vector<PreparedSource> providers;
     };
     [[nodiscard]] static std::expected<SourceSelection, StarException>
-    discover_sources(Logger& logger, StringList const& directories, StringList const& manual);
+    discover_sources_(Logger& logger, StringList const& directories, StringList const& manual);
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
-    create_with_sources(Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
-                        SourceSelection sources);
+    create_with_sources_(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
+                         SourceSelection sources);
     [[nodiscard]] std::expected<void, StarException>
-    initialize(RandomService& random, LogMap& log_map, Settings settings, SourceSelection sources);
+    initialize_(RandomService& random, LogMap& logMap, Settings settings, SourceSelection sources);
 
     [[nodiscard]] static std::expected<FramesSpecification, StarException>
-    parse_frames_specification(Json const& frame_config, String path);
+    parse_frames_specification_(Json const& frameConfig, String path);
 
-    static String const& queue_path(String const& path) {
+    static String const& queue_path_(String const& path) {
         return path;
     }
-    static String const& queue_path(CaseInsensitiveString const& path) {
+    static String const& queue_path_(CaseInsensitiveString const& path) {
         return path.string();
     }
     [[nodiscard]] static std::expected<AssetId, StarException>
-    prepare_queued_asset(AssetType type, String const& path);
+    prepare_queued_asset_(AssetType type, String const& path);
     template <asset_path_range Range>
-    [[nodiscard]] std::expected<void, StarException> queue_batch(AssetType type,
-                                                                 Range const& paths) const {
+    [[nodiscard]] std::expected<void, StarException> queue_batch_(AssetType type,
+                                                                  Range const& paths) const {
         List<AssetId> ids;
         if constexpr (std::ranges::sized_range<Range const>)
             ids.reserve(std::ranges::size(paths));
         for (auto const& path : paths) {
-            auto id = prepare_queued_asset(type, queue_path(path));
+            auto id = prepare_queued_asset_(type, queue_path_(path));
             if (!id)
                 return std::unexpected(std::move(id.error()));
             ids.push_back(std::move(*id));
         }
-        return ids.empty() ? std::expected<void, StarException>{} : publish_queued_assets(ids);
+        return ids.empty() ? std::expected<void, StarException>{} : publish_queued_assets_(ids);
     }
     [[nodiscard]] std::expected<void, StarException>
-    publish_queued_assets(std::span<AssetId> ids) const;
+    publish_queued_assets_(std::span<AssetId> ids) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    try_asset(AssetId const& id) const;
+    try_asset_(AssetId const& id) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    get_asset(AssetId const& id, bool persist = false) const;
+    get_asset_(AssetId const& id, bool persist = false) const;
 
-    [[nodiscard]] std::expected<void, StarException> worker_main(std::stop_token stop_token);
-    [[nodiscard]] std::expected<void, StarException> stop_workers();
+    [[nodiscard]] std::expected<void, StarException> worker_main_(std::stop_token stopToken);
+    [[nodiscard]] std::expected<void, StarException> stop_workers_();
 
     // All methods below assume that the asset mutex is locked when calling.
 
@@ -414,46 +414,46 @@ private:
     // assets mutex during it. Unlocks for the callback and re-locks before return.
     template <typename Function>
     requires std::invocable<Function&>
-    [[nodiscard]] auto unlock_during(Function&& function) const;
+    [[nodiscard]] auto unlock_during_(Function&& function) const;
 
     // Returns the best frames specification for the given image path, if it exists.
     [[nodiscard]] std::expected<std::shared_ptr<FramesSpecification const>, StarException>
-    best_frames_specification(String const& image) const;
+    best_frames_specification_(String const& image) const;
     struct FrameFile {
         String path;  // Empty only for a completed catalog miss, never for an I/O or parse error.
         bool shareable = false;
     };
     [[nodiscard]] std::expected<FrameFile, StarException>
-    find_frame_file(String const& image) const;
-    void clear_frame_catalog_cache() const;
+    find_frame_file_(String const& image) const;
+    void clear_frame_catalog_cache_() const;
     [[nodiscard]] std::expected<void, StarException>
-    invalidate_frame_file(String const& path) const;
+    invalidate_frame_file_(String const& path) const;
 
     [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException>
-    open(String const& base_path) const;
-    [[nodiscard]] std::expected<ByteArray, StarException> read(String const& base_path) const;
+    open_(String const& basePath) const;
+    [[nodiscard]] std::expected<ByteArray, StarException> read_(String const& basePath) const;
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
-    read_image(String const& path) const;
+    read_image_(String const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
-    apply_image_patches(std::shared_ptr<Image const> image, String const& path,
-                        List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
+    apply_image_patches_(std::shared_ptr<Image const> image, String const& path,
+                         List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
 
-    [[nodiscard]] std::expected<Json, StarException> read_json(String const& base_path) const;
+    [[nodiscard]] std::expected<Json, StarException> read_json_(String const& basePath) const;
     [[nodiscard]] std::expected<Json, StarException>
-    apply_json_patches(Json const& input, String const& path,
-                       List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
+    apply_json_patches_(Json const& input, String const& path,
+                        List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
     [[nodiscard]] std::expected<void, StarException>
-    report_patch_rejection(String const& path, std::shared_ptr<AssetSource> const& source,
-                           StarException const& error) const;
+    report_patch_rejection_(String const& path, std::shared_ptr<AssetSource> const& source,
+                            StarException const& error) const;
     [[nodiscard]] std::expected<Json, StarException>
-    check_patch_array(String const& path, std::shared_ptr<AssetSource> const& source,
-                      Json const result, JsonArray const& patch_data,
-                      std::optional<Json> const external) const;
+    check_patch_array_(String const& path, std::shared_ptr<AssetSource> const& source,
+                       Json const result, JsonArray const& patchData,
+                       std::optional<Json> const external) const;
 
     // Load / post process an asset and log any failure. Returns true if the
     // work was performed (whether successful or not), false if the work is
     // blocking on something.
-    [[nodiscard]] std::expected<bool, StarException> do_load(AssetId const& id) const;
+    [[nodiscard]] std::expected<bool, StarException> do_load_(AssetId const& id) const;
     struct PostTask {
         std::uint64_t epoch;
         std::shared_ptr<AssetData> original;
@@ -462,56 +462,56 @@ private:
         AssetId id;
         std::optional<PostTask> post;
     };
-    [[nodiscard]] std::optional<WorkerTask> next_worker_task() const;
+    [[nodiscard]] std::optional<WorkerTask> next_worker_task_() const;
     [[nodiscard]] std::expected<bool, StarException>
-    publish_post(AssetId const& id, PostTask task,
-                 std::expected<std::shared_ptr<AssetData>, StarException> processed) const;
+    publish_post_(AssetId const& id, PostTask task,
+                  std::expected<std::shared_ptr<AssetData>, StarException> processed) const;
 
     // A successful null result means loading is blocked by another busy asset.
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_asset(AssetId const& id) const;
-    void publish_asset_failure(AssetId const& id, StarException const& error) const;
-    [[nodiscard]] std::uint64_t current_load_epoch() const;
+    load_asset_(AssetId const& id) const;
+    void publish_asset_failure_(AssetId const& id, StarException const& error) const;
+    [[nodiscard]] std::uint64_t current_load_epoch_() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_json(AssetPath const& path) const;
+    load_json_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_image(AssetPath const& path) const;
+    load_image_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_audio(AssetPath const& path) const;
+    load_audio_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_font(AssetPath const& path) const;
+    load_font_(AssetPath const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    load_bytes(AssetPath const& path) const;
+    load_bytes_(AssetPath const& path) const;
 
     // The claimed task owns its readable original; decode without the asset mutex.
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
-    post_process_audio(PostTask const& task) const;
+    post_process_audio_(PostTask const& task) const;
 
     // Updates the asset's monotonic access time.
-    void freshen(std::shared_ptr<AssetData> const& asset) const;
+    void freshen_(std::shared_ptr<AssetData> const& asset) const;
 
-    Logger& m_logger;
-    std::optional<FontLibrary> m_font_library;
+    Logger& logger_;
+    std::optional<FontLibrary> fontLibrary_;
 
-    Settings m_settings;
+    Settings settings_;
 
-    mutable std::mutex m_assets_mutex;
-    mutable std::uint64_t m_load_epoch = 0;
+    mutable std::mutex assetsMutex_;
+    mutable std::uint64_t loadEpoch_ = 0;
 
-    mutable std::condition_variable m_assets_queued;
-    mutable OrderedHashMap<AssetId, QueuePriority, AssetIdHash> m_queue;
-    // Protected by m_assetsMutex. One worker claims collection for a drained
+    mutable std::condition_variable assetsQueued_;
+    mutable OrderedHashMap<AssetId, QueuePriority, AssetIdHash> queue_;
+    // Protected by assetsMutex_. One worker claims collection for a drained
     // load burst; in-flight work must not compete with idle full collections.
-    mutable bool m_lua_gc_pending = true;
+    mutable bool luaGcPending_ = true;
 
-    mutable std::condition_variable m_assets_done;
-    mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> m_assets_cache;
-    mutable HashMap<AssetId, StarException, AssetIdHash> m_asset_errors;
+    mutable std::condition_variable assetsDone_;
+    mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> assetsCache_;
+    mutable HashMap<AssetId, StarException, AssetIdHash> assetErrors_;
 
-    mutable StringMap<FrameFile> m_frame_files_by_image;
-    mutable StringMap<std::shared_ptr<FramesSpecification const>> m_frames_by_file;
-    mutable StringMap<std::shared_ptr<FramesSpecification const>> m_patched_frames_by_image;
+    mutable StringMap<FrameFile> frameFilesByImage_;
+    mutable StringMap<std::shared_ptr<FramesSpecification const>> framesByFile_;
+    mutable StringMap<std::shared_ptr<FramesSpecification const>> patchedFramesByImage_;
 
     // Lua
     struct PatchContextKey {
@@ -531,30 +531,30 @@ private:
         }
     };
 
-    RefPtr<LuaEngine> m_lua_engine;
+    RefPtr<LuaEngine> luaEngine_;
     mutable HashMap<PatchContextKey, std::shared_ptr<LuaContext>, PatchContextKeyHash>
-        m_patch_contexts;
-    mutable std::recursive_mutex m_lua_mutex;
+        patchContexts_;
+    mutable std::recursive_mutex luaMutex_;
 
     // Paths of all used asset sources, in load order.
-    StringList m_asset_sources;
-    // Built during initialization; values borrow paths from m_asset_sources.
-    StringMap<std::reference_wrapper<String const>> m_asset_source_paths_by_name;
+    StringList assetSources_;
+    // Built during initialization; values borrow paths from assetSources_.
+    StringMap<std::reference_wrapper<String const>> assetSourcePathsByName_;
 
     // Maps an asset path to the loaded asset source and vice versa
-    BiMap<String, std::shared_ptr<AssetSource>> m_asset_source_paths;
+    BiMap<String, std::shared_ptr<AssetSource>> assetSourcePaths_;
 
     // Maps the source asset name to the source containing it
-    CaseInsensitiveStringMap<AssetFileDescriptor> m_files;
+    CaseInsensitiveStringMap<AssetFileDescriptor> files_;
     // Maps an extension to the files with that extension
-    CaseInsensitiveStringMap<CaseInsensitiveStringSet> m_files_by_extension;
+    CaseInsensitiveStringMap<CaseInsensitiveStringSet> filesByExtension_;
 
-    ByteArray m_digest;
+    ByteArray digest_;
 
-    // Requests and CV notifications use m_assetsMutex; shared by this worker run.
-    std::stop_source m_worker_stop_source{std::nostopstate};
-    mutable std::optional<StarException> m_worker_error;
-    List<ThreadFunction<void>> m_worker_threads;
+    // Requests and CV notifications use assetsMutex_; shared by this worker run.
+    std::stop_source workerStopSource_{std::nostopstate};
+    mutable std::optional<StarException> workerError_;
+    List<ThreadFunction<void>> workerThreads_;
 };
 
 }  // namespace Star

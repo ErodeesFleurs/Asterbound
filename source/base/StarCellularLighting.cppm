@@ -51,30 +51,30 @@ public:
 private:
     friend class CellularLightingCalculator;
     // Only the calculator skips initialization; it overwrites every RGB channel.
-    [[nodiscard]] std::expected<void, StarException> resize_for_overwrite(unsigned width,
-                                                                          unsigned height);
-    std::size_t channel_count() const noexcept;
+    [[nodiscard]] std::expected<void, StarException> resize_for_overwrite_(unsigned width,
+                                                                           unsigned height);
+    std::size_t channel_count_() const noexcept;
 
-    std::unique_ptr<float[]> m_data;
-    std::size_t m_capacity = 0;
-    unsigned m_width;
-    unsigned m_height;
+    std::unique_ptr<float[]> data_;
+    std::size_t capacity_ = 0;
+    unsigned width_;
+    unsigned height_;
 };
 
 inline std::expected<void, StarException> Lightmap::set(unsigned x, unsigned y, float v) {
-    if (x >= m_width || y >= m_height)
+    if (x >= width_ || y >= height_)
         return std::unexpected(
             LightmapException(Star::format("[{}, {}] out of range in Lightmap::set", x, y)));
-    auto pixels = span().subspan((std::size_t(y) * m_width + x) * 3, 3);
+    auto pixels = span().subspan((std::size_t(y) * width_ + x) * 3, 3);
     pixels[0] = pixels[1] = pixels[2] = v;
     return {};
 }
 
 inline std::expected<void, StarException> Lightmap::set(unsigned x, unsigned y, Vec3F const& v) {
-    if (x >= m_width || y >= m_height)
+    if (x >= width_ || y >= height_)
         return std::unexpected(
             LightmapException(Star::format("[{}, {}] out of range in Lightmap::set", x, y)));
-    auto pixels = span().subspan((std::size_t(y) * m_width + x) * 3, 3);
+    auto pixels = span().subspan((std::size_t(y) * width_ + x) * 3, 3);
     pixels[0] = v.x();
     pixels[1] = v.y();
     pixels[2] = v.z();
@@ -82,10 +82,10 @@ inline std::expected<void, StarException> Lightmap::set(unsigned x, unsigned y, 
 }
 
 inline std::expected<void, StarException> Lightmap::add(unsigned x, unsigned y, Vec3F const& v) {
-    if (x >= m_width || y >= m_height)
+    if (x >= width_ || y >= height_)
         return std::unexpected(
             LightmapException(Star::format("[{}, {}] out of range in Lightmap::add", x, y)));
-    auto pixels = span().subspan((std::size_t(y) * m_width + x) * 3, 3);
+    auto pixels = span().subspan((std::size_t(y) * width_ + x) * 3, 3);
     pixels[0] += v.x();
     pixels[1] += v.y();
     pixels[2] += v.z();
@@ -93,39 +93,39 @@ inline std::expected<void, StarException> Lightmap::add(unsigned x, unsigned y, 
 }
 
 inline std::expected<Vec3F, StarException> Lightmap::get(unsigned x, unsigned y) const {
-    if (x >= m_width || y >= m_height)
+    if (x >= width_ || y >= height_)
         return std::unexpected(
             LightmapException(Star::format("[{}, {}] out of range in Lightmap::get", x, y)));
-    auto pixels = span().subspan((std::size_t(y) * m_width + x) * 3, 3);
+    auto pixels = span().subspan((std::size_t(y) * width_ + x) * 3, 3);
     return Vec3F(pixels[0], pixels[1], pixels[2]);
 }
 
 inline bool Lightmap::empty() const {
-    return m_width == 0 || m_height == 0;
+    return width_ == 0 || height_ == 0;
 }
 
 inline Vec2U Lightmap::size() const {
-    return {m_width, m_height};
+    return {width_, height_};
 }
 
 inline unsigned Lightmap::width() const {
-    return m_width;
+    return width_;
 }
 
 inline unsigned Lightmap::height() const {
-    return m_height;
+    return height_;
 }
 
 inline std::span<float> Lightmap::span() & noexcept {
-    return {m_data.get(), channel_count()};
+    return {data_.get(), channel_count_()};
 }
 
 inline std::span<float const> Lightmap::span() const& noexcept {
-    return {m_data.get(), channel_count()};
+    return {data_.get(), channel_count_()};
 }
 
-inline std::size_t Lightmap::channel_count() const noexcept {
-    return std::size_t(m_width) * m_height * 3;
+inline std::size_t Lightmap::channel_count_() const noexcept {
+    return std::size_t(width_) * height_ * 3;
 }
 
 // Produce lighting values from an integral cellular grid.  Allows for floating
@@ -143,7 +143,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_parameters(Json const& config);
 
     // Call 'begin' to start a calculation for the given region
-    [[nodiscard]] std::expected<void, StarException> begin(RectI const& query_region);
+    [[nodiscard]] std::expected<void, StarException> begin(RectI const& queryRegion);
 
     // Once begin is called, this will return the region that could possibly
     // affect the target calculation region.  All lighting values should be set
@@ -152,11 +152,11 @@ public:
 
     std::size_t base_index_for(Vec2I const& position);
 
-    void set_cell_index(std::size_t cell_index, Vec3F const& light, bool obstacle);
+    void set_cell_index(std::size_t cellIndex, Vec3F const& light, bool obstacle);
 
     void add_spread_light(Vec2F const& position, Vec3F const& light);
-    void add_point_light(Vec2F const& position, Vec3F const& light, float beam, float beam_angle,
-                         float beam_ambience, bool as_spread = false);
+    void add_point_light(Vec2F const& position, Vec3F const& light, float beam, float beamAngle,
+                         float beamAmbience, bool asSpread = false);
 
     // Finish the calculation, and put the resulting color data in the given
     // output image.  The image will be reset to the size of the region given in
@@ -167,12 +167,12 @@ public:
 
     void setup_image(Image& image, PixelFormat format = PixelFormat::RGB24) const;
 private:
-    std::optional<LightParameters> m_parameters;
-    std::optional<float> m_brightness_limit;
+    std::optional<LightParameters> parameters_;
+    std::optional<float> brightnessLimit_;
     using LightArray = std::variant<ColoredCellularLightArray, ScalarCellularLightArray>;
-    LightArray m_light_array;
-    RectI m_query_region;
-    RectI m_calculation_region;
+    LightArray lightArray_;
+    RectI queryRegion_;
+    RectI calculationRegion_;
 };
 
 // Produce light intensity values using the same algorithm as
@@ -184,7 +184,7 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> set_parameters(Json const& config);
 
-    [[nodiscard]] std::expected<void, StarException> begin(Vec2F const& query_position);
+    [[nodiscard]] std::expected<void, StarException> begin(Vec2F const& queryPosition);
 
     RectI calculation_region() const;
 
@@ -192,34 +192,34 @@ public:
     void set_cell_column(Vec2I const& position, std::span<Cell const> cells);
 
     void add_spread_light(Vec2F const& position, float light);
-    void add_point_light(Vec2F const& position, float light, float beam, float beam_angle,
-                         float beam_ambience);
+    void add_point_light(Vec2F const& position, float light, float beam, float beamAngle,
+                         float beamAmbience);
 
     float calculate();
 private:
-    ScalarCellularLightArray m_light_array;
-    Vec2F m_query_position;
-    RectI m_query_region;
-    RectI m_calculation_region;
+    ScalarCellularLightArray lightArray_;
+    Vec2F queryPosition_;
+    RectI queryRegion_;
+    RectI calculationRegion_;
 };
 
 inline std::size_t CellularLightingCalculator::base_index_for(Vec2I const& position) {
-    return std::size_t(position[0] - m_calculation_region.x_min()) * m_calculation_region.height() +
-           (position[1] - m_calculation_region.y_min());
+    return std::size_t(position[0] - calculationRegion_.x_min()) * calculationRegion_.height() +
+           (position[1] - calculationRegion_.y_min());
 }
 
-inline void CellularLightingCalculator::set_cell_index(std::size_t cell_index, Vec3F const& light,
+inline void CellularLightingCalculator::set_cell_index(std::size_t cellIndex, Vec3F const& light,
                                                        bool obstacle) {
-    if (std::holds_alternative<ScalarCellularLightArray>(m_light_array)) {
+    if (std::holds_alternative<ScalarCellularLightArray>(lightArray_)) {
 #if defined(__clang__)
 #pragma clang fp reassociate(off)
 #endif
         // Preserve the channel grouping and reciprocal used by the native monochrome gather.
         float intensity = ((light[0] + light[2]) + light[1]) * (1.0f / 3.0f);
-        std::get<ScalarCellularLightArray>(m_light_array).cell_at_index(cell_index) =
+        std::get<ScalarCellularLightArray>(lightArray_).cell_at_index(cellIndex) =
             ScalarCellularLightArray::Cell{.light = intensity, .obstacle = obstacle};
     } else {
-        std::get<ColoredCellularLightArray>(m_light_array).cell_at_index(cell_index) =
+        std::get<ColoredCellularLightArray>(lightArray_).cell_at_index(cellIndex) =
             ColoredCellularLightArray::Cell{.light = light, .obstacle = obstacle};
     }
 }

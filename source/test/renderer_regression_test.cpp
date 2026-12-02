@@ -662,8 +662,8 @@ class TileDirectiveRegression : public VulkanRendererRegression {
 
         Root::Settings settings{};
         settings.assetSources = {overlay};
-        settings.assetsSettings.asset_time_to_live = 600;
-        settings.assetsSettings.allow_remote_assets = false;
+        settings.assetsSettings.assetTimeToLive = 600;
+        settings.assetsSettings.allowRemoteAssets = false;
         settings.defaultConfiguration = JsonObject{};
         settings.storageDirectory = File::relative_to(directory, "storage");
         settings.logLevel = LogLevel::Error;
@@ -764,10 +764,9 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
 
     Root::Settings settings{};
     settings.assetSources = {overlay};
-    settings.assetsSettings.worker_pool_size =
-        0;  // Keep first presentation cold deterministically.
-    settings.assetsSettings.asset_time_to_live = 600;
-    settings.assetsSettings.allow_remote_assets = false;
+    settings.assetsSettings.workerPoolSize = 0;  // Keep first presentation cold deterministically.
+    settings.assetsSettings.assetTimeToLive = 600;
+    settings.assetsSettings.allowRemoteAssets = false;
     settings.defaultConfiguration = JsonObject{};
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.logLevel = LogLevel::Error;
@@ -873,8 +872,8 @@ class SkyFieldRegression : public VulkanRendererRegression {
 
         Root::Settings settings{};
         settings.assetSources = {overlay};
-        settings.assetsSettings.worker_pool_size = 0;
-        settings.assetsSettings.allow_remote_assets = false;
+        settings.assetsSettings.workerPoolSize = 0;
+        settings.assetsSettings.allowRemoteAssets = false;
         settings.defaultConfiguration = JsonObject{};
         settings.storageDirectory = File::relative_to(directory, "storage");
         settings.logLevel = LogLevel::Error;
@@ -1013,8 +1012,8 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     checked(File::write_file(png.take_data(), File::relative_to(overlay, "particle.png")));
     Root::Settings settings{};
     settings.assetSources = {overlay};
-    settings.assetsSettings.asset_time_to_live = 600;
-    settings.assetsSettings.allow_remote_assets = false;
+    settings.assetsSettings.assetTimeToLive = 600;
+    settings.assetsSettings.allowRemoteAssets = false;
     settings.defaultConfiguration = JsonObject{};
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.logLevel = LogLevel::Error;

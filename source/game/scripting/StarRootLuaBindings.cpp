@@ -727,7 +727,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(
                                        if (!descriptor)
                                            return std::unexpected(std::move(descriptor.error()));
                                        if (*descriptor) {
-                                           auto& patches = (*descriptor)->patch_sources;
+                                           auto& patches = (*descriptor)->patchSources;
                                            auto table = engine.create_table(patches.size(), 0);
                                            if (!table)
                                                return std::unexpected(std::move(table.error()));

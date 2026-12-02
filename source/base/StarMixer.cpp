@@ -16,9 +16,9 @@ import star.algorithm;
 namespace Star {
 
 namespace {
-float rate_of_change_from_ramp_time(float ramp_time) {
-    static constexpr float max_rate = 10000.0f;
-    return ramp_time < 1.0f / max_rate ? max_rate : 1.0f / ramp_time;
+float rate_of_change_from_ramp_time(float rampTime) {
+    static constexpr float MAX_RATE = 10000.0f;
+    return rampTime < 1.0f / MAX_RATE ? MAX_RATE : 1.0f / rampTime;
 }
 
 bool valid_mixer_group(MixerGroup group) {
@@ -39,366 +39,362 @@ AudioInstance::create(Audio const& audio) {
 }
 
 AudioInstance::AudioInstance(ConstructionKey, Audio audio)
-    : m_audio(std::move(audio)),
-      m_mixer_group(MixerGroup::Effects),
-      m_volume{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
-      m_pitch_multiplier{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
-      m_loops(0),
-      m_stopping(false),
-      m_finished(false),
-      m_range_multiplier(1.0f),
-      m_clock_stop_fade_out(0) {}
+    : audio_(std::move(audio)),
+      mixerGroup_(MixerGroup::Effects),
+      volume_{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
+      pitchMultiplier_{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
+      loops_(0),
+      stopping_(false),
+      finished_(false),
+      rangeMultiplier_(1.0f),
+      clockStopFadeOut_(0) {}
 
 std::optional<Vec2F> AudioInstance::position() const {
-    std::lock_guard locker(m_mutex);
-    return m_position;
+    std::lock_guard locker(mutex_);
+    return position_;
 }
 
 void AudioInstance::set_position(std::optional<Vec2F> position) {
-    std::lock_guard locker(m_mutex);
-    m_position = position;
+    std::lock_guard locker(mutex_);
+    position_ = position;
 }
 
 void AudioInstance::translate(Vec2F const& distance) {
-    std::lock_guard locker(m_mutex);
-    if (m_position)
-        *m_position += distance;
+    std::lock_guard locker(mutex_);
+    if (position_)
+        *position_ += distance;
     else
-        m_position = distance;
+        position_ = distance;
 }
 
 float AudioInstance::range_multiplier() const {
-    std::lock_guard locker(m_mutex);
-    return m_range_multiplier;
+    std::lock_guard locker(mutex_);
+    return rangeMultiplier_;
 }
 
-void AudioInstance::set_range_multiplier(float range_multiplier) {
-    std::lock_guard locker(m_mutex);
-    m_range_multiplier = range_multiplier;
+void AudioInstance::set_range_multiplier(float rangeMultiplier) {
+    std::lock_guard locker(mutex_);
+    rangeMultiplier_ = rangeMultiplier;
 }
 
-void AudioInstance::set_volume(float target_value, float ramp_time) {
+void AudioInstance::set_volume(float targetValue, float rampTime) {
     if constexpr (Star::debug_enabled)
-        Star::star_assert_failed((target_value >= 0));
-    std::lock_guard locker(m_mutex);
-    if (m_stopping)
+        Star::star_assert_failed((targetValue >= 0));
+    std::lock_guard locker(mutex_);
+    if (stopping_)
         return;
-    if (ramp_time <= 0.0f)
-        m_volume = {.value = target_value, .target = target_value, .velocity = 0.0f};
+    if (rampTime <= 0.0f)
+        volume_ = {.value = targetValue, .target = targetValue, .velocity = 0.0f};
     else {
-        m_volume.target = target_value;
-        m_volume.velocity = rate_of_change_from_ramp_time(ramp_time);
+        volume_.target = targetValue;
+        volume_.velocity = rate_of_change_from_ramp_time(rampTime);
     }
 }
 
-void AudioInstance::set_pitch_multiplier(float target_value, float ramp_time) {
+void AudioInstance::set_pitch_multiplier(float targetValue, float rampTime) {
     if constexpr (Star::debug_enabled)
-        Star::star_assert_failed((target_value >= 0));
-    std::lock_guard locker(m_mutex);
-    if (m_stopping)
+        Star::star_assert_failed((targetValue >= 0));
+    std::lock_guard locker(mutex_);
+    if (stopping_)
         return;
-    if (ramp_time <= 0.0f)
-        m_pitch_multiplier = {.value = target_value, .target = target_value, .velocity = 0.0f};
+    if (rampTime <= 0.0f)
+        pitchMultiplier_ = {.value = targetValue, .target = targetValue, .velocity = 0.0f};
     else {
-        m_pitch_multiplier.target = target_value;
-        m_pitch_multiplier.velocity = rate_of_change_from_ramp_time(ramp_time);
+        pitchMultiplier_.target = targetValue;
+        pitchMultiplier_.velocity = rate_of_change_from_ramp_time(rampTime);
     }
 }
 
 int AudioInstance::loops() const {
-    std::lock_guard locker(m_mutex);
-    return m_loops;
+    std::lock_guard locker(mutex_);
+    return loops_;
 }
 
 void AudioInstance::set_loops(int loops) {
-    std::lock_guard locker(m_mutex);
-    m_loops = loops;
+    std::lock_guard locker(mutex_);
+    loops_ = loops;
 }
 
 std::expected<double, StarException> AudioInstance::current_time() const {
-    std::lock_guard locker(m_mutex);
-    return m_audio.current_time();
+    std::lock_guard locker(mutex_);
+    return audio_.current_time();
 }
 
 std::expected<double, StarException> AudioInstance::total_time() const {
-    std::lock_guard locker(m_mutex);
-    return m_audio.total_time();
+    std::lock_guard locker(mutex_);
+    return audio_.total_time();
 }
 
 std::expected<void, StarException> AudioInstance::seek_time(double time) {
-    std::lock_guard locker(m_mutex);
-    return m_audio.seek_time(time);
+    std::lock_guard locker(mutex_);
+    return audio_.seek_time(time);
 }
 
 MixerGroup AudioInstance::mixer_group() const {
-    std::lock_guard locker(m_mutex);
-    return m_mixer_group;
+    std::lock_guard locker(mutex_);
+    return mixerGroup_;
 }
 
-void AudioInstance::set_mixer_group(MixerGroup mixer_group) {
-    if (!valid_mixer_group(mixer_group))
+void AudioInstance::set_mixer_group(MixerGroup mixerGroup) {
+    if (!valid_mixer_group(mixerGroup))
         return;
-    std::lock_guard locker(m_mutex);
-    m_mixer_group = mixer_group;
+    std::lock_guard locker(mutex_);
+    mixerGroup_ = mixerGroup;
 }
 
-void AudioInstance::set_clock_start(std::optional<std::int64_t> clock_start_time) {
-    std::lock_guard locker(m_mutex);
-    m_clock_start = clock_start_time;
+void AudioInstance::set_clock_start(std::optional<std::int64_t> clockStartTime) {
+    std::lock_guard locker(mutex_);
+    clockStart_ = clockStartTime;
 }
 
-void AudioInstance::set_clock_stop(std::optional<std::int64_t> clock_stop_time,
-                                   std::int64_t fade_out_time) {
-    std::lock_guard locker(m_mutex);
-    m_clock_stop = clock_stop_time;
-    m_clock_stop_fade_out = fade_out_time;
+void AudioInstance::set_clock_stop(std::optional<std::int64_t> clockStopTime,
+                                   std::int64_t fadeOutTime) {
+    std::lock_guard locker(mutex_);
+    clockStop_ = clockStopTime;
+    clockStopFadeOut_ = fadeOutTime;
 }
 
-void AudioInstance::stop(float ramp_time) {
-    std::lock_guard locker(m_mutex);
-    if (ramp_time <= 0.0f) {
-        m_volume = {.value = 0.0f, .target = 0.0f, .velocity = 0.0f};
-        m_pitch_multiplier.target = 0.0f;
-        m_pitch_multiplier.velocity = 0.0f;
+void AudioInstance::stop(float rampTime) {
+    std::lock_guard locker(mutex_);
+    if (rampTime <= 0.0f) {
+        volume_ = {.value = 0.0f, .target = 0.0f, .velocity = 0.0f};
+        pitchMultiplier_.target = 0.0f;
+        pitchMultiplier_.velocity = 0.0f;
     } else {
-        m_volume.target = 0.0f;
-        m_volume.velocity = rate_of_change_from_ramp_time(ramp_time);
+        volume_.target = 0.0f;
+        volume_.velocity = rate_of_change_from_ramp_time(rampTime);
     }
-    m_stopping = true;
+    stopping_ = true;
 }
 
 bool AudioInstance::finished() const {
-    std::lock_guard locker(m_mutex);
-    return m_finished;
+    std::lock_guard locker(mutex_);
+    return finished_;
 }
 
-Mixer::Mixer(Logger& logger, unsigned sample_rate, unsigned channels)
-    : m_logger(logger),
-      m_sample_rate(sample_rate),
-      m_channels(channels),
-      m_volume{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
-      m_speed(1.0f) {
-    m_group_volumes.fill({.value = 1.0f, .target = 1.0f, .velocity = 0.0f});
+Mixer::Mixer(Logger& logger, unsigned sampleRate, unsigned channels)
+    : logger_(logger),
+      sampleRate_(sampleRate),
+      channels_(channels),
+      volume_{.value = 1.0f, .target = 1.0f, .velocity = 0.0f},
+      speed_(1.0f) {
+    groupVolumes_.fill({.value = 1.0f, .target = 1.0f, .velocity = 0.0f});
 }
 
 unsigned Mixer::sample_rate() const {
-    return m_sample_rate;
+    return sampleRate_;
 }
 
 unsigned Mixer::channels() const {
-    return m_channels;
+    return channels_;
 }
 
 std::expected<void, StarException>
-Mixer::add_effect(String const& effect_name, EffectFunction effect_function, float ramp_time) {
-    if (!effect_function)
+Mixer::add_effect(String const& effectName, EffectFunction effectFunction, float rampTime) {
+    if (!effectFunction)
         return std::unexpected(AudioException("Cannot add an empty audio effect"));
-    auto effect_info = std::make_shared<EffectInfo>(
-        EffectInfo{.effect_function = std::move(effect_function),
-                   .amount = 0.0f,
-                   .velocity = rate_of_change_from_ramp_time(ramp_time),
-                   .finished = false});
-    std::lock_guard locker(m_effects_mutex);
-    m_effects[effect_name] = std::move(effect_info);
+    auto effectInfo =
+        std::make_shared<EffectInfo>(EffectInfo{.effectFunction = std::move(effectFunction),
+                                                .amount = 0.0f,
+                                                .velocity = rate_of_change_from_ramp_time(rampTime),
+                                                .finished = false});
+    std::lock_guard locker(effectsMutex_);
+    effects_[effectName] = std::move(effectInfo);
     return {};
 }
 
-void Mixer::remove_effect(String const& effect_name, float ramp_time) {
-    std::lock_guard locker(m_effects_mutex);
-    if (auto effect = m_effects.find(effect_name); effect != m_effects.end())
-        effect->second->velocity = -rate_of_change_from_ramp_time(ramp_time);
+void Mixer::remove_effect(String const& effectName, float rampTime) {
+    std::lock_guard locker(effectsMutex_);
+    if (auto effect = effects_.find(effectName); effect != effects_.end())
+        effect->second->velocity = -rate_of_change_from_ramp_time(rampTime);
 }
 
 StringList Mixer::current_effects() {
-    std::lock_guard locker(m_effects_mutex);
-    return m_effects.keys();
+    std::lock_guard locker(effectsMutex_);
+    return effects_.keys();
 }
 
-bool Mixer::has_effect(String const& effect_name) {
-    std::lock_guard locker(m_effects_mutex);
-    return m_effects.contains(effect_name);
+bool Mixer::has_effect(String const& effectName) {
+    std::lock_guard locker(effectsMutex_);
+    return effects_.contains(effectName);
 }
 
 void Mixer::set_speed(float speed) {
-    m_speed = speed;
+    speed_ = speed;
 }
 
-void Mixer::set_volume(float volume, float ramp_time) {
-    std::lock_guard locker(m_mutex);
-    m_volume.target = volume;
-    m_volume.velocity = rate_of_change_from_ramp_time(ramp_time);
+void Mixer::set_volume(float volume, float rampTime) {
+    std::lock_guard locker(mutex_);
+    volume_.target = volume;
+    volume_.velocity = rate_of_change_from_ramp_time(rampTime);
 }
 
 std::expected<void, StarException> Mixer::play(std::shared_ptr<AudioInstance> sample) {
     if (!sample)
         return std::unexpected(AudioException("Cannot play an empty audio instance"));
     auto state =
-        std::make_shared<AudioState>(AudioState{sample, std::vector<float>(m_channels, 1.0f)});
-    std::lock_guard locker(m_queue_mutex);
-    auto added = m_audios.add(std::move(sample), std::move(state));
+        std::make_shared<AudioState>(AudioState{sample, std::vector<float>(channels_, 1.0f)});
+    std::lock_guard locker(queueMutex_);
+    auto added = audios_.add(std::move(sample), std::move(state));
     if (!added)
         return std::unexpected(std::move(added.error()));
     return {};
 }
 
-std::expected<void, StarException> Mixer::read(std::span<std::int16_t> out_buffer,
-                                               std::size_t frame_count,
-                                               ExtraMixFunction extra_mix_function) {
-    if (m_sample_rate == 0 || !valid_buffer_shape(out_buffer, frame_count, m_channels))
+std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer,
+                                               std::size_t frameCount,
+                                               ExtraMixFunction extraMixFunction) {
+    if (sampleRate_ == 0 || !valid_buffer_shape(outBuffer, frameCount, channels_))
         return std::unexpected(AudioException("Invalid mixer output buffer shape or sample rate"));
-    auto clear_snapshots = make_scope_exit([&] {
-        m_read_audios.clear();
-        m_read_effects.clear();
+    auto clearSnapshots = make_scope_exit([&] {
+        readAudios_.clear();
+        readEffects_.clear();
     });
 
-    auto const buffer_size = frame_count * m_channels;
-    out_buffer = out_buffer.first(buffer_size);
-    m_mix_buffer.resize(buffer_size);
-    float const time = static_cast<float>(frame_count) / m_sample_rate;
-    float const speed = m_speed;
-    float begin_volume;
-    float end_volume;
-    std::array<RampedValue, 4> group_volumes;
-    std::array<float, 4> group_end_volumes;
+    auto const bufferSize = frameCount * channels_;
+    outBuffer = outBuffer.first(bufferSize);
+    mixBuffer_.resize(bufferSize);
+    float const time = static_cast<float>(frameCount) / sampleRate_;
+    float const speed = speed_;
+    float beginVolume;
+    float endVolume;
+    std::array<RampedValue, 4> groupVolumes;
+    std::array<float, 4> groupEndVolumes;
     {
-        std::lock_guard locker(m_mutex);
-        begin_volume = m_volume.value;
-        end_volume = approach(m_volume.target, begin_volume, m_volume.velocity * time);
-        m_volume.value = end_volume;
-        group_volumes = m_group_volumes;
-        for (std::size_t group = 0; group < group_volumes.size(); ++group) {
-            auto const& volume = group_volumes[group];
-            group_end_volumes[group] =
-                approach(volume.target, volume.value, volume.velocity * time);
-            m_group_volumes[group].value = group_end_volumes[group];
+        std::lock_guard locker(mutex_);
+        beginVolume = volume_.value;
+        endVolume = approach(volume_.target, beginVolume, volume_.velocity * time);
+        volume_.value = endVolume;
+        groupVolumes = groupVolumes_;
+        for (std::size_t group = 0; group < groupVolumes.size(); ++group) {
+            auto const& volume = groupVolumes[group];
+            groupEndVolumes[group] = approach(volume.target, volume.value, volume.velocity * time);
+            groupVolumes_[group].value = groupEndVolumes[group];
         }
     }
 
-    auto const sample_start_time = Time::milliseconds_since_epoch();
+    auto const sampleStartTime = Time::milliseconds_since_epoch();
     // Wall-clock scheduling and all ramps continue while global speed is zero.
-    long double const sample_end_time =
-        sample_start_time +
-        std::floor(static_cast<long double>(frame_count) * 1000 / m_sample_rate);
-    std::ranges::fill(out_buffer, 0);
-    m_read_audios.clear();
+    long double const sampleEndTime =
+        sampleStartTime + std::floor(static_cast<long double>(frameCount) * 1000 / sampleRate_);
+    std::ranges::fill(outBuffer, 0);
+    readAudios_.clear();
     {
-        std::lock_guard locker(m_queue_mutex);
-        m_read_audios.reserve(m_audios.size());
-        for (auto const& entry : m_audios)
-            m_read_audios.push_back(entry.second);
+        std::lock_guard locker(queueMutex_);
+        readAudios_.reserve(audios_.size());
+        for (auto const& entry : audios_)
+            readAudios_.push_back(entry.second);
     }
 
     // Preserve the map's voice order and saturate after every voice, not once at the end.
-    for (auto const& audio_state : m_read_audios) {
-        auto const& audio_instance = audio_state->audio;
-        std::lock_guard audio_locker(audio_instance->m_mutex);
-        if (audio_instance->m_finished)
+    for (auto const& audioState : readAudios_) {
+        auto const& audioInstance = audioState->audio;
+        std::lock_guard audioLocker(audioInstance->mutex_);
+        if (audioInstance->finished_)
             continue;
-        if (audio_instance->m_clock_start && *audio_instance->m_clock_start > sample_end_time)
+        if (audioInstance->clockStart_ && *audioInstance->clockStart_ > sampleEndTime)
             continue;
 
-        auto const group = std::to_underlying(audio_instance->m_mixer_group);
-        float const group_volume = group_volumes[group].value;
-        float const group_end_volume = group_end_volumes[group];
-        float const audio_volume_begin = audio_instance->m_volume.value;
-        float const audio_volume_end = approach(audio_instance->m_volume.target, audio_volume_begin,
-                                                audio_instance->m_volume.velocity * time);
-        audio_instance->m_volume.value = audio_volume_end;
+        auto const group = std::to_underlying(audioInstance->mixerGroup_);
+        float const groupVolume = groupVolumes[group].value;
+        float const groupEndVolume = groupEndVolumes[group];
+        float const audioVolumeBegin = audioInstance->volume_.value;
+        float const audioVolumeEnd = approach(audioInstance->volume_.target, audioVolumeBegin,
+                                              audioInstance->volume_.velocity * time);
+        audioInstance->volume_.value = audioVolumeEnd;
 
         // Persist the instance's unscaled pitch before applying the independent global speed.
-        auto& pitch = audio_instance->m_pitch_multiplier;
+        auto& pitch = audioInstance->pitchMultiplier_;
         pitch.value = approach(pitch.target, pitch.value, pitch.velocity * time);
-        float pitch_multiplier = pitch.value;
-        if (audio_instance->m_mixer_group == MixerGroup::Effects ||
-            audio_instance->m_mixer_group == MixerGroup::Instruments)
-            pitch_multiplier *= speed;
+        float pitchMultiplier = pitch.value;
+        if (audioInstance->mixerGroup_ == MixerGroup::Effects ||
+            audioInstance->mixerGroup_ == MixerGroup::Instruments)
+            pitchMultiplier *= speed;
 
-        bool finished = audio_volume_end == 0.0f && audio_instance->m_stopping;
-        bool const clock_finished =
-            audio_instance->m_clock_stop && *audio_instance->m_clock_stop < sample_end_time &&
-            sample_end_time > static_cast<long double>(*audio_instance->m_clock_stop) +
-                                  audio_instance->m_clock_stop_fade_out;
+        bool finished = audioVolumeEnd == 0.0f && audioInstance->stopping_;
+        bool const clockFinished =
+            audioInstance->clockStop_ && *audioInstance->clockStop_ < sampleEndTime &&
+            sampleEndTime > static_cast<long double>(*audioInstance->clockStop_) +
+                                audioInstance->clockStopFadeOut_;
 
         // A zero rate is a pause, not EOF or an Audio::resample error. Fades and scheduled
         // stops still retire a paused voice; otherwise its decoder and loops are untouched.
-        if (pitch_multiplier == 0.0f) {
-            audio_instance->m_finished = finished || clock_finished;
+        if (pitchMultiplier == 0.0f) {
+            audioInstance->finished_ = finished || clockFinished;
             continue;
         }
 
-        std::size_t read_amount = 0;
-        if (audio_instance->m_clock_start && *audio_instance->m_clock_start > sample_start_time) {
-            auto const silent_frames = static_cast<std::size_t>(
-                std::min(static_cast<long double>(frame_count),
-                         (static_cast<long double>(*audio_instance->m_clock_start) -
-                          sample_start_time) *
-                             m_sample_rate / 1000));
-            read_amount = silent_frames * m_channels;
-            std::fill_n(m_mix_buffer.begin(), read_amount, 0);
+        std::size_t readAmount = 0;
+        if (audioInstance->clockStart_ && *audioInstance->clockStart_ > sampleStartTime) {
+            auto const silentFrames = static_cast<std::size_t>(
+                std::min(static_cast<long double>(frameCount),
+                         (static_cast<long double>(*audioInstance->clockStart_) - sampleStartTime) *
+                             sampleRate_ / 1000));
+            readAmount = silentFrames * channels_;
+            std::fill_n(mixBuffer_.begin(), readAmount, 0);
         }
         auto mixed = [&]() -> std::expected<void, StarException> {
-            if (read_amount < buffer_size) {
+            if (readAmount < bufferSize) {
                 auto resampled =
-                    audio_instance->m_audio.resample(m_channels, m_sample_rate,
-                                                     std::span(m_mix_buffer).subspan(read_amount),
-                                                     pitch_multiplier);
+                    audioInstance->audio_.resample(channels_, sampleRate_,
+                                                   std::span(mixBuffer_).subspan(readAmount),
+                                                   pitchMultiplier);
                 if (!resampled)
                     return std::unexpected(std::move(resampled.error()));
-                read_amount += *resampled;
-                while (read_amount < buffer_size && !finished) {
-                    if (audio_instance->m_loops == 0) {
+                readAmount += *resampled;
+                while (readAmount < bufferSize && !finished) {
+                    if (audioInstance->loops_ == 0) {
                         finished = true;
                         break;
                     }
-                    auto sought = audio_instance->m_audio.seek_sample(0);
+                    auto sought = audioInstance->audio_.seek_sample(0);
                     if (!sought)
                         return std::unexpected(std::move(sought.error()));
-                    auto loop_samples = audio_instance->m_audio
-                                            .resample(m_channels, m_sample_rate,
-                                                      std::span(m_mix_buffer).subspan(read_amount),
-                                                      pitch_multiplier);
-                    if (!loop_samples)
-                        return std::unexpected(std::move(loop_samples.error()));
-                    if (audio_instance->m_loops > 0)
-                        --audio_instance->m_loops;
-                    if (*loop_samples == 0) {
+                    auto loopSamples =
+                        audioInstance->audio_.resample(channels_, sampleRate_,
+                                                       std::span(mixBuffer_).subspan(readAmount),
+                                                       pitchMultiplier);
+                    if (!loopSamples)
+                        return std::unexpected(std::move(loopSamples.error()));
+                    if (audioInstance->loops_ > 0)
+                        --audioInstance->loops_;
+                    if (*loopSamples == 0) {
                         // An empty clip cannot make progress, even when looping forever.
                         finished = true;
                         break;
                     }
-                    read_amount += *loop_samples;
+                    readAmount += *loopSamples;
                 }
             }
 
-            if (audio_instance->m_clock_stop && *audio_instance->m_clock_stop < sample_end_time) {
-                for (std::size_t frame = 0; frame < read_amount / m_channels; ++frame) {
-                    long double const sample_time =
-                        sample_start_time +
-                        std::floor(static_cast<long double>(frame) * 1000 / m_sample_rate);
-                    if (sample_time > *audio_instance->m_clock_stop) {
+            if (audioInstance->clockStop_ && *audioInstance->clockStop_ < sampleEndTime) {
+                for (std::size_t frame = 0; frame < readAmount / channels_; ++frame) {
+                    long double const sampleTime =
+                        sampleStartTime +
+                        std::floor(static_cast<long double>(frame) * 1000 / sampleRate_);
+                    if (sampleTime > *audioInstance->clockStop_) {
                         float volume = 0.0f;
-                        if (audio_instance->m_clock_stop_fade_out > 0)
+                        if (audioInstance->clockStopFadeOut_ > 0)
                             volume =
-                                1.0f -
-                                static_cast<float>(sample_time - *audio_instance->m_clock_stop) /
-                                    static_cast<float>(audio_instance->m_clock_stop_fade_out);
-                        for (std::size_t channel = 0; channel < m_channels; ++channel) {
-                            auto& sample = m_mix_buffer[frame * m_channels + channel];
+                                1.0f - static_cast<float>(sampleTime - *audioInstance->clockStop_) /
+                                           static_cast<float>(audioInstance->clockStopFadeOut_);
+                        for (std::size_t channel = 0; channel < channels_; ++channel) {
+                            auto& sample = mixBuffer_[frame * channels_ + channel];
                             sample = volume <= 0.0f ? 0 : sample * volume;
                         }
                     }
                 }
             }
 
-            for (std::size_t frame = 0; frame < read_amount / m_channels; ++frame) {
-                float const volume = std::lerp(begin_volume * group_volume * audio_volume_begin,
-                                               end_volume * group_end_volume * audio_volume_end,
-                                               static_cast<float>(frame) / frame_count);
-                for (std::size_t channel = 0; channel < m_channels; ++channel) {
-                    float const sample = m_mix_buffer[frame * m_channels + channel] * volume *
-                                         audio_state->positional_channel_volumes[channel];
-                    auto& out_sample = out_buffer[frame * m_channels + channel];
-                    out_sample = std::clamp(sample + out_sample, -32767.0f, 32767.0f);
+            for (std::size_t frame = 0; frame < readAmount / channels_; ++frame) {
+                float const volume = std::lerp(beginVolume * groupVolume * audioVolumeBegin,
+                                               endVolume * groupEndVolume * audioVolumeEnd,
+                                               static_cast<float>(frame) / frameCount);
+                for (std::size_t channel = 0; channel < channels_; ++channel) {
+                    float const sample = mixBuffer_[frame * channels_ + channel] * volume *
+                                         audioState->positionalChannelVolumes[channel];
+                    auto& outSample = outBuffer[frame * channels_ + channel];
+                    outSample = std::clamp(sample + outSample, -32767.0f, 32767.0f);
                 }
             }
             return {};
@@ -407,80 +403,79 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> out_buffe
             if (!mixed.error().is<AudioException>())
                 return std::unexpected(std::move(mixed.error()));
             finished = true;
-            audio_instance->m_finished = true;
-            auto logged = m_logger.error("Error reading audio '{}': {}",
-                                         audio_instance->m_audio.name(), mixed.error().what());
+            audioInstance->finished_ = true;
+            auto logged = logger_.error("Error reading audio '{}': {}",
+                                        audioInstance->audio_.name(), mixed.error().what());
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        audio_instance->m_finished = finished || clock_finished;
+        audioInstance->finished_ = finished || clockFinished;
     }
-    m_read_audios.clear();
+    readAudios_.clear();
 
-    if (extra_mix_function) {
-        auto mixed = extra_mix_function(out_buffer, frame_count, m_channels);
+    if (extraMixFunction) {
+        auto mixed = extraMixFunction(outBuffer, frameCount, channels_);
         if (!mixed)
             return std::unexpected(std::move(mixed.error()));
     }
 
-    m_read_effects.clear();
+    readEffects_.clear();
     {
-        std::lock_guard locker(m_effects_mutex);
-        m_read_effects.reserve(m_effects.size());
-        for (auto const& entry : m_effects)
-            m_read_effects.push_back(entry.second);
+        std::lock_guard locker(effectsMutex_);
+        readEffects_.reserve(effects_.size());
+        for (auto const& entry : effects_)
+            readEffects_.push_back(entry.second);
     }
-    for (auto const& effect_info : m_read_effects) {
-        float effect_begin;
-        float effect_end;
+    for (auto const& effectInfo : readEffects_) {
+        float effectBegin;
+        float effectEnd;
         {
-            std::lock_guard locker(m_effects_mutex);
-            if (effect_info->finished)
+            std::lock_guard locker(effectsMutex_);
+            if (effectInfo->finished)
                 continue;
-            effect_begin = effect_info->amount;
-            effect_end = effect_info->velocity < 0
-                             ? approach(0.0f, effect_begin, -effect_info->velocity * time)
-                             : approach(1.0f, effect_begin, effect_info->velocity * time);
+            effectBegin = effectInfo->amount;
+            effectEnd = effectInfo->velocity < 0
+                            ? approach(0.0f, effectBegin, -effectInfo->velocity * time)
+                            : approach(1.0f, effectBegin, effectInfo->velocity * time);
         }
 
         // User effects run without registry locks and only publish scratch on success.
-        std::ranges::copy(out_buffer, m_mix_buffer.begin());
-        auto effected =
-            effect_info->effect_function(std::span(m_mix_buffer), frame_count, m_channels);
+        std::ranges::copy(outBuffer, mixBuffer_.begin());
+        auto effected = effectInfo->effectFunction(std::span(mixBuffer_), frameCount, channels_);
         if (!effected)
             return std::unexpected(std::move(effected.error()));
-        for (std::size_t frame = 0; frame < frame_count; ++frame) {
+        for (std::size_t frame = 0; frame < frameCount; ++frame) {
             float const amount =
-                std::lerp(effect_begin, effect_end, static_cast<float>(frame) / frame_count);
-            for (std::size_t channel = 0; channel < m_channels; ++channel) {
-                auto& sample = out_buffer[frame * m_channels + channel];
-                sample = lerp(amount, sample, m_mix_buffer[frame * m_channels + channel]);
+                std::lerp(effectBegin, effectEnd, static_cast<float>(frame) / frameCount);
+            for (std::size_t channel = 0; channel < channels_; ++channel) {
+                auto& sample = outBuffer[frame * channels_ + channel];
+                sample = lerp(amount, sample, mixBuffer_[frame * channels_ + channel]);
             }
         }
         {
-            std::lock_guard locker(m_effects_mutex);
-            effect_info->amount = effect_end;
-            effect_info->finished = effect_end <= 0.0f;
+            std::lock_guard locker(effectsMutex_);
+            effectInfo->amount = effectEnd;
+            effectInfo->finished = effectEnd <= 0.0f;
         }
     }
     return {};
 }
 
-Mixer::EffectFunction Mixer::low_pass(std::size_t average_size) const {
+Mixer::EffectFunction Mixer::low_pass(std::size_t averageSize) const {
     struct FilterChannel {
         std::vector<std::int16_t> ring;
         std::size_t cursor = 0;
         std::int64_t sum = 0;
     };
     struct LowPass {
-        std::size_t average_size;
+        std::size_t averageSize;
         std::vector<FilterChannel> filter;
 
         [[nodiscard]] std::expected<void, StarException>
         operator()(std::span<std::int16_t> buffer, std::size_t frames, unsigned channels) {
-            if (!valid_buffer_shape(buffer, frames, channels) || average_size == 0 ||
-                average_size > std::numeric_limits<std::int64_t>::max() / 32768 ||
-                average_size > std::vector<std::int16_t>().max_size() ||
+            if (!valid_buffer_shape(buffer, frames, channels) || averageSize == 0 ||
+                averageSize > std::numeric_limits<std::int64_t>::max() / 32768 ||
+                averageSize > std::vector<std::int16_t>().max_size() ||
                 channels > filter.max_size())
                 return std::unexpected(AudioException("Invalid low-pass window or buffer shape"));
             if (frames == 0)
@@ -488,7 +483,7 @@ Mixer::EffectFunction Mixer::low_pass(std::size_t average_size) const {
             filter.resize(channels);
             for (auto& channel : filter) {
                 if (channel.ring.empty())
-                    channel.ring.resize(average_size, 0);
+                    channel.ring.resize(averageSize, 0);
             }
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 for (std::size_t channel = 0; channel < channels; ++channel) {
@@ -497,17 +492,17 @@ Mixer::EffectFunction Mixer::low_pass(std::size_t average_size) const {
                     history.sum -= history.ring[history.cursor];
                     history.sum += sample;
                     history.ring[history.cursor] = sample;
-                    if (++history.cursor == average_size)
+                    if (++history.cursor == averageSize)
                         history.cursor = 0;
                     // Mathematical box average, with truncation toward zero. Integer state
                     // cannot drift; the old normalized-float fold may differ by one int16 LSB.
-                    sample = history.sum / static_cast<std::int64_t>(average_size);
+                    sample = history.sum / static_cast<std::int64_t>(averageSize);
                 }
             }
             return {};
         }
     };
-    return LowPass{.average_size = average_size, .filter = {}};
+    return LowPass{.averageSize = averageSize, .filter = {}};
 }
 
 Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
@@ -516,24 +511,23 @@ Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
         std::size_t cursor = 0;
     };
     struct Echo {
-        unsigned echo_length;
+        unsigned echoLength;
         float dry;
         float wet;
-        bool valid_parameters;
+        bool validParameters;
         std::vector<FilterChannel> filter;
 
         [[nodiscard]] std::expected<void, StarException>
         operator()(std::span<std::int16_t> buffer, std::size_t frames, unsigned channels) {
-            if (!valid_parameters || !valid_buffer_shape(buffer, frames, channels) ||
-                echo_length > std::vector<std::int16_t>().max_size() ||
-                channels > filter.max_size())
+            if (!validParameters || !valid_buffer_shape(buffer, frames, channels) ||
+                echoLength > std::vector<std::int16_t>().max_size() || channels > filter.max_size())
                 return std::unexpected(AudioException("Invalid echo parameters or buffer shape"));
-            if (echo_length == 0 || frames == 0)
+            if (echoLength == 0 || frames == 0)
                 return {};
             filter.resize(channels);
             for (auto& channel : filter) {
                 if (channel.ring.empty())
-                    channel.ring.resize(echo_length, 0);
+                    channel.ring.resize(echoLength, 0);
             }
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 for (std::size_t channel = 0; channel < channels; ++channel) {
@@ -542,7 +536,7 @@ Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
                     sample = sample * dry + history.ring[history.cursor] * wet;
                     // Feedback is the quantized processed output, not the dry input.
                     history.ring[history.cursor] = sample;
-                    if (++history.cursor == echo_length)
+                    if (++history.cursor == echoLength)
                         history.cursor = 0;
                 }
             }
@@ -551,81 +545,80 @@ Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
     };
 
     // Preserve float multiplication and truncation of the original unsigned delay.
-    float const delay_frames = time * m_sample_rate;
-    bool const valid_parameters =
-        is_finite(time) && is_finite(dry) && is_finite(wet) && is_finite(delay_frames) &&
+    float const delayFrames = time * sampleRate_;
+    bool const validParameters =
+        is_finite(time) && is_finite(dry) && is_finite(wet) && is_finite(delayFrames) &&
         time >= 0.0f &&
-        static_cast<double>(delay_frames) <
+        static_cast<double>(delayFrames) <
             static_cast<double>(std::numeric_limits<unsigned>::max()) + 1.0;
-    return Echo{.echo_length = valid_parameters ? static_cast<unsigned>(delay_frames) : 0,
+    return Echo{.echoLength = validParameters ? static_cast<unsigned>(delayFrames) : 0,
                 .dry = dry,
                 .wet = wet,
-                .valid_parameters = valid_parameters,
+                .validParameters = validParameters,
                 .filter = {}};
 }
 
-void Mixer::set_group_volume(MixerGroup group, float target_value, float ramp_time) {
+void Mixer::set_group_volume(MixerGroup group, float targetValue, float rampTime) {
     if (!valid_mixer_group(group))
         return;
-    std::lock_guard locker(m_mutex);
-    auto& volume = m_group_volumes[std::to_underlying(group)];
-    if (ramp_time <= 0.0f)
-        volume = {.value = target_value, .target = target_value, .velocity = 0.0f};
+    std::lock_guard locker(mutex_);
+    auto& volume = groupVolumes_[std::to_underlying(group)];
+    if (rampTime <= 0.0f)
+        volume = {.value = targetValue, .target = targetValue, .velocity = 0.0f};
     else {
-        volume.target = target_value;
-        volume.velocity = rate_of_change_from_ramp_time(ramp_time);
+        volume.target = targetValue;
+        volume.velocity = rate_of_change_from_ramp_time(rampTime);
     }
 }
 
 std::expected<void, StarException>
-Mixer::update(float, PositionalAttenuationFunction positional_attenuation_function) {
-    std::lock_guard update_locker(m_update_mutex);
-    auto clear_snapshot = make_scope_exit([&] { m_update_audios.clear(); });
-    m_update_audios.clear();
+Mixer::update(float, PositionalAttenuationFunction positionalAttenuationFunction) {
+    std::lock_guard updateLocker(updateMutex_);
+    auto clearSnapshot = make_scope_exit([&] { updateAudios_.clear(); });
+    updateAudios_.clear();
     {
-        std::lock_guard locker(m_queue_mutex);
+        std::lock_guard locker(queueMutex_);
         // Queue -> instance is the only nested lock order.
-        for (auto entry = m_audios.begin(); entry != m_audios.end();) {
+        for (auto entry = audios_.begin(); entry != audios_.end();) {
             if (entry->first->finished())
-                entry = m_audios.erase(entry);
+                entry = audios_.erase(entry);
             else
                 ++entry;
         }
-        m_update_audios.reserve(m_audios.size());
-        for (auto const& entry : m_audios)
-            m_update_audios.push_back(entry.second);
+        updateAudios_.reserve(audios_.size());
+        for (auto const& entry : audios_)
+            updateAudios_.push_back(entry.second);
     }
-    m_attenuation_buffer.resize(m_channels);
-    for (auto const& audio_state : m_update_audios) {
-        auto const& audio_instance = audio_state->audio;
+    attenuationBuffer_.resize(channels_);
+    for (auto const& audioState : updateAudios_) {
+        auto const& audioInstance = audioState->audio;
         std::optional<Vec2F> position;
-        float range_multiplier;
+        float rangeMultiplier;
         {
-            std::lock_guard locker(audio_instance->m_mutex);
-            position = audio_instance->m_position;
-            range_multiplier = audio_instance->m_range_multiplier;
+            std::lock_guard locker(audioInstance->mutex_);
+            position = audioInstance->position_;
+            rangeMultiplier = audioInstance->rangeMultiplier_;
         }
-        std::ranges::fill(m_attenuation_buffer, 0.0f);
-        if (positional_attenuation_function && position) {
+        std::ranges::fill(attenuationBuffer_, 0.0f);
+        if (positionalAttenuationFunction && position) {
             // One synchronous batch per source; external geometry code holds no instance
             // or queue lock and may safely inspect or change the audio instance.
             auto attenuated =
-                positional_attenuation_function(*position, range_multiplier, m_attenuation_buffer);
+                positionalAttenuationFunction(*position, rangeMultiplier, attenuationBuffer_);
             if (!attenuated)
                 return std::unexpected(std::move(attenuated.error()));
         }
         {
-            std::lock_guard locker(audio_instance->m_mutex);
-            for (std::size_t channel = 0; channel < m_channels; ++channel)
-                audio_state->positional_channel_volumes[channel] =
-                    1.0f - m_attenuation_buffer[channel];
+            std::lock_guard locker(audioInstance->mutex_);
+            for (std::size_t channel = 0; channel < channels_; ++channel)
+                audioState->positionalChannelVolumes[channel] = 1.0f - attenuationBuffer_[channel];
         }
     }
     {
-        std::lock_guard locker(m_effects_mutex);
-        for (auto effect = m_effects.begin(); effect != m_effects.end();) {
+        std::lock_guard locker(effectsMutex_);
+        for (auto effect = effects_.begin(); effect != effects_.end();) {
             if (effect->second->finished)
-                effect = m_effects.erase(effect);
+                effect = effects_.erase(effect);
             else
                 ++effect;
         }

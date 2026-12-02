@@ -13,12 +13,12 @@ namespace Star {
 
 String VersionOptionParser::version_string() const {
     return Star::format("Asterbound{}{} v{} for v{} ({}) Source ID: {}",
-                        m_version_name.empty() ? "" : " ", m_version_name, product_version,
+                        versionName_.empty() ? "" : " ", versionName_, product_version,
                         base_game_version, target_architecture, source_identifier);
 }
 
 void VersionOptionParser::set_version_name(String name) {
-    m_version_name = std::move(name);
+    versionName_ = std::move(name);
 }
 
 std::expected<VersionOptionParser, StarException> VersionOptionParser::create() {
@@ -42,22 +42,22 @@ VersionOptionParser::parse_or_die(std::span<String const> arguments) const {
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     auto& [options, errors] = *parsed;
-    bool const show_version = options.switches.contains("version");
-    bool const show_help = options.switches.contains("help");
+    bool const showVersion = options.switches.contains("version");
+    bool const showHelp = options.switches.contains("help");
 
-    if (show_version) {
+    if (showVersion) {
         auto written = Star::print("{}\n", version_string());
         if (!written)
             std::exit(1);
     }
 
-    if (show_help) {
+    if (showHelp) {
         auto written = print_help(*stdout);
         if (!written)
             std::exit(1);
     }
 
-    if (show_version || show_help)
+    if (showVersion || showHelp)
         std::exit(0);
 
     if (!errors.empty()) {

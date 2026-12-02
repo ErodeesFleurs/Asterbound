@@ -44,25 +44,25 @@ concept light_traits =
 class LightParameters {
 public:
     [[nodiscard]] static std::expected<LightParameters, StarException>
-    create(std::int64_t passes, float spread_air, float spread_obstacle, float point_air,
-           float point_obstacle, float boost, bool additive);
+    create(std::int64_t passes, float spreadAir, float spreadObstacle, float pointAir,
+           float pointObstacle, float boost, bool additive);
 private:
     template <light_traits>
     friend class CellularLightArray;
     LightParameters() = default;
-    unsigned spread_passes = 0;
-    float spread_max_air = 1.0f;
-    float spread_max_obstacle = 1.0f;
-    float point_max_air = 1.0f;
-    float point_max_obstacle = 1.0f;
-    float spread_drop_air = 1.0f;
-    float spread_drop_obstacle = 1.0f;
-    float spread_drop_air_diag = std::numbers::sqrt2;
-    float spread_drop_obstacle_diag = std::numbers::sqrt2;
-    float point_obstacle_boost = 0.0f;
-    bool point_additive = false;
-    std::size_t spread_border = 1;
-    std::size_t border = 1;
+    unsigned spreadPasses_ = 0;
+    float spreadMaxAir_ = 1.0f;
+    float spreadMaxObstacle_ = 1.0f;
+    float pointMaxAir_ = 1.0f;
+    float pointMaxObstacle_ = 1.0f;
+    float spreadDropAir_ = 1.0f;
+    float spreadDropObstacle_ = 1.0f;
+    float spreadDropAirDiag_ = std::numbers::sqrt2;
+    float spreadDropObstacleDiag_ = std::numbers::sqrt2;
+    float pointObstacleBoost_ = 0.0f;
+    bool pointAdditive_ = false;
+    std::size_t spreadBorder_ = 1;
+    std::size_t border_ = 1;
 };
 
 template <light_traits LightTraits>
@@ -88,19 +88,19 @@ public:
         Vec2F position;
         LightValue value;
         float beam;
-        float beam_angle;
-        float beam_ambience;
-        bool as_spread;
+        float beamAngle;
+        float beamAmbience;
+        bool asSpread;
     };
 
     void set_parameters(LightParameters const& parameters) {
-        m_parameters = parameters;
+        parameters_ = parameters;
     }
 
     // The border around the target lighting array where initial lighting / light
     // source data is required.  Based on parameters.
     std::size_t border_cells() const {
-        return m_parameters.border;
+        return parameters_.border_;
     }
 
     // Retain capacity across shape changes. A rejected size leaves the current frame intact.
@@ -109,8 +109,8 @@ public:
     // Position is in index space, spread lights will have no effect if they are
     // outside of the array.  Integer points are assumed to be on the corners of
     // the grid (not the center)
-    void add_spread_light(SpreadLight const& spread_light);
-    void add_point_light(PointLight const& point_light);
+    void add_spread_light(SpreadLight const& spreadLight);
+    void add_point_light(PointLight const& pointLight);
 
     // Directly set the lighting values for this position.
     void set_light(std::size_t x, std::size_t y, LightValue const& light);
@@ -131,27 +131,27 @@ public:
 
     // Calculate within the half-open rectangle clipped to the grid. Supply
     // initial light and obstacle data for its ambient border as well.
-    void calculate(std::size_t x_min, std::size_t y_min, std::size_t x_max, std::size_t y_max);
+    void calculate(std::size_t xMin, std::size_t yMin, std::size_t xMax, std::size_t yMax);
 private:
     // Set 4 points based on interpolated light position and free space
     // attenuation.
-    void set_spread_lighting_points();
+    void set_spread_lighting_points_();
 
     // Spreads light out in an octagonal based cellular automata
-    void calculate_light_spread(std::size_t xmin, std::size_t ymin, std::size_t xmax,
-                                std::size_t ymax);
+    void calculate_light_spread_(std::size_t xMin, std::size_t yMin, std::size_t xMax,
+                                 std::size_t yMax);
 
     // Loops through each light and adds light strength based on distance and
     // obstacle attenuation.  Calculates within the given sub-rect
-    void calculate_point_lighting(std::size_t xmin, std::size_t ymin, std::size_t xmax,
-                                  std::size_t ymax);
+    void calculate_point_lighting_(std::size_t xMin, std::size_t yMin, std::size_t xMax,
+                                   std::size_t yMax);
 
-    std::size_t m_width = 0;
-    std::size_t m_height = 0;
-    std::vector<Cell> m_cells;
-    List<SpreadLight> m_spread_lights;
-    List<PointLight> m_point_lights;
-    LightParameters m_parameters;
+    std::size_t width_ = 0;
+    std::size_t height_ = 0;
+    std::vector<Cell> cells_;
+    List<SpreadLight> spreadLights_;
+    List<PointLight> pointLights_;
+    LightParameters parameters_;
 };
 
 using ColoredCellularLightArray = CellularLightArray<ColoredLightTraits>;
@@ -163,9 +163,9 @@ inline Vec3F ColoredLightTraits::subtract(Vec3F c, float drop) {
         return c;
 
     for (std::size_t i = 0; i < 3; ++i) {
-        float pdrop = (drop * c[i]) / max;
-        if (c[i] > pdrop)
-            c[i] -= pdrop;
+        float proportionalDrop = (drop * c[i]) / max;
+        if (c[i] > proportionalDrop)
+            c[i] -= proportionalDrop;
         else
             c[i] = 0;
     }
@@ -173,42 +173,42 @@ inline Vec3F ColoredLightTraits::subtract(Vec3F c, float drop) {
 }
 
 inline std::expected<LightParameters, StarException>
-LightParameters::create(std::int64_t passes, float spread_air, float spread_obstacle,
-                        float point_air, float point_obstacle, float boost, bool additive) {
+LightParameters::create(std::int64_t passes, float spreadAir, float spreadObstacle, float pointAir,
+                        float pointObstacle, float boost, bool additive) {
     if (!std::in_range<unsigned>(passes))
         return std::unexpected(
             StarException("Light spread passes must be representable as unsigned"));
-    auto finite = classify_finite(spread_air, spread_obstacle, point_air, point_obstacle, boost);
-    if (!std::ranges::all_of(finite, std::identity{}) || spread_air <= 0 || spread_obstacle <= 0 ||
-        point_air <= 0 || point_obstacle <= 0 || boost < 0)
+    auto finite = classify_finite(spreadAir, spreadObstacle, pointAir, pointObstacle, boost);
+    if (!std::ranges::all_of(finite, std::identity{}) || spreadAir <= 0 || spreadObstacle <= 0 ||
+        pointAir <= 0 || pointObstacle <= 0 || boost < 0)
         return std::unexpected(StarException(
             "Lighting requires finite positive distances and a finite nonnegative obstacle boost"));
 
-    double border = std::ceil(static_cast<double>(std::max(spread_air, point_air)));
+    double border = std::ceil(static_cast<double>(std::max(spreadAir, pointAir)));
     if (border > std::numeric_limits<int>::max())
         return std::unexpected(StarException("Light border exceeds the coordinate range"));
 
     LightParameters result;
-    result.spread_passes = static_cast<unsigned>(passes);
-    result.spread_max_air = spread_air;
-    result.spread_max_obstacle = spread_obstacle;
-    result.point_max_air = point_air;
-    result.point_max_obstacle = point_obstacle;
-    result.spread_drop_air = 1.0f / spread_air;
-    result.spread_drop_obstacle = 1.0f / spread_obstacle;
-    result.spread_drop_air_diag = result.spread_drop_air * std::numbers::sqrt2;
-    result.spread_drop_obstacle_diag = result.spread_drop_obstacle * std::numbers::sqrt2;
-    float point_drop_air = 1.0f / point_air;
-    float point_drop_obstacle = 1.0f / point_obstacle;
-    if (!std::ranges::all_of(classify_finite(result.spread_drop_air_diag,
-                                             result.spread_drop_obstacle_diag, point_drop_air,
-                                             point_drop_obstacle),
+    result.spreadPasses_ = static_cast<unsigned>(passes);
+    result.spreadMaxAir_ = spreadAir;
+    result.spreadMaxObstacle_ = spreadObstacle;
+    result.pointMaxAir_ = pointAir;
+    result.pointMaxObstacle_ = pointObstacle;
+    result.spreadDropAir_ = 1.0f / spreadAir;
+    result.spreadDropObstacle_ = 1.0f / spreadObstacle;
+    result.spreadDropAirDiag_ = result.spreadDropAir_ * std::numbers::sqrt2;
+    result.spreadDropObstacleDiag_ = result.spreadDropObstacle_ * std::numbers::sqrt2;
+    float pointDropAir = 1.0f / pointAir;
+    float pointDropObstacle = 1.0f / pointObstacle;
+    if (!std::ranges::all_of(classify_finite(result.spreadDropAirDiag_,
+                                             result.spreadDropObstacleDiag_, pointDropAir,
+                                             pointDropObstacle),
                              std::identity{}))
         return std::unexpected(StarException("Light attenuation exceeds the floating-point range"));
-    result.point_obstacle_boost = boost;
-    result.point_additive = additive;
-    result.spread_border = static_cast<std::size_t>(std::ceil(spread_air));
-    result.border = static_cast<std::size_t>(border);
+    result.pointObstacleBoost_ = boost;
+    result.pointAdditive_ = additive;
+    result.spreadBorder_ = static_cast<std::size_t>(std::ceil(spreadAir));
+    result.border_ = static_cast<std::size_t>(border);
     return result;
 }
 
@@ -216,31 +216,31 @@ template <light_traits LightTraits>
 std::expected<void, StarException> CellularLightArray<LightTraits>::begin(std::size_t width,
                                                                           std::size_t height) {
     if (!width || !height || !std::in_range<int>(width) || !std::in_range<int>(height) ||
-        width > m_cells.max_size() / height)
+        width > cells_.max_size() / height)
         return std::unexpected(StarException("Invalid cellular lighting dimensions"));
 
-    m_cells.assign(width * height, Cell{});
-    m_width = width;
-    m_height = height;
-    m_spread_lights.clear();
-    m_point_lights.clear();
+    cells_.assign(width * height, Cell{});
+    width_ = width;
+    height_ = height;
+    spreadLights_.clear();
+    pointLights_.clear();
     return {};
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::add_spread_light(SpreadLight const& spread_light) {
-    m_spread_lights.push_back(spread_light);
+void CellularLightArray<LightTraits>::add_spread_light(SpreadLight const& spreadLight) {
+    spreadLights_.push_back(spreadLight);
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::add_point_light(PointLight const& point_light) {
-    m_point_lights.push_back(point_light);
+void CellularLightArray<LightTraits>::add_point_light(PointLight const& pointLight) {
+    pointLights_.push_back(pointLight);
 }
 
 template <light_traits LightTraits>
 void CellularLightArray<LightTraits>::set_light(std::size_t x, std::size_t y,
-                                                LightValue const& light_value) {
-    cell(x, y).light = light_value;
+                                                LightValue const& lightValue) {
+    cell(x, y).light = lightValue;
 }
 
 template <light_traits LightTraits>
@@ -261,117 +261,117 @@ bool CellularLightArray<LightTraits>::get_obstacle(std::size_t x, std::size_t y)
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) const -> Cell const& {
     if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((x < m_width && y < m_height));
+        Star::star_assert_failed((x < width_ && y < height_));
     }
-    return m_cells[x * m_height + y];
+    return cells_[x * height_ + y];
 }
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell(std::size_t x, std::size_t y) -> Cell& {
     if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((x < m_width && y < m_height));
+        Star::star_assert_failed((x < width_ && y < height_));
     }
-    return m_cells[x * m_height + y];
+    return cells_[x * height_ + y];
 }
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell_at_index(std::size_t index) const -> Cell const& {
     if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((index < m_width * m_height));
+        Star::star_assert_failed((index < width_ * height_));
     }
-    return m_cells[index];
+    return cells_[index];
 }
 
 template <light_traits LightTraits>
 auto CellularLightArray<LightTraits>::cell_at_index(std::size_t index) -> Cell& {
     if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((index < m_width * m_height));
+        Star::star_assert_failed((index < width_ * height_));
     }
-    return m_cells[index];
+    return cells_[index];
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::calculate(std::size_t x_min, std::size_t y_min,
-                                                std::size_t x_max, std::size_t y_max) {
-    x_max = std::min(x_max, m_width);
-    y_max = std::min(y_max, m_height);
-    if (m_cells.empty() || x_min >= x_max || y_min >= y_max)
+void CellularLightArray<LightTraits>::calculate(std::size_t xMin, std::size_t yMin,
+                                                std::size_t xMax, std::size_t yMax) {
+    xMax = std::min(xMax, width_);
+    yMax = std::min(yMax, height_);
+    if (cells_.empty() || xMin >= xMax || yMin >= yMax)
         return;
-    set_spread_lighting_points();
-    calculate_light_spread(x_min, y_min, x_max, y_max);
-    calculate_point_lighting(x_min, y_min, x_max, y_max);
+    set_spread_lighting_points_();
+    calculate_light_spread_(xMin, yMin, xMax, yMax);
+    calculate_point_lighting_(xMin, yMin, xMax, yMax);
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::set_spread_lighting_points() {
-    for (SpreadLight const& light : m_spread_lights) {
+void CellularLightArray<LightTraits>::set_spread_lighting_points_() {
+    for (SpreadLight const& light : spreadLights_) {
         // Retain the original float subtraction/floor near half-cell boundaries.
         // Check the bounded footprint before converting to int (including remote sources).
         auto const& position = light.position;
         auto finite = classify_finite(position[0], position[1]);
         if (!finite[0] || !finite[1])
             continue;
-        float base_x = std::floor(position[0] - 0.5f);
-        float base_y = std::floor(position[1] - 0.5f);
-        if (base_x < -1 || base_y < -1 || static_cast<double>(base_x) >= m_width ||
-            static_cast<double>(base_y) >= m_height)
+        float baseX = std::floor(position[0] - 0.5f);
+        float baseY = std::floor(position[1] - 0.5f);
+        if (baseX < -1 || baseY < -1 || static_cast<double>(baseX) >= width_ ||
+            static_cast<double>(baseY) >= height_)
             continue;
-        int min_x = static_cast<int>(base_x);
-        int min_y = static_cast<int>(base_y);
-        float xdist = position[0] - min_x - 0.5f;
-        float ydist = position[1] - min_y - 0.5f;
-        int nearest_x = static_cast<int>(std::floor(position[0]));
-        int nearest_y = static_cast<int>(std::floor(position[1]));
+        int minX = static_cast<int>(baseX);
+        int minY = static_cast<int>(baseY);
+        float xDist = position[0] - minX - 0.5f;
+        float yDist = position[1] - minY - 0.5f;
+        int nearestX = static_cast<int>(std::floor(position[0]));
+        int nearestY = static_cast<int>(std::floor(position[1]));
         auto inside = [&](int x, int y) {
-            return static_cast<unsigned>(x) < m_width && static_cast<unsigned>(y) < m_height;
+            return static_cast<unsigned>(x) < width_ && static_cast<unsigned>(y) < height_;
         };
-        float attenuation = inside(nearest_x, nearest_y) && get_obstacle(nearest_x, nearest_y)
-                                ? m_parameters.spread_drop_obstacle
-                                : m_parameters.spread_drop_air;
-        auto seed = [&](int x, int y, float xweight, float yweight) {
+        float attenuation = inside(nearestX, nearestY) && get_obstacle(nearestX, nearestY)
+                                ? parameters_.spreadDropObstacle_
+                                : parameters_.spreadDropAir_;
+        auto seed = [&](int x, int y, float xWeight, float yWeight) {
             if (inside(x, y)) {
                 auto& dest = cell(x, y).light;
                 dest = LightTraits::max(dest, LightTraits::subtract(light.value,
-                                                                    attenuation * (2.0f - xweight -
-                                                                                   yweight)));
+                                                                    attenuation * (2.0f - xWeight -
+                                                                                   yWeight)));
             }
         };
-        seed(min_x, min_y, 1.0f - xdist, 1.0f - ydist);
-        seed(min_x, min_y + 1, 1.0f - xdist, ydist);
-        seed(min_x + 1, min_y, xdist, 1.0f - ydist);
-        seed(min_x + 1, min_y + 1, xdist, ydist);
+        seed(minX, minY, 1.0f - xDist, 1.0f - yDist);
+        seed(minX, minY + 1, 1.0f - xDist, yDist);
+        seed(minX + 1, minY, xDist, 1.0f - yDist);
+        seed(minX + 1, minY + 1, xDist, yDist);
     }
 }
 
 template <light_traits LightTraits>
-void CellularLightArray<LightTraits>::calculate_light_spread(std::size_t x_min, std::size_t y_min,
-                                                             std::size_t x_max, std::size_t y_max) {
-    if (!m_parameters.spread_passes)
+void CellularLightArray<LightTraits>::calculate_light_spread_(std::size_t xMin, std::size_t yMin,
+                                                              std::size_t xMax, std::size_t yMax) {
+    if (!parameters_.spreadPasses_)
         return;
-    auto border = m_parameters.spread_border;
-    x_min -= std::min(x_min, border);
-    y_min -= std::min(y_min, border);
-    x_max += std::min(m_width - x_max, border);
-    y_max += std::min(m_height - y_max, border);
-    if (x_max - x_min < 3 || y_max - y_min < 3)
+    auto border = parameters_.spreadBorder_;
+    xMin -= std::min(xMin, border);
+    yMin -= std::min(yMin, border);
+    xMax += std::min(width_ - xMax, border);
+    yMax += std::min(height_ - yMax, border);
+    if (xMax - xMin < 3 || yMax - yMin < 3)
         return;
 
-    float air = m_parameters.spread_drop_air;
-    float obstacle = m_parameters.spread_drop_obstacle;
-    float air_diag = m_parameters.spread_drop_air_diag;
-    float obstacle_diag = m_parameters.spread_drop_obstacle_diag;
-    auto propagate = [=](Cell const& source, Cell& straight_a, Cell& straight_b, Cell& diagonal_a,
-                         Cell& diagonal_b) {
-        float straight_drop = source.obstacle ? obstacle : air;
-        float diagonal_drop = source.obstacle ? obstacle_diag : air_diag;
+    float air = parameters_.spreadDropAir_;
+    float obstacle = parameters_.spreadDropObstacle_;
+    float airDiag = parameters_.spreadDropAirDiag_;
+    float obstacleDiag = parameters_.spreadDropObstacleDiag_;
+    auto propagate = [=](Cell const& source, Cell& straightA, Cell& straightB, Cell& diagonalA,
+                         Cell& diagonalB) {
+        float straightDrop = source.obstacle ? obstacle : air;
+        float diagonalDrop = source.obstacle ? obstacleDiag : airDiag;
         auto combine = [&](LightValue const& straight, LightValue const& diagonal) {
-            straight_a.light = LightTraits::max(straight, straight_a.light);
-            straight_b.light = LightTraits::max(straight, straight_b.light);
-            diagonal_a.light = LightTraits::max(diagonal, diagonal_a.light);
-            diagonal_b.light = LightTraits::max(diagonal, diagonal_b.light);
+            straightA.light = LightTraits::max(straight, straightA.light);
+            straightB.light = LightTraits::max(straight, straightB.light);
+            diagonalA.light = LightTraits::max(diagonal, diagonalA.light);
+            diagonalB.light = LightTraits::max(diagonal, diagonalB.light);
         };
         if constexpr (std::same_as<LightTraits, ScalarLightTraits>) {
-            combine(source.light - straight_drop, source.light - diagonal_drop);
+            combine(source.light - straightDrop, source.light - diagonalDrop);
         } else {
             auto const& color = source.light;
             float peak = std::max(color[0], std::max(color[1], color[2]));
@@ -384,17 +384,17 @@ void CellularLightArray<LightTraits>::calculate_light_spread(std::size_t x_min, 
                 return Vec3F(color[0] - color[0] * drop, color[1] - color[1] * drop,
                              color[2] - color[2] * drop);
             };
-            combine(candidate(straight_drop), candidate(diagonal_drop));
+            combine(candidate(straightDrop), candidate(diagonalDrop));
         }
     };
 
     // The clipped rectangle has an interior and its one-cell halo. Slice
     // columns once, rather than checking five full-grid offsets at every cell.
-    auto height = y_max - y_min;
+    auto height = yMax - yMin;
     auto column = [&](std::size_t x) {
-        return std::span{m_cells}.subspan(x * m_height + y_min, height);
+        return std::span{cells_}.subspan(x * height_ + yMin, height);
     };
-    auto sweep_column = [&]<bool reverse>(std::size_t x) {
+    auto sweepColumn = [&]<bool reverse>(std::size_t x) {
         auto source = column(x);
         auto target = column(reverse ? x - 1 : x + 1);
         auto spread = [&](std::size_t y) {
@@ -410,11 +410,11 @@ void CellularLightArray<LightTraits>::calculate_light_spread(std::size_t x_min, 
                 spread(y);
         }
     };
-    for (unsigned p = 0; p < m_parameters.spread_passes; ++p) {
-        for (std::size_t x = x_min + 1; x < x_max - 1; ++x)
-            sweep_column.template operator()<false>(x);
-        for (std::size_t x = x_max - 2; x > x_min; --x)
-            sweep_column.template operator()<true>(x);
+    for (unsigned p = 0; p < parameters_.spreadPasses_; ++p) {
+        for (std::size_t x = xMin + 1; x < xMax - 1; ++x)
+            sweepColumn.template operator()<false>(x);
+        for (std::size_t x = xMax - 2; x > xMin; --x)
+            sweepColumn.template operator()<true>(x);
     }
 }
 

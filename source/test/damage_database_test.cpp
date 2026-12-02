@@ -59,8 +59,8 @@ damage_assets(GameTest& fixture, Logger& logger, String const& directory,
             return std::unexpected(std::move(written.error()));
     }
     Assets::Settings settings{};
-    settings.worker_pool_size = 1;
-    settings.asset_time_to_live = 10;
+    settings.workerPoolSize = 1;
+    settings.assetTimeToLive = 10;
     return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
                           {directory});
 }

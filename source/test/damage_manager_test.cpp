@@ -420,7 +420,7 @@ struct FeedbackFixture {
 
         auto settings = fixture.rootSettings();
         settings.assetSources.push_back(overlay);
-        settings.assetsSettings.missing_audio.reset();
+        settings.assetsSettings.missingAudio.reset();
         settings.storageDirectory = File::relative_to(directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};

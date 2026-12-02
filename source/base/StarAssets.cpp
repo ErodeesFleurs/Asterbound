@@ -55,18 +55,18 @@ namespace {
 // enter another service. Keep the task chain on the stack, not the heap.
 struct LoadEpochScope {
     using Link = std::optional<std::reference_wrapper<LoadEpochScope const>>;
-    static inline constinit thread_local Link active;
+    static inline constinit thread_local Link gActive;
 
     LoadEpochScope(Assets const& owner, std::uint64_t epoch)
         : service(owner),
           epoch(epoch),
-          previous(active) {
-        active.emplace(std::cref(*this));
+          previous(gActive) {
+        gActive.emplace(std::cref(*this));
     }
     LoadEpochScope(LoadEpochScope const&) = delete;
     LoadEpochScope& operator=(LoadEpochScope const&) = delete;
     ~LoadEpochScope() {
-        active = previous;
+        gActive = previous;
     }
 
     Assets const& service;
@@ -79,11 +79,11 @@ std::unexpected<StarException> superseded_load() {
 }
 }  // namespace
 
-std::uint64_t Assets::current_load_epoch() const {
-    for (auto scope = LoadEpochScope::active; scope; scope = scope->get().previous)
+std::uint64_t Assets::current_load_epoch_() const {
+    for (auto scope = LoadEpochScope::gActive; scope; scope = scope->get().previous)
         if (std::addressof(scope->get().service) == this)
             return scope->get().epoch;
-    return m_load_epoch;
+    return loadEpoch_;
 }
 
 template <typename T>
@@ -94,20 +94,20 @@ concept cached_asset_data =
 
 template <cached_asset_data T>
 static std::optional<std::reference_wrapper<T>> cached_data_ref(Assets::AssetData& data) noexcept {
-    if (data.type != T::kind)
+    if (data.type != T::KIND)
         return std::nullopt;
     return std::ref(static_cast<T&>(data));
 }
 
 // An empty diagnostic means the base path is valid.
-static std::optional<std::string_view> validate_base_path(std::string_view const& base_path) {
-    if (base_path.empty() || base_path[0] != '/')
+static std::optional<std::string_view> validate_base_path(std::string_view const& basePath) {
+    if (basePath.empty() || basePath[0] != '/')
         return "Path '<path>' must be absolute";
 
     bool first = true;
     bool slashed = true;
     bool dotted = false;
-    for (auto c : base_path) {
+    for (auto c : basePath) {
         if (c == '/') {
             if (!first) {
                 if (slashed)
@@ -138,7 +138,7 @@ static std::optional<std::string_view> validate_base_path(std::string_view const
 }
 
 [[nodiscard]] static std::expected<void, StarException>
-validate_path(AssetPath const& components, bool can_contain_sub_path, bool can_contain_directives) {
+validate_path(AssetPath const& components, bool canContainSubPath, bool canContainDirectives) {
     if (auto error = validate_base_path(components.base_path.utf8())) {
         std::array<std::pair<std::string_view, std::string_view>, 1> tags{
             {{"path", components.base_path.utf8()}}};
@@ -147,10 +147,10 @@ validate_path(AssetPath const& components, bool can_contain_sub_path, bool can_c
             return std::unexpected(std::move(text.error()));
         return std::unexpected(AssetException(std::move(*text)));
     }
-    if (!can_contain_sub_path && components.sub_path)
+    if (!canContainSubPath && components.sub_path)
         return std::unexpected(
             AssetException::format("Path '{}' cannot contain sub-path", components));
-    if (!can_contain_directives && !components.directives.empty())
+    if (!canContainDirectives && !components.directives.empty())
         return std::unexpected(
             AssetException::format("Path '{}' cannot contain directives", components));
     return {};
@@ -187,9 +187,9 @@ read_patch(AssetSource& source, String const& path, Logger& logger) {
 
 std::string
 Assets::source_diagnostic(AssetSource const& source,
-                          std::optional<std::reference_wrapper<String const>> source_path) {
-    auto result = source_path ? Star::format("asset source '{}'", source_path->get())
-                              : std::string("unregistered asset source");
+                          std::optional<std::reference_wrapper<String const>> sourcePath) {
+    auto result = sourcePath ? Star::format("asset source '{}'", sourcePath->get())
+                             : std::string("unregistered asset source");
     auto const& metadata = source.metadata();
     for (String const& key : {String("friendlyName"), String("name")}) {
         if (auto value = metadata.find_ref(key)) {
@@ -205,32 +205,31 @@ Assets::source_diagnostic(AssetSource const& source,
 StarException Assets::with_asset_context(StarException error, String const& path,
                                          std::string_view operation) const {
     auto const& current = *error.diagnostic_summary();
-    bool add_asset = current.asset.empty();
-    bool add_operation = current.operation.empty() && !operation.empty();
-    bool add_provider =
-        current.asset_provider.empty() && (add_asset || current.asset == path.utf8());
-    if (!add_asset && !add_operation && !add_provider)
+    bool addAsset = current.asset.empty();
+    bool addOperation = current.operation.empty() && !operation.empty();
+    bool addProvider = current.asset_provider.empty() && (addAsset || current.asset == path.utf8());
+    if (!addAsset && !addOperation && !addProvider)
         return error;
     std::string provider;
-    if (add_provider) {
+    if (addProvider) {
         auto descriptor = asset_descriptor(path);
         if (descriptor && *descriptor) {
-            auto source_path = asset_source_path((*descriptor)->source);
+            auto sourcePath = asset_source_path((*descriptor)->source);
             provider =
                 source_diagnostic(*(*descriptor)->source,
-                                  source_path ? std::optional<std::reference_wrapper<String const>>(
-                                                    std::cref(*source_path))
-                                              : std::nullopt);
+                                  sourcePath ? std::optional<std::reference_wrapper<String const>>(
+                                                   std::cref(*sourcePath))
+                                             : std::nullopt);
         }
     }
-    if (!add_asset && !add_operation && provider.empty())
+    if (!addAsset && !addOperation && provider.empty())
         return error;
     auto summary = current;
-    if (add_asset)
+    if (addAsset)
         summary.asset = path.utf8();
-    if (add_operation)
+    if (addOperation)
         summary.operation = operation;
-    if (add_asset || !provider.empty()) {
+    if (addAsset || !provider.empty()) {
         auto context = provider.empty()
                            ? Star::format("{} '{}'", operation, path)
                            : Star::format("{} '{}' from {}", operation, path, provider);
@@ -294,36 +293,36 @@ static StarException script_source_failure(StarException error, String const& pa
 }
 
 static StarException
-lua_patch_failure(StarException error, String const& target_path, String const& patch_path,
+lua_patch_failure(StarException error, String const& targetPath, String const& patchPath,
                   AssetSource const& source,
-                  std::optional<std::reference_wrapper<String const>> source_path) {
-    auto provider = Assets::source_diagnostic(source, source_path);
+                  std::optional<std::reference_wrapper<String const>> sourcePath) {
+    auto provider = Assets::source_diagnostic(source, sourcePath);
     auto const& current = *error.diagnostic_summary();
-    auto patch_base_path = AssetPath::remove_sub_path(patch_path);
-    bool change_kind = current.kind != ExceptionSummaryKind::PatchSyntax &&
-                       current.kind != ExceptionSummaryKind::PatchRuntime;
-    bool change_patch = current.patch.empty();
-    bool change_source =
+    auto patchBasePath = AssetPath::remove_sub_path(patchPath);
+    bool changeKind = current.kind != ExceptionSummaryKind::PatchSyntax &&
+                      current.kind != ExceptionSummaryKind::PatchRuntime;
+    bool changePatch = current.patch.empty();
+    bool changeSource =
         std::ranges::none_of(current.locations, [&](ExceptionSummary::Location const& location) {
-            return location.source == patch_base_path.utf8() && location.provider == provider;
+            return location.source == patchBasePath.utf8() && location.provider == provider;
         });
-    if (change_kind || change_patch || change_source) {
+    if (changeKind || changePatch || changeSource) {
         auto summary = current;
-        if (change_kind)
+        if (changeKind)
             summary.kind = current.kind == ExceptionSummaryKind::ScriptSyntax
                                ? ExceptionSummaryKind::PatchSyntax
                                : ExceptionSummaryKind::PatchRuntime;
-        if (change_patch) {
-            summary.asset = target_path.utf8();
-            summary.patch = patch_path.utf8();
+        if (changePatch) {
+            summary.asset = targetPath.utf8();
+            summary.patch = patchPath.utf8();
             summary.patch_provider = provider;
         }
-        if (change_source)
-            add_summary_source(summary, patch_base_path.utf8(), provider);
+        if (changeSource)
+            add_summary_source(summary, patchBasePath.utf8(), provider);
         error = std::move(error).with_summary(std::move(summary));
     }
     return std::move(error).with_context(
-        Star::format("Lua patch provider: target '{}', patch '{}', {}", target_path, patch_path,
+        Star::format("Lua patch provider: target '{}', patch '{}', {}", targetPath, patchPath,
                      provider));
 }
 
@@ -340,21 +339,21 @@ FramesSpecification::get_rect(String const& frame) const {
 }
 
 std::expected<Json, StarException> FramesSpecification::to_json() const {
-    auto alias_json = json_from_map(aliases);
-    if (!alias_json)
-        return std::unexpected(std::move(alias_json.error()));
-    auto frame_json = json_from_map_v(frames, json_from_rectu);
-    if (!frame_json)
-        return std::unexpected(std::move(frame_json.error()));
-    return JsonObject{{"aliases", std::move(*alias_json)},
-                      {"frames", std::move(*frame_json)},
-                      {"file", frames_file}};
+    auto aliasJson = json_from_map(aliases);
+    if (!aliasJson)
+        return std::unexpected(std::move(aliasJson.error()));
+    auto frameJson = json_from_map_v(frames, json_from_rectu);
+    if (!frameJson)
+        return std::unexpected(std::move(frameJson.error()));
+    return JsonObject{{"aliases", std::move(*aliasJson)},
+                      {"frames", std::move(*frameJson)},
+                      {"file", framesFile}};
 }
 
-Assets::Assets(Logger& logger) : m_logger(logger) {}
+Assets::Assets(Logger& logger) : logger_(logger) {}
 
 std::expected<Assets::SourceSelection, StarException>
-Assets::discover_sources(Logger& logger, StringList const& directories, StringList const& manual) {
+Assets::discover_sources_(Logger& logger, StringList const& directories, StringList const& manual) {
     enum class VisitState { Unseen, Visiting, Done };
     struct Candidate {
         String path;
@@ -364,14 +363,14 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
         float priority = 0;
         StringList requirements;
         StringList includes;
-        VisitState visit_state = VisitState::Unseen;
+        VisitState visitState = VisitState::Unseen;
     };
     std::vector<Candidate> candidates;
-    StringMap<std::size_t> named_sources;
+    StringMap<std::size_t> namedSources;
 
-    auto process_entry = [&](String source_path,
-                             bool is_directory) -> std::expected<void, StarException> {
-        auto name = File::base_name(source_path);
+    auto processEntry = [&](String sourcePath,
+                            bool isDirectory) -> std::expected<void, StarException> {
+        auto name = File::base_name(sourcePath);
         auto hidden = name.starts_with(".");
         if (!hidden)
             return std::unexpected(std::move(hidden.error()));
@@ -384,11 +383,11 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
             return logger.info("Root: Skipping hidden '{}' in asset directory", name);
 
         Candidate candidate;
-        candidate.path = std::move(source_path);
-        if (is_directory) {
-            // Walk discarded directories too, but apply path_ignore only when a
+        candidate.path = std::move(sourcePath);
+        if (isDirectory) {
+            // Walk discarded directories too, but apply pathIgnore only when a
             // selected source is installed, as in direct loading.
-            auto scanned = DirectoryAssetSource::scan_source(logger, candidate.path, {});
+            auto scanned = DirectoryAssetSource::scan_source_(logger, candidate.path, {});
             if (!scanned)
                 return std::unexpected(std::move(scanned.error()));
             candidate.prepared = {std::move(*scanned), true};
@@ -452,7 +451,7 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
         }
 
         if (candidate.name) {
-            if (auto found = named_sources.find_ref(*candidate.name)) {
+            if (auto found = namedSources.find_ref(*candidate.name)) {
                 auto& previous = candidates[found->get()];
                 if (previous.priority <= candidate.priority) {
                     auto logged = logger.warn("Root: Overriding duplicate asset source '{}' named "
@@ -467,7 +466,7 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
                                    "previous source '{}' has higher priority",
                                    candidate.path, *candidate.name, previous.priority);
             }
-            named_sources.try_emplace(*candidate.name, candidates.size());
+            namedSources.try_emplace(*candidate.name, candidates.size());
         }
         candidates.push_back(std::move(candidate));
         return {};
@@ -493,24 +492,24 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         entries->sort();
-        for (auto const& [name, is_directory] : *entries) {
-            if (auto processed = process_entry(File::relative_to(directory, name), is_directory);
+        for (auto const& [name, isDirectory] : *entries) {
+            if (auto processed = processEntry(File::relative_to(directory, name), isDirectory);
                 !processed)
                 return std::unexpected(std::move(processed.error()));
         }
     }
     for (auto const& path : manual) {
-        auto is_directory = File::is_directory(path);
-        if (!is_directory)
-            return std::unexpected(std::move(is_directory.error()));
-        if (auto processed = process_entry(path, *is_directory); !processed)
+        auto isDirectory = File::is_directory(path);
+        if (!isDirectory)
+            return std::unexpected(std::move(isDirectory.error()));
+        if (auto processed = processEntry(path, *isDirectory); !processed)
             return std::unexpected(std::move(processed.error()));
     }
 
     // Keep candidate IDs stable for dependency lookup and duplicate replacement.
-    std::vector<std::size_t> priority_order(candidates.size());
-    std::iota(priority_order.begin(), priority_order.end(), std::size_t{0});
-    std::ranges::sort(priority_order, [&](std::size_t left, std::size_t right) {
+    std::vector<std::size_t> priorityOrder(candidates.size());
+    std::iota(priorityOrder.begin(), priorityOrder.end(), std::size_t{0});
+    std::ranges::sort(priorityOrder, [&](std::size_t left, std::size_t right) {
         auto const& a = candidates[left];
         auto const& b = candidates[right];
         if (a.priority != b.priority)
@@ -518,31 +517,31 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
         return (a.name ? *a.name : a.path) < (b.name ? *b.name : b.path);
     });
 
-    std::vector<std::size_t> dependency_order;
-    dependency_order.reserve(candidates.size());
+    std::vector<std::size_t> dependencyOrder;
+    dependencyOrder.reserve(candidates.size());
     auto visit = [&](this auto const& recurse,
                      std::size_t index) -> std::expected<void, StarException> {
         auto& candidate = candidates[index];
-        if (candidate.visit_state == VisitState::Visiting)
+        if (candidate.visitState == VisitState::Visiting)
             return std::unexpected(AssetSourceException("Asset dependencies form a cycle"));
-        if (candidate.visit_state == VisitState::Done)
+        if (candidate.visitState == VisitState::Done)
             return {};
-        candidate.visit_state = VisitState::Visiting;
+        candidate.visitState = VisitState::Visiting;
         for (auto const& name : candidate.includes) {
-            if (auto included = named_sources.find_ref(name)) {
+            if (auto included = namedSources.find_ref(name)) {
                 if (auto visited = recurse(included->get()); !visited)
                     return visited;
             }
         }
         for (auto const& name : candidate.requirements) {
-            auto required = named_sources.find_ref(name);
+            auto required = namedSources.find_ref(name);
             if (!required) {
-                std::string_view source_name =
+                std::string_view sourceName =
                     candidate.name ? std::string_view(candidate.name->utf8()) : "<unnamed>";
                 return std::unexpected(
                     AssetSourceException(Star::format("Asset source '{}' is missing dependency "
                                                       "'{}'{}",
-                                                      source_name, name,
+                                                      sourceName, name,
                                                       name != "base"
                                                           ? ""
                                                           : "\n\nThe base Starbound asset package "
@@ -556,11 +555,11 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
             if (auto visited = recurse(required->get()); !visited)
                 return visited;
         }
-        candidate.visit_state = VisitState::Done;
-        dependency_order.push_back(index);
+        candidate.visitState = VisitState::Done;
+        dependencyOrder.push_back(index);
         return {};
     };
-    for (auto index : priority_order) {
+    for (auto index : priorityOrder) {
         if (auto visited = visit(index); !visited)
             return std::unexpected(std::move(visited.error()));
     }
@@ -568,7 +567,7 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
     SourceSelection sources;
     sources.paths.reserve(candidates.size());
     sources.providers.reserve(candidates.size());
-    for (auto index : dependency_order) {
+    for (auto index : dependencyOrder) {
         auto& source = candidates[index];
         auto path = File::convert_dir_separators(source.path);
         auto logged =
@@ -592,67 +591,67 @@ Assets::discover_sources(Logger& logger, StringList const& directories, StringLi
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
-Assets::create_discovered(Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
+Assets::create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
                           StringList const& directories, StringList const& manual) {
-    auto sources = discover_sources(logger, directories, manual);
+    auto sources = discover_sources_(logger, directories, manual);
     if (!sources)
         return std::unexpected(std::move(sources.error()));
-    return create_with_sources(logger, random, log_map, std::move(settings), std::move(*sources));
+    return create_with_sources_(logger, random, logMap, std::move(settings), std::move(*sources));
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
-Assets::create(Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
-               StringList asset_sources) {
-    return create_with_sources(logger, random, log_map, std::move(settings),
-                               {std::move(asset_sources), {}});
+Assets::create(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
+               StringList assetSources) {
+    return create_with_sources_(logger, random, logMap, std::move(settings),
+                                {std::move(assetSources), {}});
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
-Assets::create_with_sources(Logger& logger, RandomService& random, LogMap& log_map,
-                            Settings settings, SourceSelection sources) {
+Assets::create_with_sources_(Logger& logger, RandomService& random, LogMap& logMap,
+                             Settings settings, SourceSelection sources) {
     auto assets = std::shared_ptr<Assets>(new Assets(logger));
-    auto initialized = assets->initialize(random, log_map, std::move(settings), std::move(sources));
+    auto initialized = assets->initialize_(random, logMap, std::move(settings), std::move(sources));
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return assets;
 }
 
-std::expected<void, StarException> Assets::initialize(RandomService& random, LogMap& log_map,
-                                                      Settings settings, SourceSelection sources) {
-    constexpr std::string_view assets_patch_suffix = ".patch";
-    constexpr std::string_view assets_patch_list_suffix = ".patchlist";
-    constexpr std::string_view assets_lua_patch_suffix = ".patch.lua";
+std::expected<void, StarException> Assets::initialize_(RandomService& random, LogMap& logMap,
+                                                       Settings settings, SourceSelection sources) {
+    constexpr std::string_view ASSETS_PATCH_SUFFIX = ".patch";
+    constexpr std::string_view ASSETS_PATCH_LIST_SUFFIX = ".patchlist";
+    constexpr std::string_view ASSETS_LUA_PATCH_SUFFIX = ".patch.lua";
 
-    auto font_library = FontLibrary::create();
-    if (!font_library)
-        return std::unexpected(std::move(font_library.error()));
-    m_font_library.emplace(std::move(*font_library));
-    m_settings = std::move(settings);
-    m_asset_sources = std::move(sources.paths);
+    auto fontLibrary = FontLibrary::create();
+    if (!fontLibrary)
+        return std::unexpected(std::move(fontLibrary.error()));
+    fontLibrary_.emplace(std::move(*fontLibrary));
+    settings_ = std::move(settings);
+    assetSources_ = std::move(sources.paths);
 
-    auto created_lua_engine = LuaEngine::create();
-    if (!created_lua_engine)
-        return std::unexpected(std::move(created_lua_engine.error()));
-    m_lua_engine = std::move(*created_lua_engine);
-    m_lua_engine->set_image_resolver([this](String const& path) { return image(path); });
-    auto push_global_context =
+    auto createdLuaEngine = LuaEngine::create();
+    if (!createdLuaEngine)
+        return std::unexpected(std::move(createdLuaEngine.error()));
+    luaEngine_ = std::move(*createdLuaEngine);
+    luaEngine_->set_image_resolver([this](String const& path) { return image(path); });
+    auto pushGlobalContext =
         [this](String const& name,
                LuaCallbacks const& callbacks) -> std::expected<void, StarException> {
-        auto table = m_lua_engine->create_table();
+        auto table = luaEngine_->create_table();
         if (!table)
             return std::unexpected(std::move(table.error()));
         for (auto const& p : callbacks.callbacks()) {
-            auto function = m_lua_engine->create_wrapped_function(p.second);
+            auto function = luaEngine_->create_wrapped_function(p.second);
             if (!function)
                 return std::unexpected(std::move(function.error()));
             auto set = table->set(p.first, std::move(*function));
             if (!set)
                 return std::unexpected(std::move(set.error()));
         }
-        return m_lua_engine->set_global(name, std::move(*table));
+        return luaEngine_->set_global(name, std::move(*table));
     };
 
-    auto make_base_asset_callbacks = [this]() -> std::expected<LuaCallbacks, StarException> {
+    auto makeBaseAssetCallbacks = [this]() -> std::expected<LuaCallbacks, StarException> {
         LuaCallbacks callbacks;
         auto registered =
             callbacks.register_callback("byExtension",
@@ -682,28 +681,28 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         registered =
             callbacks
                 .register_callback("sourcePaths",
-                                   [this](LuaEngine& engine, std::optional<bool> with_meta_data)
+                                   [this](LuaEngine& engine, std::optional<bool> withMetadata)
                                        -> std::expected<LuaTable, StarException> {
-                                       auto asset_sources = this->asset_sources();
-                                       auto table = engine.create_table(asset_sources.size(), 0);
+                                       auto assetSources = this->asset_sources();
+                                       auto table = engine.create_table(assetSources.size(), 0);
                                        if (!table)
                                            return std::unexpected(std::move(table.error()));
-                                       if (with_meta_data.value_or(false)) {
-                                           for (auto const& asset_source : asset_sources) {
+                                       if (withMetadata.value_or(false)) {
+                                           for (auto const& assetSource : assetSources) {
                                                auto metadata =
-                                                   this->asset_source_metadata(asset_source);
+                                                   this->asset_source_metadata(assetSource);
                                                if (!metadata)
                                                    return std::unexpected(
                                                        std::move(metadata.error()));
                                                auto set =
-                                                   table->set(asset_source, std::move(*metadata));
+                                                   table->set(assetSource, std::move(*metadata));
                                                if (!set)
                                                    return std::unexpected(std::move(set.error()));
                                            }
                                        } else {
                                            std::size_t i = 0;
-                                           for (auto const& asset_source : asset_sources) {
-                                               auto set = table->set(++i, asset_source);
+                                           for (auto const& assetSource : assetSources) {
+                                               auto set = table->set(++i, assetSource);
                                                if (!set)
                                                    return std::unexpected(std::move(set.error()));
                                            }
@@ -714,14 +713,14 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
             return std::unexpected(std::move(registered.error()));
 
         registered =
-            callbacks
-                .register_callback("sourceMetadata",
-                                   [this](String const& source_path) -> std::optional<JsonObject> {
-                                       if (auto asset_source =
-                                               m_asset_source_paths.find_right_ref(source_path))
-                                           return asset_source->get()->metadata();
-                                       return {};
-                                   });
+            callbacks.register_callback("sourceMetadata",
+                                        [this](
+                                            String const& sourcePath) -> std::optional<JsonObject> {
+                                            if (auto assetSource =
+                                                    assetSourcePaths_.find_right_ref(sourcePath))
+                                                return assetSource->get()->metadata();
+                                            return {};
+                                        });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
@@ -743,15 +742,15 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
 
         registered =
             callbacks.register_callback("bytes",
-                                        [this](String const& path, std::optional<bool> allow_remote)
+                                        [this](String const& path, std::optional<bool> allowRemote)
                                             -> std::expected<String, StarException> {
-                                            auto asset_bytes =
-                                                bytes(path, allow_remote.value_or(false));
-                                            if (!asset_bytes)
+                                            auto assetBytes =
+                                                bytes(path, allowRemote.value_or(false));
+                                            if (!assetBytes)
                                                 return std::unexpected(
-                                                    std::move(asset_bytes.error()));
-                                            return String(std::string_view((*asset_bytes)->begin(),
-                                                                           (*asset_bytes)->end()));
+                                                    std::move(assetBytes.error()));
+                                            return String(std::string_view((*assetBytes)->begin(),
+                                                                           (*assetBytes)->end()));
                                         });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
@@ -759,15 +758,14 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         registered =
             callbacks
                 .register_callback("sourceBytes",
-                                   [this](String const& source_path, String const& path)
+                                   [this](String const& sourcePath, String const& path)
                                        -> std::expected<String, StarException> {
-                                       auto source =
-                                           m_asset_source_paths.find_right_ref(source_path);
+                                       auto source = assetSourcePaths_.find_right_ref(sourcePath);
                                        if (!source)
                                            return std::unexpected(
                                                AssetException::format("Cannot read asset '{}' from "
                                                                       "unknown asset source '{}'",
-                                                                      path, source_path));
+                                                                      path, sourcePath));
                                        // DirectoryAssetSource::read also accepts unindexed filesystem-relative paths.
                                        // Only expose paths actually enumerated by this provider, including shadowed assets.
                                        if (!source->get()->contains(path))
@@ -776,12 +774,11 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                                                    format("Asset '{}' is not indexed in {}", path,
                                                           source_diagnostic(*source->get(),
                                                                             std::cref(
-                                                                                source_path))));
+                                                                                sourcePath))));
                                        auto data = source->get()->read(path);
                                        if (!data) {
-                                           auto provider =
-                                               source_diagnostic(*source->get(),
-                                                                 std::cref(source_path));
+                                           auto provider = source_diagnostic(*source->get(),
+                                                                             std::cref(sourcePath));
                                            auto error =
                                                std::move(data.error())
                                                    .with_context(
@@ -804,13 +801,13 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
             callbacks.register_callback("image",
                                         [this](String const& path)
                                             -> std::expected<Image, StarException> {
-                                            auto asset_image = image(path);
-                                            if (!asset_image)
+                                            auto assetImage = image(path);
+                                            if (!assetImage)
                                                 return std::unexpected(
-                                                    std::move(asset_image.error()));
-                                            if ((*asset_image)->bytes_per_pixel() == 3)
-                                                return (*asset_image)->convert(PixelFormat::RGBA32);
-                                            return **asset_image;
+                                                    std::move(assetImage.error()));
+                                            if ((*assetImage)->bytes_per_pixel() == 3)
+                                                return (*assetImage)->convert(PixelFormat::RGBA32);
+                                            return **assetImage;
                                         });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
@@ -841,18 +838,18 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         return callbacks;
     };
 
-    auto utility_callbacks = LuaBindings::make_utility_callbacks(random, m_logger, log_map);
-    if (!utility_callbacks)
-        return std::unexpected(std::move(utility_callbacks.error()));
-    auto pushed_utility = push_global_context("sb", *utility_callbacks);
-    if (!pushed_utility)
-        return std::unexpected(std::move(pushed_utility.error()));
-    auto base_callbacks = make_base_asset_callbacks();
-    if (!base_callbacks)
-        return std::unexpected(std::move(base_callbacks.error()));
-    auto pushed_assets = push_global_context("assets", *base_callbacks);
-    if (!pushed_assets)
-        return std::unexpected(std::move(pushed_assets.error()));
+    auto utilityCallbacks = LuaBindings::make_utility_callbacks(random, logger_, logMap);
+    if (!utilityCallbacks)
+        return std::unexpected(std::move(utilityCallbacks.error()));
+    auto pushedUtility = pushGlobalContext("sb", *utilityCallbacks);
+    if (!pushedUtility)
+        return std::unexpected(std::move(pushedUtility.error()));
+    auto baseCallbacks = makeBaseAssetCallbacks();
+    if (!baseCallbacks)
+        return std::unexpected(std::move(baseCallbacks.error()));
+    auto pushedAssets = pushGlobalContext("assets", *baseCallbacks);
+    if (!pushedAssets)
+        return std::unexpected(std::move(pushedAssets.error()));
 
     struct LoadScriptReference {
         std::shared_ptr<AssetSource> source;
@@ -870,152 +867,152 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         bool active = true;
     };
     // Callbacks retain their state even if a script retains a function past its group.
-    auto load_script_state = std::make_shared<LoadScriptState>();
+    auto loadScriptState = std::make_shared<LoadScriptState>();
 
-    auto decorate_lua_context =
+    auto decorateLuaContext =
         [&](LuaContext& context,
-            std::shared_ptr<MemoryAssetSource> new_files) -> std::expected<void, StarException> {
-        if (!new_files)
+            std::shared_ptr<MemoryAssetSource> newFiles) -> std::expected<void, StarException> {
+        if (!newFiles)
             return {};
         // Re-add the assets callbacks with the load-script mutation functions.
         auto removed = context.remove("assets");
         if (!removed)
             return std::unexpected(std::move(removed.error()));
-        auto callbacks = make_base_asset_callbacks();
+        auto callbacks = makeBaseAssetCallbacks();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         // A staged file is invisible until its group finishes, except when it has
         // already been attached as a patch to an indexed descriptor.
-        auto set_staged_file =
-            [this, new_files]<typename T>(String const& path,
-                                          T&& contents) -> std::expected<void, StarException>
+        auto setStagedFile =
+            [this, newFiles]<typename T>(String const& path,
+                                         T&& contents) -> std::expected<void, StarException>
         requires(std::same_as<std::remove_cvref_t<T>, Image> ||
                  std::same_as<std::remove_cvref_t<T>, ByteArray>)
         {
-            if (new_files->contains(path)) {
+            if (newFiles->contains(path)) {
                 bool changed = false;
-                for (auto const& [image, file] : m_frame_files_by_image) {
+                for (auto const& [image, file] : frameFilesByImage_) {
                     if (file.shareable || file.path.empty())
                         continue;
                     auto key = CaseInsensitiveStringView::create(file.path);
                     if (!key)
                         return std::unexpected(std::move(key.error()));
-                    auto descriptor = m_files.find_ref(*key);
+                    auto descriptor = files_.find_ref(*key);
                     if (descriptor &&
-                        std::ranges::any_of(descriptor->get().patch_sources,
+                        std::ranges::any_of(descriptor->get().patchSources,
                                             [&](std::pair<String,
                                                           std::shared_ptr<AssetSource>> const&
                                                     patch) {
-                                                return patch.second == new_files &&
+                                                return patch.second == newFiles &&
                                                        patch.first == path;
                                             })) {
-                        m_patched_frames_by_image.remove(image);
+                        patchedFramesByImage_.remove(image);
                         changed = true;
                     }
                 }
                 if (changed) {
-                    m_assets_cache.clear();
-                    m_asset_errors.clear();
+                    assetsCache_.clear();
+                    assetErrors_.clear();
                 }
             }
-            new_files->set(path, std::forward<T>(contents));
+            newFiles->set(path, std::forward<T>(contents));
             return {};
         };
         auto registered =
             callbacks->register_callback("add",
-                                         [set_staged_file](LuaEngine& engine, String const& path,
-                                                           LuaValue const& data)
+                                         [setStagedFile](LuaEngine& engine, String const& path,
+                                                         LuaValue const& data)
                                              -> std::expected<void, StarException> {
                                              auto str = engine.lua_maybe_to<String>(data);
                                              if (!str)
                                                  return std::unexpected(std::move(str.error()));
                                              if (*str)
-                                                 return set_staged_file(path, (*str)->utf8_bytes());
+                                                 return setStagedFile(path, (*str)->utf8_bytes());
                                              auto image = engine.lua_maybe_to<Image>(data);
                                              if (!image)
                                                  return std::unexpected(std::move(image.error()));
                                              if (*image)
-                                                 return set_staged_file(path, std::move(**image));
+                                                 return setStagedFile(path, std::move(**image));
                                              auto json = engine.lua_to<Json>(data);
                                              if (!json)
                                                  return std::unexpected(std::move(json.error()));
                                              auto text = json->repr();
                                              if (!text)
                                                  return std::unexpected(std::move(text.error()));
-                                             return set_staged_file(path, text->utf8_bytes());
+                                             return setStagedFile(path, text->utf8_bytes());
                                          });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
         registered = callbacks->register_callback(
             "patch",
-            [this, new_files, set_staged_file](String const& path, String const& patch_path)
+            [this, newFiles, setStagedFile](String const& path, String const& patchPath)
                 -> std::expected<bool, StarException> {
-                if (new_files->contains(path)) {
-                    auto image = new_files->image(path);
+                if (newFiles->contains(path)) {
+                    auto image = newFiles->image(path);
                     if (!image)
                         return std::unexpected(std::move(image.error()));
-                    std::shared_ptr<AssetSource> patch_source;
-                    if (new_files->contains(patch_path)) {
-                        patch_source = new_files;
+                    std::shared_ptr<AssetSource> patchSource;
+                    if (newFiles->contains(patchPath)) {
+                        patchSource = newFiles;
                     } else {
-                        auto patch_key = CaseInsensitiveStringView::create(patch_path);
-                        if (!patch_key)
-                            return std::unexpected(std::move(patch_key.error()));
-                        if (auto asset = m_files.find_ref(*patch_key))
-                            patch_source = asset->get().source;
+                        auto patchKey = CaseInsensitiveStringView::create(patchPath);
+                        if (!patchKey)
+                            return std::unexpected(std::move(patchKey.error()));
+                        if (auto asset = files_.find_ref(*patchKey))
+                            patchSource = asset->get().source;
                     }
-                    if (!patch_source)
+                    if (!patchSource)
                         return false;
                     if (*image) {
                         auto patched =
-                            apply_image_patches(*image, path,
-                                                {std::make_pair(patch_path, patch_source)});
+                            apply_image_patches_(*image, path,
+                                                 {std::make_pair(patchPath, patchSource)});
                         if (!patched)
                             return std::unexpected(std::move(patched.error()));
-                        if (auto stored = set_staged_file(path, **patched); !stored)
+                        if (auto stored = setStagedFile(path, **patched); !stored)
                             return std::unexpected(std::move(stored.error()));
                     } else {
-                        auto file = new_files->read(path);
+                        auto file = newFiles->read(path);
                         if (!file)
                             return std::unexpected(std::move(file.error()));
                         auto json = input_utf8_json(file->begin(), file->end(), JsonParseType::Top);
                         if (!json)
                             return std::unexpected(std::move(json.error()));
                         auto patched =
-                            apply_json_patches(*json, path,
-                                               {std::make_pair(patch_path, patch_source)});
+                            apply_json_patches_(*json, path,
+                                                {std::make_pair(patchPath, patchSource)});
                         if (!patched)
                             return std::unexpected(std::move(patched.error()));
                         auto text = patched->repr();
                         if (!text)
                             return std::unexpected(std::move(text.error()));
-                        if (auto stored = set_staged_file(path, text->utf8_bytes()); !stored)
+                        if (auto stored = setStagedFile(path, text->utf8_bytes()); !stored)
                             return std::unexpected(std::move(stored.error()));
                     }
                     return true;
                 }
-                auto path_key = CaseInsensitiveStringView::create(path);
-                if (!path_key)
-                    return std::unexpected(std::move(path_key.error()));
-                auto file = m_files.find_ref(*path_key);
+                auto pathKey = CaseInsensitiveStringView::create(path);
+                if (!pathKey)
+                    return std::unexpected(std::move(pathKey.error()));
+                auto file = files_.find_ref(*pathKey);
                 if (!file)
                     return false;
-                std::shared_ptr<AssetSource> patch_source;
-                if (new_files->contains(patch_path)) {
-                    patch_source = new_files;
+                std::shared_ptr<AssetSource> patchSource;
+                if (newFiles->contains(patchPath)) {
+                    patchSource = newFiles;
                 } else {
-                    auto patch_key = CaseInsensitiveStringView::create(patch_path);
-                    if (!patch_key)
-                        return std::unexpected(std::move(patch_key.error()));
-                    auto asset = m_files.find_ref(*patch_key);
+                    auto patchKey = CaseInsensitiveStringView::create(patchPath);
+                    if (!patchKey)
+                        return std::unexpected(std::move(patchKey.error()));
+                    auto asset = files_.find_ref(*patchKey);
                     if (!asset)
                         return false;
-                    patch_source = asset->get().source;
+                    patchSource = asset->get().source;
                 }
-                if (auto invalidated = invalidate_frame_file(path); !invalidated)
+                if (auto invalidated = invalidate_frame_file_(path); !invalidated)
                     return std::unexpected(std::move(invalidated.error()));
-                file->get().patch_sources.emplace_back(patch_path, std::move(patch_source));
+                file->get().patchSources.emplace_back(patchPath, std::move(patchSource));
                 return true;
             });
         if (!registered)
@@ -1024,79 +1021,75 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         registered =
             callbacks
                 ->register_callback("patchReplace",
-                                    [this,
-                                     new_files](String const& target,
-                                                String const& original_patch_path,
-                                                String const& source_path,
-                                                String const& replacement_patch_path,
-                                                std::optional<String> const& replacement_target)
+                                    [this, newFiles](String const& target,
+                                                     String const& originalPatchPath,
+                                                     String const& sourcePath,
+                                                     String const& replacementPatchPath,
+                                                     std::optional<String> const& replacementTarget)
                                         -> std::expected<bool, StarException> {
-                                        auto original_source =
-                                            m_asset_source_paths.find_right_ref(source_path);
-                                        if (!original_source)
+                                        auto originalSource =
+                                            assetSourcePaths_.find_right_ref(sourcePath);
+                                        if (!originalSource)
                                             return false;
-                                        auto target_key = CaseInsensitiveStringView::create(target);
-                                        if (!target_key)
-                                            return std::unexpected(std::move(target_key.error()));
-                                        auto file = m_files.find_ref(*target_key);
+                                        auto targetKey = CaseInsensitiveStringView::create(target);
+                                        if (!targetKey)
+                                            return std::unexpected(std::move(targetKey.error()));
+                                        auto file = files_.find_ref(*targetKey);
                                         if (!file)
                                             return false;
                                         using PatchSource =
                                             std::pair<String, std::shared_ptr<AssetSource>>;
                                         auto matches = [&](PatchSource const& patch) {
-                                            return patch.first == original_patch_path &&
-                                                   patch.second == original_source->get();
+                                            return patch.first == originalPatchPath &&
+                                                   patch.second == originalSource->get();
                                         };
-                                        if (!std::ranges::any_of(file->get().patch_sources,
-                                                                 matches))
+                                        if (!std::ranges::any_of(file->get().patchSources, matches))
                                             return false;
                                         auto destination = *file;
-                                        if (replacement_target) {
-                                            auto destination_key =
-                                                CaseInsensitiveStringView::create(
-                                                    *replacement_target);
-                                            if (!destination_key)
+                                        if (replacementTarget) {
+                                            auto destinationKey = CaseInsensitiveStringView::create(
+                                                *replacementTarget);
+                                            if (!destinationKey)
                                                 return std::unexpected(
-                                                    std::move(destination_key.error()));
-                                            auto descriptor = m_files.find_ref(*destination_key);
+                                                    std::move(destinationKey.error()));
+                                            auto descriptor = files_.find_ref(*destinationKey);
                                             if (!descriptor)
                                                 return false;
                                             destination = *descriptor;
                                         }
-                                        PatchSource replacement{replacement_patch_path, new_files};
-                                        if (!new_files->contains(replacement_patch_path)) {
-                                            auto replacement_key =
-                                                CaseInsensitiveStringView::create(
-                                                    replacement_patch_path);
-                                            if (!replacement_key)
+                                        PatchSource replacement{replacementPatchPath, newFiles};
+                                        if (!newFiles->contains(replacementPatchPath)) {
+                                            auto replacementKey = CaseInsensitiveStringView::create(
+                                                replacementPatchPath);
+                                            if (!replacementKey)
                                                 return std::unexpected(
-                                                    std::move(replacement_key.error()));
-                                            auto descriptor = m_files.find_ref(*replacement_key);
+                                                    std::move(replacementKey.error()));
+                                            auto descriptor = files_.find_ref(*replacementKey);
                                             if (!descriptor)
                                                 return false;
-                                            replacement = {descriptor->get().source_name,
+                                            replacement = {descriptor->get().sourceName,
                                                            descriptor->get().source};
                                         }
                                         if (std::addressof(destination.get()) ==
                                             std::addressof(file->get())) {
-                                            for (auto& patch : file->get().patch_sources) {
+                                            for (auto& patch : file->get().patchSources) {
                                                 if (matches(patch))
                                                     patch = replacement;
                                             }
                                         } else {
-                                            for (auto const& patch : file->get().patch_sources) {
+                                            for (auto const& patch : file->get().patchSources) {
                                                 if (matches(patch))
-                                                    destination.get().patch_sources.push_back(
+                                                    destination.get().patchSources.push_back(
                                                         replacement);
                                             }
-                                            file->get().patch_sources.filter(std::not_fn(matches));
+                                            file->get().patchSources.filter(std::not_fn(matches));
                                         }
                                         // As at the load-script group boundary, dependent assets may already be
                                         // cached. Invalidate immediately so this same context observes the repair.
                                         // A previously failed target must also be allowed to load its new patches.
-                                        clear_frame_catalog_cache();
-                                        m_assets_cache.clear();
-                                        m_asset_errors.clear();
+                                        clear_frame_catalog_cache_();
+                                        assetsCache_.clear();
+                                        assetErrors_.clear();
                                         return true;
                                     });
         if (!registered)
@@ -1105,22 +1098,22 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         registered =
             callbacks
                 ->register_callback("loadScriptReplace",
-                                    [this, new_files,
-                                     load_script_state](String const& source_path,
-                                                        String const& original_script_path,
-                                                        String const& replacement_script_path)
+                                    [this, newFiles,
+                                     loadScriptState](String const& sourcePath,
+                                                      String const& originalScriptPath,
+                                                      String const& replacementScriptPath)
                                         -> std::expected<bool, StarException> {
-                                        if (!load_script_state->active)
+                                        if (!loadScriptState->active)
                                             return false;
-                                        auto original_source =
-                                            m_asset_source_paths.find_right_ref(source_path);
-                                        if (!original_source ||
-                                            !original_source->get()->contains(original_script_path))
+                                        auto originalSource =
+                                            assetSourcePaths_.find_right_ref(sourcePath);
+                                        if (!originalSource ||
+                                            !originalSource->get()->contains(originalScriptPath))
                                             return false;
                                         LoadScriptReference original{.source =
-                                                                         original_source->get(),
-                                                                     .path = original_script_path};
-                                        if (load_script_state->unavailable.contains(original))
+                                                                         originalSource->get(),
+                                                                     .path = originalScriptPath};
+                                        if (loadScriptState->unavailable.contains(original))
                                             return false;
                                         auto const& metadata = original.source->metadata();
                                         auto scripts = metadata.find_ref("scripts");
@@ -1139,35 +1132,34 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                                                         return std::unexpected(
                                                             std::move(text.error()));
                                                     declared =
-                                                        declared || *text == original_script_path;
+                                                        declared || *text == originalScriptPath;
                                                 }
                                             }
                                         }
                                         if (!declared)
                                             return false;
-                                        LoadScriptReference
-                                            replacement{.source = new_files,
-                                                        .path = replacement_script_path};
-                                        if (!new_files->contains(replacement_script_path)) {
-                                            auto replacement_key =
-                                                CaseInsensitiveStringView::create(
-                                                    replacement_script_path);
-                                            if (!replacement_key)
+                                        LoadScriptReference replacement{.source = newFiles,
+                                                                        .path =
+                                                                            replacementScriptPath};
+                                        if (!newFiles->contains(replacementScriptPath)) {
+                                            auto replacementKey = CaseInsensitiveStringView::create(
+                                                replacementScriptPath);
+                                            if (!replacementKey)
                                                 return std::unexpected(
-                                                    std::move(replacement_key.error()));
-                                            auto descriptor = m_files.find_ref(*replacement_key);
+                                                    std::move(replacementKey.error()));
+                                            auto descriptor = files_.find_ref(*replacementKey);
                                             if (!descriptor)
                                                 return false;
                                             replacement = {.source = descriptor->get().source,
-                                                           .path = descriptor->get().source_name};
+                                                           .path = descriptor->get().sourceName};
                                         }
-                                        for (auto& entry : load_script_state->replacements) {
+                                        for (auto& entry : loadScriptState->replacements) {
                                             if (entry.original == original) {
                                                 entry.replacement = std::move(replacement);
                                                 return true;
                                             }
                                         }
-                                        load_script_state->replacements.push_back(
+                                        loadScriptState->replacements.push_back(
                                             {.original = std::move(original),
                                              .replacement = std::move(replacement)});
                                         return true;
@@ -1176,150 +1168,149 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
             return std::unexpected(std::move(registered.error()));
 
         registered =
-            callbacks
-                ->register_callback("erase",
-                                    [this](
-                                        String const& path) -> std::expected<bool, StarException> {
-                                        auto path_key = CaseInsensitiveStringView::create(path);
-                                        if (!path_key)
-                                            return std::unexpected(std::move(path_key.error()));
-                                        auto file = m_files.find(*path_key);
-                                        bool erased = file != m_files.end();
-                                        if (erased) {
-                                            if (auto invalidated = invalidate_frame_file(path);
-                                                !invalidated)
-                                                return std::unexpected(
-                                                    std::move(invalidated.error()));
-                                            m_files.erase(file);
-                                            auto extension = AssetPath::extension(path);
-                                            auto extension_key =
-                                                CaseInsensitiveStringView::create(extension);
-                                            if (!extension_key)
-                                                return std::unexpected(
-                                                    std::move(extension_key.error()));
-                                            if (auto paths =
-                                                    m_files_by_extension.find_ref(*extension_key)) {
-                                                auto indexed = paths->get().find(*path_key);
-                                                if (indexed != paths->get().end())
-                                                    paths->get().erase(indexed);
-                                            }
-                                        }
-                                        return erased;
-                                    });
+            callbacks->register_callback("erase",
+                                         [this](String const& path)
+                                             -> std::expected<bool, StarException> {
+                                             auto pathKey = CaseInsensitiveStringView::create(path);
+                                             if (!pathKey)
+                                                 return std::unexpected(std::move(pathKey.error()));
+                                             auto file = files_.find(*pathKey);
+                                             bool erased = file != files_.end();
+                                             if (erased) {
+                                                 if (auto invalidated =
+                                                         invalidate_frame_file_(path);
+                                                     !invalidated)
+                                                     return std::unexpected(
+                                                         std::move(invalidated.error()));
+                                                 files_.erase(file);
+                                                 auto extension = AssetPath::extension(path);
+                                                 auto extensionKey =
+                                                     CaseInsensitiveStringView::create(extension);
+                                                 if (!extensionKey)
+                                                     return std::unexpected(
+                                                         std::move(extensionKey.error()));
+                                                 if (auto paths = filesByExtension_.find_ref(
+                                                         *extensionKey)) {
+                                                     auto indexed = paths->get().find(*pathKey);
+                                                     if (indexed != paths->get().end())
+                                                         paths->get().erase(indexed);
+                                                 }
+                                             }
+                                             return erased;
+                                         });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
         return context.set_callbacks("assets", *callbacks);
     };
 
-    auto add_source =
-        [&](String const& source_path,
+    auto addSource =
+        [&](String const& sourcePath,
             std::shared_ptr<AssetSource> source) -> std::expected<void, StarException> {
-        auto added = m_asset_source_paths.add(source_path, source);
+        auto added = assetSourcePaths_.add(sourcePath, source);
         if (!added)
             return std::unexpected(std::move(added.error()));
 
         return source->for_each_path([&](String const& filename)
                                          -> std::expected<void, StarException> {
-            auto filename_key = CaseInsensitiveString::create(filename);
-            if (!filename_key)
-                return std::unexpected(std::move(filename_key.error()));
-            auto index_patch = [&](std::size_t suffix_size) -> std::expected<void, StarException> {
+            auto filenameKey = CaseInsensitiveString::create(filename);
+            if (!filenameKey)
+                return std::unexpected(std::move(filenameKey.error()));
+            auto indexPatch = [&](std::size_t suffixSize) -> std::expected<void, StarException> {
                 auto size = filename.size();
                 if (!size)
                     return std::unexpected(std::move(size.error()));
-                auto target_patch_file = filename.substr(0, *size - suffix_size);
-                if (!target_patch_file)
-                    return std::unexpected(std::move(target_patch_file.error()));
-                auto target_key = CaseInsensitiveStringView::create(*target_patch_file);
-                if (!target_key)
-                    return std::unexpected(std::move(target_key.error()));
-                if (auto p = m_files.find_ref(*target_key))
-                    p->get().patch_sources.push_back({filename, source});
+                auto targetPatchFile = filename.substr(0, *size - suffixSize);
+                if (!targetPatchFile)
+                    return std::unexpected(std::move(targetPatchFile.error()));
+                auto targetKey = CaseInsensitiveStringView::create(*targetPatchFile);
+                if (!targetKey)
+                    return std::unexpected(std::move(targetKey.error()));
+                if (auto p = files_.find_ref(*targetKey))
+                    p->get().patchSources.push_back({filename, source});
                 return {};
             };
-            auto contains_patch = filename.contains(assets_patch_suffix, String::CaseInsensitive);
-            if (!contains_patch)
-                return std::unexpected(std::move(contains_patch.error()));
-            if (*contains_patch) {
-                auto ends_patch = filename.ends_with(assets_patch_suffix, String::CaseInsensitive);
-                if (!ends_patch)
-                    return std::unexpected(std::move(ends_patch.error()));
-                if (*ends_patch) {
-                    auto indexed = index_patch(assets_patch_suffix.size());
+            auto containsPatch = filename.contains(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
+            if (!containsPatch)
+                return std::unexpected(std::move(containsPatch.error()));
+            if (*containsPatch) {
+                auto endsPatch = filename.ends_with(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
+                if (!endsPatch)
+                    return std::unexpected(std::move(endsPatch.error()));
+                if (*endsPatch) {
+                    auto indexed = indexPatch(ASSETS_PATCH_SUFFIX.size());
                     if (!indexed)
                         return std::unexpected(std::move(indexed.error()));
                 } else {
-                    auto ends_lua_patch =
-                        filename.ends_with(assets_lua_patch_suffix, String::CaseInsensitive);
-                    if (!ends_lua_patch)
-                        return std::unexpected(std::move(ends_lua_patch.error()));
-                    if (*ends_lua_patch) {
-                        auto indexed = index_patch(assets_lua_patch_suffix.size());
+                    auto endsLuaPatch =
+                        filename.ends_with(ASSETS_LUA_PATCH_SUFFIX, String::CaseInsensitive);
+                    if (!endsLuaPatch)
+                        return std::unexpected(std::move(endsLuaPatch.error()));
+                    if (*endsLuaPatch) {
+                        auto indexed = indexPatch(ASSETS_LUA_PATCH_SUFFIX.size());
                         if (!indexed)
                             return std::unexpected(std::move(indexed.error()));
                     } else {
-                        auto ends_patch_list =
-                            filename.ends_with(assets_patch_list_suffix, String::CaseInsensitive);
-                        if (!ends_patch_list)
-                            return std::unexpected(std::move(ends_patch_list.error()));
-                        if (*ends_patch_list) {
+                        auto endsPatchList =
+                            filename.ends_with(ASSETS_PATCH_LIST_SUFFIX, String::CaseInsensitive);
+                        if (!endsPatchList)
+                            return std::unexpected(std::move(endsPatchList.error()));
+                        if (*endsPatchList) {
                             auto stream = source->read(filename);
                             if (!stream)
                                 return std::unexpected(std::move(stream.error()));
-                            auto patch_list =
+                            auto patchList =
                                 input_utf8_json(stream->begin(), stream->end(), JsonParseType::Top);
-                            if (!patch_list)
-                                return std::unexpected(std::move(patch_list.error()));
-                            auto patch_pairs = patch_list->iterate_array();
-                            if (!patch_pairs)
-                                return std::unexpected(std::move(patch_pairs.error()));
-                            std::size_t patch_index = 0;
-                            for (auto const& patch_pair : *patch_pairs) {
-                                auto patches = patch_pair.get_array("patches");
+                            if (!patchList)
+                                return std::unexpected(std::move(patchList.error()));
+                            auto patchPairs = patchList->iterate_array();
+                            if (!patchPairs)
+                                return std::unexpected(std::move(patchPairs.error()));
+                            std::size_t patchIndex = 0;
+                            for (auto const& patchPair : *patchPairs) {
+                                auto patches = patchPair.get_array("patches");
                                 if (!patches)
                                     return std::unexpected(std::move(patches.error()));
-                                auto paths = patch_pair.get_array("paths");
+                                auto paths = patchPair.get_array("paths");
                                 if (!paths)
                                     return std::unexpected(std::move(paths.error()));
                                 for (auto const& path : *paths) {
-                                    auto target_path = path.to_string();
-                                    if (!target_path)
-                                        return std::unexpected(std::move(target_path.error()));
-                                    auto target_key =
-                                        CaseInsensitiveStringView::create(*target_path);
-                                    if (!target_key)
-                                        return std::unexpected(std::move(target_key.error()));
-                                    if (auto p = m_files.find_ref(*target_key)) {
+                                    auto targetPath = path.to_string();
+                                    if (!targetPath)
+                                        return std::unexpected(std::move(targetPath.error()));
+                                    auto targetKey = CaseInsensitiveStringView::create(*targetPath);
+                                    if (!targetKey)
+                                        return std::unexpected(std::move(targetKey.error()));
+                                    if (auto p = files_.find_ref(*targetKey)) {
                                         for (std::size_t i = 0; i != patches->size(); ++i) {
                                             auto const& patch = (*patches)[i];
                                             if (patch.is_type(Json::Type::String)) {
-                                                auto patch_path = patch.to_string();
-                                                if (!patch_path)
+                                                auto patchPath = patch.to_string();
+                                                if (!patchPath)
                                                     return std::unexpected(
-                                                        std::move(patch_path.error()));
-                                                p->get().patch_sources.push_back(
-                                                    {std::move(*patch_path), source});
+                                                        std::move(patchPath.error()));
+                                                p->get().patchSources.push_back(
+                                                    {std::move(*patchPath), source});
                                             } else {
-                                                p->get().patch_sources.push_back(
+                                                p->get().patchSources.push_back(
                                                     {Star::format("{}:[{}].patches[{}]", filename,
-                                                                  patch_index, i),
+                                                                  patchIndex, i),
                                                      source});
                                             }
                                         }
                                     }
                                 }
-                                ++patch_index;
+                                ++patchIndex;
                             }
                         } else {
                             for (int i = 0; i < 10; ++i) {
-                                auto ends_numbered_patch =
-                                    filename.ends_with(String(assets_patch_suffix) +
+                                auto endsNumberedPatch =
+                                    filename.ends_with(String(ASSETS_PATCH_SUFFIX) +
                                                            Star::to_string(i),
                                                        String::CaseInsensitive);
-                                if (!ends_numbered_patch)
-                                    return std::unexpected(std::move(ends_numbered_patch.error()));
-                                if (*ends_numbered_patch) {
-                                    auto indexed = index_patch(assets_patch_suffix.size() + 1);
+                                if (!endsNumberedPatch)
+                                    return std::unexpected(std::move(endsNumberedPatch.error()));
+                                if (*endsNumberedPatch) {
+                                    auto indexed = indexPatch(ASSETS_PATCH_SUFFIX.size() + 1);
                                     if (!indexed)
                                         return std::unexpected(std::move(indexed.error()));
                                     break;
@@ -1330,16 +1321,16 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                 }
             }
 
-            auto& descriptor = m_files[*filename_key];
-            descriptor.source_name = filename;
+            auto& descriptor = files_[*filenameKey];
+            descriptor.sourceName = filename;
             descriptor.source = source;
             auto extension = AssetPath::extension(filename).to_lower();
             if (!extension)
                 return std::unexpected(std::move(extension.error()));
-            auto extension_key = CaseInsensitiveString::create(std::move(*extension));
-            if (!extension_key)
-                return std::unexpected(std::move(extension_key.error()));
-            m_files_by_extension[*extension_key].insert(std::move(*filename_key));
+            auto extensionKey = CaseInsensitiveString::create(std::move(*extension));
+            if (!extensionKey)
+                return std::unexpected(std::move(extensionKey.error()));
+            filesByExtension_[*extensionKey].insert(std::move(*filenameKey));
             return {};
         });
     };
@@ -1347,58 +1338,56 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
     // Keep providers through their postLoad groups, even if their assets have
     // been overridden by a later source.
     auto& providers = sources.providers;
-    bool pending_discovery = !providers.empty();
-    if (!pending_discovery)
-        providers.resize(m_asset_sources.size());
+    bool pendingDiscovery = !providers.empty();
+    if (!pendingDiscovery)
+        providers.resize(assetSources_.size());
 
-    auto run_load_scripts = [&](std::size_t source_index,
-                                bool on_load) -> std::expected<void, StarException> {
-        String const group_name(std::string_view(on_load ? "onLoad" : "postLoad"));
-        auto const& source_path = m_asset_sources[source_index];
-        auto const& source = providers[source_index].provider;
+    auto runLoadScripts = [&](std::size_t sourceIndex,
+                              bool onLoad) -> std::expected<void, StarException> {
+        String const groupName(std::string_view(onLoad ? "onLoad" : "postLoad"));
+        auto const& sourcePath = assetSources_[sourceIndex];
+        auto const& source = providers[sourceIndex].provider;
         auto const& metadata = source->metadata();
         if (auto scripts = metadata.find_ref("scripts")) {
-            auto script_group = scripts->get().opt_array(group_name);
-            if (!script_group)
-                return std::unexpected(std::move(script_group.error()));
-            if (*script_group) {
-                if (on_load && pending_discovery && !(*script_group)->empty()) {
+            auto scriptGroup = scripts->get().opt_array(groupName);
+            if (!scriptGroup)
+                return std::unexpected(std::move(scriptGroup.error()));
+            if (*scriptGroup) {
+                if (onLoad && pendingDiscovery && !(*scriptGroup)->empty()) {
                     // Release pending pak handles before any script can try to change
                     // them. Reopen later providers at their original activation points.
-                    pending_discovery = false;
-                    std::fill(providers.begin() + source_index + 1, providers.end(),
+                    pendingDiscovery = false;
+                    std::fill(providers.begin() + sourceIndex + 1, providers.end(),
                               PreparedSource{});
                 }
-                auto source_name = metadata.value("name", File::base_name(source_path)).repr();
-                if (!source_name)
-                    return std::unexpected(std::move(source_name.error()));
-                auto memory_name = Star::format("{}::{}", *source_name, group_name);
-                JsonObject memory_metadata{{"name", memory_name}};
-                auto memory_assets =
-                    std::make_shared<MemoryAssetSource>(memory_name, memory_metadata);
+                auto sourceName = metadata.value("name", File::base_name(sourcePath)).repr();
+                if (!sourceName)
+                    return std::unexpected(std::move(sourceName.error()));
+                auto memoryName = Star::format("{}::{}", *sourceName, groupName);
+                JsonObject memoryMetadata{{"name", memoryName}};
+                auto memoryAssets = std::make_shared<MemoryAssetSource>(memoryName, memoryMetadata);
                 auto now = std::chrono::time_point_cast<std::chrono::duration<double>>(
                     std::chrono::steady_clock::now());
-                auto script_group_text = Json(**script_group).repr();
-                if (!script_group_text)
-                    return std::unexpected(std::move(script_group_text.error()));
-                auto logged =
-                    m_logger.info("Running {} scripts {}", group_name, *script_group_text);
+                auto scriptGroupText = Json(**scriptGroup).repr();
+                if (!scriptGroupText)
+                    return std::unexpected(std::move(scriptGroupText.error()));
+                auto logged = logger_.info("Running {} scripts {}", groupName, *scriptGroupText);
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
-                auto run_scripts = [&]() -> std::expected<void, StarException> {
-                    auto context = m_lua_engine->create_context();
+                auto runScripts = [&]() -> std::expected<void, StarException> {
+                    auto context = luaEngine_->create_context();
                     if (!context)
                         return std::unexpected(std::move(context.error()));
-                    auto decorated = decorate_lua_context(*context, memory_assets);
+                    auto decorated = decorateLuaContext(*context, memoryAssets);
                     if (!decorated)
                         return std::unexpected(std::move(decorated.error()));
-                    for (auto const& j_path : **script_group) {
-                        auto path = j_path.to_string();
+                    for (auto const& scriptPath : **scriptGroup) {
+                        auto path = scriptPath.to_string();
                         if (!path)
                             return std::unexpected(std::move(path.error()));
                         LoadScriptReference selected{.source = source, .path = *path};
-                        load_script_state->unavailable.push_back(selected);
-                        for (auto const& entry : load_script_state->replacements) {
+                        loadScriptState->unavailable.push_back(selected);
+                        for (auto const& entry : loadScriptState->replacements) {
                             if (entry.original == selected) {
                                 selected = entry.replacement;
                                 break;
@@ -1406,7 +1395,7 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                         }
                         auto provider =
                             source_diagnostic(*selected.source,
-                                              m_asset_source_paths.find_left_ref(selected.source));
+                                              assetSourcePaths_.find_left_ref(selected.source));
                         auto script = selected.source->read(selected.path);
                         if (!script)
                             return std::unexpected(script_source_failure(std::move(script.error()),
@@ -1418,87 +1407,87 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                     }
                     return {};
                 };
-                auto ran = run_scripts();
+                auto ran = runScripts();
                 // A failed script closes the rest of its group too; those declarations
                 // will not be executed later and must not report a successful replacement.
-                for (auto const& j_path : **script_group) {
-                    auto path = j_path.to_string();
+                for (auto const& scriptPath : **scriptGroup) {
+                    auto path = scriptPath.to_string();
                     if (!path)
                         return std::unexpected(std::move(path.error()));
                     LoadScriptReference closed{.source = source, .path = std::move(*path)};
-                    if (!load_script_state->unavailable.contains(closed))
-                        load_script_state->unavailable.push_back(std::move(closed));
+                    if (!loadScriptState->unavailable.contains(closed))
+                        loadScriptState->unavailable.push_back(std::move(closed));
                 }
                 if (!ran) {
                     if (!ran.error().is<LuaException>())
                         return std::unexpected(std::move(ran.error()));
                     auto summary = *ran.error().diagnostic_summary();
                     if (summary.operation.empty())
-                        summary.operation = Star::format("Running {} scripts", group_name);
+                        summary.operation = Star::format("Running {} scripts", groupName);
                     ran.error() = std::move(ran.error()).with_summary(std::move(summary));
                     logged =
-                        m_logger.error_exception(Star::format("Exception while running {} scripts "
-                                                              "from {}",
-                                                              group_name,
-                                                              source_diagnostic(*source,
-                                                                                std::cref(
-                                                                                    source_path))),
-                                                 ExceptionDiagnostic(ran.error()));
+                        logger_.error_exception(Star::format("Exception while running {} scripts "
+                                                             "from {}",
+                                                             groupName,
+                                                             source_diagnostic(*source,
+                                                                               std::cref(
+                                                                                   sourcePath))),
+                                                ExceptionDiagnostic(ran.error()));
                     if (!logged)
                         return std::unexpected(std::move(logged.error()));
                 }
-                logged = m_logger.info("Took {} seconds to run {} scripts {}",
-                                       (std::chrono::time_point_cast<std::chrono::duration<double>>(
-                                            std::chrono::steady_clock::now()) -
-                                        now)
-                                           .count(),
-                                       group_name, *script_group_text);
+                logged = logger_.info("Took {} seconds to run {} scripts {}",
+                                      (std::chrono::time_point_cast<std::chrono::duration<double>>(
+                                           std::chrono::steady_clock::now()) -
+                                       now)
+                                          .count(),
+                                      groupName, *scriptGroupText);
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
-                if (!memory_assets->empty()) {
+                if (!memoryAssets->empty()) {
                     auto added =
-                        add_source(Star::format("{}::{}", source_path, group_name), memory_assets);
+                        addSource(Star::format("{}::{}", sourcePath, groupName), memoryAssets);
                     if (!added)
                         return std::unexpected(std::move(added.error()));
                 }
             }
         }
         // Load scripts may have populated caches for assets they subsequently changed.
-        clear_frame_catalog_cache();
-        m_assets_cache.clear();
+        clear_frame_catalog_cache_();
+        assetsCache_.clear();
         return {};
     };
 
-    for (std::size_t i = 0; i < m_asset_sources.size(); ++i) {
-        auto const& source_path = m_asset_sources[i];
-        auto logged = m_logger.info("Loading assets from: '{}'", source_path);
+    for (std::size_t i = 0; i < assetSources_.size(); ++i) {
+        auto const& sourcePath = assetSources_[i];
+        auto logged = logger_.info("Loading assets from: '{}'", sourcePath);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         auto& prepared = providers[i];
         auto& source = prepared.provider;
         if (!source) {
-            auto is_directory = File::is_directory(source_path);
-            if (!is_directory)
-                return std::unexpected(std::move(is_directory.error()));
-            if (*is_directory) {
+            auto isDirectory = File::is_directory(sourcePath);
+            if (!isDirectory)
+                return std::unexpected(std::move(isDirectory.error()));
+            if (*isDirectory) {
                 auto created =
-                    DirectoryAssetSource::create(m_logger, source_path, m_settings.path_ignore);
+                    DirectoryAssetSource::create(logger_, sourcePath, settings_.pathIgnore);
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 source = std::move(*created);
             } else {
-                auto created = PackedAssetSource::create(source_path);
+                auto created = PackedAssetSource::create(sourcePath);
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 source = std::move(*created);
             }
-        } else if (prepared.paths_unfiltered) {
+        } else if (prepared.pathsUnfiltered) {
             auto finished =
-                static_cast<DirectoryAssetSource&>(*source).finish_paths(m_settings.path_ignore);
+                static_cast<DirectoryAssetSource&>(*source).finish_paths_(settings_.pathIgnore);
             if (!finished)
                 return std::unexpected(std::move(finished.error()));
         }
-        auto added = add_source(source_path, source);
+        auto added = addSource(sourcePath, source);
         if (!added)
             return std::unexpected(std::move(added.error()));
         auto const& metadata = source->metadata();
@@ -1507,30 +1496,30 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
             auto name = entry->get().to_string();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            m_asset_source_paths_by_name.try_emplace(std::move(*name), std::cref(source_path));
+            assetSourcePathsByName_.try_emplace(std::move(*name), std::cref(sourcePath));
         }
-        auto loaded = run_load_scripts(i, true);
+        auto loaded = runLoadScripts(i, true);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     }
-    for (std::size_t i = 0; i < m_asset_sources.size(); ++i) {
-        auto loaded = run_load_scripts(i, false);
+    for (std::size_t i = 0; i < assetSources_.size(); ++i) {
+        auto loaded = runLoadScripts(i, false);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     }
 
-    load_script_state->active = false;
+    loadScriptState->active = false;
 
     Sha256Hasher digest;
-    StringList digest_paths;
-    digest_paths.reserve(m_files.size());
-    for (auto const& entry : m_files) {
+    StringList digestPaths;
+    digestPaths.reserve(files_.size());
+    for (auto const& entry : files_) {
         auto lower = entry.first.string().to_lower();
         if (!lower)
             return std::unexpected(std::move(lower.error()));
-        digest_paths.push_back(std::move(*lower));
+        digestPaths.push_back(std::move(*lower));
     }
-    digest_paths.sort();
+    digestPaths.sort();
     struct SizeGroup {
         std::reference_wrapper<AssetSource> source;
         std::vector<std::reference_wrapper<String const>> paths;
@@ -1541,69 +1530,69 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         std::size_t group;
         std::size_t index;
     };
-    std::vector<SizeGroup> size_groups;
-    std::unordered_map<std::shared_ptr<AssetSource>, std::size_t> source_groups;
-    std::vector<DigestEntry> digest_entries;
-    digest_entries.reserve(digest_paths.size());
+    std::vector<SizeGroup> sizeGroups;
+    std::unordered_map<std::shared_ptr<AssetSource>, std::size_t> sourceGroups;
+    std::vector<DigestEntry> digestEntries;
+    digestEntries.reserve(digestPaths.size());
     // Patch subpaths need owned stripped names; deque keeps borrows stable.
-    std::deque<String> patch_names;
-    auto add_size = [&](std::shared_ptr<AssetSource> const& source, String const& path,
-                        std::optional<std::reference_wrapper<String const>> digest_path = {}) {
-        auto [group, inserted] = source_groups.try_emplace(source, size_groups.size());
+    std::deque<String> patchNames;
+    auto addSize = [&](std::shared_ptr<AssetSource> const& source, String const& path,
+                       std::optional<std::reference_wrapper<String const>> digestPath = {}) {
+        auto [group, inserted] = sourceGroups.try_emplace(source, sizeGroups.size());
         if (inserted)
-            size_groups.push_back({*source, {}, {}});
-        auto& requests = size_groups[group->second].paths;
-        digest_entries.push_back({digest_path, group->second, requests.size()});
+            sizeGroups.push_back({*source, {}, {}});
+        auto& requests = sizeGroups[group->second].paths;
+        digestEntries.push_back({digestPath, group->second, requests.size()});
         requests.emplace_back(path);
     };
     // Retain a preparation error until all preceding metadata results have been
     // consumed. Group traversal must never determine the first reported error.
     auto prepared = [&]() -> std::expected<void, StarException> {
         // Only the reached prefix is compiled: an earlier match can hide an invalid later pattern.
-        std::vector<CompiledRegex> ignore_patterns;
-        if (!digest_paths.empty())
-            ignore_patterns.reserve(m_settings.digest_ignore.size());
-        for (auto const& asset_path : digest_paths) {
-            bool digest_file = true;
-            for (std::size_t i = 0; i < m_settings.digest_ignore.size(); ++i) {
-                if (i == ignore_patterns.size()) {
-                    auto pattern = CompiledRegex::compile(m_settings.digest_ignore[i], false);
+        std::vector<CompiledRegex> ignorePatterns;
+        if (!digestPaths.empty())
+            ignorePatterns.reserve(settings_.digestIgnore.size());
+        for (auto const& assetPath : digestPaths) {
+            bool digestFile = true;
+            for (std::size_t i = 0; i < settings_.digestIgnore.size(); ++i) {
+                if (i == ignorePatterns.size()) {
+                    auto pattern = CompiledRegex::compile(settings_.digestIgnore[i], false);
                     if (!pattern)
                         return std::unexpected(std::move(pattern.error()));
-                    ignore_patterns.push_back(std::move(*pattern));
+                    ignorePatterns.push_back(std::move(*pattern));
                 }
-                if (ignore_patterns[i].matches(asset_path, false)) {
-                    digest_file = false;
+                if (ignorePatterns[i].matches(assetPath, false)) {
+                    digestFile = false;
                     break;
                 }
             }
-            auto asset_key = CaseInsensitiveStringView::create(asset_path);
-            if (!asset_key)
-                return std::unexpected(std::move(asset_key.error()));
-            auto descriptor = m_files.get(*asset_key);
+            auto assetKey = CaseInsensitiveStringView::create(assetPath);
+            if (!assetKey)
+                return std::unexpected(std::move(assetKey.error()));
+            auto descriptor = files_.get(*assetKey);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
-            if (digest_file) {
-                add_size(descriptor->get().source, descriptor->get().source_name,
-                         std::cref(asset_path));
-                for (auto const& pair : descriptor->get().patch_sources) {
+            if (digestFile) {
+                addSize(descriptor->get().source, descriptor->get().sourceName,
+                        std::cref(assetPath));
+                for (auto const& pair : descriptor->get().patchSources) {
                     if (pair.first.utf8().find_first_of(":?") == std::string::npos) {
-                        add_size(pair.second, pair.first);
+                        addSize(pair.second, pair.first);
                     } else {
-                        patch_names.push_back(AssetPath::remove_sub_path(pair.first));
-                        add_size(pair.second, patch_names.back());
+                        patchNames.push_back(AssetPath::remove_sub_path(pair.first));
+                        addSize(pair.second, patchNames.back());
                     }
                 }
             }
         }
         return {};
     }();
-    for (auto& group : size_groups)
+    for (auto& group : sizeGroups)
         group.sizes = group.source.get().file_sizes(group.paths);
-    for (auto const& entry : digest_entries) {
+    for (auto const& entry : digestEntries) {
         if (entry.path)
             digest.push(entry.path->get());
-        auto& size = size_groups[entry.group].sizes[entry.index];
+        auto& size = sizeGroups[entry.group].sizes[entry.index];
         if (!size)
             return std::unexpected(std::move(size.error()));
         auto serialized = DataStreamBuffer::serialize(*size);
@@ -1613,53 +1602,53 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
     }
     if (!prepared)
         return std::unexpected(std::move(prepared.error()));
-    m_digest = digest.compute();
+    digest_ = digest.compute();
 
     // The owning factory destroys this object on failure, stopping and joining
     // all workers while their mutexes, Lua engine, and asset sources are alive.
-    m_worker_threads.reserve(m_settings.worker_pool_size);
-    m_worker_stop_source = std::stop_source{};
-    for (unsigned i = 0; i < m_settings.worker_pool_size; ++i) {
-        auto worker = Thread::invoke("Assets::workerMain", std::mem_fn(&Assets::worker_main),
-                                     std::ref(*this), m_worker_stop_source.get_token());
+    workerThreads_.reserve(settings_.workerPoolSize);
+    workerStopSource_ = std::stop_source{};
+    for (unsigned i = 0; i < settings_.workerPoolSize; ++i) {
+        auto worker = Thread::invoke("Assets::workerMain", std::mem_fn(&Assets::worker_main_),
+                                     std::ref(*this), workerStopSource_.get_token());
         if (!worker)
             return std::unexpected(std::move(worker.error()));
-        m_worker_threads.push_back(std::move(*worker));
+        workerThreads_.push_back(std::move(*worker));
     }
 
     // preload.config contains files which will be loaded and then told to persist.
     auto preload = json("/preload.config");
     if (!preload)
         return std::unexpected(std::move(preload.error()));
-    auto logged = m_logger.info("Preloading assets");
+    auto logged = logger_.info("Preloading assets");
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    auto preload_scripts = preload->iterate_array();
-    if (!preload_scripts)
-        return std::unexpected(std::move(preload_scripts.error()));
-    constexpr std::array<std::pair<std::string_view, AssetType>, 5> asset_types{
+    auto preloadScripts = preload->iterate_array();
+    if (!preloadScripts)
+        return std::unexpected(std::move(preloadScripts.error()));
+    constexpr std::array<std::pair<std::string_view, AssetType>, 5> ASSET_TYPES{
         {{"json", AssetType::Json},
          {"image", AssetType::Image},
          {"audio", AssetType::Audio},
          {"font", AssetType::Font},
          {"bytes", AssetType::Bytes}}};
-    for (auto const& script : *preload_scripts) {
-        auto type_name = script.get_string("type");
-        if (!type_name)
-            return std::unexpected(std::move(type_name.error()));
-        auto lower_type_name = type_name->to_lower();
-        if (!lower_type_name)
-            return std::unexpected(std::move(lower_type_name.error()));
+    for (auto const& script : *preloadScripts) {
+        auto typeName = script.get_string("type");
+        if (!typeName)
+            return std::unexpected(std::move(typeName.error()));
+        auto lowerTypeName = typeName->to_lower();
+        if (!lowerTypeName)
+            return std::unexpected(std::move(lowerTypeName.error()));
         std::optional<AssetType> type;
-        for (auto const& [name, candidate] : asset_types) {
-            if (lower_type_name->utf8() == name) {
+        for (auto const& [name, candidate] : ASSET_TYPES) {
+            if (lowerTypeName->utf8() == name) {
                 type = candidate;
                 break;
             }
         }
         if (!type)
             return std::unexpected(
-                AssetException::format("Unknown asset type '{}' in preload.config", *type_name));
+                AssetException::format("Unknown asset type '{}' in preload.config", *typeName));
         auto path = script.get_string("path");
         if (!path)
             return std::unexpected(std::move(path.error()));
@@ -1669,7 +1658,7 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
                           *type == AssetType::Image);
         if (!validated)
             return std::unexpected(std::move(validated.error()));
-        auto asset = get_asset(AssetId{.type = *type, .path = std::move(components)}, true);
+        auto asset = get_asset_(AssetId{.type = *type, .path = std::move(components)}, true);
         if (!asset)
             return std::unexpected(std::move(asset.error()));
     }
@@ -1677,9 +1666,9 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
 }
 
 Assets::~Assets() {
-    if (auto result = stop_workers(); !result) {
-        if (auto logged = m_logger.error_exception("Asset worker failed during shutdown",
-                                                   ExceptionDiagnostic(result.error()));
+    if (auto result = stop_workers_(); !result) {
+        if (auto logged = logger_.error_exception("Asset worker failed during shutdown",
+                                                  ExceptionDiagnostic(result.error()));
             !logged) {
             EmergencyLog::error("Asset worker failed during shutdown: {}",
                                 Star::exception_report(result.error()));
@@ -1689,52 +1678,52 @@ Assets::~Assets() {
     }
 }
 
-std::expected<void, StarException> Assets::stop_workers() {
+std::expected<void, StarException> Assets::stop_workers_() {
     {
-        std::lock_guard locker(m_assets_mutex);
-        m_worker_stop_source.request_stop();
-        m_assets_queued.notify_all();
-        m_assets_done.notify_all();
+        std::lock_guard locker(assetsMutex_);
+        workerStopSource_.request_stop();
+        assetsQueued_.notify_all();
+        assetsDone_.notify_all();
     }
     std::optional<StarException> error;
-    for (auto& worker : m_worker_threads) {
+    for (auto& worker : workerThreads_) {
         auto result = worker.finish();
         if (!result && !error)
             error = std::move(result.error());
     }
-    m_worker_threads.clear();
+    workerThreads_.clear();
     if (error)
         return std::unexpected(std::move(*error));
     return {};
 }
 
 void Assets::hot_reload() const {
-    std::lock_guard lock(m_assets_mutex);
-    ++m_load_epoch;
-    m_assets_cache.clear();
-    m_asset_errors.clear();
-    m_queue.clear();
+    std::lock_guard lock(assetsMutex_);
+    ++loadEpoch_;
+    assetsCache_.clear();
+    assetErrors_.clear();
+    queue_.clear();
     // The source index is unchanged; only parsed contents become stale.
-    m_frames_by_file.clear();
-    m_patched_frames_by_image.clear();
-    m_assets_done.notify_all();
-    m_assets_queued.notify_all();
+    framesByFile_.clear();
+    patchedFramesByImage_.clear();
+    assetsDone_.notify_all();
+    assetsQueued_.notify_all();
 }
 
 std::uint64_t Assets::reload_epoch() const {
-    std::lock_guard lock(m_assets_mutex);
-    return m_load_epoch;
+    std::lock_guard lock(assetsMutex_);
+    return loadEpoch_;
 }
 
 StringList Assets::asset_sources() const {
-    std::lock_guard assets_locker(m_assets_mutex);
-    return m_asset_sources;
+    std::lock_guard assetsLocker(assetsMutex_);
+    return assetSources_;
 }
 
 std::expected<JsonObject, StarException>
-Assets::asset_source_metadata(String const& source_name) const {
-    std::lock_guard assets_locker(m_assets_mutex);
-    auto source = m_asset_source_paths.get_right(source_name);
+Assets::asset_source_metadata(String const& sourceName) const {
+    std::lock_guard assetsLocker(assetsMutex_);
+    auto source = assetSourcePaths_.get_right(sourceName);
     if (!source)
         return std::unexpected(std::move(source.error()));
     return source->get()->metadata();
@@ -1742,23 +1731,23 @@ Assets::asset_source_metadata(String const& source_name) const {
 
 std::optional<std::reference_wrapper<String const>>
 Assets::asset_source_path_for_name(String const& name) const& {
-    auto source = m_asset_source_paths_by_name.find(name);
-    if (source != m_asset_source_paths_by_name.end())
+    auto source = assetSourcePathsByName_.find(name);
+    if (source != assetSourcePathsByName_.end())
         return source->second;
     return {};
 }
 
 ByteArray Assets::digest() const {
-    std::lock_guard assets_locker(m_assets_mutex);
-    return m_digest;
+    std::lock_guard assetsLocker(assetsMutex_);
+    return digest_;
 }
 
 std::expected<bool, StarException> Assets::asset_exists(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    std::lock_guard assets_locker(m_assets_mutex);
-    return m_files.contains(*key);
+    std::lock_guard assetsLocker(assetsMutex_);
+    return files_.contains(*key);
 }
 
 std::expected<std::optional<Assets::AssetFileDescriptor>, StarException>
@@ -1766,17 +1755,17 @@ Assets::asset_descriptor(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    std::lock_guard assets_locker(m_assets_mutex);
-    return m_files.maybe(*key);
+    std::lock_guard assetsLocker(assetsMutex_);
+    return files_.maybe(*key);
 }
 
 std::expected<String, StarException> Assets::asset_source(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    std::lock_guard assets_locker(m_assets_mutex);
-    if (auto p = m_files.find_ref(*key)) {
-        auto source = m_asset_source_paths.get_left(p->get().source);
+    std::lock_guard assetsLocker(assetsMutex_);
+    if (auto p = files_.find_ref(*key)) {
+        auto source = assetSourcePaths_.get_left(p->get().source);
         if (!source)
             return std::unexpected(std::move(source.error()));
         return source->get();
@@ -1785,8 +1774,8 @@ std::expected<String, StarException> Assets::asset_source(String const& path) co
 }
 
 std::optional<String> Assets::asset_source_path(std::shared_ptr<AssetSource> const& source) const {
-    std::lock_guard assets_locker(m_assets_mutex);
-    return m_asset_source_paths.maybe_left(source);
+    std::lock_guard assetsLocker(assetsMutex_);
+    return assetSourcePaths_.maybe_left(source);
 }
 
 std::expected<StringList, StarException> Assets::scan(String const& suffix) const {
@@ -1797,60 +1786,60 @@ std::expected<StringList, StarException> Assets::scan(String const& prefix,
                                                       String const& suffix) const {
     // Index keys are validated UTF-8. String's case-insensitive prefix/suffix
     // comparisons fold ASCII bytes only; validate the query once, not per key.
-    auto equal_byte = [](unsigned char lhs, unsigned char rhs) {
+    auto equalByte = [](unsigned char lhs, unsigned char rhs) {
         return String::char_equal(lhs, rhs, String::CaseInsensitive);
     };
-    auto prefix_bytes = std::string_view(prefix.utf8());
-    auto suffix_bytes = std::string_view(suffix.utf8());
-    bool prefix_checked = prefix_bytes.empty();
+    auto prefixBytes = std::string_view(prefix.utf8());
+    auto suffixBytes = std::string_view(suffix.utf8());
+    bool prefixChecked = prefixBytes.empty();
     StringList result;
-    auto append_candidate = [&](String const& path) -> std::expected<void, StarException> {
+    auto appendCandidate = [&](String const& path) -> std::expected<void, StarException> {
         // A malformed prefix was never examined when the suffix had no hits.
-        if (!prefix_checked) {
+        if (!prefixChecked) {
             if (auto valid = prefix.size(); !valid)
                 return std::unexpected(std::move(valid.error()));
-            prefix_checked = true;
+            prefixChecked = true;
         }
-        if (prefix_bytes.empty() ||
-            std::ranges::equal(std::string_view(path.utf8()).substr(0, prefix_bytes.size()),
-                               prefix_bytes, equal_byte))
+        if (prefixBytes.empty() ||
+            std::ranges::equal(std::string_view(path.utf8()).substr(0, prefixBytes.size()),
+                               prefixBytes, equalByte))
             result.push_back(path);
         return {};
     };
 
-    if (suffix_bytes.starts_with('.') && suffix_bytes.find('.', 1) == std::string_view::npos) {
+    if (suffixBytes.starts_with('.') && suffixBytes.find('.', 1) == std::string_view::npos) {
         auto extension = scan_extension(suffix);
         if (!extension)
             return std::unexpected(std::move(extension.error()));
-        if (prefix_bytes.empty())
+        if (prefixBytes.empty())
             result.reserve(extension->get().size());
         for (auto const& key : extension->get()) {
-            if (auto appended = append_candidate(key.string()); !appended)
+            if (auto appended = appendCandidate(key.string()); !appended)
                 return std::unexpected(std::move(appended.error()));
         }
     } else {
-        if (!suffix_bytes.empty() && !m_files.empty()) {
+        if (!suffixBytes.empty() && !files_.empty()) {
             if (auto valid = suffix.size(); !valid)
                 return std::unexpected(std::move(valid.error()));
         }
-        if (suffix_bytes.empty() && prefix_bytes.empty())
-            result.reserve(m_files.size());
-        for (auto const& file : m_files) {
+        if (suffixBytes.empty() && prefixBytes.empty())
+            result.reserve(files_.size());
+        for (auto const& file : files_) {
             auto const& path = file.first.string();
             auto bytes = std::string_view(path.utf8());
-            if (!suffix_bytes.empty() &&
-                (bytes.size() < suffix_bytes.size() ||
-                 !std::ranges::equal(bytes.substr(bytes.size() - suffix_bytes.size()), suffix_bytes,
-                                     equal_byte)))
+            if (!suffixBytes.empty() &&
+                (bytes.size() < suffixBytes.size() ||
+                 !std::ranges::equal(bytes.substr(bytes.size() - suffixBytes.size()), suffixBytes,
+                                     equalByte)))
                 continue;
-            if (auto appended = append_candidate(path); !appended)
+            if (auto appended = appendCandidate(path); !appended)
                 return std::unexpected(std::move(appended.error()));
         }
     }
     return result;
 }
 
-const CaseInsensitiveStringSet empty_extension_scan;
+const CaseInsensitiveStringSet EMPTY_EXTENSION_SCAN;
 
 std::expected<std::reference_wrapper<CaseInsensitiveStringSet const>, StarException>
 Assets::scan_extension(String const& extension) const {
@@ -1859,15 +1848,15 @@ Assets::scan_extension(String const& extension) const {
     auto key = CaseInsensitiveStringView::create(bytes.starts_with(".") ? bytes.substr(1) : bytes);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    auto found = m_files_by_extension.find(*key);
-    return std::cref(found != m_files_by_extension.end() ? found->second : empty_extension_scan);
+    auto found = filesByExtension_.find(*key);
+    return std::cref(found != filesByExtension_.end() ? found->second : EMPTY_EXTENSION_SCAN);
 }
 
 std::expected<Json, StarException> Assets::json(String const& path) const {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, true, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = get_asset(AssetId{.type = AssetType::Json, .path = std::move(components)});
+    auto data = get_asset_(AssetId{.type = AssetType::Json, .path = std::move(components)});
     if (!data)
         return std::unexpected(std::move(data.error()));
     return cached_data_ref<JsonData>(**data)->get().json;
@@ -1882,8 +1871,8 @@ std::expected<Json, StarException> Assets::fetch_json(Json const& v, String cons
     return json(AssetPath::relative_to(dir, *path));
 }
 
-std::expected<Assets::AssetId, StarException> Assets::prepare_queued_asset(AssetType type,
-                                                                           String const& path) {
+std::expected<Assets::AssetId, StarException> Assets::prepare_queued_asset_(AssetType type,
+                                                                            String const& path) {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, type != AssetType::Audio, type == AssetType::Image);
         !valid)
@@ -1895,7 +1884,7 @@ std::expected<Assets::AssetId, StarException> Assets::prepare_queued_asset(Asset
 
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::image(AssetPath const& path) const {
-    auto data = get_asset({.type = AssetType::Image, .path = path});
+    auto data = get_asset_({.type = AssetType::Image, .path = path});
     if (!data)
         return std::unexpected(std::move(data.error()));
     return cached_data_ref<ImageData>(**data)->get().image;
@@ -1903,7 +1892,7 @@ Assets::image(AssetPath const& path) const {
 
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::try_image(AssetPath const& path) const {
-    auto data = try_asset({.type = AssetType::Image, .path = path});
+    auto data = try_asset_({.type = AssetType::Image, .path = path});
     if (!data)
         return std::unexpected(std::move(data.error()));
     if (*data)
@@ -1917,20 +1906,20 @@ Assets::image_frames(String const& path) const {
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
     if (AssetPath::is_embedded(components.base_path)) {
-        auto image = get_asset({.type = AssetType::Image, .path = std::move(components)});
+        auto image = get_asset_({.type = AssetType::Image, .path = std::move(components)});
         if (!image)
             return std::unexpected(std::move(image.error()));
         return cached_data_ref<ImageData>(**image)->get().frames;
     }
-    std::unique_lock assets_locker(m_assets_mutex);
-    return best_frames_specification(path);
+    std::unique_lock assetsLocker(assetsMutex_);
+    return best_frames_specification_(path);
 }
 
 std::expected<std::shared_ptr<Audio const>, StarException> Assets::audio(String const& path) const {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = get_asset({.type = AssetType::Audio, .path = std::move(components)});
+    auto data = get_asset_({.type = AssetType::Audio, .path = std::move(components)});
     if (!data)
         return std::unexpected(std::move(data.error()));
     return cached_data_ref<AudioData>(**data)->get().audio;
@@ -1941,7 +1930,7 @@ Assets::try_audio(String const& path) const {
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = try_asset({.type = AssetType::Audio, .path = std::move(components)});
+    auto data = try_asset_({.type = AssetType::Audio, .path = std::move(components)});
     if (!data)
         return std::unexpected(std::move(data.error()));
     if (*data)
@@ -1953,21 +1942,21 @@ std::expected<std::shared_ptr<Font const>, StarException> Assets::font(String co
     auto components = AssetPath::split(path);
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = get_asset({.type = AssetType::Font, .path = std::move(components)});
+    auto data = get_asset_({.type = AssetType::Font, .path = std::move(components)});
     if (!data)
         return std::unexpected(std::move(data.error()));
     return cached_data_ref<FontData>(**data)->get().font;
 }
 
 std::expected<std::shared_ptr<ByteArray const>, StarException>
-Assets::bytes(String const& path, bool allow_remote) const {
+Assets::bytes(String const& path, bool allowRemote) const {
     auto components = AssetPath::split(path);
-    if (AssetPath::is_remote(components.base_path) && !allow_remote)
+    if (AssetPath::is_remote(components.base_path) && !allowRemote)
         return std::unexpected(
             AssetException("Reading embedded bytes requires explicit allowRemote permission"));
     if (auto valid = validate_path(components, false, false); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto data = get_asset({.type = AssetType::Bytes, .path = std::move(components)});
+    auto data = get_asset_({.type = AssetType::Bytes, .path = std::move(components)});
     if (!data)
         return std::unexpected(std::move(data.error()));
     return cached_data_ref<BytesData>(**data)->get().bytes;
@@ -1975,36 +1964,36 @@ Assets::bytes(String const& path, bool allow_remote) const {
 
 std::expected<std::shared_ptr<IODevice>, StarException>
 Assets::open_file(String const& path) const {
-    return open(path);
+    return open_(path);
 }
 
 void Assets::clear_cache() {
-    std::lock_guard assets_locker(m_assets_mutex);
+    std::lock_guard assetsLocker(assetsMutex_);
 
     // Clear all assets that are not queued or broken.
-    for (auto it = m_assets_cache.begin(); it != m_assets_cache.end();) {
+    for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
         auto const& pair = *it;
         // Don't clean up queued, persistent, or broken assets.
-        if (pair.second && !pair.second->should_persist() && !m_queue.contains(pair.first))
-            it = m_assets_cache.erase(it);
+        if (pair.second && !pair.second->should_persist() && !queue_.contains(pair.first))
+            it = assetsCache_.erase(it);
         else
             ++it;
     }
 }
 
 void Assets::cleanup() {
-    std::lock_guard lock(m_assets_mutex);
+    std::lock_guard lock(assetsMutex_);
 
     auto time = std::chrono::time_point_cast<std::chrono::duration<double>>(
         std::chrono::steady_clock::now());
-    if (m_settings.reference_image_time_to_live > m_settings.asset_time_to_live &&
-        m_settings.reference_image_pixel_budget != 0) {
+    if (settings_.referenceImageTimeToLive > settings_.assetTimeToLive &&
+        settings_.referenceImagePixelBudget != 0) {
         std::vector<std::reference_wrapper<ImageData>> references;
-        for (auto const& entry : m_assets_cache) {
+        for (auto const& entry : assetsCache_) {
             if (entry.first.type == AssetType::Image && entry.second) {
                 auto& image = cached_data_ref<ImageData>(*entry.second)->get();
-                image.extended_ttl = false;
-                if (image.is_reference && image.image)
+                image.extendedTtl = false;
+                if (image.isReference && image.image)
                     references.emplace_back(image);
             }
         }
@@ -2013,27 +2002,27 @@ void Assets::cleanup() {
         std::uint64_t pixels = 0;
         for (ImageData& image : references) {
             auto size = std::uint64_t(image.image->width()) * image.image->height();
-            if (size > m_settings.reference_image_pixel_budget - pixels)
+            if (size > settings_.referenceImagePixelBudget - pixels)
                 continue;
             pixels += size;
-            image.extended_ttl = true;
+            image.extendedTtl = true;
         }
     }
 
-    for (auto it = m_assets_cache.begin(); it != m_assets_cache.end();) {
+    for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
         auto const& pair = *it;
         // Don't clean up broken assets or queued assets.
-        if (pair.second && !m_queue.contains(pair.first)) {
-            auto live_time = time - pair.second->time;
-            auto time_to_live = std::chrono::duration<float>(
-                pair.second->extended_ttl ? m_settings.reference_image_time_to_live
-                                          : m_settings.asset_time_to_live);
-            if (live_time > time_to_live) {
+        if (pair.second && !queue_.contains(pair.first)) {
+            auto liveTime = time - pair.second->time;
+            auto timeToLive = std::chrono::duration<float>(pair.second->extendedTtl
+                                                               ? settings_.referenceImageTimeToLive
+                                                               : settings_.assetTimeToLive);
+            if (liveTime > timeToLive) {
                 // If the asset should persist, just refresh the access time.
                 if (pair.second->should_persist())
                     pair.second->time = time;
                 else {
-                    it = m_assets_cache.erase(it);
+                    it = assetsCache_.erase(it);
                     continue;
                 }
             }
@@ -2042,8 +2031,8 @@ void Assets::cleanup() {
     }
 }
 
-bool Assets::AssetId::operator==(AssetId const& asset_id) const {
-    return std::tie(type, path) == std::tie(asset_id.type, asset_id.path);
+bool Assets::AssetId::operator==(AssetId const& assetId) const {
+    return std::tie(type, path) == std::tie(assetId.type, assetId.path);
 }
 
 std::size_t Assets::AssetIdHash::operator()(AssetId const& id) const {
@@ -2051,101 +2040,101 @@ std::size_t Assets::AssetIdHash::operator()(AssetId const& id) const {
 }
 
 bool Assets::JsonData::should_persist() const {
-    return force_persist || !json.unique();
+    return forcePersist || !json.unique();
 }
 
 bool Assets::ImageData::should_persist() const {
-    return force_persist || (!alias && image.use_count() != 1);
+    return forcePersist || (!alias && image.use_count() != 1);
 }
 
 bool Assets::AudioData::should_persist() const {
-    return force_persist || audio.use_count() != 1;
+    return forcePersist || audio.use_count() != 1;
 }
 
 bool Assets::FontData::should_persist() const {
-    return force_persist || font.use_count() != 1 || font->shares_backing_buffer();
+    return forcePersist || font.use_count() != 1 || font->shares_backing_buffer();
 }
 
 bool Assets::BytesData::should_persist() const {
-    return force_persist || bytes.use_count() != 1;
+    return forcePersist || bytes.use_count() != 1;
 }
 
 std::expected<FramesSpecification, StarException>
-Assets::parse_frames_specification(Json const& frame_config, String path) {
+Assets::parse_frames_specification_(Json const& frameConfig, String path) {
     FramesSpecification spec;
-    spec.frames_file = std::move(path);
-    auto frame_list = frame_config.find("frameList");
-    if (!frame_list)
-        return std::unexpected(std::move(frame_list.error()));
-    if (*frame_list) {
-        auto list = (*frame_list)->get().iterate_object();
+    spec.framesFile = std::move(path);
+    auto frameList = frameConfig.find("frameList");
+    if (!frameList)
+        return std::unexpected(std::move(frameList.error()));
+    if (*frameList) {
+        auto list = (*frameList)->get().iterate_object();
         if (!list)
             return std::unexpected(std::move(list.error()));
         for (auto const& pair : *list) {
-            auto parsed_rect = json_to_recti(pair.second);
-            if (!parsed_rect)
-                return std::unexpected(std::move(parsed_rect.error()));
-            RectU rect(*parsed_rect);
+            auto parsedRect = json_to_recti(pair.second);
+            if (!parsedRect)
+                return std::unexpected(std::move(parsedRect.error()));
+            RectU rect(*parsedRect);
             if (rect.is_empty())
                 return std::unexpected(AssetException(
                     Star::format("Empty rect in frame specification in image {} frame {}",
-                                 spec.frames_file, pair.first)));
+                                 spec.framesFile, pair.first)));
             spec.frames[pair.first] = rect;
         }
     }
-    auto frame_grid = frame_config.find("frameGrid");
-    if (!frame_grid)
-        return std::unexpected(std::move(frame_grid.error()));
-    if (*frame_grid) {
-        auto grid_result = (*frame_grid)->get().object_ptr();
-        if (!grid_result)
-            return std::unexpected(std::move(grid_result.error()));
-        auto const& grid = **grid_result;
-        Vec2I begin_value{};
-        auto begin_result = grid.find_ref("begin");
-        if (begin_result) {
-            auto parsed_begin = json_to_vec2i(begin_result->get());
-            if (!parsed_begin)
-                return std::unexpected(std::move(parsed_begin.error()));
-            begin_value = *parsed_begin;
+    auto frameGrid = frameConfig.find("frameGrid");
+    if (!frameGrid)
+        return std::unexpected(std::move(frameGrid.error()));
+    if (*frameGrid) {
+        auto gridResult = (*frameGrid)->get().object_ptr();
+        if (!gridResult)
+            return std::unexpected(std::move(gridResult.error()));
+        auto const& grid = **gridResult;
+        Vec2I beginValue{};
+        auto beginResult = grid.find_ref("begin");
+        if (beginResult) {
+            auto parsedBegin = json_to_vec2i(beginResult->get());
+            if (!parsedBegin)
+                return std::unexpected(std::move(parsedBegin.error()));
+            beginValue = *parsedBegin;
         }
-        auto size_config = grid.get("size");
-        if (!size_config)
-            return std::unexpected(std::move(size_config.error()));
-        auto size_result = json_to_vec2i(size_config->get());
-        if (!size_result)
-            return std::unexpected(std::move(size_result.error()));
-        auto dimensions_config = grid.get("dimensions");
-        if (!dimensions_config)
-            return std::unexpected(std::move(dimensions_config.error()));
-        auto dimensions_result = json_to_vec2i(dimensions_config->get());
-        if (!dimensions_result)
-            return std::unexpected(std::move(dimensions_result.error()));
-        Vec2U begin(begin_value), size(*size_result), dimensions(*dimensions_result);
+        auto sizeConfig = grid.get("size");
+        if (!sizeConfig)
+            return std::unexpected(std::move(sizeConfig.error()));
+        auto sizeResult = json_to_vec2i(sizeConfig->get());
+        if (!sizeResult)
+            return std::unexpected(std::move(sizeResult.error()));
+        auto dimensionsConfig = grid.get("dimensions");
+        if (!dimensionsConfig)
+            return std::unexpected(std::move(dimensionsConfig.error()));
+        auto dimensionsResult = json_to_vec2i(dimensionsConfig->get());
+        if (!dimensionsResult)
+            return std::unexpected(std::move(dimensionsResult.error()));
+        Vec2U begin(beginValue), size(*sizeResult), dimensions(*dimensionsResult);
         if (dimensions[0] == 0 || dimensions[1] == 0)
             return std::unexpected(
                 AssetException(Star::format("Image {} \"dimensions\" in frameGrid cannot be zero",
-                                            spec.frames_file)));
-        if (auto names_config = grid.find_ref("names")) {
-            auto names = names_config->get().array_ptr();
+                                            spec.framesFile)));
+        if (auto namesConfig = grid.find_ref("names")) {
+            auto names = namesConfig->get().array_ptr();
             if (!names)
                 return std::unexpected(std::move(names.error()));
             for (std::size_t y = 0; y < (*names)->size(); ++y) {
                 if (y >= dimensions[1])
                     return std::unexpected(AssetException(
                         Star::format("Image {} row {} is out of bounds for y-dimension {}",
-                                     spec.frames_file, y + 1, dimensions[1])));
-                auto const& row_config = (**names)[y];
-                if (row_config.is_null())
+                                     spec.framesFile, y + 1, dimensions[1])));
+                auto const& rowConfig = (**names)[y];
+                if (rowConfig.is_null())
                     continue;
-                auto row = row_config.array_ptr();
+                auto row = rowConfig.array_ptr();
                 if (!row)
                     return std::unexpected(std::move(row.error()));
                 for (std::size_t x = 0; x < (*row)->size(); ++x) {
                     if (x >= dimensions[0])
                         return std::unexpected(AssetException(
                             Star::format("Image {} column {} is out of bounds for x-dimension {}",
-                                         spec.frames_file, x + 1, dimensions[0])));
+                                         spec.framesFile, x + 1, dimensions[0])));
                     auto const& frame = (**row)[x];
                     if (frame.is_null())
                         continue;
@@ -2166,18 +2155,18 @@ Assets::parse_frames_specification(Json const& frame_config, String path) {
                                          size);
         }
     }
-    auto aliases_config = frame_config.opt("aliases");
-    if (!aliases_config)
-        return std::unexpected(std::move(aliases_config.error()));
-    if (*aliases_config) {
-        auto aliases = (**aliases_config).to_object();
+    auto aliasesConfig = frameConfig.opt("aliases");
+    if (!aliasesConfig)
+        return std::unexpected(std::move(aliasesConfig.error()));
+    if (*aliasesConfig) {
+        auto aliases = (**aliasesConfig).to_object();
         if (!aliases)
             return std::unexpected(std::move(aliases.error()));
         for (auto const& pair : *aliases) {
-            auto parsed_value = pair.second.to_string();
-            if (!parsed_value)
-                return std::unexpected(std::move(parsed_value.error()));
-            String value = std::move(*parsed_value);
+            auto parsedValue = pair.second.to_string();
+            if (!parsedValue)
+                return std::unexpected(std::move(parsedValue.error()));
+            String value = std::move(*parsedValue);
             for (std::size_t i = 0; i <= aliases->size(); ++i) {
                 auto alias = aliases->find_ref(value);
                 if (!alias)
@@ -2199,130 +2188,130 @@ Assets::parse_frames_specification(Json const& frame_config, String path) {
     return spec;
 }
 
-std::expected<void, StarException> Assets::publish_queued_assets(std::span<AssetId> ids) const {
+std::expected<void, StarException> Assets::publish_queued_assets_(std::span<AssetId> ids) const {
     std::size_t queued = 0;
     {
-        std::lock_guard lock(m_assets_mutex);
-        if (current_load_epoch() != m_load_epoch)
+        std::lock_guard lock(assetsMutex_);
+        if (current_load_epoch_() != loadEpoch_)
             return superseded_load();
         for (auto& id : ids) {
-            if (auto cached = m_assets_cache.find_ref(id)) {
+            if (auto cached = assetsCache_.find_ref(id)) {
                 if (cached->get())
-                    freshen(cached->get());
-            } else if (!m_asset_errors.contains(id)) {
-                queued += m_queue.try_emplace(std::move(id), QueuePriority::Load).second;
+                    freshen_(cached->get());
+            } else if (!assetErrors_.contains(id)) {
+                queued += queue_.try_emplace(std::move(id), QueuePriority::Load).second;
             }
         }
     }
     if (queued == 1)
-        m_assets_queued.notify_one();
+        assetsQueued_.notify_one();
     else if (queued > 1)
-        m_assets_queued.notify_all();
+        assetsQueued_.notify_all();
     return {};
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::try_asset(AssetId const& id) const {
-    std::lock_guard assets_locker(m_assets_mutex);
-    if (current_load_epoch() != m_load_epoch)
+Assets::try_asset_(AssetId const& id) const {
+    std::lock_guard assetsLocker(assetsMutex_);
+    if (current_load_epoch_() != loadEpoch_)
         return superseded_load();
-    if (m_worker_error)
-        return std::unexpected(*m_worker_error);
-    if (m_worker_stop_source.stop_requested())
+    if (workerError_)
+        return std::unexpected(*workerError_);
+    if (workerStopSource_.stop_requested())
         return std::unexpected(AssetException("Asset loading stopped"));
-    if (auto error = m_asset_errors.find_ref(id))
+    if (auto error = assetErrors_.find_ref(id))
         return std::unexpected(error->get());
-    if (auto cached = m_assets_cache.find_ref(id)) {
+    if (auto cached = assetsCache_.find_ref(id)) {
         if (cached->get())
-            freshen(cached->get());
+            freshen_(cached->get());
         return cached->get();
     }
-    if (!m_queue.contains(id)) {
-        m_queue[id] = QueuePriority::Load;
-        m_assets_queued.notify_one();
+    if (!queue_.contains(id)) {
+        queue_[id] = QueuePriority::Load;
+        assetsQueued_.notify_one();
     }
     return std::shared_ptr<AssetData>{};
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::get_asset(AssetId const& id, bool persist) const {
-    std::unique_lock assets_locker(m_assets_mutex);
+Assets::get_asset_(AssetId const& id, bool persist) const {
+    std::unique_lock assetsLocker(assetsMutex_);
     while (true) {
-        if (current_load_epoch() != m_load_epoch)
+        if (current_load_epoch_() != loadEpoch_)
             return superseded_load();
-        if (m_worker_error)
-            return std::unexpected(*m_worker_error);
-        if (m_worker_stop_source.stop_requested())
+        if (workerError_)
+            return std::unexpected(*workerError_);
+        if (workerStopSource_.stop_requested())
             return std::unexpected(AssetException("Asset loading stopped"));
-        if (auto error = m_asset_errors.find_ref(id))
+        if (auto error = assetErrors_.find_ref(id))
             return std::unexpected(error->get());
-        if (auto cached = m_assets_cache.find_ref(id)) {
+        if (auto cached = assetsCache_.find_ref(id)) {
             if (cached->get()) {
                 if (persist)
-                    cached->get()->force_persist = true;
-                freshen(cached->get());
+                    cached->get()->forcePersist = true;
+                freshen_(cached->get());
                 return cached->get();
             }
             return std::unexpected(AssetException::format("Error loading asset {}", id.path));
         }
-        auto worked = do_load(id);
+        auto worked = do_load_(id);
         if (!worked)
             return std::unexpected(std::move(worked.error()));
-        if (!*worked && !m_worker_stop_source.stop_requested())
-            m_assets_done.wait(assets_locker);
+        if (!*worked && !workerStopSource_.stop_requested())
+            assetsDone_.wait(assetsLocker);
     }
 }
 
-std::optional<Assets::WorkerTask> Assets::next_worker_task() const {
-    auto post = m_queue.end();
-    for (auto it = m_queue.begin(); it != m_queue.end(); ++it) {
+std::optional<Assets::WorkerTask> Assets::next_worker_task_() const {
+    auto post = queue_.end();
+    for (auto it = queue_.begin(); it != queue_.end(); ++it) {
         if (it->second == QueuePriority::Load)
-            return WorkerTask{it->first, {}};  // load_asset claims it under the same lock.
+            return WorkerTask{it->first, {}};  // load_asset_ claims it under the same lock.
         if (it->second == QueuePriority::PostProcess)
             post = it;
     }
-    if (post == m_queue.end())
+    if (post == queue_.end())
         return {};
     post->second = QueuePriority::Working;
-    return WorkerTask{post->first, PostTask{m_load_epoch, m_assets_cache.value(post->first)}};
+    return WorkerTask{post->first, PostTask{loadEpoch_, assetsCache_.value(post->first)}};
 }
 
-std::expected<void, StarException> Assets::worker_main(std::stop_token stop_token) {
+std::expected<void, StarException> Assets::worker_main_(std::stop_token stopToken) {
     while (true) {
-        std::unique_lock assets_locker(m_assets_mutex);
-        if (stop_token.stop_requested())
+        std::unique_lock assetsLocker(assetsMutex_);
+        if (stopToken.stop_requested())
             break;
 
-        auto task = next_worker_task();
+        auto task = next_worker_task_();
         if (!task) {
             // Only one worker collects a fully drained load burst. In particular,
             // queued Working entries still need the shared Lua VM, not an idle GC.
-            if (m_queue.empty() && m_lua_gc_pending) {
-                m_lua_gc_pending = false;
-                assets_locker.unlock();
+            if (queue_.empty() && luaGcPending_) {
+                luaGcPending_ = false;
+                assetsLocker.unlock();
                 std::expected<void, StarException> collected;
                 {
-                    std::unique_lock lua_locker(m_lua_mutex, std::defer_lock);
-                    lock_with_diagnostics(lua_locker);
-                    collected = m_lua_engine->collect_garbage();
+                    std::unique_lock luaLocker(luaMutex_, std::defer_lock);
+                    lock_with_diagnostics(luaLocker);
+                    collected = luaEngine_->collect_garbage();
                 }
-                assets_locker.lock();
+                assetsLocker.lock();
                 if (!collected) {
-                    if (!m_worker_error)
-                        m_worker_error = collected.error();
-                    m_worker_stop_source.request_stop();
-                    m_assets_queued.notify_all();
-                    m_assets_done.notify_all();
+                    if (!workerError_)
+                        workerError_ = collected.error();
+                    workerStopSource_.request_stop();
+                    assetsQueued_.notify_all();
+                    assetsDone_.notify_all();
                     return std::unexpected(std::move(collected.error()));
                 }
             }
             // Queueing and shutdown can happen while the asset mutex is released.
-            m_assets_queued.wait(assets_locker, [&] {
-                if (stop_token.stop_requested())
+            assetsQueued_.wait(assetsLocker, [&] {
+                if (stopToken.stop_requested())
                     return true;
-                if (m_queue.empty() && m_lua_gc_pending)
+                if (queue_.empty() && luaGcPending_)
                     return true;
-                for (auto const& entry : m_queue)
+                for (auto const& entry : queue_)
                     if (entry.second == QueuePriority::Load ||
                         entry.second == QueuePriority::PostProcess)
                         return true;
@@ -2333,31 +2322,31 @@ std::expected<void, StarException> Assets::worker_main(std::stop_token stop_toke
 
         std::expected<bool, StarException> worked;
         if (task->post) {
-            assets_locker.unlock();
-            auto processed = post_process_audio(*task->post);
-            assets_locker.lock();
-            worked = publish_post(task->id, std::move(*task->post), std::move(processed));
+            assetsLocker.unlock();
+            auto processed = post_process_audio_(*task->post);
+            assetsLocker.lock();
+            worked = publish_post_(task->id, std::move(*task->post), std::move(processed));
         } else {
-            worked = do_load(task->id);
+            worked = do_load_(task->id);
         }
         if (!worked) {
-            if (!m_worker_error)
-                m_worker_error = worked.error();
-            m_worker_stop_source.request_stop();
-            m_assets_queued.notify_all();
-            m_assets_done.notify_all();
+            if (!workerError_)
+                workerError_ = worked.error();
+            workerStopSource_.request_stop();
+            assetsQueued_.notify_all();
+            assetsDone_.notify_all();
             return std::unexpected(std::move(worked.error()));
         }
-        if (!*worked && !stop_token.stop_requested()) {
+        if (!*worked && !stopToken.stop_requested()) {
             // We are blocking on some sort of busy asset, so need to wait on
             // something to complete here, rather than spinning and burning cpu.
-            m_assets_done.wait(assets_locker);
+            assetsDone_.wait(assetsLocker);
             continue;
         }
 
         // After processing an asset, unlock the main asset mutex and yield so we
         // don't starve other threads.
-        assets_locker.unlock();
+        assetsLocker.unlock();
         std::this_thread::yield();
     }
     return {};
@@ -2365,48 +2354,49 @@ std::expected<void, StarException> Assets::worker_main(std::stop_token stop_toke
 
 template <typename Function>
 requires std::invocable<Function&>
-[[nodiscard]] auto Assets::unlock_during(Function&& function) const {
+[[nodiscard]] auto Assets::unlock_during_(Function&& function) const {
     // Borrow the caller's ownership: checked callbacks return before we restore
     // the mutex, including on failure, so its guard never outlives an unlocked mutex.
-    m_assets_mutex.unlock();
+    assetsMutex_.unlock();
     auto result = std::invoke(function);
-    m_assets_mutex.lock();
+    assetsMutex_.lock();
     return result;
 }
 
-std::expected<void, StarException> Assets::invalidate_frame_file(String const& path) const {
-    auto is_frames = path.ends_with(".frames", String::CaseInsensitive);
-    if (!is_frames)
-        return std::unexpected(std::move(is_frames.error()));
-    if (!*is_frames)
+std::expected<void, StarException> Assets::invalidate_frame_file_(String const& path) const {
+    auto isFrames = path.ends_with(".frames", String::CaseInsensitive);
+    if (!isFrames)
+        return std::unexpected(std::move(isFrames.error()));
+    if (!*isFrames)
         return {};
     // Load scripts can attach a patch or erase an indexed frame file and query
     // it again in the same group. Leave unrelated stateful patch results alone.
-    for (auto it = m_frame_files_by_image.begin(); it != m_frame_files_by_image.end();) {
+    for (auto it = frameFilesByImage_.begin(); it != frameFilesByImage_.end();) {
         auto matches = it->second.path.equals_ignore_case(path);
         if (!matches)
             return std::unexpected(std::move(matches.error()));
         if (*matches) {
-            m_frames_by_file.remove(it->second.path);
-            m_patched_frames_by_image.remove(it->first);
-            it = m_frame_files_by_image.erase(it);
+            framesByFile_.remove(it->second.path);
+            patchedFramesByImage_.remove(it->first);
+            it = frameFilesByImage_.erase(it);
         } else {
             ++it;
         }
     }
     // Decoded images (and errors for their sub-frames) also depend on the spec.
-    m_assets_cache.clear();
-    m_asset_errors.clear();
+    assetsCache_.clear();
+    assetErrors_.clear();
     return {};
 }
 
-void Assets::clear_frame_catalog_cache() const {
-    m_frame_files_by_image.clear();
-    m_frames_by_file.clear();
-    m_patched_frames_by_image.clear();
+void Assets::clear_frame_catalog_cache_() const {
+    frameFilesByImage_.clear();
+    framesByFile_.clear();
+    patchedFramesByImage_.clear();
 }
 
-std::expected<Assets::FrameFile, StarException> Assets::find_frame_file(String const& image) const {
+std::expected<Assets::FrameFile, StarException>
+Assets::find_frame_file_(String const& image) const {
     auto path = std::string_view(image.utf8());
     auto slash = path.rfind('/');
     if (slash == std::string_view::npos)
@@ -2414,23 +2404,23 @@ std::expected<Assets::FrameFile, StarException> Assets::find_frame_file(String c
     auto directory = path.substr(0, slash + 1);
     auto filename = path.substr(slash + 1);
     auto stem = filename.substr(0, filename.rfind('.'));
-    constexpr std::string_view fallback = "default", extension = ".frames";
+    constexpr std::string_view FALLBACK = "default", EXTENSION = ".frames";
     std::string candidate;
-    candidate.reserve(directory.size() + std::max(stem.size(), fallback.size()) + extension.size());
+    candidate.reserve(directory.size() + std::max(stem.size(), FALLBACK.size()) + EXTENSION.size());
     while (!directory.empty()) {
-        for (auto name : {stem, fallback}) {
-            candidate.assign(directory).append(name).append(extension);
+        for (auto name : {stem, FALLBACK}) {
+            candidate.assign(directory).append(name).append(EXTENSION);
             auto key = CaseInsensitiveStringView::create(std::string_view(candidate));
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            if (auto file = m_files.find_ref(*key)) {
+            if (auto file = files_.find_ref(*key)) {
                 // Even JSON patches can load external, Lua-patched assets. Only an
                 // unpatched file is independent of patch state and request spelling.
-                if (file->get().patch_sources.empty())
-                    return FrameFile{.path = file->get().source_name, .shareable = true};
+                if (file->get().patchSources.empty())
+                    return FrameFile{.path = file->get().sourceName, .shareable = true};
                 return FrameFile{.path = String(std::move(candidate))};
             }
-            if (stem == fallback)
+            if (stem == FALLBACK)
                 break;
         }
         directory.remove_suffix(1);
@@ -2442,13 +2432,13 @@ std::expected<Assets::FrameFile, StarException> Assets::find_frame_file(String c
 }
 
 std::expected<std::shared_ptr<FramesSpecification const>, StarException>
-Assets::best_frames_specification(String const& image) const {
+Assets::best_frames_specification_(String const& image) const {
     for (;;) {
-        if (current_load_epoch() != m_load_epoch)
+        if (current_load_epoch_() != loadEpoch_)
             return superseded_load();
-        auto selected = m_frame_files_by_image.find(image);
-        if (selected == m_frame_files_by_image.end()) {
-            auto found = find_frame_file(image);
+        auto selected = frameFilesByImage_.find(image);
+        if (selected == frameFilesByImage_.end()) {
+            auto found = find_frame_file_(image);
             if (!found)
                 return std::unexpected(std::move(found.error()));
             if (found->path.empty()) {
@@ -2457,47 +2447,47 @@ Assets::best_frames_specification(String const& image) const {
                 auto key = CaseInsensitiveStringView::create(image);
                 if (!key)
                     return std::unexpected(std::move(key.error()));
-                auto file = m_files.find_ref(*key);
-                if (!file || file->get().source_name != image)
+                auto file = files_.find_ref(*key);
+                if (!file || file->get().sourceName != image)
                     return std::shared_ptr<FramesSpecification const>{};
             }
-            selected = m_frame_files_by_image.try_emplace(image, std::move(*found)).first;
+            selected = frameFilesByImage_.try_emplace(image, std::move(*found)).first;
         }
         auto const& file = selected->second;
         if (file.path.empty())
             return std::shared_ptr<FramesSpecification const>{};
-        auto& cache = file.shareable ? m_frames_by_file : m_patched_frames_by_image;
+        auto& cache = file.shareable ? framesByFile_ : patchedFramesByImage_;
         if (auto cached = cache.find_ref(file.shareable ? file.path : image))
             return cached->get();
 
         // Do not borrow a map entry across unlock: another image can rehash it.
-        String frames_file = file.path;
+        String framesFile = file.path;
         bool shareable = file.shareable;
-        LoadEpochScope task(*this, m_load_epoch);
-        auto parsed = unlock_during(
+        LoadEpochScope task(*this, loadEpoch_);
+        auto parsed = unlock_during_(
             [&]() -> std::expected<std::shared_ptr<FramesSpecification const>, StarException> {
-                auto config = read_json(frames_file);
+                auto config = read_json_(framesFile);
                 if (!config)
                     return std::unexpected(std::move(config.error()));
-                auto spec = parse_frames_specification(*config, frames_file);
+                auto spec = parse_frames_specification_(*config, framesFile);
                 if (!spec)
                     return std::unexpected(std::move(spec.error()));
                 return std::make_shared<FramesSpecification>(std::move(*spec));
             });
-        if (task.epoch != m_load_epoch)
+        if (task.epoch != loadEpoch_)
             continue;  // Drop stale success or failure; only top-level lookups may retry.
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         if (shareable)
-            return cache.try_emplace(std::move(frames_file), std::move(*parsed)).first->second;
+            return cache.try_emplace(std::move(framesFile), std::move(*parsed)).first->second;
         cache[image] = *parsed;
         return std::move(*parsed);
     }
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> Assets::open(String const& path) const {
+std::expected<std::shared_ptr<IODevice>, StarException> Assets::open_(String const& path) const {
     if (AssetPath::is_embedded(path)) {
-        auto data = read_embedded(path, m_settings.allow_remote_assets, DecodeMode::RawBytes);
+        auto data = read_embedded(path, settings_.allowRemoteAssets, DecodeMode::RawBytes);
         if (!data)
             return std::unexpected(std::move(data.error()));
         return std::make_shared<Buffer>(std::move(data->bytes));
@@ -2505,14 +2495,14 @@ std::expected<std::shared_ptr<IODevice>, StarException> Assets::open(String cons
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    if (auto p = m_files.find_ref(*key))
-        return p->get().source->open(p->get().source_name);
+    if (auto p = files_.find_ref(*key))
+        return p->get().source->open(p->get().sourceName);
     return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
 }
 
-std::expected<ByteArray, StarException> Assets::read(String const& path) const {
+std::expected<ByteArray, StarException> Assets::read_(String const& path) const {
     if (AssetPath::is_embedded(path)) {
-        auto data = read_embedded(path, m_settings.allow_remote_assets, DecodeMode::RawBytes);
+        auto data = read_embedded(path, settings_.allowRemoteAssets, DecodeMode::RawBytes);
         if (!data)
             return std::unexpected(std::move(data.error()));
         return std::move(data->bytes);
@@ -2520,8 +2510,8 @@ std::expected<ByteArray, StarException> Assets::read(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    if (auto p = m_files.find_ref(*key))
-        return p->get().source->read(p->get().source_name);
+    if (auto p = files_.find_ref(*key))
+        return p->get().source->read(p->get().sourceName);
     return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
 }
 
@@ -2530,16 +2520,16 @@ Assets::image_size_hint(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    auto file = m_files.find_ref(*key);
-    if (!file || !file->get().patch_sources.empty())
+    auto file = files_.find_ref(*key);
+    if (!file || !file->get().patchSources.empty())
         return std::nullopt;
     auto const& descriptor = file->get();
-    auto stored = descriptor.source->image(descriptor.source_name);
+    auto stored = descriptor.source->image(descriptor.sourceName);
     if (!stored)
         return std::unexpected(std::move(stored.error()));
     if (*stored)
         return std::pair{(*stored)->size(), (*stored)->pixel_format()};
-    auto device = descriptor.source->open(descriptor.source_name);
+    auto device = descriptor.source->open(descriptor.sourceName);
     if (!device)
         return std::unexpected(std::move(device.error()));
     auto png = Image::is_png(**device);
@@ -2547,155 +2537,153 @@ Assets::image_size_hint(String const& path) const {
         return std::unexpected(std::move(png.error()));
     if (!*png)
         return std::nullopt;
-    auto metadata = Image::read_png_metadata(m_logger, **device);
+    auto metadata = Image::read_png_metadata(logger_, **device);
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     return std::pair{std::get<0>(*metadata), std::get<1>(*metadata)};
 }
 
 std::expected<std::shared_ptr<Image const>, StarException>
-Assets::read_image(String const& path) const {
+Assets::read_image_(String const& path) const {
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    auto file = m_files.find_ref(*key);
+    auto file = files_.find_ref(*key);
     if (!file)
         return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
-    auto stored = file->get().source->image(file->get().source_name);
+    auto stored = file->get().source->image(file->get().sourceName);
     if (!stored)
         return std::unexpected(std::move(stored.error()));
     auto image = std::move(*stored);
     if (!image) {
-        auto device = file->get().source->open(file->get().source_name);
+        auto device = file->get().source->open(file->get().sourceName);
         if (!device)
             return std::unexpected(std::move(device.error()));
-        auto decoded = Image::read_png(m_logger, **device);
+        auto decoded = Image::read_png(logger_, **device);
         if (!decoded)
             return std::unexpected(std::move(decoded.error()));
         image = std::make_shared<Image>(std::move(*decoded));
     }
-    if (!file->get().patch_sources.empty())
-        return apply_image_patches(std::move(image), path, file->get().patch_sources);
+    if (!file->get().patchSources.empty())
+        return apply_image_patches_(std::move(image), path, file->get().patchSources);
     return image;
 }
 
 std::expected<std::shared_ptr<Image const>, StarException>
-Assets::apply_image_patches(std::shared_ptr<Image const> image, String const& path,
-                            List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
-    std::unique_lock lua_locker(m_lua_mutex, std::defer_lock);
-    lock_with_diagnostics(lua_locker);
-    auto image_user_data = m_lua_engine->create_userdata(*image);
-    if (!image_user_data)
-        return std::unexpected(std::move(image_user_data.error()));
-    LuaValue result = std::move(*image_user_data);
-    lua_locker.unlock();
+Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& path,
+                             List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
+    std::unique_lock luaLocker(luaMutex_, std::defer_lock);
+    lock_with_diagnostics(luaLocker);
+    auto imageUserData = luaEngine_->create_userdata(*image);
+    if (!imageUserData)
+        return std::unexpected(std::move(imageUserData.error()));
+    LuaValue result = std::move(*imageUserData);
+    luaLocker.unlock();
     for (auto const& pair : patches) {
-        auto& patch_path = pair.first;
-        auto& patch_source = pair.second;
-        auto patch_stream = read_patch(*patch_source, patch_path, m_logger);
-        if (!patch_stream)
-            return std::unexpected(std::move(patch_stream.error()));
-        if (!*patch_stream)
+        auto& patchPath = pair.first;
+        auto& patchSource = pair.second;
+        auto patchStream = read_patch(*patchSource, patchPath, logger_);
+        if (!patchStream)
+            return std::unexpected(std::move(patchStream.error()));
+        if (!*patchStream)
             continue;
-        auto is_lua = patch_path.ends_with(".lua");
-        if (!is_lua)
-            return std::unexpected(std::move(is_lua.error()));
-        if (*is_lua) {
-            PatchContextKey context_key{.source = std::ref(*patch_source), .path = patch_path};
-            lock_with_diagnostics(lua_locker);
-            std::shared_ptr<LuaContext>& context = m_patch_contexts[context_key];
+        auto isLua = patchPath.ends_with(".lua");
+        if (!isLua)
+            return std::unexpected(std::move(isLua.error()));
+        if (*isLua) {
+            PatchContextKey contextKey{.source = std::ref(*patchSource), .path = patchPath};
+            lock_with_diagnostics(luaLocker);
+            std::shared_ptr<LuaContext>& context = patchContexts_[contextKey];
             if (!context) {
-                auto created_context = m_lua_engine->create_context();
-                if (!created_context)
-                    return std::unexpected(std::move(created_context.error()));
-                auto new_context = std::make_shared<LuaContext>(std::move(*created_context));
-                auto loaded = new_context->load((**patch_stream).span(), patch_path);
+                auto createdContext = luaEngine_->create_context();
+                if (!createdContext)
+                    return std::unexpected(std::move(createdContext.error()));
+                auto newContext = std::make_shared<LuaContext>(std::move(*createdContext));
+                auto loaded = newContext->load((**patchStream).span(), patchPath);
                 if (!loaded)
                     return std::unexpected(
-                        lua_patch_failure(std::move(loaded.error()), path, patch_path,
-                                          *patch_source,
-                                          m_asset_source_paths.find_left_ref(patch_source)));
-                context = std::move(new_context);
+                        lua_patch_failure(std::move(loaded.error()), path, patchPath, *patchSource,
+                                          assetSourcePaths_.find_left_ref(patchSource)));
+                context = std::move(newContext);
             }
-            auto new_result = context->invoke_path<LuaValue>("patch", result, path);
-            if (!new_result)
+            auto newResult = context->invoke_path<LuaValue>("patch", result, path);
+            if (!newResult)
                 return std::unexpected(
-                    lua_patch_failure(std::move(new_result.error()), path, patch_path,
-                                      *patch_source,
-                                      m_asset_source_paths.find_left_ref(patch_source)));
-            if (!std::holds_alternative<LuaNilType>(*new_result)) {
-                if (std::holds_alternative<LuaUserData>(*new_result)) {
-                    auto is_image = std::get<LuaUserData>(*new_result).is<Image>();
-                    if (!is_image)
-                        return std::unexpected(std::move(is_image.error()));
-                    if (*is_image) {
-                        result = std::move(*new_result);
+                    lua_patch_failure(std::move(newResult.error()), path, patchPath, *patchSource,
+                                      assetSourcePaths_.find_left_ref(patchSource)));
+            if (!std::holds_alternative<LuaNilType>(*newResult)) {
+                if (std::holds_alternative<LuaUserData>(*newResult)) {
+                    auto isImage = std::get<LuaUserData>(*newResult).is<Image>();
+                    if (!isImage)
+                        return std::unexpected(std::move(isImage.error()));
+                    if (*isImage) {
+                        result = std::move(*newResult);
                     } else {
-                        auto logged = m_logger.warn("Patch '{}' for image '{}' returned a "
-                                                    "non-Image userdata value, ignoring",
-                                                    patch_path, path);
+                        auto logged = logger_.warn("Patch '{}' for image '{}' returned a "
+                                                   "non-Image userdata value, ignoring",
+                                                   patchPath, path);
                         if (!logged)
                             return std::unexpected(std::move(logged.error()));
                     }
                 } else {
                     auto logged =
-                        m_logger
+                        logger_
                             .warn("Patch '{}' for image '{}' returned a non-Image value, ignoring",
-                                  patch_path, path);
+                                  patchPath, path);
                     if (!logged)
                         return std::unexpected(std::move(logged.error()));
                 }
             }
-            lua_locker.unlock();
+            luaLocker.unlock();
         } else {
-            auto logged = m_logger.warn("Patch '{}' for image '{}' isn't a Lua script, ignoring",
-                                        patch_path, path);
+            auto logged = logger_.warn("Patch '{}' for image '{}' isn't a Lua script, ignoring",
+                                       patchPath, path);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
     }
-    auto result_image = std::get<LuaUserData>(result).get<Image>();
-    if (!result_image)
-        return std::unexpected(std::move(result_image.error()));
-    return std::make_shared<Image>(std::move(result_image->get()));
+    auto resultImage = std::get<LuaUserData>(result).get<Image>();
+    if (!resultImage)
+        return std::unexpected(std::move(resultImage.error()));
+    return std::make_shared<Image>(std::move(resultImage->get()));
 }
 
 std::expected<void, StarException>
-Assets::report_patch_rejection(String const& path, std::shared_ptr<AssetSource> const& source,
-                               StarException const& error) const {
-    auto provider = source_diagnostic(*source, m_asset_source_paths.find_left_ref(source));
+Assets::report_patch_rejection_(String const& path, std::shared_ptr<AssetSource> const& source,
+                                StarException const& error) const {
+    auto provider = source_diagnostic(*source, assetSourcePaths_.find_left_ref(source));
     if (error.is<JsonPatchTestFail>())
-        return m_logger.log_exception(LogLevel::Debug,
-                                      Star::format("Patch test failure from file {} in {}", path,
-                                                   provider),
-                                      ExceptionDiagnostic(error));
-    return m_logger.error_exception(Star::format("Could not apply patch from file {} in {}", path,
-                                                 provider),
-                                    ExceptionDiagnostic(error));
+        return logger_.log_exception(LogLevel::Debug,
+                                     Star::format("Patch test failure from file {} in {}", path,
+                                                  provider),
+                                     ExceptionDiagnostic(error));
+    return logger_.error_exception(Star::format("Could not apply patch from file {} in {}", path,
+                                                provider),
+                                   ExceptionDiagnostic(error));
 }
 
 std::expected<Json, StarException>
-Assets::check_patch_array(String const& path, std::shared_ptr<AssetSource> const& source,
-                          Json const result, JsonArray const& patch_data,
-                          std::optional<Json> const external) const {
-    auto external_ref = external.value_or(Json{});
-    auto new_result = result;
-    for (auto const& patch : patch_data) {
+Assets::check_patch_array_(String const& path, std::shared_ptr<AssetSource> const& source,
+                           Json const result, JsonArray const& patchData,
+                           std::optional<Json> const external) const {
+    auto externalRef = external.value_or(Json{});
+    auto newResult = result;
+    for (auto const& patch : patchData) {
         switch (patch.type()) {
             case Json::Type::Array:
                 {  // Nested groups commit only if the whole group succeeds.
-                    auto patch_data = patch.array_ptr();
-                    if (!patch_data)
-                        return std::unexpected(std::move(patch_data.error()));
+                    auto patchData = patch.array_ptr();
+                    if (!patchData)
+                        return std::unexpected(std::move(patchData.error()));
                     auto patched =
-                        check_patch_array(path, source, new_result, **patch_data, external_ref);
+                        check_patch_array_(path, source, newResult, **patchData, externalRef);
                     if (patched) {
-                        new_result = std::move(*patched);
+                        newResult = std::move(*patched);
                     } else {
                         auto const& error = patched.error();
                         if (!error.is<JsonPatchTestFail>() && !error.is<JsonPatchException>())
                             return std::unexpected(std::move(patched.error()));
-                        auto logged = report_patch_rejection(path, source, error);
+                        auto logged = report_patch_rejection_(path, source, error);
                         if (!logged)
                             return std::unexpected(std::move(logged.error()));
                     }
@@ -2703,24 +2691,24 @@ Assets::check_patch_array(String const& path, std::shared_ptr<AssetSource> const
                 }
             case Json::Type::Object:
                 {
-                    auto patched = JsonPatching::apply_operation(new_result, patch);
+                    auto patched = JsonPatching::apply_operation(newResult, patch);
                     if (!patched)
                         return std::unexpected(std::move(patched.error()));
-                    new_result = std::move(*patched);
+                    newResult = std::move(*patched);
                     break;
                 }
             case Json::Type::String:
                 {
-                    auto reference_path = patch.to_string();
-                    if (!reference_path)
-                        return std::unexpected(std::move(reference_path.error()));
-                    auto reference = json(*reference_path);
+                    auto referencePath = patch.to_string();
+                    if (!referencePath)
+                        return std::unexpected(std::move(referencePath.error()));
+                    auto reference = json(*referencePath);
                     if (!reference)
                         return std::unexpected(
                             JsonPatchTestFail(Star::format("Unable to load reference asset: {}",
-                                                           *reference_path),
+                                                           *referencePath),
                                               reference.error()));
-                    external_ref = std::move(*reference);
+                    externalRef = std::move(*reference);
                     break;
                 }
             default:
@@ -2728,20 +2716,20 @@ Assets::check_patch_array(String const& path, std::shared_ptr<AssetSource> const
                     Star::format("Patch data is wrong type: {}", Json::type_name(patch.type()))));
         }
     }
-    return new_result;
+    return newResult;
 }
 
-std::expected<Json, StarException> Assets::read_json(String const& path) const {
+std::expected<Json, StarException> Assets::read_json_(String const& path) const {
     if (AssetPath::is_embedded(path)) {
-        auto data = read_embedded(path, m_settings.allow_remote_assets);
+        auto data = read_embedded(path, settings_.allowRemoteAssets);
         if (!data)
             return std::unexpected(std::move(data.error()));
         return embedded_data_to_json(*data);
     }
-    auto stream_data = read(path);
-    if (!stream_data)
-        return std::unexpected(std::move(stream_data.error()));
-    auto parsed = input_utf8_json(stream_data->begin(), stream_data->end(), JsonParseType::Top);
+    auto streamData = read_(path);
+    if (!streamData)
+        return std::unexpected(std::move(streamData.error()));
+    auto parsed = input_utf8_json(streamData->begin(), streamData->end(), JsonParseType::Top);
     if (!parsed)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path), parsed.error()));
@@ -2749,11 +2737,11 @@ std::expected<Json, StarException> Assets::read_json(String const& path) const {
     if (!key)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path), key.error()));
-    auto file = m_files.get(*key);
+    auto file = files_.get(*key);
     if (!file)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path), file.error()));
-    auto patched = apply_json_patches(*parsed, path, file->get().patch_sources);
+    auto patched = apply_json_patches_(*parsed, path, file->get().patchSources);
     if (!patched)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path),
@@ -2762,89 +2750,87 @@ std::expected<Json, StarException> Assets::read_json(String const& path) const {
 }
 
 std::expected<Json, StarException>
-Assets::apply_json_patches(Json const& input, String const& path,
-                           List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
+Assets::apply_json_patches_(Json const& input, String const& path,
+                            List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
     Json result = input;
     for (auto const& pair : patches) {
-        auto patch_asset_path = AssetPath::split(pair.first);
-        auto& patch_base_path = patch_asset_path.base_path;
-        auto& patch_source = pair.second;
-        auto patch_stream = read_patch(*patch_source, patch_base_path, m_logger);
-        if (!patch_stream)
-            return std::unexpected(std::move(patch_stream.error()));
-        if (!*patch_stream)
+        auto patchAssetPath = AssetPath::split(pair.first);
+        auto& patchBasePath = patchAssetPath.base_path;
+        auto& patchSource = pair.second;
+        auto patchStream = read_patch(*patchSource, patchBasePath, logger_);
+        if (!patchStream)
+            return std::unexpected(std::move(patchStream.error()));
+        if (!*patchStream)
             continue;
-        auto is_lua = patch_base_path.ends_with(".lua");
-        if (!is_lua)
-            return std::unexpected(std::move(is_lua.error()));
-        if (*is_lua) {
-            PatchContextKey context_key{.source = std::ref(*patch_source), .path = patch_base_path};
-            std::unique_lock lua_locker(m_lua_mutex, std::defer_lock);
-            lock_with_diagnostics(lua_locker);
-            std::shared_ptr<LuaContext>& context = m_patch_contexts[context_key];
+        auto isLua = patchBasePath.ends_with(".lua");
+        if (!isLua)
+            return std::unexpected(std::move(isLua.error()));
+        if (*isLua) {
+            PatchContextKey contextKey{.source = std::ref(*patchSource), .path = patchBasePath};
+            std::unique_lock luaLocker(luaMutex_, std::defer_lock);
+            lock_with_diagnostics(luaLocker);
+            std::shared_ptr<LuaContext>& context = patchContexts_[contextKey];
             if (!context) {
-                auto created_context = m_lua_engine->create_context();
-                if (!created_context)
-                    return std::unexpected(std::move(created_context.error()));
-                auto new_context = std::make_shared<LuaContext>(std::move(*created_context));
-                auto loaded = new_context->load((**patch_stream).span(), patch_base_path);
+                auto createdContext = luaEngine_->create_context();
+                if (!createdContext)
+                    return std::unexpected(std::move(createdContext.error()));
+                auto newContext = std::make_shared<LuaContext>(std::move(*createdContext));
+                auto loaded = newContext->load((**patchStream).span(), patchBasePath);
                 if (!loaded)
                     return std::unexpected(
-                        lua_patch_failure(std::move(loaded.error()), path, pair.first,
-                                          *patch_source,
-                                          m_asset_source_paths.find_left_ref(patch_source)));
-                context = std::move(new_context);
+                        lua_patch_failure(std::move(loaded.error()), path, pair.first, *patchSource,
+                                          assetSourcePaths_.find_left_ref(patchSource)));
+                context = std::move(newContext);
             }
-            auto new_result = context->invoke_path<Json>("patch", result, path);
-            if (!new_result)
+            auto newResult = context->invoke_path<Json>("patch", result, path);
+            if (!newResult)
                 return std::unexpected(
-                    lua_patch_failure(std::move(new_result.error()), path, pair.first,
-                                      *patch_source,
-                                      m_asset_source_paths.find_left_ref(patch_source)));
-            if (*new_result)
-                result = std::move(*new_result);
+                    lua_patch_failure(std::move(newResult.error()), path, pair.first, *patchSource,
+                                      assetSourcePaths_.find_left_ref(patchSource)));
+            if (*newResult)
+                result = std::move(*newResult);
         } else {
-            auto apply_patch = [&]() -> std::expected<void, StarException> {
-                auto& bytes = **patch_stream;
-                auto patch_json = input_utf8_json(bytes.begin(), bytes.end(), JsonParseType::Top);
-                if (!patch_json)
-                    return std::unexpected(std::move(patch_json.error()));
-                if (patch_asset_path.sub_path) {
-                    auto selected = patch_json->query(*patch_asset_path.sub_path);
+            auto applyPatch = [&]() -> std::expected<void, StarException> {
+                auto& bytes = **patchStream;
+                auto patchJson = input_utf8_json(bytes.begin(), bytes.end(), JsonParseType::Top);
+                if (!patchJson)
+                    return std::unexpected(std::move(patchJson.error()));
+                if (patchAssetPath.sub_path) {
+                    auto selected = patchJson->query(*patchAssetPath.sub_path);
                     if (!selected)
                         return std::unexpected(std::move(selected.error()));
-                    *patch_json = std::move(*selected);
+                    *patchJson = std::move(*selected);
                 }
-                if (patch_json->is_type(Json::Type::Array)) {
-                    auto patch_data = patch_json->array_ptr();
-                    if (!patch_data)
-                        return std::unexpected(std::move(patch_data.error()));
+                if (patchJson->is_type(Json::Type::Array)) {
+                    auto patchData = patchJson->array_ptr();
+                    if (!patchData)
+                        return std::unexpected(std::move(patchData.error()));
                     auto patched =
-                        check_patch_array(pair.first, patch_source, result, **patch_data, {});
+                        check_patch_array_(pair.first, patchSource, result, **patchData, {});
                     if (patched) {
                         result = std::move(*patched);
                     } else {
                         auto const& error = patched.error();
                         if (!error.is<JsonPatchTestFail>() && !error.is<JsonPatchException>())
                             return std::unexpected(std::move(patched.error()));
-                        auto logged = report_patch_rejection(pair.first, patch_source, error);
+                        auto logged = report_patch_rejection_(pair.first, patchSource, error);
                         if (!logged)
                             return std::unexpected(std::move(logged.error()));
                     }
-                } else if (patch_json->is_type(Json::Type::Object)) {
-                    result = json_merge_nulling(result, *patch_json);
+                } else if (patchJson->is_type(Json::Type::Object)) {
+                    result = json_merge_nulling(result, *patchJson);
                 }
                 return {};
             };
-            auto applied = apply_patch();
+            auto applied = applyPatch();
             if (!applied) {
                 return std::unexpected(
                     JsonParsingException(Star::format("Cannot parse json patch file '{}' from {}",
-                                                      patch_base_path,
-                                                      source_diagnostic(*patch_source,
-                                                                        m_asset_source_paths
+                                                      patchBasePath,
+                                                      source_diagnostic(*patchSource,
+                                                                        assetSourcePaths_
                                                                             .find_left_ref(
-                                                                                patch_source))),
+                                                                                patchSource))),
                                          applied.error()));
             }
         }
@@ -2852,140 +2838,140 @@ Assets::apply_json_patches(Json const& input, String const& path,
     return result;
 }
 
-std::expected<bool, StarException> Assets::do_load(AssetId const& id) const {
-    auto const epoch = m_load_epoch;
-    auto loaded = load_asset(id);
-    if (epoch != m_load_epoch)
+std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {
+    auto const epoch = loadEpoch_;
+    auto loaded = load_asset_(id);
+    if (epoch != loadEpoch_)
         return true;  // Recheck the new epoch instead of waiting for or logging an obsolete task.
     if (loaded)
         return static_cast<bool>(*loaded);
-    auto logged = m_logger.error_exception(Star::format("Error loading asset: {}", id.path),
-                                           ExceptionDiagnostic(loaded.error()));
+    auto logged = logger_.error_exception(Star::format("Error loading asset: {}", id.path),
+                                          ExceptionDiagnostic(loaded.error()));
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return true;
 }
 
 std::expected<bool, StarException>
-Assets::publish_post(AssetId const& id, PostTask task,
-                     std::expected<std::shared_ptr<AssetData>, StarException> processed) const {
-    if (task.epoch != m_load_epoch)
+Assets::publish_post_(AssetId const& id, PostTask task,
+                      std::expected<std::shared_ptr<AssetData>, StarException> processed) const {
+    if (task.epoch != loadEpoch_)
         return true;
 
     // Optional decompression failure retains the readable compressed original.
     std::expected<void, StarException> logged;
     if (!processed) {
         auto error = resource_failure(std::move(processed.error()), id.path.base_path);
-        logged = m_logger.error_exception(Star::format("Error post-processing asset: {}", id.path),
-                                          ExceptionDiagnostic(error));
+        logged = logger_.error_exception(Star::format("Error post-processing asset: {}", id.path),
+                                         ExceptionDiagnostic(error));
     } else {
-        (*processed)->force_persist = task.original->force_persist;
+        (*processed)->forcePersist = task.original->forcePersist;
         task.original = std::move(*processed);
     }
-    task.original->needs_post_processing = false;
-    freshen(task.original);
-    m_assets_cache[id] = std::move(task.original);
-    m_queue.remove(id);
-    m_assets_done.notify_all();
-    if (m_queue.empty() && m_lua_gc_pending)
-        m_assets_queued.notify_one();
+    task.original->needsPostProcessing = false;
+    freshen_(task.original);
+    assetsCache_[id] = std::move(task.original);
+    queue_.remove(id);
+    assetsDone_.notify_all();
+    if (queue_.empty() && luaGcPending_)
+        assetsQueued_.notify_one();
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return true;
 }
 
-void Assets::publish_asset_failure(AssetId const& id, StarException const& error) const {
-    m_queue.remove(id);
-    m_assets_cache[id] = {};
-    m_asset_errors.set(id, error);
-    m_assets_done.notify_all();
-    if (m_queue.empty() && m_lua_gc_pending)
-        m_assets_queued.notify_one();
+void Assets::publish_asset_failure_(AssetId const& id, StarException const& error) const {
+    queue_.remove(id);
+    assetsCache_[id] = {};
+    assetErrors_.set(id, error);
+    assetsDone_.notify_all();
+    if (queue_.empty() && luaGcPending_)
+        assetsQueued_.notify_one();
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_asset(AssetId const& id) const {
-    if (current_load_epoch() != m_load_epoch)
+Assets::load_asset_(AssetId const& id) const {
+    if (current_load_epoch_() != loadEpoch_)
         return superseded_load();
-    if (auto error = m_asset_errors.find_ref(id))
+    if (auto error = assetErrors_.find_ref(id))
         return std::unexpected(error->get());
-    if (auto asset = m_assets_cache.value(id))
+    if (auto asset = assetsCache_.value(id))
         return asset;
-    if (m_queue.value(id, QueuePriority::None) == QueuePriority::Working)
+    if (queue_.value(id, QueuePriority::None) == QueuePriority::Working)
         return std::shared_ptr<AssetData>{};
-    LoadEpochScope task(*this, m_load_epoch);
-    m_lua_gc_pending = true;
-    m_queue[id] = QueuePriority::Working;
+    LoadEpochScope task(*this, loadEpoch_);
+    luaGcPending_ = true;
+    queue_[id] = QueuePriority::Working;
     auto loaded = [&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         switch (id.type) {
             case AssetType::Json:
-                return load_json(id.path);
+                return load_json_(id.path);
             case AssetType::Image:
-                return load_image(id.path);
+                return load_image_(id.path);
             case AssetType::Audio:
-                return load_audio(id.path);
+                return load_audio_(id.path);
             case AssetType::Font:
-                return load_font(id.path);
+                return load_font_(id.path);
             case AssetType::Bytes:
-                return load_bytes(id.path);
+                return load_bytes_(id.path);
         }
         return std::unexpected(AssetException("Unrecognized asset type"));
     }();
-    if (task.epoch != m_load_epoch)
+    if (task.epoch != loadEpoch_)
         return superseded_load();
     if (!loaded) {
         loaded.error() = resource_failure(std::move(loaded.error()), id.path.base_path);
-        if (id.type == AssetType::Image && m_settings.missing_image) {
-            auto logged = m_logger.error_exception(Star::format("Could not load image asset '{}', "
-                                                                "using placeholder default.",
-                                                                id.path),
-                                                   ExceptionDiagnostic(loaded.error()));
+        if (id.type == AssetType::Image && settings_.missingImage) {
+            auto logged = logger_.error_exception(Star::format("Could not load image asset '{}', "
+                                                               "using placeholder default.",
+                                                               id.path),
+                                                  ExceptionDiagnostic(loaded.error()));
             if (logged) {
-                loaded = load_image({*m_settings.missing_image, {}, {}});
+                loaded = load_image_({*settings_.missingImage, {}, {}});
                 if (!loaded)
                     loaded.error() =
-                        resource_failure(std::move(loaded.error()), *m_settings.missing_image);
+                        resource_failure(std::move(loaded.error()), *settings_.missingImage);
             } else {
                 loaded = std::unexpected(std::move(logged.error()));
             }
-        } else if (id.type == AssetType::Audio && m_settings.missing_audio) {
-            auto logged = m_logger.error_exception(Star::format("Could not load audio asset '{}', "
-                                                                "using placeholder default.",
-                                                                id.path),
-                                                   ExceptionDiagnostic(loaded.error()));
+        } else if (id.type == AssetType::Audio && settings_.missingAudio) {
+            auto logged = logger_.error_exception(Star::format("Could not load audio asset '{}', "
+                                                               "using placeholder default.",
+                                                               id.path),
+                                                  ExceptionDiagnostic(loaded.error()));
             if (logged) {
-                loaded = load_audio({*m_settings.missing_audio, {}, {}});
+                loaded = load_audio_({*settings_.missingAudio, {}, {}});
                 if (!loaded)
                     loaded.error() =
-                        resource_failure(std::move(loaded.error()), *m_settings.missing_audio);
+                        resource_failure(std::move(loaded.error()), *settings_.missingAudio);
             } else {
                 loaded = std::unexpected(std::move(logged.error()));
             }
         }
-        if (task.epoch != m_load_epoch)  // The placeholder load may also have unlocked.
+        if (task.epoch != loadEpoch_)  // The placeholder load may also have unlocked.
             return superseded_load();
     }
     if (!loaded) {
-        publish_asset_failure(id, loaded.error());
+        publish_asset_failure_(id, loaded.error());
         return std::unexpected(std::move(loaded.error()));
     }
     auto asset = std::move(*loaded);
     if (asset) {
-        if (asset->needs_post_processing) {
-            m_queue[id] = QueuePriority::PostProcess;
-            m_assets_queued.notify_one();
+        if (asset->needsPostProcessing) {
+            queue_[id] = QueuePriority::PostProcess;
+            assetsQueued_.notify_one();
         } else
-            m_queue.remove(id);
-        m_assets_cache[id] = asset;
-        m_assets_done.notify_all();
-        freshen(asset);
-        if (m_queue.empty() && m_lua_gc_pending)
-            m_assets_queued.notify_one();
+            queue_.remove(id);
+        assetsCache_[id] = asset;
+        assetsDone_.notify_all();
+        freshen_(asset);
+        if (queue_.empty() && luaGcPending_)
+            assetsQueued_.notify_one();
     } else {
-        m_queue[id] = QueuePriority::Load;
-        m_assets_queued.notify_one();
-        if (auto moved = m_queue.move_to_back(id); !moved) {
-            publish_asset_failure(id, moved.error());
+        queue_[id] = QueuePriority::Load;
+        assetsQueued_.notify_one();
+        if (auto moved = queue_.move_to_back(id); !moved) {
+            publish_asset_failure_(id, moved.error());
             return std::unexpected(std::move(moved.error()));
         }
     }
@@ -2993,9 +2979,9 @@ Assets::load_asset(AssetId const& id) const {
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_json(AssetPath const& path) const {
+Assets::load_json_(AssetPath const& path) const {
     if (path.sub_path) {
-        auto top = load_asset({.type = AssetType::Json, .path = {path.base_path, {}, {}}});
+        auto top = load_asset_({.type = AssetType::Json, .path = {path.base_path, {}, {}}});
         if (!top)
             return std::unexpected(std::move(top.error()));
         if (!*top)
@@ -3008,8 +2994,8 @@ Assets::load_json(AssetPath const& path) const {
         data->json = std::move(*value);
         return data;
     }
-    return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-        auto value = read_json(path.base_path);
+    return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+        auto value = read_json_(path.base_path);
         if (!value)
             return std::unexpected(
                 AssetException(Star::format("Could not read JSON asset {}", path), value.error()));
@@ -3020,12 +3006,12 @@ Assets::load_json(AssetPath const& path) const {
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_image(AssetPath const& path) const {
+Assets::load_image_(AssetPath const& path) const {
     if (auto valid = validate_path(path, true, true); !valid)
         return std::unexpected(std::move(valid.error()));
     if (!path.directives.empty()) {
         auto loaded =
-            load_asset({.type = AssetType::Image, .path = {path.base_path, path.sub_path, {}}});
+            load_asset_({.type = AssetType::Image, .path = {path.base_path, path.sub_path, {}}});
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         if (!*loaded)
@@ -3033,25 +3019,25 @@ Assets::load_image(AssetPath const& path) const {
         // Keep loaded owning the wrapper throughout the unlocked image operation.
         auto& source = cached_data_ref<ImageData>(**loaded)->get();
         StringMap<std::shared_ptr<Image const>> references;
-        StringList reference_paths;
+        StringList referencePaths;
         for (auto const& directives : path.directives.list())
             for (auto const& operation : directives.operations())
-                add_image_operation_references(operation, reference_paths);
-        for (auto const& ref : reference_paths) {
+                add_image_operation_references(operation, referencePaths);
+        for (auto const& ref : referencePaths) {
             auto components = AssetPath::split(ref);
             if (auto valid = validate_path(components, true, false); !valid)
                 return std::unexpected(std::move(valid.error()));
-            auto reference = load_asset({.type = AssetType::Image, .path = std::move(components)});
+            auto reference = load_asset_({.type = AssetType::Image, .path = std::move(components)});
             if (!reference)
                 return std::unexpected(std::move(reference.error()));
             if (!*reference)
                 return std::shared_ptr<AssetData>{};
             auto& image = cached_data_ref<ImageData>(**reference)->get();
-            image.is_reference = true;
-            freshen(*reference);
+            image.isReference = true;
+            freshen_(*reference);
             references[ref] = image.image;
         }
-        return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+        return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
             auto image =
                 path.directives
                     .apply_new_image(*source.image,
@@ -3073,7 +3059,7 @@ Assets::load_image(AssetPath const& path) const {
         });
     }
     if (path.sub_path) {
-        auto loaded = load_asset({.type = AssetType::Image, .path = {path.base_path, {}, {}}});
+        auto loaded = load_asset_({.type = AssetType::Image, .path = {path.base_path, {}, {}}});
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         if (!*loaded)
@@ -3085,8 +3071,8 @@ Assets::load_image(AssetPath const& path) const {
                                        "resolving image frame '{}'",
                                        path.base_path, path));
         if (auto alias = source.frames->aliases.find_ref(*path.sub_path)) {
-            auto target = load_asset({.type = AssetType::Image,
-                                      .path = {path.base_path, alias->get(), path.directives}});
+            auto target = load_asset_({.type = AssetType::Image,
+                                       .path = {path.base_path, alias->get(), path.directives}});
             if (!target)
                 return std::unexpected(std::move(target.error()));
             if (!*target)
@@ -3100,8 +3086,8 @@ Assets::load_image(AssetPath const& path) const {
         if (!frame)
             return std::unexpected(
                 AssetException(Star::format("No such frame {} in frames spec {}", *path.sub_path,
-                                            source.frames->frames_file)));
-        return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+                                            source.frames->framesFile)));
+        return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
             auto image =
                 source.image->sub_image(Vec2U(frame->get().x_min(),
                                               source.image->height() - frame->get().y_max()),
@@ -3114,15 +3100,15 @@ Assets::load_image(AssetPath const& path) const {
         });
     }
     if (AssetPath::is_embedded(path.base_path)) {
-        return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-            auto embedded = read_embedded(path.base_path, m_settings.allow_remote_assets);
+        return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary &&
                 embedded->type != EmbeddedAssetType::Image)
                 return std::unexpected(AssetException("Embedded image requires PNG binary data"));
             ExternalBuffer device(embedded->bytes.span());
-            auto metadata = Image::read_png_metadata(m_logger, device);
+            auto metadata = Image::read_png_metadata(logger_, device);
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto size = std::get<0>(*metadata);
@@ -3132,33 +3118,33 @@ Assets::load_image(AssetPath const& path) const {
             auto rewound = device.seek(0);
             if (!rewound)
                 return std::unexpected(std::move(rewound.error()));
-            auto image = Image::read_png(m_logger, device);
+            auto image = Image::read_png(logger_, device);
             if (!image)
                 return std::unexpected(std::move(image.error()));
             auto data = std::make_shared<ImageData>();
             data->image = std::make_shared<Image>(std::move(*image));
-            std::optional<Json> frame_config;
-            String frame_name;
+            std::optional<Json> frameConfig;
+            String frameName;
             if (std::holds_alternative<ExternalFramesPath>(embedded->frame_source)) {
-                frame_name = std::move(std::get<ExternalFramesPath>(embedded->frame_source).path);
-                auto frames = json(frame_name);
+                frameName = std::move(std::get<ExternalFramesPath>(embedded->frame_source).path);
+                auto frames = json(frameName);
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
-                frame_config = std::move(*frames);
+                frameConfig = std::move(*frames);
             } else if (std::holds_alternative<EmbeddedFramesPath>(embedded->frame_source)) {
-                frame_name = "<embedded frames>";
+                frameName = "<embedded frames>";
                 auto frames =
                     read_embedded(std::get<EmbeddedFramesPath>(embedded->frame_source).path,
-                                  m_settings.allow_remote_assets);
+                                  settings_.allowRemoteAssets);
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
                 auto config = embedded_data_to_json(*frames);
                 if (!config)
                     return std::unexpected(std::move(config.error()));
-                frame_config = std::move(*config);
+                frameConfig = std::move(*config);
             }
-            if (frame_config) {
-                auto frames = parse_frames_specification(*frame_config, std::move(frame_name));
+            if (frameConfig) {
+                auto frames = parse_frames_specification_(*frameConfig, std::move(frameName));
                 if (!frames)
                     return std::unexpected(std::move(frames.error()));
                 data->frames = std::make_shared<FramesSpecification>(std::move(*frames));
@@ -3166,10 +3152,10 @@ Assets::load_image(AssetPath const& path) const {
             return data;
         });
     }
-    auto image = unlock_during([&]() { return read_image(path.base_path); });
+    auto image = unlock_during_([&]() { return read_image_(path.base_path); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto frames = best_frames_specification(path.base_path);
+    auto frames = best_frames_specification_(path.base_path);
     if (!frames)
         return std::unexpected(std::move(frames.error()));
     auto data = std::make_shared<ImageData>();
@@ -3179,12 +3165,12 @@ Assets::load_image(AssetPath const& path) const {
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_audio(AssetPath const& path) const {
-    return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+Assets::load_audio_(AssetPath const& path) const {
+    return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         auto device = [&]() -> std::expected<std::shared_ptr<IODevice>, StarException> {
             if (!AssetPath::is_embedded(path.base_path))
-                return open(path.base_path);
-            auto embedded = read_embedded(path.base_path, m_settings.allow_remote_assets);
+                return open_(path.base_path);
+            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary)
@@ -3198,18 +3184,18 @@ Assets::load_audio(AssetPath const& path) const {
             return std::unexpected(std::move(audio.error()));
         auto data = std::make_shared<AudioData>();
         data->audio = std::make_shared<Audio>(std::move(*audio));
-        data->needs_post_processing = data->audio->compressed();
+        data->needsPostProcessing = data->audio->compressed();
         return data;
     });
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_font(AssetPath const& path) const {
-    return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+Assets::load_font_(AssetPath const& path) const {
+    return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
         auto bytes = [&]() -> std::expected<ByteArray, StarException> {
             if (!AssetPath::is_embedded(path.base_path))
-                return read(path.base_path);
-            auto embedded = read_embedded(path.base_path, m_settings.allow_remote_assets);
+                return read_(path.base_path);
+            auto embedded = read_embedded(path.base_path, settings_.allowRemoteAssets);
             if (!embedded)
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary)
@@ -3218,7 +3204,7 @@ Assets::load_font(AssetPath const& path) const {
         }();
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        auto font = Font::load(*m_font_library, std::make_shared<ByteArray>(std::move(*bytes)));
+        auto font = Font::load(*fontLibrary_, std::make_shared<ByteArray>(std::move(*bytes)));
         if (!font)
             return std::unexpected(std::move(font.error()));
         auto data = std::make_shared<FontData>();
@@ -3228,9 +3214,9 @@ Assets::load_font(AssetPath const& path) const {
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::load_bytes(AssetPath const& path) const {
-    return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-        auto bytes = read(path.base_path);
+Assets::load_bytes_(AssetPath const& path) const {
+    return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
+        auto bytes = read_(path.base_path);
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
         auto data = std::make_shared<BytesData>();
@@ -3240,17 +3226,17 @@ Assets::load_bytes(AssetPath const& path) const {
 }
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
-Assets::post_process_audio(PostTask const& task) const {
+Assets::post_process_audio_(PostTask const& task) const {
     LoadEpochScope scope(*this, task.epoch);
-    auto audio_data = cached_data_ref<AudioData>(*task.original);
-    if (!audio_data)
+    auto audioData = cached_data_ref<AudioData>(*task.original);
+    if (!audioData)
         return std::unexpected(AssetException("Expected cached audio for post-processing"));
-    auto duration = audio_data->get().audio->total_time();
+    auto duration = audioData->get().audio->total_time();
     if (!duration)
         return std::unexpected(std::move(duration.error()));
-    if (*duration >= m_settings.audio_decompress_limit)
+    if (*duration >= settings_.audioDecompressLimit)
         return task.original;
-    auto audio = audio_data->get().audio->clone();
+    auto audio = audioData->get().audio->clone();
     if (!audio)
         return std::unexpected(std::move(audio.error()));
     if (auto decompressed = audio->uncompress(); !decompressed)
@@ -3260,7 +3246,7 @@ Assets::post_process_audio(PostTask const& task) const {
     return data;
 }
 
-void Assets::freshen(std::shared_ptr<AssetData> const& asset) const {
+void Assets::freshen_(std::shared_ptr<AssetData> const& asset) const {
     asset->time = std::chrono::time_point_cast<std::chrono::duration<double>>(
         std::chrono::steady_clock::now());
 }

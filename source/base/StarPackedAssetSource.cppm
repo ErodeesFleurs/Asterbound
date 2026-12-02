@@ -21,7 +21,7 @@ class PackedAssetSource final : public AssetSource {
     };
 public:
     explicit PackedAssetSource(ConstructionKey, std::shared_ptr<File> file)
-        : m_packed_file(std::move(file)) {}
+        : packedFile_(std::move(file)) {}
     using BuildProgressCallback =
         std::function<std::expected<void, StarException>(std::size_t, std::size_t, String const&,
                                                          String const&)>;
@@ -31,20 +31,20 @@ public:
     // Pre-replacement errors preserve the destination. A directory-sync error
     // on Unix is reported after the completed replacement is already visible.
     [[nodiscard]] static std::expected<void, StarException>
-    build(DirectoryAssetSource const& directory_source, String const& target,
-          StringList const& extension_sorting = {}, BuildProgressCallback const& progress = {});
+    build(DirectoryAssetSource const& directorySource, String const& target,
+          StringList const& extensionSorting = {}, BuildProgressCallback const& progress = {});
     [[nodiscard]] static std::expected<std::shared_ptr<PackedAssetSource>, StarException>
     create(String const& filename);
 
     JsonObject const& metadata() const& override {
-        return m_metadata;
+        return metadata_;
     }
     JsonObject const& metadata() const&& = delete;
     std::size_t size() const override {
-        return m_index.size();
+        return index_.size();
     }
     StringList asset_paths() const override {
-        return m_index.keys();
+        return index_.keys();
     }
     bool contains(String const& path) const override;
     [[nodiscard]] std::expected<StreamOffset, StarException> file_size(String const& path) override;
@@ -60,44 +60,44 @@ private:
     };
     using BackingSize = std::expected<StreamOffset, StarException>;
     [[nodiscard]] std::expected<AssetExtent, StarException>
-    checked_extent(String const& path,
-                   std::optional<std::reference_wrapper<BackingSize const>> batch_size = {}) const;
+    checked_extent_(String const& path,
+                    std::optional<std::reference_wrapper<BackingSize const>> batchSize = {}) const;
     [[nodiscard]] std::expected<void, StarException>
-    visit_paths(PathVisitor const& visit) const override;
+    visit_paths_(PathVisitor const& visit) const override;
 
-    std::shared_ptr<File> m_packed_file;
-    JsonObject m_metadata;
-    OrderedHashMap<String, std::pair<std::uint64_t, std::uint64_t>> m_index;
+    std::shared_ptr<File> packedFile_;
+    JsonObject metadata_;
+    OrderedHashMap<String, std::pair<std::uint64_t, std::uint64_t>> index_;
 };
 }  // namespace Star
 
 namespace Star {
 namespace {
-constexpr std::string_view packed_magic = "SBAsset6";
-constexpr std::string_view index_magic = "INDEX";
-constexpr std::uint64_t payload_start = packed_magic.size() + sizeof(std::uint64_t);
+constexpr std::string_view PACKED_MAGIC = "SBAsset6";
+constexpr std::string_view INDEX_MAGIC = "INDEX";
+constexpr std::uint64_t PAYLOAD_START = PACKED_MAGIC.size() + sizeof(std::uint64_t);
 
 std::expected<void, StarException>
 write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
-                    StringList const& extension_sorting,
+                    StringList const& extensionSorting,
                     PackedAssetSource::BuildProgressCallback const& progress) {
     DataStreamIODevice stream(stage);
-    if (auto result = stream.write_data(std::span(packed_magic)); !result)
+    if (auto result = stream.write_data(std::span(PACKED_MAGIC)); !result)
         return result;
     if (auto result = stream.write(std::uint64_t{}); !result)
         return result;
 
-    std::map<std::string, std::size_t, std::less<>> extension_order;
-    for (auto const& extension : extension_sorting) {
+    std::map<std::string, std::size_t, std::less<>> extensionOrder;
+    for (auto const& extension : extensionSorting) {
         auto folded = extension.to_lower();
         if (!folded)
             return std::unexpected(std::move(folded.error()));
-        extension_order.try_emplace(std::move(*folded).utf8(), extension_order.size());
+        extensionOrder.try_emplace(std::move(*folded).utf8(), extensionOrder.size());
     }
     struct Entry {
         String path;
         std::size_t order;
-        String folded_path;
+        String foldedPath;
     };
     std::vector<Entry> entries;
     auto paths = source.path_view();
@@ -109,22 +109,22 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
         std::string_view text = folded->utf8();
         auto dot = text.rfind('.');
         auto extension = dot == text.npos ? std::string_view{} : text.substr(dot + 1);
-        auto found = extension_order.find(extension);
+        auto found = extensionOrder.find(extension);
         entries.push_back({path,
-                           found == extension_order.end() ? extension_order.size() : found->second,
+                           found == extensionOrder.end() ? extensionOrder.size() : found->second,
                            std::move(*folded)});
     }
     std::sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) {
-        return std::tie(a.order, a.folded_path) < std::tie(b.order, b.folded_path);
+        return std::tie(a.order, a.foldedPath) < std::tie(b.order, b.foldedPath);
     });
 
     // Keep the original map type and insertion order for byte-compatible index encoding.
     StringMap<std::pair<std::uint64_t, std::uint64_t>> index;
-    std::uint64_t offset = payload_start;
+    std::uint64_t offset = PAYLOAD_START;
     std::array<char, 64 * 1024> buffer;
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        auto& asset_path = entries[i].path;
-        auto filename = source.to_filesystem(asset_path);
+        auto& assetPath = entries[i].path;
+        auto filename = source.to_filesystem(assetPath);
         if (!filename)
             return std::unexpected(std::move(filename.error()));
         File input(std::move(*filename));
@@ -137,7 +137,7 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
             static_cast<std::uint64_t>(*length) > std::numeric_limits<StreamOffset>::max() - offset)
             return std::unexpected(
                 AssetSourceException::
-                    format("Packed asset '{}' exceeds the representable file extent", asset_path));
+                    format("Packed asset '{}' exceeds the representable file extent", assetPath));
         for (auto remaining = *length; remaining > 0;) {
             auto chunk = std::span(buffer).first(
                 static_cast<std::size_t>(std::min<StreamOffset>(remaining, buffer.size())));
@@ -150,33 +150,33 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
         if (auto result = input.close(); !result)
             return result;
         if (progress) {
-            if (auto result = progress(i, entries.size(), input.file_name(), asset_path); !result)
+            if (auto result = progress(i, entries.size(), input.file_name(), assetPath); !result)
                 return result;
         }
         auto size = static_cast<std::uint64_t>(*length);
-        auto added = index.add(std::move(asset_path), {offset, size});
+        auto added = index.add(std::move(assetPath), {offset, size});
         if (!added)
             return std::unexpected(std::move(added.error()));
         offset += size;
     }
-    if (auto result = stream.write_data(std::span(index_magic)); !result)
+    if (auto result = stream.write_data(std::span(INDEX_MAGIC)); !result)
         return result;
     if (auto result = stream.write(source.metadata()); !result)
         return result;
     if (auto result = stream.write(index); !result)
         return result;
-    if (auto result = stage.seek(packed_magic.size()); !result)
+    if (auto result = stage.seek(PACKED_MAGIC.size()); !result)
         return result;
     return stream.write(offset);
 }
 }  // namespace
 
 std::expected<void, StarException>
-PackedAssetSource::build(DirectoryAssetSource const& directory_source, String const& target,
-                         StringList const& extension_sorting,
+PackedAssetSource::build(DirectoryAssetSource const& directorySource, String const& target,
+                         StringList const& extensionSorting,
                          BuildProgressCallback const& progress) {
     auto produce = [&](IODevice& stage) {
-        return write_packed_assets(stage, directory_source, extension_sorting, progress);
+        return write_packed_assets(stage, directorySource, extensionSorting, progress);
     };
     return File::write_file_with_rename(target, std::cref(produce));
 }
@@ -187,74 +187,74 @@ PackedAssetSource::create(String const& filename) {
     if (!opened)
         return std::unexpected(std::move(opened.error()));
     auto source = std::make_shared<PackedAssetSource>(ConstructionKey{}, std::move(*opened));
-    DataStreamIODevice stream(*source->m_packed_file);
-    std::array<char, packed_magic.size()> magic;
+    DataStreamIODevice stream(*source->packedFile_);
+    std::array<char, PACKED_MAGIC.size()> magic;
     if (auto result = stream.read_data(magic); !result)
         return std::unexpected(std::move(result.error()));
-    if (!std::ranges::equal(magic, packed_magic))
+    if (!std::ranges::equal(magic, PACKED_MAGIC))
         return std::unexpected(AssetSourceException("Packed assets file format unrecognized!"));
-    auto index_start = stream.read<std::uint64_t>();
-    if (!index_start)
-        return std::unexpected(std::move(index_start.error()));
-    auto file_size = source->m_packed_file->size();
-    if (!file_size)
-        return std::unexpected(std::move(file_size.error()));
-    if (*file_size < static_cast<StreamOffset>(payload_start + index_magic.size()) ||
-        *index_start < payload_start ||
-        *index_start > static_cast<std::uint64_t>(*file_size) - index_magic.size())
+    auto indexStart = stream.read<std::uint64_t>();
+    if (!indexStart)
+        return std::unexpected(std::move(indexStart.error()));
+    auto fileSize = source->packedFile_->size();
+    if (!fileSize)
+        return std::unexpected(std::move(fileSize.error()));
+    if (*fileSize < static_cast<StreamOffset>(PAYLOAD_START + INDEX_MAGIC.size()) ||
+        *indexStart < PAYLOAD_START ||
+        *indexStart > static_cast<std::uint64_t>(*fileSize) - INDEX_MAGIC.size())
         return std::unexpected(AssetSourceException("Packed assets index pointer is out of range"));
-    if (auto result = source->m_packed_file->seek(static_cast<StreamOffset>(*index_start)); !result)
+    if (auto result = source->packedFile_->seek(static_cast<StreamOffset>(*indexStart)); !result)
         return std::unexpected(std::move(result.error()));
-    std::array<char, index_magic.size()> header;
+    std::array<char, INDEX_MAGIC.size()> header;
     if (auto result = stream.read_data(header); !result)
         return std::unexpected(std::move(result.error()));
-    if (!std::ranges::equal(header, index_magic))
+    if (!std::ranges::equal(header, INDEX_MAGIC))
         return std::unexpected(AssetSourceException("No index header found!"));
-    auto metadata = stream.read(source->m_metadata);
+    auto metadata = stream.read(source->metadata_);
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto index = stream.read(source->m_index);
+    auto index = stream.read(source->index_);
     if (!index)
         return std::unexpected(std::move(index.error()));
     return source;
 }
 
-std::expected<void, StarException> PackedAssetSource::visit_paths(PathVisitor const& visit) const {
-    for (auto const& entry : m_index)
+std::expected<void, StarException> PackedAssetSource::visit_paths_(PathVisitor const& visit) const {
+    for (auto const& entry : index_)
         if (auto result = visit(entry.first); !result)
             return result;
     return {};
 }
 
 bool PackedAssetSource::contains(String const& path) const {
-    return m_index.contains(path);
+    return index_.contains(path);
 }
 
-std::expected<PackedAssetSource::AssetExtent, StarException> PackedAssetSource::checked_extent(
-    String const& path, std::optional<std::reference_wrapper<BackingSize const>> batch_size) const {
-    auto entry = m_index.find_ref(path);
+std::expected<PackedAssetSource::AssetExtent, StarException> PackedAssetSource::checked_extent_(
+    String const& path, std::optional<std::reference_wrapper<BackingSize const>> batchSize) const {
+    auto entry = index_.find_ref(path);
     if (!entry)
         return std::unexpected(
             AssetSourceException::
                 format("Requested file '{}' does not exist in the packed assets file", path));
     auto validate =
-        [&](BackingSize const& backing_size) -> std::expected<AssetExtent, StarException> {
-        if (!backing_size)
-            return std::unexpected(backing_size.error());
+        [&](BackingSize const& backingSize) -> std::expected<AssetExtent, StarException> {
+        if (!backingSize)
+            return std::unexpected(backingSize.error());
         auto [offset, size] = entry->get();
-        if (*backing_size < 0 || offset > static_cast<std::uint64_t>(*backing_size) ||
-            size > static_cast<std::uint64_t>(*backing_size) - offset)
+        if (*backingSize < 0 || offset > static_cast<std::uint64_t>(*backingSize) ||
+            size > static_cast<std::uint64_t>(*backingSize) - offset)
             return std::unexpected(
                 AssetSourceException::
                     format("Requested file '{}' has an out of range size in the packed assets file",
                            path));
         return AssetExtent{static_cast<StreamOffset>(offset), static_cast<StreamOffset>(size)};
     };
-    return batch_size ? validate(batch_size->get()) : validate(m_packed_file->size());
+    return batchSize ? validate(batchSize->get()) : validate(packedFile_->size());
 }
 
 std::expected<StreamOffset, StarException> PackedAssetSource::file_size(String const& path) {
-    return checked_extent(path).transform([](AssetExtent extent) { return extent.size; });
+    return checked_extent_(path).transform([](AssetExtent extent) { return extent.size; });
 }
 
 std::vector<std::expected<StreamOffset, StarException>>
@@ -263,10 +263,10 @@ PackedAssetSource::file_sizes(std::span<std::reference_wrapper<String const> con
     sizes.reserve(paths.size());
     if (paths.empty())
         return sizes;
-    auto extent = m_packed_file->size();
+    auto extent = packedFile_->size();
     for (auto path : paths)
         sizes.push_back(
-            checked_extent(path.get(), std::cref(extent)).transform([](AssetExtent asset) {
+            checked_extent_(path.get(), std::cref(extent)).transform([](AssetExtent asset) {
                 return asset.size;
             }));
     return sizes;
@@ -323,21 +323,20 @@ PackedAssetSource::open(String const& path) {
         StreamOffset offset;
         BoundedReadCursor cursor;
     };
-    auto extent = checked_extent(path);
+    auto extent = checked_extent_(path);
     if (!extent)
         return std::unexpected(std::move(extent.error()));
-    return std::make_shared<AssetReader>(m_packed_file, path, extent->offset,
+    return std::make_shared<AssetReader>(packedFile_, path, extent->offset,
                                          BoundedReadCursor(extent->size));
 }
 
 std::expected<ByteArray, StarException> PackedAssetSource::read(String const& path) {
-    auto extent = checked_extent(path);
+    auto extent = checked_extent_(path);
     if (!extent)
         return std::unexpected(std::move(extent.error()));
     if (static_cast<std::uint64_t>(extent->size) > ByteArray::max_size())
         return std::unexpected(
             AssetSourceException::format("Requested file '{}' is too large to read", path));
-    return m_packed_file->read_bytes_absolute(extent->offset,
-                                              static_cast<std::size_t>(extent->size));
+    return packedFile_->read_bytes_absolute(extent->offset, static_cast<std::size_t>(extent->size));
 }
 }  // namespace Star

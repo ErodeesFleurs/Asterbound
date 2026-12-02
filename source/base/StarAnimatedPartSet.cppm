@@ -56,35 +56,35 @@ concept animation_visitor = requires(Visitor& visitor, String const& name, Value
 class AnimatedPartSet {
 public:
     struct ActiveStateInformation {
-        String state_type_name;
-        String state_name;
+        String stateTypeName;
+        String stateName;
         float timer = 0;
         unsigned frame = 0;
-        float frame_progress = 0;
+        float frameProgress = 0;
         JsonObject properties;
         bool reverse = false;
-        unsigned next_frame = 0;
-        JsonObject next_properties;
+        unsigned nextFrame = 0;
+        JsonObject nextProperties;
     };
 
     struct AffinePose {
         Mat3F animation_affine_transform() const;
         void set_animation_affine_transform(Mat3F const& matrix);
 
-        float x_translation_animation = 0;
-        float y_translation_animation = 0;
-        float x_scale_animation = 1;
-        float y_scale_animation = 1;
-        float x_shear_animation = 0;
-        float y_shear_animation = 0;
+        float xTranslationAnimation = 0;
+        float yTranslationAnimation = 0;
+        float xScaleAnimation = 1;
+        float yScaleAnimation = 1;
+        float xShearAnimation = 0;
+        float yShearAnimation = 0;
     };
 
     struct ActivePartInformation : AffinePose {
-        String part_name;
+        String partName;
         // If a state match is found, this will be set.
-        std::optional<ActiveStateInformation> active_state;
+        std::optional<ActiveStateInformation> activeState;
         JsonObject properties;
-        JsonObject next_properties;
+        JsonObject nextProperties;
     };
 
     enum AnimationMode { End, Loop, Transition };
@@ -92,42 +92,42 @@ public:
     struct State {
         unsigned frames;
         float cycle;
-        AnimationMode animation_mode;
-        String transition_state;
-        JsonObject state_properties;
-        JsonObject state_frame_properties;
+        AnimationMode animationMode;
+        String transitionState;
+        JsonObject stateProperties;
+        JsonObject stateFrameProperties;
     };
 
     struct StateType {
         float priority;
         bool enabled;
-        String default_state;
-        JsonObject state_type_properties;
+        String defaultState;
+        JsonObject stateTypeProperties;
         OrderedHashMap<String, std::shared_ptr<State const>> states;
 
         // Lazily refreshed frame information; state changes still require nonconst access.
-        mutable ActiveStateInformation active_state;
-        std::shared_ptr<State const> active_state_reference;
-        mutable bool active_state_dirty;
-        float previous_timer = 0;
-        float timer_advance = 0;
-        std::size_t presentation_index = 0;
+        mutable ActiveStateInformation activeState;
+        std::shared_ptr<State const> activeStateReference;
+        mutable bool activeStateDirty;
+        float previousTimer = 0;
+        float timerAdvance = 0;
+        std::size_t presentationIndex = 0;
     };
 
     struct PartState {
-        JsonObject part_state_properties;
-        JsonObject part_state_frame_properties;
+        JsonObject partStateProperties;
+        JsonObject partStateFrameProperties;
     };
 
     struct Part {
-        JsonObject part_properties;
-        StringMap<StringMap<PartState>> part_states;
+        JsonObject partProperties;
+        StringMap<StringMap<PartState>> partStates;
 
         // Derived from part properties and the currently active state.
-        mutable ActivePartInformation active_part;
-        mutable bool active_part_dirty = true;
-        mutable std::size_t presentation_index = std::numeric_limits<std::size_t>::max();
-        mutable AffinePose active_part_base_pose;
+        mutable ActivePartInformation activePart;
+        mutable bool activePartDirty = true;
+        mutable std::size_t presentationIndex = std::numeric_limits<std::size_t>::max();
+        mutable AffinePose activePartBasePose;
     };
 
     // Reusable derived data owned by one visual view, never by logical state.
@@ -136,10 +136,10 @@ public:
             ActiveStateInformation state;
             bool dirty = true;
             bool initialized = false;
-            std::shared_ptr<State const> override_state;
-            std::shared_ptr<State const> property_state;
-            unsigned property_frame = 0;
-            unsigned property_next_frame = 0;
+            std::shared_ptr<State const> overrideState;
+            std::shared_ptr<State const> propertyState;
+            unsigned propertyFrame = 0;
+            unsigned propertyNextFrame = 0;
         };
         struct TransformEndpoints {
             AffinePose base;
@@ -154,17 +154,17 @@ public:
             TransformEndpoints transforms;
             std::shared_ptr<State const> state;
             unsigned frame = 0;
-            unsigned next_frame = 0;
-            bool properties_valid = false;
+            unsigned nextFrame = 0;
+            bool propertiesValid = false;
         };
         float interpolation = 1;
-        bool logical_reset = false;
+        bool logicalReset = false;
         std::vector<StateCache> states;
         std::vector<PartCache> parts;
-        std::uint64_t part_generation = 0;
+        std::uint64_t partGeneration = 0;
         std::shared_ptr<JsonObject const> configuration;
-        std::uint8_t animator_version = 0;
-        std::uint64_t owner_id = 0;
+        std::uint8_t animatorVersion = 0;
+        std::uint64_t ownerId = 0;
     };
 
     AnimatedPartSet();
@@ -173,13 +173,13 @@ public:
     AnimatedPartSet& operator=(AnimatedPartSet const& other);
     AnimatedPartSet& operator=(AnimatedPartSet&& other);
     [[nodiscard]] static std::expected<AnimatedPartSet, StarException>
-    create(Json config, std::uint8_t animator_version);
+    create(Json config, std::uint8_t animatorVersion);
 
     // Reuses a view's storage and initializes it from the current logical endpoints.
     void prepare_sample(Sample& sample, float interpolation) const;
     [[nodiscard]] std::expected<bool, StarException>
-    set_presentation_state(String const& state_type_name, String const& state_name,
-                           bool always_start, bool reverse, Sample& sample) const;
+    set_presentation_state(String const& stateTypeName, String const& stateName, bool alwaysStart,
+                           bool reverse, Sample& sample) const;
 
     // Returns the available state types.
     StringList state_types() const;
@@ -187,46 +187,46 @@ public:
     // If a state type is disabled, no parts will match against it even
     // if they have entries for that state type.
     [[nodiscard]] std::expected<void, StarException>
-    set_state_type_enabled(String const& state_type_name, bool enabled);
+    set_state_type_enabled(String const& stateTypeName, bool enabled);
     [[nodiscard]] std::expected<void, StarException>
-    set_enabled_state_types(StringList const& state_type_names);
+    set_enabled_state_types(StringList const& stateTypeNames);
     [[nodiscard]] std::expected<bool, StarException>
-    state_type_enabled(String const& state_type_name) const;
+    state_type_enabled(String const& stateTypeName) const;
 
     // Returns the available states for the given state type.
     [[nodiscard]] std::expected<StringList, StarException>
-    states(String const& state_type_name) const;
+    states(String const& stateTypeName) const;
 
     StringList part_names() const;
 
     // Sets the active state for this state type.  If the state is different than
     // the previously set state, will start the new states animation off at the
-    // beginning.  If always_start is true, then starts the state animation off at
+    // beginning.  If alwaysStart is true, then starts the state animation off at
     // the beginning even if no state change has occurred.  Returns true if a
     // state animation reset was done.
-    [[nodiscard]] std::expected<bool, StarException> set_active_state(String const& state_type_name,
-                                                                      String const& state_name,
-                                                                      bool always_start = false,
+    [[nodiscard]] std::expected<bool, StarException> set_active_state(String const& stateTypeName,
+                                                                      String const& stateName,
+                                                                      bool alwaysStart = false,
                                                                       bool reverse = false);
 
     // Restart this given state type's timer off at the beginning.
-    [[nodiscard]] std::expected<void, StarException> restart_state(String const& state_type_name);
+    [[nodiscard]] std::expected<void, StarException> restart_state(String const& stateTypeName);
 
     [[nodiscard]] std::expected<std::reference_wrapper<ActiveStateInformation const>, StarException>
-    active_state(String const& state_type_name) const;
+    active_state(String const& stateTypeName) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ActiveStateInformation const>, StarException>
-    active_state(String const& state_type_name, Sample& sample) const;
+    active_state(String const& stateTypeName, Sample& sample) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ActivePartInformation const>, StarException>
-    active_part(String const& part_name) const;
+    active_part(String const& partName) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ActivePartInformation const>, StarException>
-    active_part(String const& part_name, Sample& sample) const;
+    active_part(String const& partName, Sample& sample) const;
     // The part must belong to this set, as returned by const_parts().
     [[nodiscard]] std::expected<std::reference_wrapper<ActivePartInformation const>, StarException>
     active_part(Part const& part) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ActivePartInformation const>, StarException>
     active_part(Part const& part, Sample& sample) const;
     [[nodiscard]] std::expected<std::reference_wrapper<State const>, StarException>
-    get_state(String const& state_type_name, String const& state_name) const;
+    get_state(String const& stateTypeName, String const& stateName) const;
 
     StringMap<Part> const& const_parts() const;
     StringMap<Part>& parts();
@@ -245,13 +245,13 @@ public:
     requires animation_visitor<Visitor, ActiveStateInformation>
     [[nodiscard]] std::expected<void, StarException>
     for_each_active_state(Visitor&& visitor) const {
-        return visit_states(visitor, std::nullopt);
+        return visit_states_(visitor, std::nullopt);
     }
     template <typename Visitor>
     requires animation_visitor<Visitor, ActiveStateInformation>
     [[nodiscard]] std::expected<void, StarException> for_each_active_state(Visitor&& visitor,
                                                                            Sample& sample) const {
-        return visit_states(visitor, std::ref(sample));
+        return visit_states_(visitor, std::ref(sample));
     }
 
     [[nodiscard]] std::expected<void, StarException> for_each_active_part(std::nullptr_t) const {
@@ -267,25 +267,25 @@ public:
     template <typename Visitor>
     requires animation_visitor<Visitor, ActivePartInformation>
     [[nodiscard]] std::expected<void, StarException> for_each_active_part(Visitor&& visitor) const {
-        return visit_parts(visitor, std::nullopt);
+        return visit_parts_(visitor, std::nullopt);
     }
     template <typename Visitor>
     requires animation_visitor<Visitor, ActivePartInformation>
     [[nodiscard]] std::expected<void, StarException> for_each_active_part(Visitor&& visitor,
                                                                           Sample& sample) const {
-        return visit_parts(visitor, std::ref(sample));
+        return visit_parts_(visitor, std::ref(sample));
     }
 
     // Useful for serializing state changes.  Since each set of states for a
     // state type is ordered, it is possible to simply serialize and deserialize
     // the state index for that state type.
     [[nodiscard]] std::expected<std::size_t, StarException>
-    active_state_index(String const& state_type_name) const;
+    active_state_index(String const& stateTypeName) const;
     [[nodiscard]] std::expected<bool, StarException>
-    active_state_reverse(String const& state_type_name) const;
+    active_state_reverse(String const& stateTypeName) const;
     [[nodiscard]] std::expected<bool, StarException>
-    set_active_state_index(String const& state_type_name, std::size_t state_index,
-                           bool always_start = false, bool reverse = false);
+    set_active_state_index(String const& stateTypeName, std::size_t stateIndex,
+                           bool alwaysStart = false, bool reverse = false);
 
     // Animate each state type forward 'dt' time, and either change state frames
     // or transition to new states, depending on the config.
@@ -297,42 +297,42 @@ public:
     std::uint8_t version() const;
 
     [[nodiscard]] std::expected<Json, StarException>
-    get_state_frame_property(String const& state_type, String const& property_name,
+    get_state_frame_property(String const& stateType, String const& propertyName,
                              String const& state, int frame) const;
     [[nodiscard]] std::expected<Json, StarException>
-    get_part_state_frame_property(String const& part_name, String const& property_name,
-                                  String const& state_type, String const& state, int frame) const;
+    get_part_state_frame_property(String const& partName, String const& propertyName,
+                                  String const& stateType, String const& state, int frame) const;
 private:
     friend class NetworkedAnimator;
     // Prepare all terminal cursors in scratch; publish only after the enclosing pose succeeds.
-    [[nodiscard]] std::expected<void, StarException> stage_finished_states(Sample& sample) const;
-    void commit_finished_states(Sample const& sample);
+    [[nodiscard]] std::expected<void, StarException> stage_finished_states_(Sample& sample) const;
+    void commit_finished_states_(Sample const& sample);
     struct SampleIdentity {
         SampleIdentity();
         SampleIdentity(SampleIdentity const&) : SampleIdentity() {}
         std::uint64_t value;
     };
-    SampleIdentity m_sample_identity;
-    bool sample_prepared(Sample const& sample) const;
-    static void invalidate_sample_parts(Sample& sample);
+    SampleIdentity sampleIdentity_;
+    bool sample_prepared_(Sample const& sample) const;
+    static void invalidate_sample_parts_(Sample& sample);
     [[nodiscard]] std::expected<std::reference_wrapper<ActiveStateInformation const>, StarException>
-    resolve_state(StateType const& entry,
-                  std::optional<std::reference_wrapper<Sample>> sample) const;
+    resolve_state_(StateType const& entry,
+                   std::optional<std::reference_wrapper<Sample>> sample) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ActivePartInformation const>, StarException>
-    resolve_part(Part const& entry, std::optional<std::reference_wrapper<Sample>> sample) const;
+    resolve_part_(Part const& entry, std::optional<std::reference_wrapper<Sample>> sample) const;
 
     template <typename Visitor>
     requires animation_visitor<Visitor, ActiveStateInformation>
     [[nodiscard]] std::expected<void, StarException>
-    visit_states(Visitor& visitor, std::optional<std::reference_wrapper<Sample>> sample) const {
+    visit_states_(Visitor& visitor, std::optional<std::reference_wrapper<Sample>> sample) const {
         if constexpr (requires { static_cast<bool>(visitor); }) {
             if (!static_cast<bool>(visitor))
                 return std::unexpected(AnimatedPartSetException("Empty active-state callback"));
         }
-        if (sample && !sample_prepared(sample->get()))
+        if (sample && !sample_prepared_(sample->get()))
             return std::unexpected(AnimatedPartSetException("Unprepared animation sample"));
-        for (auto const& [name, entry] : m_state_types) {
-            auto active = resolve_state(entry, sample);
+        for (auto const& [name, entry] : stateTypes_) {
+            auto active = resolve_state_(entry, sample);
             if (!active)
                 return std::unexpected(std::move(active.error()));
             auto called = std::invoke(visitor, name, active->get());
@@ -345,15 +345,15 @@ private:
     template <typename Visitor>
     requires animation_visitor<Visitor, ActivePartInformation>
     [[nodiscard]] std::expected<void, StarException>
-    visit_parts(Visitor& visitor, std::optional<std::reference_wrapper<Sample>> sample) const {
+    visit_parts_(Visitor& visitor, std::optional<std::reference_wrapper<Sample>> sample) const {
         if constexpr (requires { static_cast<bool>(visitor); }) {
             if (!static_cast<bool>(visitor))
                 return std::unexpected(AnimatedPartSetException("Empty active-part callback"));
         }
-        if (sample && !sample_prepared(sample->get()))
+        if (sample && !sample_prepared_(sample->get()))
             return std::unexpected(AnimatedPartSetException("Unprepared animation sample"));
-        for (auto const& [name, entry] : m_parts) {
-            auto active = resolve_part(entry, sample);
+        for (auto const& [name, entry] : parts_) {
+            auto active = resolve_part_(entry, sample);
             if (!active)
                 return std::unexpected(std::move(active.error()));
             auto called = std::invoke(visitor, name, active->get());
@@ -363,23 +363,23 @@ private:
         return {};
     }
     [[nodiscard]] static std::expected<AnimationMode, StarException>
-    string_to_animation_mode(String const& string);
+    string_to_animation_mode_(String const& string);
 
     [[nodiscard]] std::expected<void, StarException>
-    freshen_active_state(StateType const& state_type,
+    freshen_active_state_(StateType const& stateType,
+                          std::optional<std::reference_wrapper<Sample>> sample) const;
+    [[nodiscard]] std::expected<void, StarException>
+    freshen_active_part_(Part const& part,
                          std::optional<std::reference_wrapper<Sample>> sample) const;
-    [[nodiscard]] std::expected<void, StarException>
-    freshen_active_part(Part const& part,
-                        std::optional<std::reference_wrapper<Sample>> sample) const;
 
-    OrderedHashMap<String, StateType> m_state_types;
-    StringMap<Part> m_parts;
+    OrderedHashMap<String, StateType> stateTypes_;
+    StringMap<Part> parts_;
 
-    std::uint8_t m_animator_version = 0;
+    std::uint8_t animatorVersion_ = 0;
     // Retain the immutable input for sample identity without allocating an ID.
-    std::shared_ptr<JsonObject const> m_sample_configuration;
+    std::shared_ptr<JsonObject const> sampleConfiguration_;
     // A retained reference to the map survives assignment; exposure is sticky.
-    bool m_mutable_parts_exposed = false;
+    bool mutablePartsExposed_ = false;
 };
 
 }  // namespace Star

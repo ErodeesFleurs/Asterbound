@@ -10,56 +10,56 @@ import star.configuration;
 namespace Star {
 
 namespace {
-String const humanoid_head_rotation_key = "humanoidHeadRotation";
+String const HUMANOID_HEAD_ROTATION_KEY = "humanoidHeadRotation";
 }
 
-Configuration::Configuration(Json default_configuration, Json current_configuration)
-    : m_defaults(std::move(default_configuration)),
-      m_current{std::move(current_configuration)} {}
+Configuration::Configuration(Json defaultConfiguration, Json currentConfiguration)
+    : defaults_(std::move(defaultConfiguration)),
+      current_{std::move(currentConfiguration)} {}
 
 Json Configuration::current_configuration() const {
-    std::lock_guard locker(m_mutex);
-    return m_current.value;
+    std::lock_guard locker(mutex_);
+    return current_.value;
 }
 
 ConfigurationSnapshot Configuration::snapshot() const {
-    std::lock_guard locker(m_mutex);
-    return m_current;
+    std::lock_guard locker(mutex_);
+    return current_;
 }
 
 std::expected<Json, StarException> Configuration::get(String const& key, Json def) const {
-    std::lock_guard locker(m_mutex);
-    return m_current.value.get(key, std::move(def));
+    std::lock_guard locker(mutex_);
+    return current_.value.get(key, std::move(def));
 }
 
 std::expected<Json, StarException> Configuration::get_path(String const& path, Json def) const {
-    std::lock_guard locker(m_mutex);
-    return m_current.value.query(path, std::move(def));
+    std::lock_guard locker(mutex_);
+    return current_.value.query(path, std::move(def));
 }
 
 std::expected<Json, StarException> Configuration::get_default(String const& key) const {
-    return m_defaults.get(key, {});
+    return defaults_.get(key, {});
 }
 
 std::expected<bool, StarException> Configuration::humanoid_head_rotation_enabled() const {
-    std::lock_guard locker(m_mutex);
-    if (!m_humanoid_head_rotation)
-        m_humanoid_head_rotation = m_current.value.get_bool(humanoid_head_rotation_key, true);
-    return *m_humanoid_head_rotation;
+    std::lock_guard locker(mutex_);
+    if (!humanoidHeadRotation_)
+        humanoidHeadRotation_ = current_.value.get_bool(HUMANOID_HEAD_ROTATION_KEY, true);
+    return *humanoidHeadRotation_;
 }
 
 std::expected<void, StarException> Configuration::set(String const& key, Json const& value) {
     if (key == "configurationVersion")
         return std::unexpected(ConfigurationException("cannot set configurationVersion"));
 
-    std::lock_guard locker(m_mutex);
-    auto updated = value ? m_current.value.set(key, value) : m_current.value.erase(key);
+    std::lock_guard locker(mutex_);
+    auto updated = value ? current_.value.set(key, value) : current_.value.erase(key);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    m_current.value = std::move(*updated);
-    ++m_current.revision;
-    if (key == humanoid_head_rotation_key)
-        m_humanoid_head_rotation.reset();
+    current_.value = std::move(*updated);
+    ++current_.revision;
+    if (key == HUMANOID_HEAD_ROTATION_KEY)
+        humanoidHeadRotation_.reset();
     return {};
 }
 
@@ -68,8 +68,8 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
         return std::unexpected(
             ConfigurationException("cannot replace or erase the configuration root"));
 
-    bool touches_head_rotation = false;
-    auto parse_component =
+    bool touchesHeadRotation = false;
+    auto parseComponent =
         [&](String& component, String const& query,
             Utf8Cursor& cursor) -> std::expected<JsonPath::TypeHint, StarException> {
         bool first = cursor.offset() == 0;
@@ -77,19 +77,19 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
         if (parsed && first) {
             if (component == "configurationVersion")
                 return std::unexpected(ConfigurationException("cannot set configurationVersion"));
-            touches_head_rotation = component == humanoid_head_rotation_key;
+            touchesHeadRotation = component == HUMANOID_HEAD_ROTATION_KEY;
         }
         return parsed;
     };
-    std::lock_guard locker(m_mutex);
-    auto updated = value ? JsonPath::path_set(m_current.value, parse_component, path, value)
-                         : JsonPath::path_remove(m_current.value, parse_component, path);
+    std::lock_guard locker(mutex_);
+    auto updated = value ? JsonPath::path_set(current_.value, parseComponent, path, value)
+                         : JsonPath::path_remove(current_.value, parseComponent, path);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    m_current.value = std::move(*updated);
-    ++m_current.revision;
-    if (touches_head_rotation)
-        m_humanoid_head_rotation.reset();
+    current_.value = std::move(*updated);
+    ++current_.revision;
+    if (touchesHeadRotation)
+        humanoidHeadRotation_.reset();
     return {};
 }
 
@@ -135,16 +135,16 @@ Configuration::set_object_path(std::span<std::reference_wrapper<String const> co
             ConfigurationException("cannot replace or erase the configuration root"));
     if (keys.front().get() == "configurationVersion")
         return std::unexpected(ConfigurationException("cannot set configurationVersion"));
-    std::lock_guard locker(m_mutex);
-    auto object = m_current.value.to_object();
+    std::lock_guard locker(mutex_);
+    auto object = current_.value.to_object();
     if (!object)
         return std::unexpected(std::move(object.error()));
     if (auto result = replace_member(*object, keys, std::move(value)); !result)
         return result;
-    m_current.value = Json(std::move(*object));
-    ++m_current.revision;
-    if (keys.front().get() == humanoid_head_rotation_key)
-        m_humanoid_head_rotation.reset();
+    current_.value = Json(std::move(*object));
+    ++current_.revision;
+    if (keys.front().get() == HUMANOID_HEAD_ROTATION_KEY)
+        humanoidHeadRotation_.reset();
     return {};
 }
 
