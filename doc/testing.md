@@ -702,6 +702,13 @@ Native callers use `Root::dungeon_definitions()`, `DungeonDefinition::display_na
 and `DungeonDefinition::is_protected()`. Keep asset keys such as `displayName`
 and Lua entry points such as `world.placeDungeon` unchanged when migrating callers.
 
+For image parts, the first PNG supplies the nominal dimensions; point queries
+visit only layers covering the coordinate, in the same order as a full scan.
+Tile colors are four integral bytes. Only opaque pixels can reference tiles.
+Non-opaque palette definitions still parse their rules and brushes, but cannot
+alias opaque white or black; duplicate opaque entries keep the first tile.
+An unmapped pixel reports its original RGBA, PNG path and local coordinate.
+
 `MicroDungeonPlacement.*` also exercises the server's Lua-facing placement path
 with tile protection initially on and off. A failed lookup and a successful
 placement must both restore the incoming setting. Resetting a reused dungeon

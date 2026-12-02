@@ -32,6 +32,7 @@ import star.lua;
 import star.lua_converters;
 import star.lua_root;
 import star.random;
+import star.static_random;
 import star.root_lua_bindings;
 import star.string;
 import star.tech_controller;
@@ -61,6 +62,7 @@ import star.scripted_animator_lua_bindings;
 import star.drawable;
 import star.image_metadata_database;
 import star.dungeon_generator;
+import star.dungeon_image_part;
 import star.liquid_types;
 import star.set;
 import star.world_geometry;
@@ -2487,6 +2489,46 @@ bool check_dungeon_part_result(GameTest& fixture, std::expected<T, StarException
   return fixture.check(false, Star::format("{}: {}", action, result.error().what()), location);
 }
 
+template <typename T>
+bool check_dungeon_part_error(GameTest& fixture, std::expected<T, StarException> const& result, std::string_view message,
+    std::source_location location = std::source_location::current()) {
+  return fixture.check(!result && std::string_view(result.error().what()).contains(message),
+      result ? message : result.error().what(), location);
+}
+
+struct DungeonImageAsset {
+  String path;
+  unsigned width;
+  std::initializer_list<Vec4B> pixels;
+};
+
+[[nodiscard]] std::expected<std::unique_ptr<Root>, StarException> create_dungeon_image_root(
+    GameTest& fixture, String const& directory, String const& owner, std::initializer_list<DungeonImageAsset> images) {
+  auto settings = isolation_settings(fixture.rootSettings(), directory, owner);
+  if (!settings) return std::unexpected(std::move(settings.error()));
+  auto const overlay = File::relative_to(directory, "assets");
+  settings->assetDirectories.clear();
+  settings->assetSources = {overlay};
+  settings->mix_random_entropy = false;
+  if (auto written = writeIsolationModules(overlay, {{"preload.config", "[]"}}); !written)
+    return std::unexpected(std::move(written.error()));
+  for (auto const& asset : images) {
+    Image image(asset.width, static_cast<unsigned>(asset.pixels.size() / asset.width), PixelFormat::RGBA32);
+    unsigned i = 0;
+    for (auto const& pixel : asset.pixels) {
+      if (auto set = image.set(i % asset.width, i / asset.width, pixel); !set)
+        return std::unexpected(std::move(set.error()));
+      ++i;
+    }
+    Buffer png;
+    if (auto encoded = image.write_png(fixture.root().logger(), png); !encoded)
+      return std::unexpected(std::move(encoded.error()));
+    if (auto written = File::write_file(png.take_data(), File::relative_to(overlay, asset.path)); !written)
+      return std::unexpected(std::move(written.error()));
+  }
+  return Root::create(std::move(*settings));
+}
+
 const GameTestRegistration dungeon_tmx_paint_plan("DungeonPartTest", "TmxPaintOrderDeferredConstraintsAndOffMapOffsets", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
   if (!check_dungeon_part_result(fixture, directory, "create TMX test directory")) return;
@@ -2624,36 +2666,247 @@ const GameTestRegistration dungeon_tmx_paint_plan("DungeonPartTest", "TmxPaintOr
   fixture.check(!DungeonDefinition::create(**root, *data, "/"), "reject a layer origin whose flipped local y overflows");
 });
 
+const GameTestRegistration dungeon_image_palette("DungeonPartTest", "ImagePaletteValidatesAndParsesEveryDefinitionInOrder", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_dungeon_part_result(fixture, directory, "create image palette directory")) return;
+  auto cleanup = make_scope_exit([&] { check_dungeon_part_result(fixture, File::remove_all(*directory), "remove image palette directory"); });
+  auto root = create_dungeon_image_root(fixture, *directory, "image-palette", {});
+  if (!check_dungeon_part_result(fixture, root, "create isolated image palette root")) return;
+  auto config = Json::parse(R"JSON([
+    {"value":[17,34,51,0],"brush":[["random",[]]],"connector":true,"connector-value":"transparent alias"},
+    {"value":[0,0,0,128],"brush":[["random",[]]],"connector":true,"connector-value":"half-alpha alias"},
+    {"value":[255.0,255,255,255],"brush":[["random",[["playerstart"],["biomeitems"]]]],"connector":true},
+    {"value":[0,0,0,255],"connector":true,"connector-value":"black first","connectForwardOnly":true,"direction":"left"},
+    {"value":[255,255,255,255],"brush":[["random",[["playerstart"],["biomeitems"]]]],"connector":true,"connector-value":"white duplicate","direction":"right"},
+    {"value":[0,0,0,255],"connector":true,"connector-value":"black duplicate","direction":"up"},
+    {"value":[5,7,9,255],"connector":true,"connector-value":[12,0,255,128],"direction":"down"},
+    {"value":[1,2,3,255],"connector":false}
+  ])JSON");
+  if (!check_dungeon_part_result(fixture, config, "parse palette definitions")) return;
+  auto entries = config->to_array();
+  if (!check_dungeon_part_result(fixture, entries, "decode palette definition array")) return;
+  using Dungeon::Direction;
+  using Dungeon::Phase;
+  constexpr std::uint64_t seed = 781;
+  for (bool reversed : {false, true}) {
+    if (reversed) std::ranges::reverse(*entries);
+    (*root)->random().seed(seed);
+    auto palette = Dungeon::ImageTileset::create(**root, Json(*entries));
+    if (!check_dungeon_part_result(fixture, palette, "create palette with nonopaque aliases and duplicate opaque keys")) return;
+    RandomSource expected(seed);
+    std::array<std::int64_t, 4> draws;
+    for (auto& draw : draws)
+      draw = expected.next_i64();
+    fixture.check((*root)->random().next_i64() == expected.next_i64(),
+        "suppressed nonopaque and duplicate definitions still consume their RandomBrush seeds");
+    auto lookup = [&](Vec4B color) { return (*palette)->find_tile(color); };
+    auto check_connector = [&](Vec4B color, std::string_view value, bool forward_only, Direction direction) {
+      auto tile = lookup(color);
+      fixture.check(tile && tile->get().connector && tile->get().connector->value.utf8() == value
+          && tile->get().connector->forward_only == forward_only && tile->get().connector->direction == direction,
+          Star::format("resolve connector {} for palette color {}", value, color));
+    };
+    check_connector({255, 255, 255, 255}, reversed ? "white duplicate" : "255,255,255,255",
+        false, reversed ? Direction::Right : Direction::Unknown);
+    check_connector({0, 0, 0, 255}, reversed ? "black duplicate" : "black first",
+        !reversed, reversed ? Direction::Up : Direction::Left);
+    check_connector({5, 7, 9, 255}, "12,0,255,128", false, Direction::Down);
+    auto disabled = lookup({1, 2, 3, 255});
+    fixture.check(disabled && !disabled->get().connector, "connector false keeps the tile but does not attach a connector");
+    for (Vec4B color : {Vec4B(17, 34, 51, 0), Vec4B(255, 255, 255, 0), Vec4B(0, 0, 0, 128), Vec4B(17, 34, 51, 255)})
+      fixture.check(!lookup(color), Star::format("reject nonopaque or unregistered palette color {}", color));
+
+    auto white = lookup({255, 255, 255, 255});
+    if (!fixture.check(bool(white), "find the winning white tile")) return;
+    DungeonPartCapture capture;
+    Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+    List<Vec2F> starts;
+    List<Vec2I> biome_items;
+    for (int x = 0; x < 8; ++x) {
+      Vec2I const pos{x, 9};
+      auto const choice = static_cast<std::size_t>(static_random_i32(draws[reversed ? 0 : 2], x, pos.y())) % 2;
+      if (choice == 0)
+        starts.push_back(Vec2F(pos));
+      else
+        biome_items.push_back(pos);
+      for (auto phase : {Phase::BiomeItemsPhase, Phase::NpcPhase})
+        if (!check_dungeon_part_result(fixture, white->get().place(pos, phase, writer), "paint the winning white tile")) return;
+    }
+    if (!check_dungeon_part_result(fixture, writer.flush(), "flush palette paint")) return;
+    fixture.check(capture.starts == starts && capture.biome_items == biome_items,
+        "the winning tile uses its own seed from the original definition order");
+  }
+
+  for (Json const& channel : {Json(-1), Json(256), Json(std::int64_t{4294967296}), Json(0.5), Json(-0.5), Json(1e100), Json()}) {
+    fixture.check(!Dungeon::ImageTileset::create(**root, JsonArray{JsonObject{{"value", JsonArray{0, 0, 0, channel}}}}),
+        "validate palette alpha before narrowing or suppressing the definition");
+    fixture.check(!Dungeon::ImageTileset::create(**root, JsonArray{JsonObject{{"value", JsonArray{0, 0, 0, 255}},
+        {"connector", true}, {"connector-value", JsonArray{0, channel, 0, 128}}}}),
+        "validate connector array channels before narrowing");
+  }
+  for (String const& field : {String("brush"), String("rules"), String("connector"),
+                             String("connectForwardOnly"), String("connector-value"), String("direction")}) {
+    JsonObject bad{{"value", JsonArray{1, 2, 3, 255}}, {field, Json()}};
+    if (field != "connector")
+      bad["connector"] = true;
+    fixture.check(!Dungeon::ImageTileset::create(**root, JsonArray{std::move(bad)}),
+        Star::format("palette field {} must not treat explicit null as omission", field));
+  }
+
+  Json const random = JsonArray{JsonArray{"random", JsonArray{}}};
+  Json const white_seed = JsonObject{{"value", JsonArray{255, 255, 255, 255}}, {"brush", random}};
+  auto reject_in_order = [&](JsonObject bad, unsigned consumed, std::string_view error) {
+    (*root)->random().seed(seed);
+    auto result = Dungeon::ImageTileset::create(**root, JsonArray{white_seed, std::move(bad), white_seed});
+    if (error.empty())
+      fixture.check(!result, "an invalid palette value fails before consuming its brush seed");
+    else
+      check_dungeon_part_error(fixture, result, error);
+    RandomSource expected(seed);
+    for (unsigned i = 0; i < consumed; ++i)
+      expected.next_i64();
+    fixture.check((*root)->random().next_i64() == expected.next_i64(), "stop the RNG stream exactly at the first failing field");
+  };
+  reject_in_order({{"value", JsonArray{256, 255, 255, 255}}, {"brush", random}}, 1, {});
+  reject_in_order({{"value", JsonArray{255, 255, 255, 255}}, {"rules", Json()},
+      {"brush", JsonArray{JsonArray{"random", JsonArray{}}, JsonArray{"bad-image-brush"}}}},
+      2, "Unknown dungeon brush: bad-image-brush");
+  reject_in_order({{"value", JsonArray{0, 0, 0, 128}}, {"brush", random}, {"rules", Json()}, {"connector", Json()}},
+      2, "Improper conversion to JsonArray from null");
+});
+
+const GameTestRegistration dungeon_image_layers("DungeonPartTest", "ImageLayersKeepReaderOrderAndReportFirstPixelError", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_dungeon_part_result(fixture, directory, "create image reader directory")) return;
+  auto cleanup = make_scope_exit([&] { check_dungeon_part_result(fixture, File::remove_all(*directory), "remove image reader directory"); });
+  Vec4B const white(255, 255, 255, 255), black(0, 0, 0, 255), cyan(0, 255, 255, 255);
+  Vec4B const unknown(68, 85, 102, 255), transparent(17, 34, 51, 0), half_alpha(0, 0, 0, 128);
+  auto root = create_dungeon_image_root(fixture, *directory, "image-layers", {
+      {"small.png", 2, {white, white}},
+      {"wide.png", 3, {black, cyan, cyan}},
+      {"mixed.png", 2, {white, unknown}},
+      {"bad.png", 3, {unknown, white, white, white, transparent, half_alpha}}});
+  if (!check_dungeon_part_result(fixture, root, "create isolated image reader root")) return;
+  auto config = Json::parse(R"JSON([
+    {"value":[255,255,255,255],"connector":true,"connector-value":"white"},
+    {"value":[0,0,0,255],"connector":true,"connector-value":"black"},
+    {"value":[0,255,255,255],"connector":true,"connector-value":"cyan"},
+    {"value":[17,34,51,0]}, {"value":[0,0,0,128]}
+  ])JSON");
+  if (!check_dungeon_part_result(fixture, config, "parse reader palette")) return;
+  auto palette = Dungeon::ImageTileset::create(**root, *config);
+  if (!check_dungeon_part_result(fixture, palette, "create reader palette")) return;
+  std::weak_ptr<Dungeon::ImageTileset const> palette_lifetime = *palette;
+  auto borrowed = (*palette)->find_tile(white);
+  if (!fixture.check(bool(borrowed), "borrow a tile before releasing the palette owner")) return;
+  {
+    Dungeon::ImagePartReader small_first(**root, *palette), wide_first(**root, *palette);
+    Dungeon::ImagePartReader bad_later(**root, *palette), bad_first(**root, *palette);
+    fixture.check(small_first.size() == Vec2U(0, 0), "an empty reader has no nominal size");
+    check_dungeon_part_result(fixture, small_first.for_each_tile({}), "an empty reader needs no callback for a full traversal");
+    check_dungeon_part_result(fixture, small_first.for_each_tile_at({0, 0}, {}), "an empty reader needs no callback for a point query");
+    auto load = [&](Dungeon::ImagePartReader& reader, std::initializer_list<String> paths) {
+      for (auto const& path : paths)
+        if (!check_dungeon_part_result(fixture, reader.read_asset(path), Star::format("load image layer {}", path))) return false;
+      return true;
+    };
+    if (!load(small_first, {"/small.png", "/wide.png"}) || !load(wide_first, {"/wide.png", "/small.png"})
+        || !load(bad_later, {"/mixed.png", "/bad.png"}) || !load(bad_first, {"/bad.png", "/small.png"})) return;
+    palette->reset();
+    if (!fixture.check(!palette_lifetime.expired(), "readers keep the palette alive")) return;
+
+    using Events = List<std::pair<Vec2I, String>>;
+    Events events;
+    Dungeon::TileCallback record = [&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+      if (!tile.connector) return std::unexpected(StarException("Expected connector on the resolved image tile"));
+      events.emplace_back(pos, tile.connector->value);
+      return false;
+    };
+    for (bool reversed : {false, true}) {
+      auto const& reader = reversed ? wide_first : small_first;
+      fixture.check(reader.size() == Vec2U(reversed ? 3 : 2, 1), "the first layer sets nominal size without clipping other layers");
+      Events const narrow{{{0, 0}, "white"}, {{1, 0}, "white"}};
+      Events const wide{{{0, 0}, "black"}, {{1, 0}, "cyan"}, {{2, 0}, "cyan"}};
+      Events expected = reversed ? wide : narrow;
+      auto const& second_layer = reversed ? narrow : wide;
+      for (auto const& event : second_layer)
+        expected.push_back(event);
+      events.clear();
+      if (!check_dungeon_part_result(fixture, reader.for_each_tile(record), "visit all image events")) return;
+      fixture.check(events == expected, "visit layers and pixels in source order, including adjacent same-color pixels");
+      auto const full = events;
+      for (Vec2I pos : {Vec2I(0, 0), Vec2I(1, 0), Vec2I(2, 0), Vec2I(-1, 0), Vec2I(0, -1), Vec2I(3, 0), Vec2I(0, 1)}) {
+        Events filtered;
+        for (auto const& event : full)
+          if (event.first == pos)
+            filtered.push_back(event);
+        events.clear();
+        if (!check_dungeon_part_result(fixture, reader.for_each_tile_at(pos, record), Star::format("visit image point {}", pos))) return;
+        fixture.check(events == filtered, Star::format("point {} matches the filtered full order", pos));
+        auto without_callback = reader.for_each_tile_at(pos, {});
+        if (filtered.empty())
+          check_dungeon_part_result(fixture, without_callback, "an uncovered point needs no callback");
+        else
+          check_dungeon_part_error(fixture, without_callback, "Empty dungeon tile callback");
+      }
+      check_dungeon_part_error(fixture, reader.for_each_tile({}), "Empty dungeon tile callback");
+    }
+
+    auto check_unknown = [&](std::expected<void, StarException> const& result, std::string_view path, Vec2I pos, std::string_view rgba) {
+      if (!fixture.check(!result, "unknown image color fails traversal")) return;
+      std::string_view message = result.error().what();
+      fixture.check(message.contains(path) && message.contains(Star::format("{}", pos)) && message.contains(rgba), message);
+    };
+    events.clear();
+    check_unknown(bad_later.for_each_tile(record), "/mixed.png", {1, 0}, "#445566ff");
+    fixture.check(events == Events{{{0, 0}, "white"}}, "full traversal visits only events before the first bad pixel");
+    events.clear();
+    check_unknown(bad_later.for_each_tile_at({0, 0}, record), "/bad.png", {0, 0}, "#445566ff");
+    fixture.check(events == Events{{{0, 0}, "white"}}, "point traversal visits the good layer before the bad layer");
+    check_unknown(bad_first.for_each_tile({}), "/bad.png", {0, 0}, "#445566ff");
+    check_unknown(bad_first.for_each_tile_at({1, 1}, {}), "/bad.png", {1, 1}, "#11223300");
+    check_unknown(bad_first.for_each_tile_at({2, 1}, {}), "/bad.png", {2, 1}, "#00000080");
+
+    StarException const callback_error("image reader callback sentinel");
+    for (bool point : {false, true}) {
+      for (bool fail : {false, true}) {
+        unsigned calls = 0;
+        Dungeon::TileCallback stop = [&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+          ++calls;
+          fixture.check(pos == Vec2I(0, 0) && tile.connector && tile.connector->value == "white",
+              "the first callback receives the good pixel");
+          if (fail) return std::unexpected(callback_error);
+          return true;
+        };
+        auto result = point ? bad_later.for_each_tile_at({0, 0}, stop) : bad_later.for_each_tile(stop);
+        if (fail)
+          fixture.check(!result && std::string_view(result.error().what()) == callback_error.what(),
+              "propagate the callback error unchanged before probing later pixels");
+        else
+          check_dungeon_part_result(fixture, result, "callback true stops all layers before the bad pixels");
+        fixture.check(calls == 1, "never call the callback again after true or error");
+      }
+    }
+    fixture.check(borrowed->get().connector && borrowed->get().connector->value == "white",
+        "the borrowed tile stays valid through all traversals after the original owner is gone");
+  }
+  fixture.check(palette_lifetime.expired(), "destroying the readers releases the palette");
+});
+
 const GameTestRegistration dungeon_image_paint_plan("DungeonPartTest", "ImagePlanReplaysSeededBrushesAndDefersEmptyRandomError", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
   if (!check_dungeon_part_result(fixture, directory, "create image test directory")) return;
   auto cleanup = make_scope_exit([&] { check_dungeon_part_result(fixture, File::remove_all(*directory), "remove image test directory"); });
-  auto settings = isolation_settings(fixture.rootSettings(), *directory, "image-paint-plan");
-  if (!check_dungeon_part_result(fixture, settings, "configure isolated image root")) return;
-  auto const overlay = File::relative_to(*directory, "assets");
-  settings->assetDirectories.clear();
-  settings->assetSources = {overlay};
-  if (!check_dungeon_part_result(fixture, writeIsolationModules(overlay, {{"preload.config", "[]"}}), "write isolated preload config")) return;
   Vec4B const red(255, 0, 0, 255), green(0, 255, 0, 255), blue(0, 0, 255, 255);
-  auto write_image = [&](String const& path, Vec4B first, Vec4B second) -> std::expected<void, StarException> {
-    Image image(2, 1, PixelFormat::RGBA32);
-    if (auto set = image.set(0, 0, first); !set) return set;
-    if (auto set = image.set(1, 0, second); !set) return set;
-    Buffer png;
-    if (auto encoded = image.write_png(fixture.root().logger(), png); !encoded) return encoded;
-    return File::write_file(png.take_data(), File::relative_to(overlay, path));
-  };
-  if (!check_dungeon_part_result(fixture, write_image("first.png", red, green), "write first layer image")) return;
-  if (!check_dungeon_part_result(fixture, write_image("second.png", green, red), "write second layer image")) return;
-  if (!check_dungeon_part_result(fixture, write_image("empty-random.png", blue, red), "write empty random brush image")) return;
-  auto root = Root::create(std::move(*settings));
+  auto root = create_dungeon_image_root(fixture, *directory, "image-paint-plan", {
+      {"first.png", 2, {red, green}}, {"second.png", 2, {green, red}}, {"empty-random.png", 2, {blue, red}}});
   if (!check_dungeon_part_result(fixture, root, "create isolated image root")) return;
   (*root)->random().seed(781);
   auto config = Json::parse(R"JSON({
     "metadata":{"name":"image-plan","species":"human","anchor":["ordered"]},
     "tiles":[
       {"value":[255,0,0,255],"brush":[["random",[["playerstart"],["biomeitems"]]]]},
-      {"value":[0,255,0,255],"brush":[]},
+      {"value":[0,255,0,255],"brush":[],"rules":[["worldGenMustContainAirForeground"]]},
       {"value":[0,0,255,255],"brush":[["random",[]]]}
     ],
     "parts":[
@@ -2672,6 +2925,17 @@ const GameTestRegistration dungeon_image_paint_plan("DungeonPartTest", "ImagePla
   auto ordered = ordered_entry->get();
   auto empty_random = empty_entry->get();
   definition->reset(); // Keep just the parts and their readers alive.
+
+  DungeonPartCapture placement;
+  Dungeon::DungeonGeneratorWriter placement_writer(**root, placement, {}, {});
+  fixture.check(ordered->can_place({10, 20}, placement_writer) == true, "allow an image part with brushless tiles at a valid origin");
+  fixture.check(placement.dungeon_checks == List<Vec2I>{{10, 20}, {11, 20}, {10, 20}, {11, 20}},
+      "check brushless and painted tiles in layer order, without merging duplicate positions");
+  fixture.check(placement.open_checks == List<Vec2I>{{11, 20}, {10, 20}}, "still apply both brushless air rules");
+  placement.dungeon_checks.clear();
+  placement.blocked = Vec2I(11, 20);
+  fixture.check(ordered->can_place({10, 20}, placement_writer) == false, "a brushless tile can reject placement");
+  fixture.check(placement.dungeon_checks == List<Vec2I>{{10, 20}, {11, 20}}, "stop placement checks at the first blocked tile");
 
   using Dungeon::Phase;
   constexpr std::array phases{Phase::ClearPhase, Phase::WallPhase, Phase::ModsPhase, Phase::ObjectPhase,
