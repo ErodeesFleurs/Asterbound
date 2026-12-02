@@ -7,6 +7,7 @@ import star.bi_map;
 import star.random;
 import star.weighted_pool;
 import star.list;
+import star.small_vector;
 import star.image_processing;
 import star.hash;
 import star.data_stream;
@@ -162,6 +163,7 @@ std::expected<void, StarException> SystemWorldServerThread::remove_client(Connec
     std::unique_lock queueLock(queueMutex_);
     clientShipDestinations_.remove(clientId);
     clientShipLocations_.remove(clientId);
+    clientWarpActions_.remove(clientId);
     outgoingPacketQueue_.remove(clientId);
     return {};
 }
@@ -233,11 +235,24 @@ std::expected<void, StarException> SystemWorldServerThread::update() {
         if (!set)
             return std::unexpected(std::move(set.error()));
     }
-    auto active = systemWorld_->active_instance_worlds();
-    if (!active)
-        return std::unexpected(std::move(active.error()));
-    activeInstanceWorlds_ = std::move(*active);
+    using ClientWarp = std::pair<WarpAction, WarpMode>;
+    SmallVector<std::pair<ConnectionId, std::optional<ClientWarp>>, 2> warps;
+    warps.reserve(clients_.size());
+    List<InstanceWorldId> activeWorlds;
     for (auto clientId : clients_) {
+        auto warp = systemWorld_->client_warp_action(clientId);
+        if (!warp)
+            return std::unexpected(std::move(warp.error()));
+        if (*warp && std::holds_alternative<WarpToWorld>((**warp).first)) {
+            auto const& world = std::get<WarpToWorld>((**warp).first).world;
+            if (std::holds_alternative<InstanceWorldId>(world))
+                activeWorlds.push_back(std::get<InstanceWorldId>(world));
+        }
+        warps.emplace_back(clientId, std::move(*warp));
+    }
+    // Publish the complete active list before sky resolution, which can fail and be retried.
+    activeInstanceWorlds_ = std::move(activeWorlds);
+    for (auto& [clientId, warp] : warps) {
         outgoingPacketQueue_[clientId].append_range(systemWorld_->pull_outgoing_packets(clientId));
         auto location = systemWorld_->client_ship_location(clientId);
         if (!location)
@@ -249,11 +264,8 @@ std::expected<void, StarException> SystemWorldServerThread::update() {
                 return std::unexpected(std::move(sky.error()));
             stored = {std::move(*location), std::move(*sky)};
         }
-        auto warp = systemWorld_->client_warp_action(clientId);
-        if (!warp)
-            return std::unexpected(std::move(warp.error()));
-        if (*warp)
-            clientWarpActions_.set(clientId, std::move(**warp));
+        if (warp)
+            clientWarpActions_.set(clientId, std::move(*warp));
         else
             clientWarpActions_.remove(clientId);
     }
@@ -308,6 +320,7 @@ SystemWorldServerThread::client_sky_parameters(ConnectionId clientId) {
 }
 
 List<InstanceWorldId> SystemWorldServerThread::active_instance_worlds() const {
+    std::shared_lock lock{queueMutex_};
     return activeInstanceWorlds_;
 }
 

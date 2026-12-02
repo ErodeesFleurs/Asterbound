@@ -95,7 +95,7 @@ private:
     std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction_;
 
     ReadersWriterMutex mutex_;
-    ReadersWriterMutex queueMutex_;
+    mutable ReadersWriterMutex queueMutex_;
 
     HashSet<ConnectionId> clients_;
     HashMap<ConnectionId, SystemLocation> clientShipDestinations_;

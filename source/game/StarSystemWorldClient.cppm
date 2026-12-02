@@ -135,9 +135,9 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     update_ship_mapping_(SystemLocation const& location);
     [[nodiscard]] std::expected<std::shared_ptr<SystemObject>, StarException>
-    net_load_object_(ByteArray netStore);
+    net_load_object_(std::span<char const> netStore);
     [[nodiscard]] std::expected<std::shared_ptr<SystemClientShip>, StarException>
-    net_load_ship_(ByteArray netStore);
+    net_load_ship_(std::span<char const> netStore);
 
     // ship_ can be a null pointer, indicating that the system is not initialized
     std::shared_ptr<SystemClientShip> ship_;

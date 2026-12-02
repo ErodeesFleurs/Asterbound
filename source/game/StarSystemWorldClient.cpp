@@ -144,9 +144,7 @@ SystemLocation SystemWorldClient::ship_destination() const {
 
 // ship is flying if the system world is uninitialized or the ship doesn't have a location
 bool SystemWorldClient::flying() const {
-    if (ship_)
-        return std::holds_alternative<std::monostate>(ship_->system_location());
-    return true;
+    return !ship_ || ship_->flying();
 }
 
 std::expected<void, StarException> SystemWorldClient::update(float dt) {
@@ -278,7 +276,7 @@ SystemWorldClient::handle_incoming_packet(std::shared_ptr<Packet> packet) {
                 return std::unexpected(std::move(updated.error()));
         }
     } else if (auto created = as<SystemObjectCreatePacket>(packet)) {
-        auto object = net_load_object_(created->objectStore);
+        auto object = net_load_object_(created->objectStore.span());
         if (!object)
             return std::unexpected(std::move(object.error()));
         auto uuid = (*object)->uuid();
@@ -290,7 +288,7 @@ SystemWorldClient::handle_incoming_packet(std::shared_ptr<Packet> packet) {
         if (!removed)
             return std::unexpected(std::move(removed.error()));
     } else if (auto created = as<SystemShipCreatePacket>(packet)) {
-        auto ship = net_load_ship_(created->shipStore);
+        auto ship = net_load_ship_(created->shipStore.span());
         if (!ship)
             return std::unexpected(std::move(ship.error()));
         auto uuid = (*ship)->uuid();
@@ -302,14 +300,14 @@ SystemWorldClient::handle_incoming_packet(std::shared_ptr<Packet> packet) {
         clientShips_.clear();
         systemLocation = started->location;
         for (auto const& store : started->objectStores) {
-            auto object = net_load_object_(store);
+            auto object = net_load_object_(store.span());
             if (!object)
                 return std::unexpected(std::move(object.error()));
             auto uuid = (*object)->uuid();
             objects_.set(uuid, std::move(*object));
         }
         for (auto const& store : started->shipStores) {
-            auto ship = net_load_ship_(store);
+            auto ship = net_load_ship_(store.span());
             if (!ship)
                 return std::unexpected(std::move(ship.error()));
             auto uuid = (*ship)->uuid();
@@ -334,8 +332,8 @@ List<std::shared_ptr<Packet>> SystemWorldClient::pull_outgoing_packets() {
 }
 
 std::expected<std::shared_ptr<SystemObject>, StarException>
-SystemWorldClient::net_load_object_(ByteArray netStore) {
-    DataStreamBuffer ds(std::move(netStore));
+SystemWorldClient::net_load_object_(std::span<char const> netStore) {
+    DataStreamReader ds{netStore};
     auto uuid = ds.read<Uuid>();
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
@@ -356,8 +354,8 @@ SystemWorldClient::net_load_object_(ByteArray netStore) {
 }
 
 std::expected<std::shared_ptr<SystemClientShip>, StarException>
-SystemWorldClient::net_load_ship_(ByteArray netStore) {
-    DataStreamBuffer ds(std::move(netStore));
+SystemWorldClient::net_load_ship_(std::span<char const> netStore) {
+    DataStreamReader ds{netStore};
     auto uuid = ds.read<Uuid>();
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));

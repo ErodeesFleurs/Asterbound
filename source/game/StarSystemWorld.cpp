@@ -882,7 +882,7 @@ std::expected<void, StarException> SystemObject::server_update(SystemWorldServer
     } else if (config_.permanent || !config_.moving) {
         enter_orbit(CelestialCoordinate(system.location()), {0.0, 0.0}, system.time());
     } else if (approach_ && !approach_->is_null()) {
-        if (!system.ships_at_location(uuid_).empty())
+        if (system.has_ship_at_location(uuid_))
             return {};
         if (approach_->is_planetary_body()) {
             auto approach = system.planet_position(*approach_);
@@ -899,17 +899,11 @@ std::expected<void, StarException> SystemObject::server_update(SystemWorldServer
             enter_orbit(*approach_, {0.0, 0.0}, system.time());
         }
     } else {
-        auto planets = system.planets();
-        if (!planets)
-            return std::unexpected(std::move(planets.error()));
-        auto available = planets->filtered([&system](CelestialCoordinate const& p) {
-            return std::ranges::none_of(system.objects(),
-                                        [&p](std::shared_ptr<SystemObject> const& o) {
-                                            return o->orbit_target() == p;
-                                        });
-        });
-        if (!available.empty()) {
-            auto selected = get_root_().random().sample_ref(available);
+        auto available = system.available_planets();
+        if (!available)
+            return std::unexpected(std::move(available.error()));
+        if (!available->empty()) {
+            auto selected = get_root_().random().sample_ref(*available);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             approach_ = selected->get();

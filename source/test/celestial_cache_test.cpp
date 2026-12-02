@@ -14,6 +14,7 @@ import star.game_test;
 import star.json;
 import star.list;
 import star.map;
+import star.net_packets;
 import star.rect;
 import star.root;
 import star.sky_parameters;
@@ -21,9 +22,11 @@ import star.static_random;
 import star.string;
 import star.system_world;
 import star.system_world_server;
+import star.system_world_server_thread;
 import star.time;
 import star.uuid;
 import star.vector;
+import star.warping;
 
 #include "gtest/gtest.h"
 
@@ -40,6 +43,112 @@ void expect_system_request(CelestialSlaveDatabase& database, Vec3I const& locati
     ASSERT_TRUE(requests[0].is_right());
     EXPECT_EQ(requests[0].right_ref(), location);
 }
+
+void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world) {
+    Vec3I const location{1, 1, 7};
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    auto database = CelestialSlaveDatabase::create(*assets, root.random(), base_info());
+    ASSERT_TRUE(database);
+    auto star = CelestialParameters::create(root, CelestialCoordinate{location}, 5, "Star",
+                                            JsonObject{{"spaceThreatLevel", 1}});
+    ASSERT_TRUE(star);
+    CelestialChunk chunk;
+    chunk.chunkIndex = {0, 0};
+    chunk.systemParameters[location] = std::move(*star);
+    CelestialSystemObjects bodies{location, {}};
+    for (int orbit : {3, 1}) {
+        auto planet = CelestialParameters::create(root, CelestialCoordinate{location, orbit}, orbit,
+                                                  "Planet", JsonObject{});
+        ASSERT_TRUE(planet);
+        bodies.planets[orbit].planetParameters = std::move(*planet);
+    }
+    ASSERT_TRUE((*database)->push_responses({make_left(std::move(chunk)),
+                                             make_right(std::move(bodies))}));
+    auto loaded = SystemWorldServer::create(root,
+        JsonObject{{"location", JsonArray{1, 1, 7}}, {"objects", JsonArray{}},
+                   {"lastSpawn", 0}, {"objectSpawnTime", 1e10}},
+        std::make_shared<Clock>(false), *database);
+    ASSERT_TRUE(loaded) << loaded.error().what();
+    world = std::move(*loaded);
+}
+
+const GameTestRegistration DOCK_EXPIRY(
+    "SystemWorld", "SpawnBetweenOrbitsAndRetainExpiredDockUntilShipRemoval", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        Uuid const visitor{root.random()}, dock{root.random()}, ship{root.random()};
+        auto packet = std::make_shared<SystemObjectSpawnPacket>("researchship", visitor,
+                                                                std::nullopt, JsonObject{});
+        ASSERT_TRUE(world->handle_incoming_packet(1, packet));
+        auto spawned = world->get_object(visitor);
+        ASSERT_TRUE(spawned);
+        auto const radius = spawned->position().magnitude();
+        auto const& config = world->system_config();
+        float lower = config.starSize / 2 + config.objectSpawnPadding;
+        bool inGap = false;
+        // Position is stored as Cartesian floats; allow rounding when recovering its radius.
+        constexpr float TOLERANCE = 0.001f;
+        for (int orbit : {1, 3}) {
+            CelestialCoordinate const planet{world->location(), orbit};
+            auto distance = world->planet_orbit_distance(planet);
+            auto size = world->cluster_size(planet);
+            ASSERT_TRUE(distance && size);
+            float upper = *distance - *size / 2 - config.objectSpawnPadding;
+            inGap |= radius >= std::min(lower, upper) - TOLERANCE &&
+                     radius <= std::max(lower, upper) + TOLERANCE;
+            lower = *distance + *size / 2 + config.objectSpawnPadding;
+        }
+        EXPECT_TRUE(inGap || (radius >= lower - TOLERANCE &&
+                              radius <= lower + config.objectSpawnPadding + TOLERANCE));
+
+        auto dockConfig = world->system_object_config("researchship", dock);
+        ASSERT_TRUE(dockConfig);
+        dockConfig->permanent = false;
+        dockConfig->moving = true;
+        dockConfig->lifeTime = 0;
+        auto object = SystemObject::create(root, std::move(*dockConfig), dock, {20, 30}, -1.0);
+        ASSERT_TRUE(object);
+        ASSERT_EQ(world->add_object(*object), true);
+        ASSERT_TRUE(world->add_client_ship(1, ship, 1, dock));
+        ASSERT_TRUE(world->update(0));
+        EXPECT_EQ(world->get_object(dock), *object);
+        ASSERT_TRUE(world->remove_client_ship(1));
+        ASSERT_TRUE(world->update(0));
+        EXPECT_EQ(world->get_object(dock), *object);
+        ASSERT_TRUE(world->update(0));
+        EXPECT_FALSE(world->get_object(dock));
+    });
+
+const GameTestRegistration REUSED_CONNECTION(
+    "SystemWorld", "ReusedConnectionDoesNotInheritDockWarp", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        Uuid const dock{root.random()};
+        auto config = world->system_object_config("playerstation", dock);
+        ASSERT_TRUE(config);
+        config->warpAction = WarpToWorld{InstanceWorldId{"Dock"}};
+        config->threatLevel = 2;
+        auto station = SystemObject::create(root, std::move(*config), dock, {20, 30});
+        ASSERT_TRUE(station);
+        ASSERT_EQ(world->add_object(*station), true);
+        SystemWorldServerThread thread{world->location(), world, {}};
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        ASSERT_TRUE(thread.add_client(1, Uuid{root.random()}, 1, dock));
+        ASSERT_TRUE(thread.update());
+        auto snapshot = thread.active_instance_worlds();
+        List<InstanceWorldId> const expected{InstanceWorldId{"Dock", dock, 2}};
+        ASSERT_EQ(snapshot, expected);
+        ASSERT_TRUE(thread.client_warp_action(1));
+        ASSERT_TRUE(thread.remove_client(1));
+        ASSERT_TRUE(thread.add_client(1, Uuid{root.random()}, 1, Vec2F{0, 0}));
+        EXPECT_FALSE(thread.client_warp_action(1));
+        ASSERT_TRUE(thread.update());
+        EXPECT_TRUE(thread.active_instance_worlds().empty());
+        EXPECT_EQ(snapshot, expected);
+    });
 
 const GameTestRegistration IN_FLIGHT_REQUESTS(
     "CelestialDatabase", "SystemRequestIsDeduplicatedUntilResponse", [](GameTest& fixture) {

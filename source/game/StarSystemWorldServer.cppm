@@ -68,9 +68,8 @@ public:
                                                                      float shipSpeed,
                                                                      SystemLocation location);
     [[nodiscard]] std::expected<void, StarException> remove_client_ship(ConnectionId clientId);
-    List<std::shared_ptr<SystemClientShip>> ships_at_location(SystemLocation const& location) const;
-    [[nodiscard]] std::expected<List<InstanceWorldId>, StarException>
-    active_instance_worlds() const;
+    bool has_ship_at_location(SystemLocation const& location) const;
+    [[nodiscard]] std::expected<List<CelestialCoordinate>, StarException> available_planets() const;
 
     // removeObject queues up object for destruction, any ships at the location
     // are moved away
@@ -83,8 +82,6 @@ public:
     List<std::shared_ptr<SystemObject>> objects() const override;
     List<Uuid> object_keys() const override;
     std::shared_ptr<SystemObject> get_object(Uuid const& uuid) const override;
-
-    List<ConnectionId> pull_ship_flights();
 
     [[nodiscard]] std::expected<void, StarException>
     handle_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
@@ -126,8 +123,6 @@ private:
     HashMap<ConnectionId, Uuid> clientShips_;
     HashMap<Uuid, std::shared_ptr<SystemObject>> objects_;
     HashMap<Uuid, std::shared_ptr<SystemClientShip>> ships_;
-    // client ID and flight start position
-    List<ConnectionId> shipFlights_;
 
     HashMap<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPackets_;
 };

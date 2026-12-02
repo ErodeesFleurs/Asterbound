@@ -316,30 +316,22 @@ std::expected<void, StarException> SystemWorldServer::remove_client_ship(Connect
     return {};
 }
 
-List<std::shared_ptr<SystemClientShip>>
-SystemWorldServer::ships_at_location(SystemLocation const& location) const {
-    List<std::shared_ptr<SystemClientShip>> ships;
-    for (auto const& ship : ships_ | std::views::values) {
-        if (ship->system_location() == location)
-            ships.push_back(ship);
-    }
-    return ships;
+bool SystemWorldServer::has_ship_at_location(SystemLocation const& location) const {
+    return std::ranges::any_of(ships_.value_view(), [&](auto const& ship) {
+        return ship->system_location() == location;
+    });
 }
 
-std::expected<List<InstanceWorldId>, StarException>
-SystemWorldServer::active_instance_worlds() const {
-    List<InstanceWorldId> worlds;
-    for (auto clientId : clientShips_ | std::views::keys) {
-        auto warp = client_warp_action(clientId);
-        if (!warp)
-            return std::unexpected(std::move(warp.error()));
-        if (*warp && std::holds_alternative<WarpToWorld>((**warp).first)) {
-            auto const& action = std::get<WarpToWorld>((**warp).first);
-            if (std::holds_alternative<InstanceWorldId>(action.world))
-                worlds.push_back(std::get<InstanceWorldId>(action.world));
-        }
-    }
-    return worlds;
+std::expected<List<CelestialCoordinate>, StarException> SystemWorldServer::available_planets() const {
+    auto available = planets();
+    if (!available)
+        return std::unexpected(std::move(available.error()));
+    available->filter([this](CelestialCoordinate const& planet) {
+        return std::ranges::none_of(objects_.value_view(), [&](auto const& object) {
+            return object->orbit_target() == planet;
+        });
+    });
+    return available;
 }
 
 std::expected<void, StarException> SystemWorldServer::remove_object(Uuid objectUuid) {
@@ -371,8 +363,6 @@ std::expected<void, StarException> SystemWorldServer::remove_object(Uuid objectU
                 return std::unexpected(
                     StarException("Cannot leave a system object with no position"));
             ship->set_destination(**position);
-            if (!ship->flying())
-                shipFlights_.push_back(entry.first);
         }
     }
     objectDestroyQueue_.push_back(objectUuid);
@@ -449,7 +439,7 @@ std::expected<void, StarException> SystemWorldServer::update(float dt) {
         auto updated = entry.second->server_update(*this, dt);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        if (entry.second->should_destroy() && ships_at_location(entry.first).empty()) {
+        if (entry.second->should_destroy() && !has_ship_at_location(entry.first)) {
             auto removed = remove_object(entry.first);
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
@@ -492,10 +482,6 @@ List<Uuid> SystemWorldServer::object_keys() const {
 
 std::shared_ptr<SystemObject> SystemWorldServer::get_object(Uuid const& uuid) const {
     return objects_.maybe(uuid).value_or(std::shared_ptr<SystemObject>{});
-}
-
-List<ConnectionId> SystemWorldServer::pull_ship_flights() {
-    return std::exchange(shipFlights_, {});
 }
 
 std::expected<void, StarException> SystemWorldServer::queue_update_packets_() {
@@ -652,17 +638,11 @@ std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
             return std::unexpected(std::move(position.error()));
         std::shared_ptr<SystemObject> object;
         if (time() > lastSpawn_ + objectSpawnTime_ && config->moving) {
-            auto allPlanets = planets();
-            if (!allPlanets)
-                return std::unexpected(std::move(allPlanets.error()));
-            auto targets = allPlanets->filtered([this](CelestialCoordinate const& p) {
-                return std::ranges::none_of(objects(),
-                                            [&p](std::shared_ptr<SystemObject> const& object) {
-                                                return object->orbit_target() == p;
-                                            });
-            });
-            if (!targets.empty()) {
-                auto selected = root().random().sample_ref(targets);
+            auto targets = available_planets();
+            if (!targets)
+                return std::unexpected(std::move(targets.error()));
+            if (!targets->empty()) {
+                auto selected = root().random().sample_ref(*targets);
                 if (!selected)
                     return std::unexpected(std::move(selected.error()));
                 auto const& target = selected->get();
@@ -698,62 +678,35 @@ std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
 
 std::expected<Vec2F, StarException>
 SystemWorldServer::random_object_spawn_position_(RandomSource& random) const {
-    List<Vec2F> ranges;
     CelestialCoordinate system(systemLocation);
     auto const& config = system_config();
-    auto orbitList = celestialDatabase->child_orbits(system);
-    if (!orbitList)
-        return std::unexpected(std::move(orbitList.error()));
-    auto orbits = orbitList->sorted();
-    if (orbits.empty())
+    auto orbits = celestialDatabase->child_orbits(system);
+    if (!orbits)
+        return std::unexpected(std::move(orbits.error()));
+    if (orbits->empty())
         return std::unexpected(
             OutOfRangeException("Cannot choose a spawn range in a system with no orbits"));
-    auto addRange = [&](CelestialCoordinate const& inner,
-                        CelestialCoordinate const& outer) -> std::expected<void, StarException> {
-        auto innerDistance = planet_orbit_distance(inner);
-        if (!innerDistance)
-            return std::unexpected(std::move(innerDistance.error()));
-        auto innerSize = cluster_size(inner);
-        if (!innerSize)
-            return std::unexpected(std::move(innerSize.error()));
-        auto outerDistance = planet_orbit_distance(outer);
-        if (!outerDistance)
-            return std::unexpected(std::move(outerDistance.error()));
-        auto outerSize = cluster_size(outer);
-        if (!outerSize)
-            return std::unexpected(std::move(outerSize.error()));
-        ranges.push_back(Vec2F(*innerDistance + *innerSize / 2.0 + config.objectSpawnPadding,
-                               *outerDistance - *outerSize / 2.0 - config.objectSpawnPadding));
-        return {};
-    };
-    auto first = system.child(orbits[0]);
-    if (!first)
-        return std::unexpected(std::move(first.error()));
-    auto added = addRange(system, *first);
-    if (!added)
-        return std::unexpected(std::move(added.error()));
-    for (std::size_t i = 1; i < orbits.size(); ++i) {
-        auto inner = system.child(orbits[i - 1]);
-        if (!inner)
-            return std::unexpected(std::move(inner.error()));
-        auto outer = system.child(orbits[i]);
-        if (!outer)
-            return std::unexpected(std::move(outer.error()));
-        auto added = addRange(*inner, *outer);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+    orbits->sort();
+    auto starSize = planet_size(system);
+    if (!starSize)
+        return std::unexpected(std::move(starSize.error()));
+    float innerEdge = *starSize / 2.0 + config.objectSpawnPadding;
+    List<Vec2F> ranges;
+    ranges.reserve(orbits->size() + 1);
+    for (int orbit : *orbits) {
+        auto planet = system.child(orbit);
+        if (!planet)
+            return std::unexpected(std::move(planet.error()));
+        auto distance = planet_orbit_distance(*planet);
+        if (!distance)
+            return std::unexpected(std::move(distance.error()));
+        auto size = cluster_size(*planet);
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        ranges.emplace_back(innerEdge, *distance - *size / 2.0 - config.objectSpawnPadding);
+        innerEdge = *distance + *size / 2.0 + config.objectSpawnPadding;
     }
-    auto outer = system.child(orbits[orbits.size() - 1]);
-    if (!outer)
-        return std::unexpected(std::move(outer.error()));
-    auto distance = planet_orbit_distance(*outer);
-    if (!distance)
-        return std::unexpected(std::move(distance.error()));
-    auto size = cluster_size(*outer);
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    float rim = *distance + *size / 2.0 + config.objectSpawnPadding;
-    ranges.push_back(Vec2F(rim, rim + config.objectSpawnPadding));
+    ranges.emplace_back(innerEdge, innerEdge + config.objectSpawnPadding);
     auto selected = random.sample_ref(ranges);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
