@@ -9,15 +9,15 @@
   sanitizerRuntime ? null,
 }:
 let
-  version = "23.1.5.2";
+  version = "23.1.6.2";
   hosts = {
     x86_64-linux = {
       triple = "x86_64-unknown-linux-gnu";
-      hash = "sha256-brX0k8HCFx/tLs49otI00kIIlT6DPLBC3iPyacaHBXk=";
+      hash = "sha256-DXzC65yDRVU8YTZ/nfyxbZXFDkylSjapVXgYGL/ma+8=";
     };
     aarch64-linux = {
       triple = "aarch64-unknown-linux-gnu";
-      hash = "sha256-V3WUajwgpu9KMjBXFWgVJT0p6gI2j4rmlBHH1SoZKso=";
+      hash = "sha256-GBK8TJ87EHeq8r2NUJHMR+WxWCFHDWtWE31Jz+xtgOU=";
     };
   };
   host = hosts.${stdenvNoCC.hostPlatform.system};

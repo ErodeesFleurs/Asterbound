@@ -16,10 +16,10 @@ UNTIL = "2026-11-16T11:00:00Z"
 OLD = "2026-11-16T09:00:00Z"
 AFTER = "2026-11-16T12:00:00Z"
 SDK = "a" * 64
-COMPILER = f"sccache0.17-v1-Linux-X64-linux-release-xclang23.1.5.2-{SDK}"
-LINK = f"thinlto-v1-Linux-ARM64-linux-arm-release-xclang23.1.5.2-{SDK}"
+COMPILER = f"sccache0.17-v1-Linux-X64-linux-release-xclang23.1.6.2-{SDK}"
+LINK = f"thinlto-v1-Linux-ARM64-linux-arm-release-xclang23.1.6.2-{SDK}"
 WINDOWS = (f"sccache0.17-win-clang-rsp-{'b' * 64}-Windows-X64-"
-           f"windows-release-xclang23.1.5.2-{SDK}")
+           f"windows-release-xclang23.1.6.2-{SDK}")
 
 
 def cache(number, namespace, created=OLD, *, ref=REF, version="fixture-v1", size=100):
@@ -36,9 +36,9 @@ def fixtures():
         cache(10, LINK), cache(11, LINK), cache(12, LINK, SINCE),
         cache(20, WINDOWS), cache(21, WINDOWS), cache(22, WINDOWS, UNTIL),
     ]
-    macos = f"thinlto-v1-macOS-ARM64-macos-arm-release-xclang23.1.5.2-{SDK}"
+    macos = f"thinlto-v1-macOS-ARM64-macos-arm-release-xclang23.1.6.2-{SDK}"
     entries += [cache(30, macos), cache(31, macos), cache(32, macos, AFTER)]
-    empty = f"thinlto-v1-Linux-X64-linux-release-xclang23.1.5.2-{SDK}"
+    empty = f"thinlto-v1-Linux-X64-linux-release-xclang23.1.6.2-{SDK}"
     entries += [cache(40, empty), cache(41, empty), cache(42, empty, SINCE, size=0)]
     other_sdk = COMPILER.removesuffix(SDK) + "c" * 64
     entries += [cache(number, other_sdk) for number in range(50, 53)]
@@ -47,10 +47,10 @@ def fixtures():
     entries += [cache(number, COMPILER, SINCE, ref="refs/pull/1/merge") for number in range(73, 76)]
     # Dependency, executable, Nix, lookup and almost-matching keys are not snapshots.
     for number, namespace in enumerate([
-        "vcpkg-v2-Linux-X64-linux-release-xclang23.1.5.2-" + SDK,
+        "vcpkg-v2-Linux-X64-linux-release-xclang23.1.6.2-" + SDK,
         "sccache0.17.0-win-clang-rsp-X64-image-version-" + SDK,
         "nix-nightly-store", COMPILER + "-lookup", COMPILER + "-extra",
-        f"sccache0.17-v1-Linux-X64-windows-cross-xclang23.1.5.2-{SDK}",
+        f"sccache0.17-v1-Linux-X64-windows-cross-xclang23.1.6.2-{SDK}",
     ], 80):
         entries.append(cache(number, namespace, SINCE))
     # Invalid recognized metadata must not become a deletion candidate.

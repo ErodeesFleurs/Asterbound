@@ -31,7 +31,7 @@
     {
       "inherits": "base",
       "name": "windows-release",
-      "displayName": "Windows x64 (xclang 23.1.5.2, MinGW libc++)",
+      "displayName": "Windows x64 (xclang 23.1.6.2, MinGW libc++)",
       "binaryDir": "${sourceParentDir}/build/windows-release",
       "environment": {
         "CC": "$env{XCLANG_ROOT}/bin/clang.exe",
@@ -69,7 +69,7 @@
     {
       "inherits": "base",
       "name": "linux-release",
-      "displayName": "Linux x64 (xclang 23.1.5.2, libc++)",
+      "displayName": "Linux x64 (xclang 23.1.6.2, libc++)",
       "binaryDir": "${sourceParentDir}/build/linux-release",
       "cacheVariables": {
         "XCLANG_TARGET": "x86_64-unknown-linux-gnu",
@@ -83,7 +83,7 @@
     {
       "inherits": "base",
       "name": "linux-arm-release",
-      "displayName": "Linux ARM64 (xclang 23.1.5.2, libc++)",
+      "displayName": "Linux ARM64 (xclang 23.1.6.2, libc++)",
       "binaryDir": "${sourceParentDir}/build/linux-arm-release",
       "cacheVariables": {
         "XCLANG_TARGET": "aarch64-unknown-linux-gnu",
@@ -96,7 +96,7 @@
     {
       "inherits": "base",
       "name": "macos-arm-release",
-      "displayName": "macOS ARM64 (xclang 23.1.5.2, libc++)",
+      "displayName": "macOS ARM64 (xclang 23.1.6.2, libc++)",
       "binaryDir": "${sourceParentDir}/build/macos-arm-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",

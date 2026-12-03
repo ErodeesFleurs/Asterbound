@@ -1,7 +1,7 @@
 # Run with cmake -DXCLANG_INSTALL_DIR=<directory> -P scripts/ci/install-xclang.cmake.
 # XCLANG_ROOT is <directory>/xclang; GitHub Actions also receives it through GITHUB_ENV.
 cmake_minimum_required(VERSION 3.28)
-set(XCLANG_VERSION "23.1.5.2")
+set(XCLANG_VERSION "23.1.6.2")
 if(NOT XCLANG_INSTALL_DIR)
     message(FATAL_ERROR "Set XCLANG_INSTALL_DIR to the compiler installation directory")
 endif()
@@ -26,12 +26,12 @@ else()
     set(exe "")
 endif()
 
-# Official 23.1.5.2 SHA256SUMS, pinned here as well as checked against the release.
-set(sha_x86_64_unknown_linux_gnu 6eb5f493c1c2171fed2ece3da2d234d24208953e833cb042de23f269c6870579)
-set(sha_aarch64_unknown_linux_gnu 5775946a3c20a6ef4a323057156815253d29ea02368f8ae69411c7d52a192aca)
-set(sha_x86_64_w64_mingw32 766cfa3d0bef55fe73571ad250087b956ffc42a08bb24c5ed25e19b4224167c0)
-set(sha_aarch64_w64_mingw32 1ecffba55cc8f0d444953c1cdcc44077ef857c59cf08407b9dea94dedb04815c)
-set(sha_aarch64_apple_darwin 8b47f2f964a57597cb7d478484f31157397550bfde66920dee2aaad51df8d276)
+# Official 23.1.6.2 SHA256SUMS, pinned here as well as checked against the release.
+set(sha_x86_64_unknown_linux_gnu 0d7cc2eb9c8345553c61367f9dfcb16d95c50e4ca54a36a955781818bfe66bef)
+set(sha_aarch64_unknown_linux_gnu 1812bc4c9f3b1077aaf2bd8d5091cc47e5b15821470d6b56137d49cfec6d80e5)
+set(sha_x86_64_w64_mingw32 dd424d2120302b0d0445fe917851da3b5212f0fe73d8b17f11b8f4d3c3780cef)
+set(sha_aarch64_w64_mingw32 7b76653a0eadad21fe70b1cb6e50b0c4d3f3e1d711db7aa13e686618c3e6360e)
+set(sha_aarch64_apple_darwin 8fdd21d6594e80b6c3b55698e8cb137213258cc5dab67d8e2a522643dd5c74bb)
 string(REPLACE "-" "_" hash_key "${host}")
 set(expected_sha "${sha_${hash_key}}")
 set(archive "xclang-${XCLANG_VERSION}-${host}.tar.xz")
@@ -63,7 +63,7 @@ if(NOT EXISTS "${XCLANG_ROOT}/lib/cmake/xclang/toolchain.cmake")
 endif()
 execute_process(COMMAND "${XCLANG_ROOT}/bin/xclang${exe}" --version
     OUTPUT_VARIABLE installed_version ERROR_VARIABLE version_error RESULT_VARIABLE version_status)
-if(NOT version_status EQUAL 0 OR NOT installed_version MATCHES "23\\.1\\.5\\.2")
+if(NOT version_status EQUAL 0 OR NOT installed_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]")
     message(FATAL_ERROR "Unexpected xclang release: ${installed_version}${version_error}")
 endif()
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND "$ENV{OSB_NATIVE_COMPILER_ROOT}" STREQUAL "")

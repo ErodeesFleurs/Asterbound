@@ -12,7 +12,7 @@ set(VCPKG_HASH_ADDITIONAL_FILES
     "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/install-xclang.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/configure-native-linux-sdk.cmake")
 if(NOT EXISTS "$ENV{XCLANG_ROOT}/lib/cmake/xclang/toolchain.cmake")
-    message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.5.2 toolchain")
+    message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.6.2 toolchain")
 endif()
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake")
 set(OSB_COMPILER_ROOT "$ENV{XCLANG_ROOT}")
