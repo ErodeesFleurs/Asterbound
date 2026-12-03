@@ -107,10 +107,12 @@ public:
 
     bool parent_hidden() const;
 
-    [[nodiscard]] std::expected<List<Drawable>, StarException>
-    back_drawables(float interpolation = 1.0f);
-    [[nodiscard]] std::expected<List<Drawable>, StarException>
-    front_drawables(float interpolation = 1.0f);
+    struct LayeredDrawables {
+        List<Drawable> back;
+        List<Drawable> front;
+    };
+    [[nodiscard]] std::expected<LayeredDrawables, StarException>
+    layered_drawables(float interpolation = 1.0f) const;
 
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
@@ -214,17 +216,21 @@ private:
     std::optional<std::reference_wrapper<ActorMovementController>> movementController_;
     std::optional<std::reference_wrapper<StatusController>> statusController_;
 
-    bool moveRun_;
-    bool movePrimaryFire_;
-    bool moveAltFire_;
-    bool moveUp_;
-    bool moveDown_;
-    bool moveLeft_;
-    bool moveRight_;
-    bool moveJump_;
-    bool moveSpecial1_;
-    bool moveSpecial2_;
-    bool moveSpecial3_;
+    enum MoveFlag : unsigned {
+        MOVE_RUN = 1u << 0,
+        MOVE_UP = 1u << 1,
+        MOVE_DOWN = 1u << 2,
+        MOVE_LEFT = 1u << 3,
+        MOVE_RIGHT = 1u << 4,
+        MOVE_JUMP = 1u << 5,
+        MOVE_SPECIAL_1 = 1u << 6,
+        MOVE_SPECIAL_2 = 1u << 7,
+        MOVE_SPECIAL_3 = 1u << 8,
+        MOVE_PRIMARY_FIRE = 1u << 9,
+        MOVE_ALT_FIRE = 1u << 10,
+    };
+    unsigned transientMoves_ = 0;
+    unsigned heldFire_ = 0;
 
     Vec2F aimPosition_;
 

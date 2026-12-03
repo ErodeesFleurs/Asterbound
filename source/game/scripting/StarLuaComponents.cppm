@@ -210,6 +210,9 @@ public:
     bool update_ready() const;
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args);
+    template <std::invocable MakeArg>
+    [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
+    update_with_deferred_arg(MakeArg&& makeArg);
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args);
     [[nodiscard]] std::expected<void, StarException> context_setup();
@@ -221,6 +224,9 @@ public:
     // Called by the concrete host's destructor, while all callback targets live.
     void destroy();
 private:
+    template <typename Ret, bool Deferred, typename... V>
+    [[nodiscard]] std::expected<std::optional<Ret>, StarException> update_(V&&... args);
+
     struct ThreadMessage {
         String originThread;
         String message;
@@ -379,6 +385,18 @@ LuaBaseComponent::eval(String const& code) {
 template <typename Ret, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaScriptUpdate::update(V&&... args) {
+    return update_<Ret, false>(std::forward<V>(args)...);
+}
+
+template <std::invocable MakeArg>
+[[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
+LuaScriptUpdate::update_with_deferred_arg(MakeArg&& makeArg) {
+    return update_<LuaValue, true>(std::forward<MakeArg>(makeArg));
+}
+
+template <typename Ret, bool Deferred, typename... V>
+[[nodiscard]] std::expected<std::optional<Ret>, StarException>
+LuaScriptUpdate::update_(V&&... args) {
     return host_.execute<Ret>(
         "update", "Exception while updating Lua session",
         LuaBaseComponent::ErrorPolicy::KeepContext,
@@ -420,7 +438,10 @@ LuaScriptUpdate::update(V&&... args) {
                 return std::optional<Ret>{};
             if (auto cleaned = host_.clean_threads(); !cleaned)
                 return std::unexpected(std::move(cleaned.error()));
-            return host_.template invoke<Ret>("update", std::forward<V>(args)...);
+            if constexpr (Deferred)
+                return host_.template invoke<Ret>("update", std::invoke(std::forward<V>(args)...));
+            else
+                return host_.template invoke<Ret>("update", std::forward<V>(args)...);
         },
         LuaBaseComponent::Entry::Update);
 }

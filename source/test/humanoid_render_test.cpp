@@ -2062,6 +2062,163 @@ const GameTestRegistration SLEEVE_LIGHTING(
         }
     });
 
+const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
+    "HumanoidRenderTest", "PlayerKeepsTechDrawableLayersAndAnimatorOrder", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto writeAsset = [&](String const& name, String const& source) {
+            return File::write_file(source, File::relative_to(overlay, name));
+        };
+        Buffer png;
+        ASSERT_TRUE(Image::filled(Vec2U(56, 8), {255, 255, 255, 255})
+                        .write_png(fixture.root().logger(), png));
+        ASSERT_TRUE(File::write_file(png.take_data(),
+                                     File::relative_to(overlay, "tech-layer-probe.png")));
+        ASSERT_TRUE(writeAsset("tech-layer-probe.frames", R"({
+          "frameGrid":{"size":[8,8],"dimensions":[7,1],"names":[
+            ["a-back-low","a-back-high","a-zero","a-front-0","a-front-1","b-back","b-front"]
+          ]}
+        })"));
+        ASSERT_TRUE(writeAsset("tech-layer-a.animation", R"({
+          "version":1,
+          "animatedParts":{
+            "stateTypes":{"pose":{"default":"on","states":{"on":{"frames":2,"cycle":0.025}}}},
+            "parts":{
+              "backHigh":{"properties":{"image":"tech-layer-probe.png:a-back-high","zLevel":-1}},
+              "backLow":{"properties":{"image":"tech-layer-probe.png:a-back-low","zLevel":-2}},
+              "zero":{"properties":{"image":"tech-layer-probe.png:a-zero","zLevel":0}},
+              "front":{
+                "properties":{"image":"tech-layer-probe.png:a-front-<frameIndex>","zLevel":4},
+                "partStates":{"pose":{"on":{}}}
+              }
+            }
+          }
+        })"));
+        ASSERT_TRUE(writeAsset("tech-layer-b.animation", R"({
+          "animatedParts":{"parts":{
+            "back":{"properties":{"image":"tech-layer-probe.png:b-back","zLevel":-10}},
+            "front":{"properties":{"image":"tech-layer-probe.png:b-front","zLevel":1}}
+          }}
+        })"));
+        ASSERT_TRUE(writeAsset("tech-layer-bad.animation", R"({
+          "animatedParts":{"parts":{
+            "bad":{"properties":{"image":"tech-layer-probe.png:b-front","zLevel":"invalid"}}
+          }}
+        })"));
+        ASSERT_TRUE(writeAsset("tech-layer-a.lua", R"LUA(
+          function init()
+            message.setHandler("techLayerProbeHideParent", function(_, _, hidden)
+              tech.setParentHidden(hidden)
+              return true
+            end)
+          end
+        )LUA"));
+        ASSERT_TRUE(writeAsset("tech-layer-bad.lua", R"LUA(
+          function init()
+            message.setHandler("techLayerProbeShowBad", function()
+              tech.setVisible(true)
+              return true
+            end)
+          end
+        )LUA"));
+        auto writeTech = [&](String const& name, String const& type, JsonArray scripts,
+                             bool visible = true) {
+            return Json(JsonObject{{"name", name},
+                                   {"type", type},
+                                   {"description", name},
+                                   {"shortDescription", name},
+                                   {"rarity", "common"},
+                                   {"icon", "/tech-layer-probe.png:a-zero"},
+                                   {"scripts", std::move(scripts)},
+                                   {"animator", name + ".animation"},
+                                   {"visible", visible}})
+                .repr()
+                .and_then([&](String const& source) { return writeAsset(name + ".tech", source); });
+        };
+        ASSERT_TRUE(writeTech("tech-layer-a", "Body", {"tech-layer-a.lua"}));
+        ASSERT_TRUE(writeTech("tech-layer-b", "Head", {}));
+        ASSERT_TRUE(writeTech("tech-layer-bad", "Legs", {"tech-layer-bad.lua"}, false));
+
+        auto root = headless_player_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        auto entered = setup.init(**root);
+        ASSERT_TRUE(entered) << entered.error().what();
+        auto& player = *setup.player;
+        auto equipped = player.override_tech(StringList{"tech-layer-a", "tech-layer-b",
+                                                        "tech-layer-bad"});
+        ASSERT_TRUE(equipped) << equipped.error().what();
+        constexpr float DT = 1.f / 60;
+        auto firstTick = player.update(DT, 0);
+        ASSERT_TRUE(firstTick) << firstTick.error().what();
+
+        struct Sink final : NullRenderCallback {
+            PresentationContext presentation() const override {
+                return PresentationContext(alpha);
+            }
+            std::expected<void, StarException> add_drawable(Drawable drawable,
+                                                            EntityRenderLayer) override {
+                if (drawable.is_image()) {
+                    auto const& path = drawable.image_part().image;
+                    if (path.basePath == "/tech-layer-probe.png")
+                        frames.push_back(path.subPath.value_or(String{}));
+                    else if (path.basePath.utf8().starts_with("/humanoid/") &&
+                             (frames.empty() || frames.back() != "rig"))
+                        frames.push_back("rig");
+                }
+                return {};
+            }
+            StringList frames;
+            float alpha = 1.f;
+        } sink;
+        auto render = [&](float alpha) {
+            sink.frames.clear();
+            sink.alpha = alpha;
+            return player.render(sink);
+        };
+        // Preserve per-animator order, not global Z order; zero belongs in front.
+        StringList expected{"a-back-low", "a-back-high", "b-back", "rig",
+                            "a-zero", "a-front-0", "b-front"};
+        auto before = render(0.f);
+        ASSERT_TRUE(before) << before.error().what();
+        EXPECT_EQ(sink.frames, expected);
+        expected[5] = "a-front-1";
+        auto current = render(1.f);
+        ASSERT_TRUE(current) << current.error().what();
+        EXPECT_EQ(sink.frames, expected);
+        auto stable = render(1.f);
+        ASSERT_TRUE(stable) << stable.error().what();
+        EXPECT_EQ(sink.frames, expected);
+
+        auto hideParent =
+            player.receive_message(setup.world->connection(), "techLayerProbeHideParent", {true});
+        ASSERT_TRUE(hideParent && *hideParent);
+        auto hidden = render(1.f);
+        ASSERT_TRUE(hidden) << hidden.error().what();
+        EXPECT_EQ(sink.frames, (StringList{"a-back-low", "a-back-high", "b-back",
+                                          "a-zero", "a-front-1", "b-front"}));
+
+        auto showBad = player.receive_message(setup.world->connection(), "techLayerProbeShowBad",
+                                              {});
+        ASSERT_TRUE(showBad && *showBad);
+        auto nextTick = player.update(DT, 1);
+        ASSERT_TRUE(nextTick) << nextTick.error().what();
+        auto failed = render(1.f);
+        ASSERT_FALSE(failed);
+        EXPECT_NE(std::string_view(failed.error().what()).find("Improper conversion to double"),
+                  std::string_view::npos);
+        EXPECT_TRUE(sink.frames.empty());
+
+        ASSERT_TRUE(player.teleport_out());
+        ASSERT_TRUE(player.is_teleporting());
+        auto teleporting = render(1.f);
+        ASSERT_TRUE(teleporting) << teleporting.error().what();
+        EXPECT_TRUE(sink.frames.empty());
+    });
+
 const GameTestRegistration TRANSIENT_MOVEMENT_ANIMATION(
     "HumanoidRenderTest", "PlayerMovementRequestIsTransientRotatedAndNetworked",
     [](GameTest& fixture) {

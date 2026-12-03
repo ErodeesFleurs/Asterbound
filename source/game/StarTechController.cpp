@@ -140,19 +140,6 @@ std::expected<EnumMap<TechController::ParentState>, StarException> const
 TechController::TechController(Root& root)
     : root_(root),
       techAnimators_([&root] { return TechAnimator::create(root); }) {
-
-    moveRun_ = false;
-    movePrimaryFire_ = false;
-    moveAltFire_ = false;
-    moveUp_ = false;
-    moveDown_ = false;
-    moveLeft_ = false;
-    moveRight_ = false;
-    moveJump_ = false;
-    moveSpecial1_ = false;
-    moveSpecial2_ = false;
-    moveSpecial3_ = false;
-
     xParentOffset_.set_fixed_point_base(0.003125);
     yParentOffset_.set_fixed_point_base(0.003125);
     xParentOffset_.set_interpolator(lerp<float, float>);
@@ -236,9 +223,7 @@ std::expected<void, StarException> TechController::init(Entity& parentEntity,
     movementController_ = std::ref(movementController);
     statusController_ = std::ref(statusController);
 
-    moveRun_ = false;
-    movePrimaryFire_ = false;
-    moveAltFire_ = false;
+    heldFire_ = 0;
     reset_moves();
 
     if (parentEntity_->get().is_master()) {
@@ -336,52 +321,55 @@ std::expected<void, StarException> TechController::clear_override_tech() {
 }
 
 void TechController::set_should_run(bool shouldRun) {
-    moveRun_ = shouldRun;
+    if (shouldRun)
+        transientMoves_ |= MOVE_RUN;
+    else
+        transientMoves_ &= ~MOVE_RUN;
 }
 
 void TechController::begin_primary_fire() {
-    movePrimaryFire_ = true;
+    heldFire_ |= MOVE_PRIMARY_FIRE;
 }
 
 void TechController::begin_alt_fire() {
-    moveAltFire_ = true;
+    heldFire_ |= MOVE_ALT_FIRE;
 }
 
 void TechController::end_primary_fire() {
-    movePrimaryFire_ = false;
+    heldFire_ &= ~MOVE_PRIMARY_FIRE;
 }
 
 void TechController::end_alt_fire() {
-    moveAltFire_ = false;
+    heldFire_ &= ~MOVE_ALT_FIRE;
 }
 
 void TechController::move_up() {
-    moveUp_ = true;
+    transientMoves_ |= MOVE_UP;
 }
 
 void TechController::move_down() {
-    moveDown_ = true;
+    transientMoves_ |= MOVE_DOWN;
 }
 
 void TechController::move_left() {
-    moveLeft_ = true;
+    transientMoves_ |= MOVE_LEFT;
 }
 
 void TechController::move_right() {
-    moveRight_ = true;
+    transientMoves_ |= MOVE_RIGHT;
 }
 
 void TechController::jump() {
-    moveJump_ = true;
+    transientMoves_ |= MOVE_JUMP;
 }
 
 void TechController::special(int specialKey) {
     if (specialKey == 1)
-        moveSpecial1_ = true;
-    if (specialKey == 2)
-        moveSpecial2_ = true;
-    if (specialKey == 3)
-        moveSpecial3_ = true;
+        transientMoves_ |= MOVE_SPECIAL_1;
+    else if (specialKey == 2)
+        transientMoves_ |= MOVE_SPECIAL_2;
+    else if (specialKey == 3)
+        transientMoves_ |= MOVE_SPECIAL_3;
 }
 
 void TechController::set_aim_position(Vec2F const& aimPosition) {
@@ -391,49 +379,66 @@ void TechController::set_aim_position(Vec2F const& aimPosition) {
 std::expected<void, StarException> TechController::tick_master(float dt) {
     // if there's no gravity, fly instead of walking
     if (movementController_->get().zero_g()) {
-        if (moveRight_ || moveLeft_ || moveUp_ || moveDown_) {
+        if (transientMoves_ & (MOVE_RIGHT | MOVE_LEFT | MOVE_UP | MOVE_DOWN)) {
             Vec2F flightControl = {0, 0};
 
-            if (moveRight_)
+            if (transientMoves_ & MOVE_RIGHT)
                 flightControl[0]++;
-            if (moveLeft_)
+            if (transientMoves_ & MOVE_LEFT)
                 flightControl[0]--;
-            if (moveUp_)
+            if (transientMoves_ & MOVE_UP)
                 flightControl[1]++;
-            if (moveDown_)
+            if (transientMoves_ & MOVE_DOWN)
                 flightControl[1]--;
 
             movementController_->get().control_fly(flightControl);
         }
     } else {
-        if (moveLeft_ != moveRight_)
-            movementController_->get().control_move(moveLeft_ ? Direction::Left : Direction::Right,
-                                                    moveRun_);
+        auto const horizontal = transientMoves_ & (MOVE_LEFT | MOVE_RIGHT);
+        if (horizontal == MOVE_LEFT || horizontal == MOVE_RIGHT)
+            movementController_->get().control_move(
+                horizontal == MOVE_LEFT ? Direction::Left : Direction::Right,
+                (transientMoves_ & MOVE_RUN) != 0);
 
-        if (moveJump_ && !moveDown_)
+        if ((transientMoves_ & (MOVE_JUMP | MOVE_DOWN)) == MOVE_JUMP)
             movementController_->get().control_jump();
 
-        if (movementController_->get().on_ground() && moveDown_ && !moveJump_)
+        if (movementController_->get().on_ground() &&
+            (transientMoves_ & (MOVE_DOWN | MOVE_JUMP)) == MOVE_DOWN)
             movementController_->get().control_crouch();
-        else if (moveDown_)
+        else if (transientMoves_ & MOVE_DOWN)
             movementController_->get().control_down();
     }
 
+    struct CachedMoves {
+        unsigned flags;
+        Json json;
+    };
+    std::optional<CachedMoves> cachedMoves;
     for (auto& module : techModules_) {
-        JsonObject moves = {{"run", moveRun_},
-                            {"up", moveUp_},
-                            {"down", moveDown_},
-                            {"left", moveLeft_},
-                            {"right", moveRight_},
-                            {"jump", moveJump_},
-                            {"primaryFire", movePrimaryFire_},
-                            {"altFire", moveAltFire_},
-                            {"special1", moveSpecial1_},
-                            {"special2", moveSpecial2_},
-                            {"special3", moveSpecial3_}};
-
-        auto updated = recover_lua_script_error(module.scriptComponent.update(
-            JsonObject{{"moves", moves}, {"dt", module.scriptComponent.update_dt(dt)}}));
+        // A queued message can re-enter native code or change the update period.
+        // Capture this module's arguments before dispatch, not in the deferred builder.
+        auto const moveFlags = transientMoves_ | heldFire_;
+        auto const updateDt = module.scriptComponent.update_dt(dt);
+        auto updated = recover_lua_script_error(module.scriptComponent.update_with_deferred_arg(
+            [&cachedMoves, moveFlags, updateDt] {
+                if (!cachedMoves || cachedMoves->flags != moveFlags) {
+                    cachedMoves.emplace(
+                        moveFlags,
+                        JsonObject{{"run", (moveFlags & MOVE_RUN) != 0},
+                                   {"up", (moveFlags & MOVE_UP) != 0},
+                                   {"down", (moveFlags & MOVE_DOWN) != 0},
+                                   {"left", (moveFlags & MOVE_LEFT) != 0},
+                                   {"right", (moveFlags & MOVE_RIGHT) != 0},
+                                   {"jump", (moveFlags & MOVE_JUMP) != 0},
+                                   {"primaryFire", (moveFlags & MOVE_PRIMARY_FIRE) != 0},
+                                   {"altFire", (moveFlags & MOVE_ALT_FIRE) != 0},
+                                   {"special1", (moveFlags & MOVE_SPECIAL_1) != 0},
+                                   {"special2", (moveFlags & MOVE_SPECIAL_2) != 0},
+                                   {"special3", (moveFlags & MOVE_SPECIAL_3) != 0}});
+                }
+                return JsonObject{{"moves", cachedMoves->json}, {"dt", updateDt}};
+            }));
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
@@ -467,41 +472,35 @@ bool TechController::parent_hidden() const {
     return parentHidden_.get();
 }
 
-std::expected<List<Drawable>, StarException> TechController::back_drawables(float interpolation) {
-    List<Drawable> drawables;
-
-    for (auto const& animator : techAnimators_.net_elements()) {
-        if (animator->is_visible()) {
-            auto sample = animator->animator->sample(interpolation);
+std::expected<TechController::LayeredDrawables, StarException>
+TechController::layered_drawables(float interpolation) const {
+    LayeredDrawables drawables;
+    auto visited = techAnimators_.try_for_each_net_element(
+        [&](TechAnimator const& animator) -> std::expected<void, StarException> {
+            if (!animator.is_visible())
+                return {};
+            auto sample = animator.animator->sample(interpolation);
             auto pieces = sample.drawables_with_z_level(movementController_->get().position());
             if (!pieces)
                 return std::unexpected(std::move(pieces.error()));
-            for (auto& piece : *pieces) {
-                if (piece.second < 0.0f)
-                    drawables.push_back(std::move(piece.first));
+            for (auto& [drawable, z] : *pieces) {
+                // Compare the IEEE representation: NaNs belong in neither layer, and
+                // both signed zeros belong in front, even under release fast-math.
+                static_assert(std::numeric_limits<float>::is_iec559);
+                constexpr auto SIGN = std::uint32_t{1} << 31;
+                constexpr auto INFINITY_BITS =
+                    std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity());
+                auto bits = std::bit_cast<std::uint32_t>(z);
+                auto magnitude = bits & ~SIGN;
+                if (magnitude > INFINITY_BITS)
+                    continue;
+                auto& layer = (bits & SIGN) && magnitude != 0 ? drawables.back : drawables.front;
+                layer.push_back(std::move(drawable));
             }
-        }
-    }
-
-    return drawables;
-}
-
-std::expected<List<Drawable>, StarException> TechController::front_drawables(float interpolation) {
-    List<Drawable> drawables;
-
-    for (auto const& animator : techAnimators_.net_elements()) {
-        if (animator->is_visible()) {
-            auto sample = animator->animator->sample(interpolation);
-            auto pieces = sample.drawables_with_z_level(movementController_->get().position());
-            if (!pieces)
-                return std::unexpected(std::move(pieces.error()));
-            for (auto& piece : *pieces) {
-                if (piece.second >= 0.0f)
-                    drawables.push_back(std::move(piece.first));
-            }
-        }
-    }
-
+            return {};
+        });
+    if (!visited)
+        return std::unexpected(std::move(visited.error()));
     return drawables;
 }
 
@@ -509,15 +508,15 @@ std::expected<void, StarException> TechController::append_light_sources(List<Lig
                                                                         float interpolation) const {
     auto firstLight = lights.size();
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
-    for (auto const& animator : techAnimators_.net_elements()) {
-        if (!animator->is_visible())
-            continue;
-        auto sample = animator->animator->sample(interpolation);
-        if (auto result =
-                sample.append_light_sources(lights, movementController_->get().position());
-            !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    auto appended = techAnimators_.try_for_each_net_element(
+        [&](TechAnimator const& animator) -> std::expected<void, StarException> {
+            if (!animator.is_visible())
+                return {};
+            auto sample = animator.animator->sample(interpolation);
+            return sample.append_light_sources(lights, movementController_->get().position());
+        });
+    if (!appended)
+        return appended;
     rollback.release();
     return {};
 }
@@ -734,6 +733,17 @@ std::expected<void, StarException> TechController::unload_modules_() {
                 error = std::move(unloaded.error());
         }
     }
+
+    // Uninit hooks can publish effects, so clear them only after all hooks have run.
+    // On a slave, the aggregate values belong to the remote master.
+    if (parentEntity_ && parentEntity_->get().is_master()) {
+        for (auto& module : techModules_) {
+            module.toolUsageSuppressed = false;
+            module.parentDirectives = Directives{};
+        }
+        parentDirectives_.set({});
+        toolUsageSuppressed_.set(false);
+    }
     if (error)
         return std::unexpected(std::move(*error));
     return {};
@@ -822,15 +832,7 @@ std::expected<void, StarException> TechController::initialize_modules_() {
 }
 
 void TechController::reset_moves() {
-    moveRun_ = false;
-    moveUp_ = false;
-    moveDown_ = false;
-    moveLeft_ = false;
-    moveRight_ = false;
-    moveJump_ = false;
-    moveSpecial1_ = false;
-    moveSpecial2_ = false;
-    moveSpecial3_ = false;
+    transientMoves_ = 0;
 }
 
 std::expected<void, StarException> TechController::update_animators_(float dt) {
@@ -843,18 +845,17 @@ std::expected<void, StarException> TechController::update_animators_(float dt) {
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    for (auto const& animator : techAnimators_.net_elements()) {
-        auto dynamicTarget =
-            world->get().is_server() || !animator->is_visible()
-                ? std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>>{}
-                : std::optional{std::ref(animator->dynamicTarget)};
-        auto updated = animator->animator->update(dt, dynamicTarget);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
-        if (dynamicTarget)
-            dynamicTarget->get().update_position(movementController_->get().position());
-    }
-    return {};
+    return techAnimators_.try_for_each_net_element(
+        [&](TechAnimator& animator) -> std::expected<void, StarException> {
+            std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>> target;
+            if (!world->get().is_server() && animator.is_visible())
+                target = std::ref(animator.dynamicTarget);
+            if (auto updated = animator.animator->update(dt, target); !updated)
+                return updated;
+            if (target)
+                target->get().update_position(movementController_->get().position());
+            return {};
+        });
 }
 
 std::expected<LuaCallbacks, StarException>

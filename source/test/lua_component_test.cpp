@@ -376,6 +376,55 @@ const GameTestRegistration THREAD_MESSAGES(
         expect_promise_failure(*destroyed);
     });
 
+const GameTestRegistration DEFERRED_ACTOR_UPDATE(
+    "LuaComponentLifecycle", "ThreadMessageCanRescheduleTheCurrentActorUpdate",
+    [](GameTest& fixture) {
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(fixture.root(), Vec2U(128, 128), *storage);
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        LuaActorScript actor(fixture.root());
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(actor.uninit()); });
+        ASSERT_TRUE(actor.init(**world));
+        ASSERT_TRUE(actor.eval<LuaValue>(R"LUA(
+          script.setUpdateDelta(2)
+          threads.setMessageHandler("schedule", function(_, _, delta)
+            local previous = script.updateDt()
+            script.setUpdateDelta(delta)
+            return previous
+          end)
+          function update(args)
+            self.last = {args.dt, script.updateDt()}
+          end
+        )LUA"));
+        auto tick = [&](float frameDt) {
+            return actor.update_with_deferred_arg([dt = actor.update_dt(frameDt)] {
+                return JsonObject{{"dt", dt}};
+            });
+        };
+        ASSERT_TRUE(tick(0.125f));
+        // This would be a skipped frame without the queued change to period one.
+        auto wake = actor.thread_pass_message("worker", "schedule", {1});
+        ASSERT_TRUE(tick(0.25f));
+        auto previous = wake.result();
+        ASSERT_TRUE(previous && *previous);
+        EXPECT_EQ(**previous, Json(0.5));
+        auto last = actor.eval<Json>("return self.last");
+        ASSERT_TRUE(last && *last);
+        EXPECT_EQ(**last, (Json(JsonArray{0.5, 0.25})));
+
+        // Conversely, disabling the update in a message must not call Lua update.
+        auto pause = actor.thread_pass_message("worker", "schedule", {0});
+        ASSERT_TRUE(tick(1.0f));
+        previous = pause.result();
+        ASSERT_TRUE(previous && *previous);
+        EXPECT_EQ(**previous, Json(1.0));
+        auto paused = actor.eval<Json>("return self.last");
+        ASSERT_TRUE(paused && *paused);
+        EXPECT_EQ(**paused, **last);
+    });
+
 const GameTestRegistration RELOAD_FIRST_MESSAGE(
     "LuaComponentLifecycle", "FirstMessageConsumesPendingReloadBeforeSelectingHandlers",
     [](GameTest& fixture) {

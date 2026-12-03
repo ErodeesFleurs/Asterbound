@@ -1095,12 +1095,32 @@ std::expected<void, StarException> write_tech_recovery_assets(String const& over
         local function check_nested_switch()
           if techRecoveryNative then assert(techRecoveryNative.rejectsNestedSwitch()) end
         end
+        local function set_effects(directives)
+          tech.setToolUsageSuppressed(true)
+          tech.setParentDirectives(directives)
+        end
         function init()
           check_nested_switch()
           message.setHandler("techRecovery", function()
             storage.visits = (storage.visits or 0) + 1
             return storage.visits
           end)
+          message.setHandler("enableRecoveryEffects", function()
+            set_effects("?hueshift=30")
+            return true
+          end)
+          local initDirectives = config.getParameter("initDirectives")
+          if initDirectives then
+            set_effects(initDirectives)
+            tech.setParentState("Duck")
+            tech.setParentHidden(true)
+            tech.setParentOffset({1, 2})
+            message.setHandler("disableInitRecoveryEffects", function()
+              tech.setToolUsageSuppressed(false)
+              tech.setParentDirectives(nil)
+              return true
+            end)
+          end
           message.setHandler("corruptOnUninit", function()
             self.corrupt = true
             return true
@@ -1108,7 +1128,31 @@ std::expected<void, StarException> write_tech_recovery_assets(String const& over
         end
         function uninit()
           check_nested_switch()
-          if self.corrupt then storage = 17 end
+          if self.corrupt then
+            set_effects("?hueshift=60")
+            storage = 17
+          end
+        end
+      )LUA"},
+                                        {"tech-input.lua", R"LUA(
+        function init()
+          script.setUpdateDelta(config.getParameter("delta"))
+          self.mutate = config.getParameter("mutate", false)
+          self.count = 0
+          message.setHandler(config.getParameter("reply"), function()
+            return {count = self.count, current = self.current, first = self.first,
+                    dt = script.updateDt()}
+          end)
+        end
+        function update(args)
+          self.count = self.count + 1
+          self.current = args
+          self.first = self.first or args
+          if self.mutate then
+            args.mutated = true
+            args.moves.mutated = true
+            if self.count == 1 then techInputNative.changeInputs() end
+          end
         end
       )LUA"},
                                         {"tech-recovery-bad-setup.lua", R"LUA(
@@ -1128,6 +1172,18 @@ std::expected<void, StarException> write_tech_recovery_assets(String const& over
     for (auto [name, config] : std::initializer_list<
              std::pair<String, JsonObject>>{{"tech-recovery-live", live},
                                             {"tech-recovery-override", live},
+                                            {"tech-recovery-effects",
+                                             {{"scripts", JsonArray{"tech-recovery.lua"}},
+                                              {"initDirectives", "?brightness=15"}}},
+                                            {"tech-input-two",
+                                             {{"scripts", JsonArray{"tech-input.lua"}},
+                                              {"delta", 2},
+                                              {"mutate", true},
+                                              {"reply", "techInputTwo"}}},
+                                            {"tech-input-three",
+                                             {{"scripts", JsonArray{"tech-input.lua"}},
+                                              {"delta", 3},
+                                              {"reply", "techInputThree"}}},
                                             {"tech-recovery-bad-visible", {{"visible", "invalid"}}},
                                             {"tech-recovery-bad-parts",
                                              {{"animationParts", JsonObject{{"part", false}}}}},
@@ -1155,7 +1211,7 @@ std::expected<void, StarException> write_tech_recovery_assets(String const& over
 }
 
 template <typename Body>
-requires std::invocable<Body, TechController&, LuaRoot&>
+requires std::invocable<Body, TechController&, LuaRoot&, Npc&>
 void run_tech_recovery_test(GameTest& fixture, Body&& body) {
     auto directory = File::temporary_directory(fixture.root().random());
     if (!fixture.check(bool(directory), "create tech recovery directory"))
@@ -1204,7 +1260,7 @@ void run_tech_recovery_test(GameTest& fixture, Body&& body) {
     auto luaRoot = (*world)->lua_root();
     if (!fixture.check(bool(luaRoot), "access tech recovery world's Lua root"))
         return;
-    std::invoke(std::forward<Body>(body), controller, *luaRoot);
+    std::invoke(std::forward<Body>(body), controller, *luaRoot, **parent);
 }
 
 bool tech_recovery_replies(TechController& controller, String const& message,
@@ -1214,10 +1270,16 @@ bool tech_recovery_replies(TechController& controller, String const& message,
            std::get<Json>(**reply) == expected;
 }
 
+bool tech_recovery_effects(TechController const& controller, bool suppressed,
+                           String const& directives) {
+    return controller.tool_usage_suppressed() == suppressed &&
+           controller.parent_directives().to_string() == directives;
+}
+
 const GameTestRegistration TECH_PREPARE_FAILURE(
     "TechControllerRegression", "PreparationFailureKeepsActiveEquipmentAndOverride",
     [](GameTest& fixture) {
-        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot&) {
+        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot&, Npc&) {
             HashMap<TechType, String> const equipped{{TechType::Head, "tech-recovery-live"}};
             auto hasLight = [&] {
                 List<LightSource> lights;
@@ -1227,8 +1289,10 @@ const GameTestRegistration TECH_PREPARE_FAILURE(
                                    bool(controller.tick_master(0.0f)) && hasLight(),
                                "start equipped script and animator"))
                 return;
-            if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1),
-                               "seed live equipment storage"))
+            if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1) &&
+                                   tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                   tech_recovery_effects(controller, true, "?hueshift=30"),
+                               "seed live equipment storage and aggregate effects"))
                 return;
             int visits = 1;
             for (auto const& invalid :
@@ -1238,9 +1302,10 @@ const GameTestRegistration TECH_PREPARE_FAILURE(
                                    "reject invalid first override after staging a valid candidate"))
                     return;
                 if (!fixture.check(!controller.tech_overridden() && hasLight() &&
+                                       tech_recovery_effects(controller, true, "?hueshift=30") &&
                                        tech_recovery_replies(controller, "techRecovery", ++visits),
                                    "failed first override preserves the equipped script, storage, "
-                                   "animator and gate"))
+                                   "animator, effects and gate"))
                     return;
             }
             if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
@@ -1252,14 +1317,16 @@ const GameTestRegistration TECH_PREPARE_FAILURE(
                                    bool(controller.tick_master(0.0f)),
                                "activate a different valid override"))
                 return;
-            if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1),
-                               "seed live override storage"))
+            if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1) &&
+                                   tech_recovery_replies(controller, "enableRecoveryEffects", true),
+                               "seed live override storage and aggregate effects"))
                 return;
             if (!fixture.check(!controller.set_override_tech(
                                    {"root-isolation", "tech-recovery-bad-parts"}),
                                "reject a replacement override"))
                 return;
             if (!fixture.check(controller.tech_overridden() && hasLight() &&
+                                   tech_recovery_effects(controller, true, "?hueshift=30") &&
                                    bool(controller.sync_equipped_tech({})) &&
                                    tech_recovery_replies(controller, "techRecovery", 2),
                                "failed replacement keeps the running override and continues "
@@ -1269,19 +1336,20 @@ const GameTestRegistration TECH_PREPARE_FAILURE(
                                "clear the preserved override"))
                 return;
             fixture.check(!controller.tech_overridden() &&
+                              tech_recovery_effects(controller, false, {}) &&
                               controller.disk_store() ==
                                   Json(JsonObject{
                                       {"techModules",
                                        JsonArray{JsonObject{{"module", "tech-recovery-live"},
                                                             {"scriptData", JsonObject{}}}}}}),
-                          "failed replacement retains the original equipment snapshot");
+                          "clearing the preserved override restores equipment without its effects");
         });
     });
 
 const GameTestRegistration TECH_LIFECYCLE_FAILURE(
     "TechControllerRegression", "LifecycleFailureCancelsOverrideAndRetriesSameEquipment",
     [](GameTest& fixture) {
-        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot& luaRoot) {
+        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot& luaRoot, Npc&) {
             LuaCallbacks native;
             auto registered = native.register_callback("rejectsNestedSwitch", [&controller] {
                 return !controller.set_override_tech({"root-isolation"}) &&
@@ -1302,8 +1370,9 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                     !fixture.check(bool(controller.set_override_tech({"tech-recovery-live"})),
                                    "override with the same module name"))
                     return;
-                if (!fixture.check(tech_recovery_replies(controller, "corruptOnUninit", true),
-                                   "arm native storage failure after Lua uninit"))
+                if (!fixture.check(tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                       tech_recovery_replies(controller, "corruptOnUninit", true),
+                                   "publish effects and arm native storage failure after Lua uninit"))
                     return;
                 auto failed = [&] {
                     if (operation == Operation::Clear)
@@ -1317,8 +1386,9 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                                    "override"))
                     return;
                 auto retired = controller.receive_message("techRecovery", true);
-                if (!fixture.check(retired && !*retired,
-                                   "failed uninit did not leave the old Lua session running"))
+                if (!fixture.check(retired && !*retired &&
+                                       tech_recovery_effects(controller, false, {}),
+                                   "failed uninit retires the Lua session and its aggregate effects"))
                     return;
                 if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
                                        tech_recovery_replies(controller, "techRecovery", 1),
@@ -1331,17 +1401,132 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                                "activate override before native setup failure"))
                 return;
             auto failed =
-                controller.set_override_tech({"tech-recovery-live", "tech-recovery-bad-setup"});
+                controller.set_override_tech({"tech-recovery-effects", "tech-recovery-bad-setup"});
             if (!fixture.check(!failed && !controller.tech_overridden(),
                                "native script initialization failure cancels the override"))
                 return;
             auto retired = controller.receive_message("techRecovery", true);
-            if (!fixture.check(retired && !*retired,
-                               "initialization failure retires an earlier initialized candidate"))
+            if (!fixture.check(retired && !*retired &&
+                                   tech_recovery_effects(controller, false, {}),
+                               "initialization failure retires the earlier candidate and its effects"))
                 return;
             fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
                               tech_recovery_replies(controller, "techRecovery", 1),
                           "equipment sync rebuilds live scripts after failed initialization");
+        });
+    });
+
+const GameTestRegistration TECH_EFFECT_RETIREMENT(
+    "TechControllerRegression", "RetiresOnlyModuleAggregatesAndReappliesInitEffects",
+    [](GameTest& fixture) {
+        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot&, Npc& parent) {
+            if (!fixture.check(bool(controller.set_override_tech(
+                                   {"tech-recovery-live", "tech-recovery-effects"})) &&
+                                   tech_recovery_effects(controller, true, "?brightness=15") &&
+                                   tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                   tech_recovery_effects(controller, true,
+                                                         "?hueshift=30?brightness=15"),
+                               "new init publishes effects and combines them in module order"))
+                return;
+            if (!fixture.check(bool(controller.uninit()) &&
+                                   tech_recovery_effects(controller, false, {}),
+                               "detach clears aggregate effects before another tick"))
+                return;
+            if (!fixture.check(bool(controller.init(parent, parent.movement_controller(),
+                                                    parent.status_controller())) &&
+                                   tech_recovery_effects(controller, true, "?brightness=15"),
+                               "reattach publishes new effects without reviving old contributions"))
+                return;
+            if (!fixture.check(tech_recovery_replies(controller, "disableInitRecoveryEffects", true) &&
+                                   tech_recovery_effects(controller, false, {}),
+                               "a silent reinitialized module no longer suppresses tools"))
+                return;
+            if (!fixture.check(tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                   bool(controller.set_override_tech({"root-isolation"})) &&
+                                   tech_recovery_effects(controller, false, {}),
+                               "successful replacement clears retired aggregate effects"))
+                return;
+            fixture.check(controller.parent_state() == TechController::ParentState::Duck &&
+                              controller.parent_hidden() && controller.parent_offset() == Vec2F(1, 2),
+                          "retirement does not reset independent direct parent setters");
+        });
+    });
+
+const GameTestRegistration TECH_INPUT_CADENCE(
+    "TechControllerRegression", "PeriodicUpdatesKeepIndependentInputSnapshots",
+    [](GameTest& fixture) {
+        run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot& luaRoot, Npc&) {
+            LuaCallbacks native;
+            auto registered = native.register_callback("changeInputs", [&controller] {
+                controller.move_right();
+                controller.begin_alt_fire();
+            });
+            if (!fixture.check(bool(registered), "register native input change from the first module"))
+                return;
+            luaRoot.add_callbacks("techInputNative", native);
+            if (!fixture.check(bool(controller.set_override_tech({"tech-input-two", "tech-input-three"})),
+                               "start two real scripts with different update deltas"))
+                return;
+
+            auto stepDt = [](unsigned tick) { return static_cast<float>(tick) / 128.0f; };
+            auto expectedArgs = [&](unsigned updateTick, unsigned delta, bool firstModule) {
+                JsonObject moves{{"run", updateTick == 1},
+                                 {"up", false},
+                                 {"down", updateTick == 4},
+                                 {"left", updateTick == 1},
+                                 {"right", (updateTick == 1 && !firstModule) || updateTick == 7},
+                                 {"jump", updateTick == 1},
+                                 {"primaryFire", updateTick < 5},
+                                 {"altFire", (updateTick != 1 || !firstModule) && updateTick < 7},
+                                 {"special1", updateTick == 1},
+                                 {"special2", false},
+                                 {"special3", updateTick == 4}};
+                if (firstModule)
+                    moves["mutated"] = true;
+                JsonObject args{{"moves", std::move(moves)}, {"dt", delta * stepDt(updateTick)}};
+                if (firstModule)
+                    args["mutated"] = true;
+                return Json(std::move(args));
+            };
+            for (unsigned tick = 1; tick <= 7; ++tick) {
+                if (tick == 1) {
+                    controller.set_should_run(true);
+                    controller.move_left();
+                    controller.jump();
+                    controller.special(1);
+                    controller.begin_primary_fire();
+                } else if (tick == 2) {
+                    controller.move_up();
+                    controller.move_right();
+                    controller.special(2);
+                } else if (tick == 4) {
+                    controller.move_down();
+                    controller.special(3);
+                } else if (tick == 5) {
+                    controller.end_primary_fire();
+                } else if (tick == 7) {
+                    controller.move_right();
+                    controller.end_alt_fire();
+                }
+                // Delta 2 runs on 1/3/5/7, delta 3 on 1/4/7; both skip 2 and 6.
+                if (!fixture.check(bool(controller.tick_master(stepDt(tick))),
+                                   "tick the real tech controller"))
+                    return;
+                auto checkModule = [&](String const& reply, unsigned delta, bool firstModule) {
+                    unsigned priorUpdates = (tick - 1) / delta;
+                    unsigned lastUpdate = 1 + priorUpdates * delta;
+                    JsonObject expected{{"count", priorUpdates + 1},
+                                        {"current", expectedArgs(lastUpdate, delta, firstModule)},
+                                        {"first", expectedArgs(1, delta, firstModule)},
+                                        {"dt", delta * stepDt(tick)}};
+                    return tech_recovery_replies(controller, reply, Json(std::move(expected)));
+                };
+                if (!fixture.check(checkModule("techInputTwo", 2, true) &&
+                                       checkModule("techInputThree", 3, false),
+                                   "keep Lua tables independent, sample live moves per module, "
+                                   "reset transient moves and update dt even on skipped ticks"))
+                    return;
+            }
         });
     });
 

@@ -623,6 +623,13 @@ For paired timings, exercise the legacy and animator paths separately. Compare
 ordered drawable output for empty hands, two held items with non-rotated
 prefixes, a dance, and a masked portrait before interpreting CPU times.
 
+For player techs, run the asset-backed `TechControllerRegression.*` cases.
+Failed preparation must leave the old script effects active; retiring the
+modules must release their directives and tool suppression. Compare ordered
+tech pieces on both sides of the humanoid at the same interpolation value.
+When measuring `tick_master`, keep Lua update ticks separate from skipped
+ticks: movement controls and pending messages still run on skipped ticks.
+
 ### Game timers
 
 `GameTimers.GlobalBreakRequestsFollowElapsedSteps` counts actual tile-entity
