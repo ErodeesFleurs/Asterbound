@@ -473,27 +473,31 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
     std::map<std::uint32_t, GidRange> ranges;
+    std::shared_ptr<TilesetDatabase const> database;
     for (Json const& definition : definitions->get()) {
-        auto hasSource = definition.contains("source");
-        if (!hasSource)
-            return std::unexpected(std::move(hasSource.error()));
-        if (!*hasSource) {
+        auto source = definition.find("source");
+        if (!source)
+            return std::unexpected(std::move(source.error()));
+        if (!*source) {
             auto name = definition.opt_string("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             return std::unexpected(StarException::format("Tiled map has embedded tileset {}",
                                                          Star::output_optional(*name)));
         }
-        auto source = definition.get_string("source");
-        if (!source)
-            return std::unexpected(std::move(source.error()));
-        auto path = tileset_asset_path(std::move(*source));
+        auto sourcePath = (*source)->get().string_ref();
+        if (!sourcePath)
+            return std::unexpected(std::move(sourcePath.error()));
+        auto path = tileset_asset_path(sourcePath->get());
         if (!path)
             return std::unexpected(std::move(path.error()));
-        auto database = root.tileset_database();
-        if (!database)
-            return std::unexpected(std::move(database.error()));
-        auto tileset = (*database)->get(*path);
+        if (!database) {
+            auto loaded = root.tileset_database();
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            database = std::move(*loaded);
+        }
+        auto tileset = database->get(*path);
         if (!tileset)
             return std::unexpected(std::move(tileset.error()));
         auto firstGid = definition.get_uint("firstgid");
@@ -641,20 +645,12 @@ TmxObject::create(Root& root, std::optional<Json> const& groupProperties, Json c
             return tiled::Properties(*groupProperties);
         return tiled::Properties();
     }();
-    if (*objectProperties && *info) {
-        auto inherited = properties.inherit((**info).tileProperties.get());
-        if (!inherited)
-            return std::unexpected(std::move(inherited.error()));
-        properties = std::move(*inherited);
-    }
+    if (*objectProperties && *info)
+        properties = properties.inherit((**info).tileProperties.get());
     if ((*objectProperties || *info) && groupProperties) {
         auto group = groupProperties->object_ref();
-        if (group && !group->get().empty()) {
-            auto inherited = properties.inherit(*groupProperties);
-            if (!inherited)
-                return std::unexpected(std::move(inherited.error()));
-            properties = std::move(*inherited);
-        }
+        if (group && !group->get().empty())
+            properties = properties.inherit(*groupProperties);
     }
     bool flipX = *info && (((**info).flipBits & TileFlip::Horizontal) != 0);
     auto kind = get_object_kind_(tmx, *objectProperties);
@@ -707,12 +703,8 @@ TmxObject::create(Root& root, std::optional<Json> const& groupProperties, Json c
         computedProperties["wire"] = "_polylineWire" + Star::to_string(*id);
         computedProperties["local"] = "true";
     }
-    if (!computedProperties.empty()) {
-        auto inherited = properties.inherit(Json(std::move(computedProperties)));
-        if (!inherited)
-            return std::unexpected(std::move(inherited.error()));
-        properties = std::move(*inherited);
-    }
+    if (!computedProperties.empty())
+        properties = properties.inherit(Json(std::move(computedProperties)));
     auto tile = tiled::Tile::create(root, properties, *layer, flipX);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
@@ -830,22 +822,22 @@ TmxObject::get_layer_(std::optional<Json> const& groupProperties,
                       std::optional<Json> const& objectProperties) {
     for (auto propertiesRef : {std::cref(objectProperties), std::cref(groupProperties)}) {
         auto const& properties = propertiesRef.get();
-        if (properties) {
-            auto hasLayer = properties->contains("layer");
-            if (!hasLayer)
-                return std::unexpected(std::move(hasLayer.error()));
-            if (*hasLayer) {
-                auto layer = properties->get_string("layer");
-                if (!layer)
-                    return std::unexpected(std::move(layer.error()));
-                if (!tiled::LAYER_NAMES)
-                    return std::unexpected(tiled::LAYER_NAMES.error());
-                auto value = tiled::LAYER_NAMES->get_left(*layer);
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                return value->get();
-            }
-        }
+        if (!properties)
+            continue;
+        auto field = properties->find("layer");
+        if (!field)
+            return std::unexpected(std::move(field.error()));
+        if (!*field)
+            continue;
+        auto layer = (*field)->get().string_ref();
+        if (!layer)
+            return std::unexpected(std::move(layer.error()));
+        if (!tiled::LAYER_NAMES)
+            return std::unexpected(tiled::LAYER_NAMES.error());
+        auto value = tiled::LAYER_NAMES->get_left(layer->get());
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        return value->get();
     }
     return TileLayer::Foreground;
 }

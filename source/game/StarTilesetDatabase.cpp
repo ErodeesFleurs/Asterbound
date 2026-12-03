@@ -42,15 +42,16 @@ extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES =
     EnumMap<TileLayer>::create({{TileLayer::Foreground, "front"}, {TileLayer::Background, "back"}});
 
 Properties::Properties() : properties_(JsonObject{}) {}
-Properties::Properties(Json const& json) : properties_(json) {}
-Json Properties::to_json() const {
-    return properties_;
+Properties::Properties(Json json) : properties_(std::move(json)) {}
+Properties Properties::inherit(Json const& defaults) const {
+    // A null override inherits its base, even when that base is an empty object.
+    if (properties_.type() == Json::Type::Object && defaults.type() == Json::Type::Object &&
+        defaults.object_ref()->get().empty())
+        return *this;
+    return Properties(json_merge(defaults, properties_));
 }
-std::expected<Properties, StarException> Properties::inherit(Json const& properties) const {
-    return Properties(json_merge(properties, properties_));
-}
-std::expected<Properties, StarException> Properties::inherit(Properties const& properties) const {
-    return Properties(json_merge(properties.properties_, properties_));
+Properties Properties::inherit(Properties const& defaults) const {
+    return inherit(defaults.properties_);
 }
 std::expected<bool, StarException> Properties::contains(String const& name) const {
     return properties_.contains(name);
@@ -60,42 +61,35 @@ std::expected<bool, StarException> Properties::contains(String const& name) cons
 template <typename T>
 [[nodiscard]] std::expected<std::optional<T>, StarException>
 present_property(Properties const& properties, String const& name) {
-    auto present = properties.contains(name);
-    if (!present)
-        return std::unexpected(std::move(present.error()));
-    if (!*present)
-        return std::optional<T>{};
-    auto value = properties.get<T>(name);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    return std::optional<T>(std::move(*value));
+    return opt_property<T, false>(properties.json(), name);
 }
 
-[[nodiscard]] std::expected<TileLayer, StarException> property_layer(Properties const& properties) {
-    auto value = properties.get<String>("layer");
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    if (!LAYER_NAMES)
-        return std::unexpected(LAYER_NAMES.error());
-    auto layer = LAYER_NAMES->get_left(*value);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
-    return layer->get();
+// Share only immutable definitions without per-tile data or construction side effects.
+template <typename Base, typename Definition, auto... args>
+static std::shared_ptr<Base const> const& shared_definition() {
+    static std::shared_ptr<Base const> const definition = std::make_shared<Definition const>(args...);
+    return definition;
+}
+
+template <typename Base, typename Definition>
+[[nodiscard]] static std::expected<std::shared_ptr<Base const>, StarException>
+get_shared_definition(String const&, Properties const&) {
+    return shared_definition<Base, Definition>();
 }
 
 [[nodiscard]] std::expected<std::optional<std::shared_ptr<Brush const>>, StarException>
 get_clear_brush(bool value, Properties&) {
     if (value)
-        return std::optional<std::shared_ptr<Brush const>>(std::make_shared<ClearBrush>());
+        return std::optional(shared_definition<Brush, ClearBrush>());
     return std::optional<std::shared_ptr<Brush const>>{};
 }
 
-// lexical_cast keeps the initialized integer on full-token overflow. These
-// settings must reject overflow instead of turning it into a valid zero.
-[[nodiscard]] static std::expected<std::int64_t, StarException>
+// Unlike lexical_cast, reject full-token overflow instead of accepting it as zero.
+template <std::integral Integer = std::int64_t>
+[[nodiscard]] static std::expected<Integer, StarException>
 parse_integer_property(String const& text, std::string_view field) {
     auto const& bytes = text.utf8();
-    std::int64_t value;
+    Integer value;
     auto end = bytes.data() + bytes.size();
     auto parsed = std::from_chars(bytes.data(), end, value);
     if (parsed.ec != std::errc{} || parsed.ptr != end)
@@ -120,22 +114,20 @@ read_hue_property(Properties const& properties, String const& field) {
     return hue;
 }
 
-template <typename MaterialBrush>
-[[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_layer_brush(String const& name, Properties const& properties) {
+[[nodiscard]] static std::expected<std::shared_ptr<Brush const>, StarException>
+get_layer_brush(TileLayer layer, String const& name, Properties const& properties) {
     auto hue = read_hue_property(properties, "hueshift");
     if (!hue)
         return std::unexpected(std::move(hue.error()));
-    auto settings = properties.to_json();
-    auto color = settings.find("colorVariant");
+    auto color = properties.json().find("colorVariant");
     if (!color)
         return std::unexpected(std::move(color.error()));
     auto colorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
     if (*color && !(*color)->get().is_null()) {
-        auto text = (*color)->get().string_ptr();
+        auto text = (*color)->get().string_ref();
         if (!text)
             return std::unexpected(std::move(text.error()));
-        auto raw = parse_integer_property(**text, "colorVariant");
+        auto raw = parse_integer_property(text->get(), "colorVariant");
         if (!raw)
             return std::unexpected(std::move(raw.error()));
         auto checked = checked_material_value<MaterialColorVariant>(*raw, "colorVariant");
@@ -149,22 +141,16 @@ get_layer_brush(String const& name, Properties const& properties) {
     auto modHue = read_hue_property(properties, "modhueshift");
     if (!modHue)
         return std::unexpected(std::move(modHue.error()));
-    return std::make_shared<MaterialBrush>(name, std::move(*mod), *hue, *modHue, colorVariant);
+    if (layer == TileLayer::Background)
+        return std::make_shared<BackBrush>(name, std::move(*mod), *hue, *modHue, colorVariant);
+    return std::make_shared<FrontBrush>(name, std::move(*mod), *hue, *modHue, colorVariant);
 }
 
-[[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_material_brush(String const& name, Properties const& properties) {
-    auto layer = property_layer(properties);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
-    if (*layer == TileLayer::Background)
-        return get_layer_brush<BackBrush>(name, properties);
-    return get_layer_brush<FrontBrush>(name, properties);
+static Json const& brush_parameters(std::optional<Json> const& configured) {
+    static Json const empty = JsonObject{};
+    return configured ? *configured : empty;
 }
-[[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_player_start_brush(String const&, Properties&) {
-    return std::make_shared<PlayerStartBrush>();
-}
+
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_object_brush(String const& name, Properties& properties) {
     Star::Direction direction = Star::Direction::Right;
@@ -185,17 +171,14 @@ get_object_brush(String const& name, Properties& properties) {
     auto parameters = present_property<Json>(properties, "parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    auto configuredParameters = parameters->value_or(JsonObject{});
-    if (configuredParameters.is_null())
-        configuredParameters = JsonObject{};
-    return std::make_shared<ObjectBrush>(name, direction, configuredParameters);
+    return std::make_shared<ObjectBrush>(name, direction, brush_parameters(*parameters));
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_vehicle_brush(String const& name, Properties& properties) {
     auto parameters = present_property<Json>(properties, "parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return std::make_shared<VehicleBrush>(name, parameters->value_or(JsonObject{}));
+    return std::make_shared<VehicleBrush>(name, brush_parameters(*parameters));
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_wire_brush(String const& group, Properties& properties) {
@@ -204,29 +187,31 @@ get_wire_brush(String const& group, Properties& properties) {
         return std::unexpected(std::move(local.error()));
     return std::make_shared<WireBrush>(group, local->value_or(true));
 }
-[[nodiscard]] std::expected<Json, StarException> get_seed(Properties& properties) {
-    auto seed = properties.get<String>("seed");
+[[nodiscard]] static std::expected<void, StarException>
+read_spawn_seed(JsonObject& brush, Properties const& properties) {
+    auto field = properties.json().find("seed");
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!*field)
+        return {};
+    auto seed = (*field)->get().string_ref();
     if (!seed)
         return std::unexpected(std::move(seed.error()));
-    if (*seed == "stable")
-        return Json(*seed);
-    auto value = lexical_cast<std::uint64_t>(*seed);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    return Json(*value);
+    if (seed->get() == "stable") {
+        brush["seed"] = (*field)->get();
+    } else {
+        auto value = parse_integer_property<std::uint64_t>(seed->get(), "seed");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        brush["seed"] = *value;
+    }
+    return {};
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_npc_brush(Root& root, String const& species, Properties& properties) {
     JsonObject brush{{"kind", "npc"}, {"species", species}};
-    auto hasSeed = properties.contains("seed");
-    if (!hasSeed)
-        return std::unexpected(std::move(hasSeed.error()));
-    if (*hasSeed) {
-        auto seed = get_seed(properties);
-        if (!seed)
-            return std::unexpected(std::move(seed.error()));
-        brush["seed"] = std::move(*seed);
-    }
+    if (auto seed = read_spawn_seed(brush, properties); !seed)
+        return std::unexpected(std::move(seed.error()));
     auto type = present_property<String>(properties, "typeName");
     if (!type)
         return std::unexpected(std::move(type.error()));
@@ -235,7 +220,7 @@ get_npc_brush(Root& root, String const& species, Properties& properties) {
     auto parameters = properties.opt<Json>("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    brush["parameters"] = parameters->value_or(JsonObject{});
+    brush["parameters"] = brush_parameters(*parameters);
     auto result = NpcBrush::create(root, brush);
     if (!result)
         return std::unexpected(std::move(result.error()));
@@ -244,19 +229,12 @@ get_npc_brush(Root& root, String const& species, Properties& properties) {
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_monster_brush(Root& root, String const& type, Properties& properties) {
     JsonObject brush{{"kind", "monster"}, {"typeName", type}};
-    auto hasSeed = properties.contains("seed");
-    if (!hasSeed)
-        return std::unexpected(std::move(hasSeed.error()));
-    if (*hasSeed) {
-        auto seed = get_seed(properties);
-        if (!seed)
-            return std::unexpected(std::move(seed.error()));
-        brush["seed"] = std::move(*seed);
-    }
+    if (auto seed = read_spawn_seed(brush, properties); !seed)
+        return std::unexpected(std::move(seed.error()));
     auto parameters = properties.opt<Json>("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    brush["parameters"] = parameters->value_or(JsonObject{});
+    brush["parameters"] = brush_parameters(*parameters);
     auto result = NpcBrush::create(root, brush);
     if (!result)
         return std::unexpected(std::move(result.error()));
@@ -267,7 +245,7 @@ get_stagehand_brush(String const& type, Properties& properties) {
     auto parameters = properties.opt<Json>("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    Json configured = parameters->value_or(JsonObject{});
+    Json configured = brush_parameters(*parameters);
     auto broadcast = present_property<Json>(properties, "broadcastArea");
     if (!broadcast)
         return std::unexpected(std::move(broadcast.error()));
@@ -296,32 +274,30 @@ get_dungeon_id_brush(String const& value, Properties&) {
         maybe_lexical_cast<DungeonId>(value).value_or(NO_DUNGEON_ID));
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_biome_items_brush(String const&, Properties&) {
-    return std::make_shared<BiomeItemsBrush>();
-}
-[[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_biome_tree_brush(String const&, Properties&) {
-    return std::make_shared<BiomeTreeBrush>();
-}
-[[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
 get_item_brush(String const& name, Properties& properties) {
-    auto count = properties.opt<std::size_t>("count");
-    if (!count)
-        return std::unexpected(std::move(count.error()));
+    auto configured = properties.json().find("count");
+    if (!configured)
+        return std::unexpected(std::move(configured.error()));
+    std::size_t count = 1;
+    if (*configured && !(*configured)->get().is_null()) {
+        auto text = (*configured)->get().string_ref();
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        auto parsed = parse_integer_property<std::size_t>(text->get(), "count");
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        count = *parsed;
+    }
     auto parameters = properties.opt<Json>("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    auto item =
-        ItemDescriptor::create(name, count->value_or(1), parameters->value_or(JsonObject{}));
+    auto item = ItemDescriptor::create(name, count, brush_parameters(*parameters));
     if (!item)
         return std::unexpected(std::move(item.error()));
     return std::make_shared<ItemBrush>(*item);
 }
 [[nodiscard]] static std::expected<std::shared_ptr<Brush const>, StarException>
-get_surface_brush(String const& variantText, Properties& properties) {
-    auto layer = property_layer(properties);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
+get_surface_brush(TileLayer layer, String const& variantText, Properties const& properties) {
     auto mod = properties.opt<String>("mod");
     if (!mod)
         return std::unexpected(std::move(mod.error()));
@@ -332,7 +308,7 @@ get_surface_brush(String const& variantText, Properties& properties) {
     auto material = biome_material_for_variant(*variant);
     if (!material)
         return std::unexpected(std::move(material.error()));
-    if (*layer == TileLayer::Background)
+    if (layer == TileLayer::Background)
         return std::make_shared<SurfaceBackgroundBrush>(*material, std::move(*mod));
     return std::make_shared<SurfaceBrush>(*material, std::move(*mod));
 }
@@ -355,55 +331,50 @@ get_invalid_brush(bool invalid, Properties& properties) {
         return std::unexpected(std::move(name.error()));
     return std::optional<std::shared_ptr<Brush const>>(std::make_shared<InvalidBrush>(*name));
 }
-[[nodiscard]] std::expected<std::shared_ptr<Rule const>, StarException>
-get_air_rule(String const&, Properties& properties) {
-    auto layer = property_layer(properties);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
-    return std::make_shared<WorldGenMustContainAirRule>(*layer);
-}
-[[nodiscard]] std::expected<std::shared_ptr<Rule const>, StarException>
-get_solid_rule(String const&, Properties& properties) {
-    auto layer = property_layer(properties);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
-    return std::make_shared<WorldGenMustContainSolidRule>(*layer);
-}
-[[nodiscard]] std::expected<std::shared_ptr<Rule const>, StarException>
-get_liquid_rule(String const&, Properties&) {
-    return std::make_shared<WorldGenMustContainLiquidRule>();
-}
-[[nodiscard]] std::expected<std::shared_ptr<Rule const>, StarException>
-get_not_liquid_rule(String const&, Properties&) {
-    return std::make_shared<WorldGenMustNotContainLiquidRule>();
-}
-[[nodiscard]] std::expected<std::shared_ptr<Rule const>, StarException>
-get_allow_overdrawing_rule(String const&, Properties&) {
-    return std::make_shared<AllowOverdrawingRule>();
+template <typename Definition>
+[[nodiscard]] static std::expected<std::shared_ptr<Rule const>, StarException>
+get_layer_rule(TileLayer layer, String const&, Properties const&) {
+    if (layer == TileLayer::Background)
+        return shared_definition<Rule, Definition, TileLayer::Background>();
+    return shared_definition<Rule, Definition, TileLayer::Foreground>();
 }
 
 template <typename T>
 class PropertyReader {
 public:
-    template <typename PropertyType, typename Getter>
-    [[nodiscard]] std::expected<void, StarException>
-    opt_read(List<T>& list, String const& name, Getter getter, Properties& properties) {
-        auto value = properties.opt<PropertyType>(name);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
+    PropertyReader(List<T>& list, Properties& properties) : list_(list), properties_(properties) {}
+
+    // Chain with && to stop at the first error, before any later getter runs.
+    template <typename PropertyType = String, typename Getter>
+    [[nodiscard]] bool read(String const& name, Getter getter) {
+        auto value = properties_.opt<PropertyType>(name);
+        if (!value) {
+            error_ = std::move(value.error());
+            return false;
+        }
         if (!*value)
-            return {};
-        auto converted = getter(**value, properties);
-        if (!converted)
-            return std::unexpected(std::move(converted.error()));
+            return true;
+        auto converted = getter(**value, properties_);
+        if (!converted) {
+            error_ = std::move(converted.error());
+            return false;
+        }
         if constexpr (std::is_same_v<typename decltype(converted)::value_type, std::optional<T>>) {
             if (*converted)
-                list.push_back(std::move(**converted));
+                list_.push_back(std::move(**converted));
         } else {
-            list.push_back(std::move(*converted));
+            list_.push_back(std::move(*converted));
         }
-        return {};
+        return true;
     }
+
+    [[nodiscard]] std::unexpected<StarException> failure() {
+        return std::unexpected(std::move(*error_));
+    }
+private:
+    List<T>& list_;
+    Properties& properties_;
+    std::optional<StarException> error_;
 };
 
 std::expected<std::shared_ptr<Tile>, StarException>
@@ -416,21 +387,21 @@ Tile::create(Root& root, Properties const& properties, TileLayer layer, bool fli
 }
 std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool flipX) {
     JsonObject computed;
-    auto hasLayer = properties.contains("layer");
-    if (!hasLayer)
-        return std::unexpected(std::move(hasLayer.error()));
-    if (!*hasLayer) {
-        if (!LAYER_NAMES)
-            return std::unexpected(LAYER_NAMES.error());
+    auto configuredLayer = present_property<String>(properties, "layer");
+    if (!configuredLayer)
+        return std::unexpected(std::move(configuredLayer.error()));
+    if (!LAYER_NAMES)
+        return std::unexpected(LAYER_NAMES.error());
+    if (*configuredLayer) {
+        auto configured = LAYER_NAMES->get_left(**configuredLayer);
+        if (!configured)
+            return std::unexpected(std::move(configured.error()));
+        layer = configured->get();
+    } else {
         auto name = LAYER_NAMES->get_right(layer);
         if (!name)
             return std::unexpected(std::move(name.error()));
         computed["layer"] = name->get();
-    } else {
-        auto configured = property_layer(properties);
-        if (!configured)
-            return std::unexpected(std::move(configured.error()));
-        layer = *configured;
     }
     if (flipX)
         computed["flipX"] = "true";
@@ -441,87 +412,41 @@ std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool
         if (!*clear)
             computed["clear"] = "true";
     }
-    auto inherited = properties.inherit(computed);
-    if (!inherited)
-        return std::unexpected(std::move(inherited.error()));
-    properties = std::move(*inherited);
-    PropertyReader<std::shared_ptr<Brush const>> br;
-    auto clear = br.opt_read<bool>(brushes, "clear", get_clear_brush, properties);
-    if (!clear)
-        return std::unexpected(std::move(clear.error()));
-    auto material = br.opt_read<String>(brushes, "material", get_material_brush, properties);
-    if (!material)
-        return std::unexpected(std::move(material.error()));
-    auto front = br.opt_read<String>(brushes, "front", get_layer_brush<FrontBrush>, properties);
-    if (!front)
-        return std::unexpected(std::move(front.error()));
-    auto back = br.opt_read<String>(brushes, "back", get_layer_brush<BackBrush>, properties);
-    if (!back)
-        return std::unexpected(std::move(back.error()));
-    auto player = br.opt_read<String>(brushes, "playerstart", get_player_start_brush, properties);
-    if (!player)
-        return std::unexpected(std::move(player.error()));
-    auto object = br.opt_read<String>(brushes, "object", get_object_brush, properties);
-    if (!object)
-        return std::unexpected(std::move(object.error()));
-    auto vehicle = br.opt_read<String>(brushes, "vehicle", get_vehicle_brush, properties);
-    if (!vehicle)
-        return std::unexpected(std::move(vehicle.error()));
-    auto wire = br.opt_read<String>(brushes, "wire", get_wire_brush, properties);
-    if (!wire)
-        return std::unexpected(std::move(wire.error()));
-    auto npc = br.opt_read<String>(brushes, "npc", std::bind_front(get_npc_brush, std::ref(root)),
-                                   properties);
-    if (!npc)
-        return std::unexpected(std::move(npc.error()));
-    auto monster =
-        br.opt_read<String>(brushes, "monster", std::bind_front(get_monster_brush, std::ref(root)),
-                            properties);
-    if (!monster)
-        return std::unexpected(std::move(monster.error()));
-    auto stagehand = br.opt_read<String>(brushes, "stagehand", get_stagehand_brush, properties);
-    if (!stagehand)
-        return std::unexpected(std::move(stagehand.error()));
-    auto dungeonId = br.opt_read<String>(brushes, "dungeonid", get_dungeon_id_brush, properties);
-    if (!dungeonId)
-        return std::unexpected(std::move(dungeonId.error()));
-    auto biomeItems = br.opt_read<String>(brushes, "biomeitems", get_biome_items_brush, properties);
-    if (!biomeItems)
-        return std::unexpected(std::move(biomeItems.error()));
-    auto biomeTree = br.opt_read<String>(brushes, "biometree", get_biome_tree_brush, properties);
-    if (!biomeTree)
-        return std::unexpected(std::move(biomeTree.error()));
-    auto item = br.opt_read<String>(brushes, "item", get_item_brush, properties);
-    if (!item)
-        return std::unexpected(std::move(item.error()));
-    auto surface = br.opt_read<String>(brushes, "surface", get_surface_brush, properties);
-    if (!surface)
-        return std::unexpected(std::move(surface.error()));
-    auto liquid = br.opt_read<String>(brushes, "liquid", get_liquid_brush, properties);
-    if (!liquid)
-        return std::unexpected(std::move(liquid.error()));
-    auto invalid = br.opt_read<bool>(brushes, "invalid", get_invalid_brush, properties);
-    if (!invalid)
-        return std::unexpected(std::move(invalid.error()));
-    PropertyReader<std::shared_ptr<Rule const>> rr;
-    auto air = rr.opt_read<String>(rules, "worldGenMustContainAir", get_air_rule, properties);
-    if (!air)
-        return std::unexpected(std::move(air.error()));
-    auto solid = rr.opt_read<String>(rules, "worldGenMustContainSolid", get_solid_rule, properties);
-    if (!solid)
-        return std::unexpected(std::move(solid.error()));
-    auto containsLiquid =
-        rr.opt_read<String>(rules, "worldGenMustContainLiquid", get_liquid_rule, properties);
-    if (!containsLiquid)
-        return std::unexpected(std::move(containsLiquid.error()));
-    auto notLiquid =
-        rr.opt_read<String>(rules, "worldGenMustNotContainLiquid", get_not_liquid_rule, properties);
-    if (!notLiquid)
-        return std::unexpected(std::move(notLiquid.error()));
-    auto overdraw =
-        rr.opt_read<String>(rules, "allowOverdrawing", get_allow_overdrawing_rule, properties);
-    if (!overdraw)
-        return std::unexpected(std::move(overdraw.error()));
+    if (!computed.empty())
+        properties = properties.inherit(Json(std::move(computed)));
+    PropertyReader brushReader(brushes, properties);
+    if (!(
+            brushReader.read<bool>("clear", get_clear_brush) &&
+            brushReader.read("material", std::bind_front(get_layer_brush, layer)) &&
+            brushReader.read("front", std::bind_front(get_layer_brush, TileLayer::Foreground)) &&
+            brushReader.read("back", std::bind_front(get_layer_brush, TileLayer::Background)) &&
+            brushReader.read("playerstart", get_shared_definition<Brush, PlayerStartBrush>) &&
+            brushReader.read("object", get_object_brush) &&
+            brushReader.read("vehicle", get_vehicle_brush) &&
+            brushReader.read("wire", get_wire_brush) &&
+            brushReader.read("npc", std::bind_front(get_npc_brush, std::ref(root))) &&
+            brushReader.read("monster", std::bind_front(get_monster_brush, std::ref(root))) &&
+            brushReader.read("stagehand", get_stagehand_brush) &&
+            brushReader.read("dungeonid", get_dungeon_id_brush) &&
+            brushReader.read("biomeitems", get_shared_definition<Brush, BiomeItemsBrush>) &&
+            brushReader.read("biometree", get_shared_definition<Brush, BiomeTreeBrush>) &&
+            brushReader.read("item", get_item_brush) &&
+            brushReader.read("surface", std::bind_front(get_surface_brush, layer)) &&
+            brushReader.read("liquid", get_liquid_brush) &&
+            brushReader.read<bool>("invalid", get_invalid_brush)))
+        return brushReader.failure();
+
+    PropertyReader ruleReader(rules, properties);
+    if (!(ruleReader.read("worldGenMustContainAir",
+                          std::bind_front(get_layer_rule<WorldGenMustContainAirRule>, layer)) &&
+          ruleReader.read("worldGenMustContainSolid",
+                          std::bind_front(get_layer_rule<WorldGenMustContainSolidRule>, layer)) &&
+          ruleReader.read("worldGenMustContainLiquid",
+                          get_shared_definition<Rule, WorldGenMustContainLiquidRule>) &&
+          ruleReader.read("worldGenMustNotContainLiquid",
+                          get_shared_definition<Rule, WorldGenMustNotContainLiquidRule>) &&
+          ruleReader.read("allowOverdrawing", get_shared_definition<Rule, AllowOverdrawingRule>)))
+        return ruleReader.failure();
     auto name = properties.opt<String>("connector");
     if (!name)
         return std::unexpected(std::move(name.error()));
@@ -552,8 +477,8 @@ std::expected<std::shared_ptr<Tileset>, StarException> Tileset::create(Root& roo
     auto properties = json.opt("properties");
     if (!properties)
         return std::unexpected(std::move(properties.error()));
-    Properties defaults(properties->value_or(JsonObject{}));
-    auto tileProperties = json.opt("tileproperties");
+    auto defaults = std::move(*properties).value_or(JsonObject{});
+    auto tileProperties = json.find("tileproperties");
     if (!tileProperties)
         return std::unexpected(std::move(tileProperties.error()));
     auto count = json.get_int("tilecount");
@@ -563,24 +488,24 @@ std::expected<std::shared_ptr<Tileset>, StarException> Tileset::create(Root& roo
         return std::unexpected(StarException("Negative tile count in tileset"));
     result->tilesBack_.resize(*count);
     result->tilesFront_.resize(*count);
-    auto entries = tileProperties->value_or(JsonObject{}).iterate_object();
+    if (!*tileProperties || (*tileProperties)->get().is_null())
+        return result;
+    auto entries = (*tileProperties)->get().object_ref();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
-    for (auto const& entry : *entries) {
-        auto index = lexical_cast<std::size_t>(entry.first);
+    for (auto const& entry : entries->get()) {
+        auto index = parse_integer_property<std::size_t>(entry.first, "tileproperties index");
         if (!index)
             return std::unexpected(std::move(index.error()));
         if (*index >= result->tilesBack_.size())
             return std::unexpected(StarException::format("Tile index {} exceeds tileset size {}",
                                                          *index, result->tilesBack_.size()));
         auto inherited = Properties(entry.second).inherit(defaults);
-        if (!inherited)
-            return std::unexpected(std::move(inherited.error()));
-        auto back = Tile::create(root, *inherited, TileLayer::Background, false);
+        auto back = Tile::create(root, inherited, TileLayer::Background, false);
         if (!back)
             return std::unexpected(std::move(back.error()));
         result->tilesBack_[*index] = std::move(*back);
-        auto front = Tile::create(root, *inherited, TileLayer::Foreground, false);
+        auto front = Tile::create(root, inherited, TileLayer::Foreground, false);
         if (!front)
             return std::unexpected(std::move(front.error()));
         result->tilesFront_[*index] = std::move(*front);

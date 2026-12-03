@@ -7,12 +7,16 @@ import star.format;
 import star.game_types;
 import star.game_test;
 import star.image;
+import star.item_descriptor;
 import star.json;
 import star.material_types;
+import star.random;
 import star.root;
 import star.string;
 import star.tileset_database;
 import star.vector;
+import star.world_generation;
+import star.world_server;
 import star.world_structure;
 
 namespace {
@@ -242,6 +246,159 @@ const GameTestRegistration TILED_MATERIAL_SETTINGS(
             }
             check(!create(brush, JsonObject{{"mod", 1}}),
                   "mod remains a name, not a numeric material field");
+        }
+    });
+
+const GameTestRegistration TILED_TILE_INDICES(
+    "TilesetMaterialInput", "TilePropertiesIndicesCheckUnsignedTextAndBounds",
+    [](GameTest& fixture) {
+        auto create = [&](JsonObject entries) {
+            return tiled::Tileset::create(
+                fixture.root(),
+                JsonObject{{"tilecount", 3}, {"tileproperties", std::move(entries)}});
+        };
+        Json tile = JsonObject{{"playerstart", "true"}};
+        auto valid = create(JsonObject{{"0", tile}, {"2", tile}});
+        if (!check_result(valid, "create entries at zero and at the last tile index"))
+            return;
+        for (auto layer : {TileLayer::Background, TileLayer::Foreground}) {
+            auto first = (*valid)->get_tile(0, layer);
+            auto hole = (*valid)->get_tile(1, layer);
+            auto last = (*valid)->get_tile(2, layer);
+            check(first && *first && hole && !*hole && last && *last,
+                  "materialize both indexed tiles without filling the hole");
+        }
+
+        auto maxIndex = Star::format("{}", std::numeric_limits<std::size_t>::max());
+        for (String const& index : std::array<String, 2>{"3", maxIndex}) {
+            auto result = create(JsonObject{{index, tile}});
+            check(!result &&
+                      std::string_view(result.error().what()).contains("exceeds tileset size"),
+                  "well-formed index reaches the tileset bounds check");
+        }
+        for (String const& index :
+             std::array<String, 5>{"", "-1", "0junk", "+0", Star::format("{}0", maxIndex)}) {
+            auto result = create(JsonObject{{index, tile}});
+            check(!result &&
+                      std::string_view(result.error().what()).contains("tileproperties index"),
+                  "reject malformed or overflowing index before placing any tile");
+        }
+    });
+
+class TiledIntegerCapture final : public DungeonGeneratorWorld {
+public:
+    explicit TiledIntegerCapture(WorldServer& world) : DungeonGeneratorWorld(world, false) {}
+
+    std::expected<void, StarException> add_drop(Vec2F const&, ItemDescriptor const& item) override {
+        count = item.count();
+        return {};
+    }
+
+    std::expected<void, StarException> spawn_npc(Vec2F const&, Json const& npc) override {
+        spawn = npc;
+        return {};
+    }
+
+    std::optional<std::uint64_t> count;
+    std::optional<Json> spawn;
+};
+
+const GameTestRegistration TILED_BRUSH_INTEGERS(
+    "TilesetMaterialInput", "BrushSeedsAndItemCountsCheckUnsignedText",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        if (!check_result(storage, "create temporary world storage"))
+            return;
+        auto world = WorldServer::create(root, Vec2U{128, 128}, *storage);
+        if (!check_result(world, "create world for the dungeon writer"))
+            return;
+        auto closeWorld = make_scope_exit([&] {
+            check_result((*world)->close(), "close the dungeon writer world");
+        });
+        TiledIntegerCapture capture(**world);
+        auto create = [&](std::string_view brush, JsonObject properties) {
+            properties[brush] = "forward-reference";
+            return tiled::Tileset::create(
+                root, JsonObject{{"tilecount", 1},
+                                 {"tileproperties", JsonObject{{"0", std::move(properties)}}}});
+        };
+        auto paint = [&](tiled::Tileset const& tileset, TileLayer layer, dungeon::Phase phase) {
+            auto tile = tileset.get_tile(0, layer);
+            if (!check(tile && *tile, "get the created tile"))
+                return false;
+            capture.count.reset();
+            capture.spawn.reset();
+            dungeon::DungeonGeneratorWriter writer(root, capture, {}, {});
+            if (!check_result((*tile)->place({1, 1}, phase, writer), "paint the created tile"))
+                return false;
+            writer.finish_part();
+            return check_result(writer.flush(), "flush the painted tile to the facade");
+        };
+
+        constexpr auto MAX_COUNT = std::numeric_limits<std::size_t>::max();
+        auto maxCountText = Star::format("{}", MAX_COUNT);
+        for (auto const& [properties, expectedCount] :
+             std::array<std::pair<JsonObject, std::uint64_t>, 4>{
+                 {{JsonObject{}, 1},
+                  {JsonObject{{"count", Json()}}, 1},
+                  {JsonObject{{"count", "0"}}, 0},
+                  {JsonObject{{"count", maxCountText}}, MAX_COUNT}}}) {
+            auto tile = create("item", properties);
+            if (!check_result(tile, "accept the item count") ||
+                !paint(**tile, TileLayer::Foreground, dungeon::Phase::ItemPhase))
+                return;
+            check(capture.count == expectedCount, "write the exact item count to the facade");
+        }
+        for (auto const& count :
+             std::array<Json, 7>{"", "-1", "0junk", "+0", "null",
+                                 Star::format("{}0", maxCountText), 1})
+            check(!create("item", JsonObject{{"count", count}}), "reject invalid item count text");
+
+        constexpr auto MAX_SEED = std::numeric_limits<std::uint64_t>::max();
+        constexpr std::uint64_t RNG_SEED = 0x1a492ba;
+        for (auto brush : {"npc", "monster"}) {
+            for (auto const& [text, seed] :
+                 std::array<std::pair<String, std::uint64_t>, 2>{
+                     {{"0", 0}, {"18446744073709551615", MAX_SEED}}}) {
+                auto tile = create(brush, JsonObject{{"seed", text}});
+                if (!check_result(tile, "accept the numeric spawn seed") ||
+                    !paint(**tile, TileLayer::Foreground, dungeon::Phase::NpcPhase))
+                    return;
+                check(capture.spawn && capture.spawn->get_uint("seed") == seed,
+                      "write the exact numeric spawn seed to the facade");
+            }
+            for (auto const& seed :
+                 std::array<Json, 7>{"", "-1", "0junk", "+0", "null", "18446744073709551616", 1})
+                check(!create(brush, JsonObject{{"seed", seed}}), "reject invalid spawn seed text");
+            auto nullSeed = create(brush, JsonObject{{"seed", Json()}});
+            check(!nullSeed && nullSeed.error().is<JsonException>(),
+                  "explicit null is not an omitted spawn seed");
+
+            auto unseeded = create(brush, JsonObject{});
+            if (!check_result(unseeded, "accept an omitted spawn seed") ||
+                !paint(**unseeded, TileLayer::Foreground, dungeon::Phase::NpcPhase))
+                return;
+            check(capture.spawn && capture.spawn->contains("seed") == false,
+                  "omitted seed remains absent when painting");
+
+            root.random().seed(RNG_SEED);
+            RandomSource expected(RNG_SEED);
+            auto stable = create(brush, JsonObject{{"seed", "stable"}});
+            if (!check_result(stable, "accept a stable spawn seed"))
+                return;
+            auto backSeed = expected.next_u64();
+            auto frontSeed = expected.next_u64();
+            check(root.random().next_u64() == expected.next_u64(),
+                  "construct background and foreground stable seeds before painting");
+            for (auto const& [layer, seed] :
+                 std::array<std::pair<TileLayer, std::uint64_t>, 2>{
+                     {{TileLayer::Background, backSeed}, {TileLayer::Foreground, frontSeed}}}) {
+                if (!paint(**stable, layer, dungeon::Phase::NpcPhase))
+                    return;
+                check(capture.spawn && capture.spawn->get_uint("seed") == seed,
+                      "paint each layer with its own stable seed");
+            }
         }
     });
 }  // namespace

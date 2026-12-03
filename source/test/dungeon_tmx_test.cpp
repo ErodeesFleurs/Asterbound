@@ -11,6 +11,7 @@ import star.list;
 import star.material_database;
 import star.material_types;
 import star.ordered_map;
+import star.random;
 import star.rect;
 import star.root;
 import star.string;
@@ -79,6 +80,7 @@ tmx_test_root(GameTest const& fixture, String const& directory,
     settings.assetDirectories.clear();
     settings.assetSources = {overlay};
     settings.includeUGC = false;
+    settings.mixRandomEntropy = false;
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile.reset();
     settings.logDirectory.reset();
@@ -365,6 +367,42 @@ const GameTestRegistration TMX_PROPERTY_PRECEDENCE(
                       "without overriding the array-form local flag");
     });
 
+const GameTestRegistration TILESET_PROPERTY_DEFAULTS(
+    "DungeonTmxTest", "NullEntryInheritsDefaultsButAnUnassignedIdStaysEmpty",
+    [](GameTest& fixture) {
+        auto create = [&](Json entry) {
+            return tiled::Tileset::create(fixture.root(), JsonObject{
+                {"tilecount", 2}, {"properties", JsonObject{}},
+                {"tileproperties", JsonObject{{"0", std::move(entry)}}}});
+        };
+        auto set = create(Json{});
+        ASSERT_TRUE(set) << set.error().what();
+        auto const& back = (*set)->tiles(TileLayer::Background);
+        auto const& front = (*set)->tiles(TileLayer::Foreground);
+        ASSERT_TRUE(back[0] && front[0]);
+        EXPECT_EQ(back[0]->properties.get<bool>("clear"), true);
+        auto clear = front[0]->properties.opt<bool>("clear");
+        ASSERT_TRUE(clear) << clear.error().what();
+        EXPECT_FALSE(*clear);
+        EXPECT_EQ(back[0]->brushes.size(), 1u);
+        EXPECT_TRUE(front[0]->brushes.empty());
+        EXPECT_FALSE(front[1] || back[1]);
+
+        auto explicitClear = create(JsonObject{{"layer", "back"}, {"clear", Json{}}});
+        ASSERT_TRUE(explicitClear) << explicitClear.error().what();
+        auto const& overridden = (*explicitClear)->tiles(TileLayer::Foreground)[0];
+        ASSERT_TRUE(overridden);
+        EXPECT_EQ(overridden->properties.get<String>("layer"), String("back"));
+        EXPECT_TRUE(overridden->brushes.empty());
+        EXPECT_FALSE(create(JsonObject{{"object", "example"}, {"tilesetDirection", Json{}}}));
+        EXPECT_FALSE(create(JsonObject{{"object", "example"}, {"parameters", Json{}}}));
+        // Encoded parameters use document parsing (an object or array, not a scalar).
+        auto scalar = create(JsonObject{{"object", "example"}, {"parameters", "null"}});
+        ASSERT_FALSE(scalar);
+        EXPECT_TRUE(scalar.error().is<JsonParsingException>());
+        EXPECT_TRUE(create(JsonObject{{"object", "example"}, {"parameters", "{}"}}));
+    });
+
 const GameTestRegistration TMX_STAGEHAND_CENTERS(
     "DungeonTmxTest", "StagehandCentersUseExactSignedRounding", [](GameTest& fixture) {
         constexpr int LOW = std::numeric_limits<int>::min();
@@ -619,6 +657,148 @@ const GameTestRegistration SURFACE_LAYERS(
             EXPECT_EQ(tile.backgroundModHueShift, index % 2 == 0 ? 42 : 0);
             EXPECT_EQ(tile.collision, CollisionKind::None);
         }
+    });
+
+const GameTestRegistration STABLE_BRUSH_ORDER(
+    "DungeonTmxTest", "StableBrushesKeepLayerOrderAndFailureBoundary", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = tmx_test_root(
+            fixture, *directory,
+            {
+                {"implicit.json", R"({"tilecount":1,"tileproperties":{"0":{
+                    "npc":"human","monster":"poptop","seed":"stable",
+                    "worldGenMustContainAir":"","worldGenMustContainSolid":"",
+                    "connectDirection":"ignored-without-connector"
+                }}})"},
+                {"explicit.json", R"({"tilecount":1,"tileproperties":{"0":{
+                    "layer":"front","npc":"human","monster":"poptop","seed":"stable",
+                    "worldGenMustContainAir":"","worldGenMustContainSolid":""
+                }}})"},
+                {"invalid-surface.json", R"({"tilecount":1,"tileproperties":{"0":{
+                    "npc":"human","monster":"poptop","seed":"stable",
+                    "surface":"bad-variant","liquid":false
+                }}})"},
+                {"invalid-npc.json", R"({"tilecount":1,"tileproperties":{"0":{
+                    "npc":"human","monster":"poptop","seed":"stable","typeName":null,
+                    "surface":"bad-variant"
+                }}})"},
+                {"invalid-layer.json", R"({"tilecount":1,"tileproperties":{"0":{
+                    "layer":null,"npc":"human","monster":"poptop","seed":"stable"
+                }}})"},
+            });
+        ASSERT_TRUE(root) << root.error().what();
+        // Asset discovery is outside the checked construction RNG boundary.
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto load = [&](String const& source) {
+            return TmxTilesets::create(
+                **root, JsonArray{JsonObject{{"source", source}, {"firstgid", 1}}});
+        };
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(fixture.root(), Vec2U{128, 128}, *storage);
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+
+        class SpawnTracingWorld final : public DungeonGeneratorWorld {
+        public:
+            explicit SpawnTracingWorld(WorldServer& world) : DungeonGeneratorWorld(world, false) {}
+
+            std::expected<void, StarException> spawn_npc(Vec2F const& position,
+                                                         Json const& definition) override {
+                spawns.emplace(position.x(), definition);
+                return {};
+            }
+
+            std::expected<bool, StarException> check_open(Vec2I const&, TileLayer layer) override {
+                ruleChecks.emplace_back(false, layer);
+                return true;
+            }
+
+            std::expected<bool, StarException> check_solid(Vec2I const&, TileLayer layer) override {
+                ruleChecks.emplace_back(true, layer);
+                return true;
+            }
+
+            std::map<float, Json> spawns;
+            std::vector<std::pair<bool, TileLayer>> ruleChecks;
+        };
+
+        constexpr std::uint64_t SEED = 541;
+        auto& random = (*root)->random();
+        for (bool explicitLayer : {false, true}) {
+            SCOPED_TRACE(explicitLayer);
+            random.seed(SEED);
+            RandomSource expected(SEED);
+            auto tiles = load(explicitLayer ? "/explicit.json" : "/implicit.json");
+            ASSERT_TRUE(tiles) << tiles.error().what();
+            std::array const seeds{expected.next_u64(), expected.next_u64(),
+                                   expected.next_u64(), expected.next_u64()};
+            EXPECT_EQ(random.next_u64(), expected.next_u64());
+
+            SpawnTracingWorld facade(**world);
+            DungeonGeneratorWriter writer(**root, facade, {}, {});
+            Vec2I position{1, 16};
+            for (auto layer : {TileLayer::Background, TileLayer::Foreground}) {
+                auto tile = tiles->get_tile(1, layer);
+                ASSERT_TRUE(tile) << tile.error().what();
+                auto const effective = explicitLayer ? TileLayer::Foreground : layer;
+                bool const back = effective == TileLayer::Background;
+                EXPECT_EQ(tile->get().properties.get<String>("layer"),
+                          back ? String("back") : String("front"));
+                auto clear = tile->get().properties.opt<bool>("clear");
+                ASSERT_TRUE(clear) << clear.error().what();
+                EXPECT_EQ(*clear, back ? std::optional{true} : std::optional<bool>{});
+                EXPECT_EQ(tile->get().brushes.size(), back ? 3u : 2u);
+                ASSERT_EQ(tile->get().rules.size(), 2u);
+                for (auto const& rule : tile->get().rules)
+                    EXPECT_EQ(rule->check_tile_can_place(position, writer), true);
+                ASSERT_EQ(facade.ruleChecks.size(), 2u);
+                EXPECT_EQ(facade.ruleChecks[0], std::pair(false, effective));
+                EXPECT_EQ(facade.ruleChecks[1], std::pair(true, effective));
+                facade.ruleChecks.clear();
+
+                // One position per brush: the writer keeps only the last spawn at a position.
+                for (auto const& brush : tile->get().brushes) {
+                    ASSERT_TRUE(brush->paint(position, Phase::NpcPhase, writer));
+                    ++position[0];
+                }
+                expected.uniform_uint(0);  // Paint samples the NPC's single species.
+            }
+            ASSERT_TRUE(writer.flush());
+            ASSERT_EQ(facade.spawns.size(), seeds.size());
+            std::size_t index = 0;
+            for (auto const& entry : facade.spawns) {
+                auto const& spawn = entry.second;
+                bool const npc = index % 2 == 0;
+                EXPECT_EQ(spawn.get_string("kind"), npc ? String("npc") : String("monster"));
+                EXPECT_EQ(npc ? spawn.get_string("species") : spawn.get_string("typeName"),
+                          npc ? String("human") : String("poptop"));
+                EXPECT_EQ(spawn.get("seed"), Json(seeds[index++]));
+            }
+            EXPECT_EQ(random.next_u64(), expected.next_u64());
+        }
+
+        auto checkFailure = [&](String const& path, std::string_view message, int draws) {
+            SCOPED_TRACE(path.utf8());
+            random.seed(SEED);
+            RandomSource expected(SEED);
+            for (int draw = 0; draw < draws; ++draw)
+                expected.next_u64();
+            auto failed = load(path);
+            ASSERT_FALSE(failed);
+            auto const error = std::string_view(failed.error().what());
+            EXPECT_TRUE(error.contains(path.utf8())) << error;
+            EXPECT_TRUE(error.contains(message)) << error;
+            EXPECT_EQ(random.next_u64(), expected.next_u64());
+        };
+        // The first tile's two stable draws are committed before surface validation fails.
+        // Neither the later liquid getter nor construction of the foreground tile runs.
+        checkFailure("/invalid-surface.json", "Reading Tiled property 'surface'", 2);
+        checkFailure("/invalid-npc.json", "to string", 0);
+        checkFailure("/invalid-layer.json", "to string", 0);
     });
 
 class TracingDungeonWorld final : public DungeonGeneratorWorld {

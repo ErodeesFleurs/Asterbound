@@ -794,6 +794,14 @@ tileset construction separately from object parsing and repeated `can_place`
 on a loaded part. `map_grep` reports each matching object once, not once per
 covered tile.
 
+`TilesetMaterialInput.*` covers full-token integer parsing at the Tiled boundary:
+local tile IDs, numeric spawn seeds and item counts must fit their destination.
+The literal `"stable"` is a construction-time RNG draw, not a shared seed for
+both layers. `DungeonTmxTest.*` and `DungeonPartTest.TmxPaintOrderDeferredConstraintsAndOffMapOffsets`
+exercise background-before-foreground construction, property inheritance and
+ordered brush effects. Compare cold tileset construction separately from a
+warm database lookup or a GID lookup on an already-built map.
+
 `MicroDungeonPlacement.*` also exercises the server's Lua-facing placement path
 with tile protection initially on and off. A failed lookup and a successful
 placement must both restore the incoming setting. Resetting a reused dungeon

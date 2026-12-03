@@ -27,11 +27,11 @@ extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES;
 class Properties {
 public:
     Properties();
-    Properties(Json const& json);
-    Json to_json() const;
-    [[nodiscard]] std::expected<Properties, StarException> inherit(Json const& properties) const;
-    [[nodiscard]] std::expected<Properties, StarException>
-    inherit(Properties const& properties) const;
+    Properties(Json json);
+    Json const& json() const& { return properties_; }
+    Json const& json() const&& = delete;
+    [[nodiscard]] Properties inherit(Json const& defaults) const;
+    [[nodiscard]] Properties inherit(Properties const& defaults) const;
     [[nodiscard]] std::expected<bool, StarException> contains(String const& name) const;
     template <typename T>
     [[nodiscard]] std::expected<T, StarException> get(String const& name) const;
@@ -106,23 +106,23 @@ struct PropertyConverter<String> {
 template <typename T>
 [[nodiscard]] std::expected<T, StarException> get_property(Json const& properties,
                                                            String const& propertyName) {
-    auto value = properties.get(propertyName);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    auto text = value->to_string();
+    auto text = json_detail::string_field(properties, propertyName);
     if (!text)
         return std::unexpected(std::move(text.error()));
-    return PropertyConverter<T>::to(*text);
+    return PropertyConverter<T>::to(text->get());
 }
-template <typename T>
+template <typename T, bool nullIsMissing = true>
 [[nodiscard]] std::expected<std::optional<T>, StarException>
 opt_property(Json const& properties, String const& propertyName) {
-    auto value = properties.opt_string(propertyName);
+    auto value = properties.find(propertyName);
     if (!value)
         return std::unexpected(std::move(value.error()));
-    if (!*value)
+    if (!*value || (nullIsMissing && (*value)->get().is_null()))
         return std::optional<T>{};
-    auto converted = PropertyConverter<T>::to(**value);
+    auto text = (*value)->get().string_ref();
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    auto converted = PropertyConverter<T>::to(text->get());
     if (!converted)
         return std::unexpected(std::move(converted.error()));
     return std::optional<T>(std::move(*converted));
