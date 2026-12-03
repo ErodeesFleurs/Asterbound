@@ -1494,39 +1494,43 @@ std::expected<void, StarException> UniverseServer::update_teams_() {
     std::shared_lock clientsLocker(clientsLock_);
 
     StringMap<List<Uuid>> connectedPlayers;
-    auto teams = teamManager_->get_pvp_teams();
-    for (auto const& p : clients_) {
-        if (disconnectingClients_.contains(p.first))
+    auto const memberships = teamManager_->get_team_memberships();
+    for (auto const& [id, client] : clients_) {
+        if (disconnectingClients_.contains(id))
             continue;
-        connectedPlayers[p.second->player_name()].push_back(p.second->player_uuid());
+        auto const& playerUuid = client->player_uuid();
+        connectedPlayers[client->player_name()].push_back(playerUuid);
 
-        if (p.second->team().type == TeamType::PVP)
-            p.second->set_team(
-                EntityDamageTeam(TeamType::PVP, teams.value(p.second->player_uuid(),
-                                                            solo_pvp_team(p.second->client_id()))));
-        else
-            p.second->set_team(EntityDamageTeam(TeamType::Friendly));
+        auto membership = memberships.find_ref(playerUuid);
+        if (client->team().type == TeamType::PVP) {
+            auto number = membership ? membership->get().pvpTeamNumber
+                                     : solo_pvp_team(client->client_id());
+            client->set_team(EntityDamageTeam(TeamType::PVP, number));
+        } else {
+            client->set_team(EntityDamageTeam(TeamType::Friendly));
+        }
 
-        auto channels = chatProcessor_.client_channels(p.first);
-        auto team = teamManager_->get_team(p.second->player_uuid());
-        auto worldName = Star::print_world_id(p.second->player_world_id());
+        auto channels = chatProcessor_.client_channels(id);
+        auto worldName = Star::print_world_id(client->player_world_id());
         if (!worldName)
             return std::unexpected(std::move(worldName.error()));
+        std::optional<String> teamChannel;
+        if (membership)
+            teamChannel = membership->get().teamUuid.hex();
         for (auto const& channel : channels) {
-            if (channel != *worldName && (!team || channel != team->hex()))
-                chatProcessor_.leave_channel(p.first, channel);
+            if (channel != *worldName && (!teamChannel || channel != *teamChannel))
+                chatProcessor_.leave_channel(id, channel);
         }
-        if (team) {
-            auto teamChannel = team->hex();
-            auto subscribed = channels.contains(teamChannel);
+        if (teamChannel) {
+            auto subscribed = channels.contains(*teamChannel);
             if (!subscribed)
                 return std::unexpected(std::move(subscribed.error()));
             if (!*subscribed)
-                chatProcessor_.join_channel(p.first, teamChannel);
+                chatProcessor_.join_channel(id, *teamChannel);
         }
     }
 
-    teamManager_->set_connected_players(connectedPlayers);
+    teamManager_->set_connected_players(std::move(connectedPlayers));
     return {};
 }
 

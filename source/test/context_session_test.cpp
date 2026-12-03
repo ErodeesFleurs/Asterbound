@@ -5,6 +5,8 @@ import star.casting;
 import star.celestial_coordinate;
 import star.celestial_database;
 import star.celestial_lua_bindings;
+import star.chat_processor;
+import star.chat_types;
 import star.client_context;
 import star.data_stream;
 import star.data_stream_devices;
@@ -15,6 +17,7 @@ import star.game_test;
 import star.game_types;
 import star.host_address;
 import star.json;
+import star.json_rpc;
 import star.list;
 import star.lua;
 import star.lua_root;
@@ -33,6 +36,7 @@ import star.set;
 import star.string;
 import star.system_world;
 import star.system_world_client;
+import star.team_manager;
 import star.test_universe;
 import star.thread;
 import star.universe_client;
@@ -82,6 +86,24 @@ struct UniverseServerPersistenceTestAccess {
     static auto reap(UniverseServer& server) {
         return server.reap_connections_();
     }
+    static auto sync_teams(UniverseServer& server) {
+        return server.update_teams_();
+    }
+    static TeamManager& team_manager(UniverseServer& server) {
+        return *server.teamManager_;
+    }
+    static ChatProcessor& chat(UniverseServer& server) {
+        return server.chatProcessor_;
+    }
+    static std::expected<void, StarException>
+    send_party_message(UniverseServer& server, ConnectionId id, String message) {
+        if (auto received = server.packets_received_(
+                *server.connectionServer_, id,
+                {std::make_shared<ChatSendPacket>(std::move(message), ChatSendMode::Party)});
+            !received)
+            return received;
+        return server.process_chat_();
+    }
 };
 }  // namespace Star
 
@@ -98,8 +120,9 @@ struct LocalContextPeer {
     ConnectionId id;
 };
 
-std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer& server,
-                                                                  Uuid const& uuid) {
+std::expected<LocalContextPeer, StarException>
+connect_local_peer(UniverseServer& server, Uuid const& uuid,
+                   String playerName = "Persistence Test") {
     auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
     UniverseConnection wire(std::move(clientSocket));
     auto accepted =
@@ -135,8 +158,8 @@ std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer
     if (!allowed || !allowed->allowed)
         return std::unexpected(StarException("Local context protocol rejected"));
     response = exchange(
-        std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, "Persistence Test", "human",
-                                              WorldChunks{}, ShipUpgrades{}, true, "",
+        std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, std::move(playerName),
+                                              "human", WorldChunks{}, ShipUpgrades{}, true, "",
                                               JsonObject{
                                                   {"openProtocolVersion", OPEN_PROTOCOL_VERSION}}));
     if (!response)
@@ -571,6 +594,118 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
         auto currentRevive = saved->content.get("reviveWarp");
         fixture.check(oldRevive && currentRevive && *oldRevive == *currentRevive,
                       "the replacement loaded the previous session's final revive position");
+    });
+
+const GameTestRegistration TEAM_SYNC(
+    "UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+
+        Uuid leaderUuid(root.random()), wingUuid(root.random()), soloUuid(root.random());
+        auto wing = connect_local_peer(server, wingUuid, "Team Sync Wing");
+        ASSERT_TRUE(wing) << wing.error().what();
+        auto leader = connect_local_peer(server, leaderUuid, "Team Sync Leader");
+        ASSERT_TRUE(leader) << leader.error().what();
+        auto solo = connect_local_peer(server, soloUuid, "Team Sync Solo");
+        ASSERT_TRUE(solo) << solo.error().what();
+        auto leaderContext = Access::context(server, leader->id);
+        auto wingContext = Access::context(server, wing->id);
+        auto soloContext = Access::context(server, solo->id);
+        ASSERT_TRUE(leaderContext && wingContext && soloContext);
+
+        auto worldChannel = print_world_id(leaderContext->player_world_id());
+        ASSERT_TRUE(worldChannel) << worldChannel.error().what();
+        auto& chat = Access::chat(server);
+        auto const clients = std::array{leader->id, wing->id, solo->id};
+        for (auto id : clients) {
+            ASSERT_TRUE(server.set_pvp(id, true));
+            ASSERT_TRUE(chat.join_channel(id, *worldChannel));
+            ASSERT_TRUE(chat.join_channel(id, "stale channel"));
+            ASSERT_TRUE(chat.pull_pending_messages(id));  // Drain connection notices.
+        }
+        ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+
+        // The invitation uses the name directory published by the server update.
+        auto& manager = Access::team_manager(server);
+        auto leaderHandlers = manager.authenticated_rpc_handlers(leaderUuid);
+        auto wingHandlers = manager.authenticated_rpc_handlers(wingUuid);
+        auto invoke = [](JsonRpcHandlers const& handlers, String const& method, JsonObject args)
+            -> std::expected<Json, StarException> {
+            auto handler = handlers.get(method);
+            if (!handler)
+                return std::unexpected(std::move(handler.error()));
+            return handler->get()(Json(std::move(args)));
+        };
+        auto invited = invoke(leaderHandlers, "team.invite",
+                              {{"inviterUuid", leaderUuid.hex()},
+                               {"inviterName", leaderContext->player_name()},
+                               {"inviteeName", wingContext->player_name()}});
+        ASSERT_TRUE(invited) << invited.error().what();
+        ASSERT_TRUE(invited->is_type(Json::Type::Array));
+        auto polled = invoke(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
+        ASSERT_TRUE(polled) << polled.error().what();
+        EXPECT_EQ(polled->get_string("inviterUuid"), leaderUuid.hex());
+        auto accepted = invoke(wingHandlers, "team.acceptInvitation",
+                               {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
+        ASSERT_TRUE(accepted) << accepted.error().what();
+        ASSERT_TRUE(accepted->is_null());
+        auto team = manager.get_team(leaderUuid);
+        ASSERT_TRUE(team);
+        auto teamChannel = team->hex();
+        ASSERT_TRUE(chat.join_channel(solo->id, teamChannel));  // Stale party subscription.
+
+        ASSERT_TRUE(Access::sync_teams(server));
+        auto teamNumber = manager.get_pvp_team(leaderUuid);
+        EXPECT_NE(teamNumber, 0);
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
+        EXPECT_EQ(soloContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(solo->id)));
+
+        ASSERT_TRUE(server.set_pvp(wing->id, false));
+        for (int tick = 0; tick != 4; ++tick)
+            ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
+        for (auto id : {leader->id, wing->id})
+            EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(id),
+                                                    StringList{*worldChannel, teamChannel}));
+        EXPECT_EQ(chat.client_channels(solo->id), StringList{*worldChannel});
+        ASSERT_TRUE(Access::send_party_message(server, leader->id, "party only"));
+        for (auto id : {leader->id, wing->id}) {
+            auto messages = chat.pull_pending_messages(id);
+            ASSERT_TRUE(messages) << messages.error().what();
+            ASSERT_EQ(messages->size(), 1u);
+            EXPECT_EQ(messages->front().text, "party only");
+            EXPECT_EQ(messages->front().context.mode, MessageContext::Party);
+            EXPECT_EQ(messages->front().context.channelName, teamChannel);
+        }
+        auto soloMessages = chat.pull_pending_messages(solo->id);
+        ASSERT_TRUE(soloMessages) << soloMessages.error().what();
+        EXPECT_TRUE(soloMessages->empty());
+
+        auto removed = invoke(wingHandlers, "team.removeFromTeam",
+                              {{"playerUuid", wingUuid.hex()}, {"teamUuid", teamChannel}});
+        ASSERT_TRUE(removed) << removed.error().what();
+        ASSERT_TRUE(removed->is_null());
+        ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
+        for (auto id : clients)
+            EXPECT_EQ(chat.client_channels(id), StringList{*worldChannel});
+        ASSERT_TRUE(Access::send_party_message(server, leader->id, "local fallback"));
+        soloMessages = chat.pull_pending_messages(solo->id);
+        ASSERT_TRUE(soloMessages) << soloMessages.error().what();
+        ASSERT_EQ(soloMessages->size(), 1u);
+        EXPECT_EQ(soloMessages->front().text, "local fallback");
+        EXPECT_EQ(soloMessages->front().context.mode, MessageContext::Local);
+        EXPECT_EQ(soloMessages->front().context.channelName, *worldChannel);
     });
 
 const GameTestRegistration RETIRED_CONTEXT_RETRY(

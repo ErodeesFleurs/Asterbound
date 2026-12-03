@@ -23,16 +23,21 @@ import star.warping;
 import star.damage_types;
 import std;
 import star.map;
+import star.ordered_map;
 import star.version;
 
 namespace Star {
 
 extern VersionNumber const TEAM_MANAGER_VERSION;
 class Root;
-class RandomService;
 
 class TeamManager {
 public:
+    struct TeamMembership {
+        Uuid teamUuid;
+        TeamNumber pvpTeamNumber;
+    };
+
     [[nodiscard]] static std::expected<std::shared_ptr<TeamManager>, StarException>
     create(Root& root);
 
@@ -44,7 +49,7 @@ public:
     void player_disconnected(Uuid const& playerUuid);
 
     TeamNumber get_pvp_team(Uuid const& playerUuid);
-    HashMap<Uuid, TeamNumber> get_pvp_teams();
+    HashMap<Uuid, TeamMembership> get_team_memberships() const;
     std::optional<Uuid> get_team(Uuid const& playerUuid) const;
 private:
     TeamManager(Root& root, unsigned maxTeamSize, double invitationTimeout, bool secureTeams);
@@ -59,35 +64,35 @@ private:
 
         int version = 0;
 
-        List<Drawable> portrait;
+        Json portrait;  // Canonical drawable JSON; null represents an empty portrait.
     };
 
     struct Team {
-        explicit Team(RandomService& random) : leaderUuid(random) {}
+        explicit Team(Uuid const& leader) : leaderUuid(leader) {}
 
         Uuid leaderUuid;
-        TeamNumber pvpTeamNumber;
+        TeamNumber pvpTeamNumber = 0;
 
         Map<Uuid, TeamMember> members;
     };
 
     struct Invitation {
-        explicit Invitation(RandomService& random) : inviterUuid(random) {}
+        Invitation(Uuid const& inviter, String const& name)
+            : inviterUuid(inviter), inviterName(name) {}
 
         Uuid inviterUuid;
         String inviterName;
     };
 
+    using InvitationTime =
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>;
+
     struct PolledInvitation {
-        explicit PolledInvitation(RandomService& random) : inviterUuid(random) {}
-        PolledInvitation(
-            Uuid uuid,
-            std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> time)
-            : inviterUuid(std::move(uuid)),
-              polledAt(time) {}
+        PolledInvitation(Uuid const& inviter, InvitationTime time)
+            : inviterUuid(inviter), polledAt(time) {}
 
         Uuid inviterUuid;
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> polledAt;
+        InvitationTime polledAt;
     };
 
     void purge_invitations_for_(Uuid const& playerUuid);
@@ -105,7 +110,8 @@ private:
     Map<Uuid, Team> teams_;
     StringMap<List<Uuid>> connectedPlayers_;
     Map<Uuid, Invitation> invitations_;
-    Map<Uuid, PolledInvitation> polledInvitations_;
+    // New grants append in polling order; a new invite revokes the old grant for that player.
+    OrderedHashMap<Uuid, PolledInvitation> polledInvitations_;
 
     unsigned maxTeamSize_;
     std::chrono::duration<double> polledInvitationTimeout_;
@@ -113,13 +119,22 @@ private:
 
     TeamNumber pvpTeamCounter_;
 
-    [[nodiscard]] std::expected<Json, StarException> fetch_team_status_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> update_status_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> invite_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> poll_invitation_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> accept_invitation_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> remove_from_team_(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> make_leader_(Json const& args);
+    JsonRpcHandlers rpc_handlers_(std::optional<Uuid> const& trustedCaller);
+
+    [[nodiscard]] std::expected<Json, StarException>
+    fetch_team_status_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    update_status_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    invite_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    poll_invitation_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    accept_invitation_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    remove_from_team_(Json const& args, std::optional<Uuid> const& trustedCaller);
+    [[nodiscard]] std::expected<Json, StarException>
+    make_leader_(Json const& args, std::optional<Uuid> const& trustedCaller);
 };
 
 }  // namespace Star

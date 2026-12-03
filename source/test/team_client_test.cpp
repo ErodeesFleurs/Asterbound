@@ -4,6 +4,7 @@ import std;
 import star.algorithm;
 import star.assets;
 import star.byte_array;
+import star.configuration;
 import star.client_context;
 import star.data_stream_devices;
 import star.file;
@@ -60,21 +61,102 @@ std::expected<void, StarException> reply_to(JsonRpc& rpc, Json const& request, J
 }
 
 std::expected<std::unique_ptr<Root>, StarException>
-team_root(GameTest& fixture, String const& directory, String const& intervalPatch) {
-    auto overlay = File::relative_to(directory, "assets");
-    if (auto made = File::create_directories(overlay); !made)
-        return std::unexpected(std::move(made.error()));
-    auto path = File::relative_to(overlay, "interface.config.patch");
-    if (auto written = File::write_file(intervalPatch, path); !written)
-        return std::unexpected(std::move(written.error()));
+team_root(GameTest& fixture, String const& directory, String const& intervalPatch = {}) {
     auto settings = fixture.root_settings();
-    settings.assetSources.push_back(overlay);
+    if (!intervalPatch.empty()) {
+        auto overlay = File::relative_to(directory, "assets");
+        if (auto made = File::create_directories(overlay); !made)
+            return std::unexpected(std::move(made.error()));
+        auto path = File::relative_to(overlay, "interface.config.patch");
+        if (auto written = File::write_file(intervalPatch, path); !written)
+            return std::unexpected(std::move(written.error()));
+        settings.assetSources.push_back(std::move(overlay));
+    }
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.runtimeConfigFile = {};
     settings.logDirectory = {};
     settings.logFile = {};
     settings.includeUGC = false;
     return Root::create(std::move(settings));
+}
+
+std::expected<std::shared_ptr<TeamManager>, StarException>
+server_team_manager(Root& root, double invitationTimeout = 1e12) {
+    auto config = root.configuration();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    if (auto result = (*config)->set("maxTeamSize", 3); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = (*config)->set("teamInvitationTimeout", invitationTimeout); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = (*config)->set("security", JsonObject{{"secureTeams", true}}); !result)
+        return std::unexpected(std::move(result.error()));
+    return TeamManager::create(root);
+}
+
+struct TeamRpcPlayer {
+    TeamRpcPlayer(TeamManager& manager, Root& root, String name)
+        : uuid(root.random()), name(std::move(name)),
+          handlers(manager.authenticated_rpc_handlers(uuid)) {}
+
+    auto call(String const& method, Json const& args) const {
+        return invoke_team(handlers, method, args);
+    }
+
+    auto fetch() const {
+        return call("team.fetchTeamStatus", JsonObject{{"playerUuid", uuid.hex()}});
+    }
+
+    auto invite(TeamRpcPlayer const& invitee) const {
+        return call("team.invite", JsonObject{{"inviterUuid", uuid.hex()},
+                                               {"inviterName", name},
+                                               {"inviteeName", invitee.name}});
+    }
+
+    auto poll() const {
+        return call("team.pollInvitation", JsonObject{{"playerUuid", uuid.hex()}});
+    }
+
+    auto accept(TeamRpcPlayer const& inviter) const {
+        return call("team.acceptInvitation",
+                    JsonObject{{"inviterUuid", inviter.uuid.hex()}, {"inviteeUuid", uuid.hex()}});
+    }
+
+    Uuid uuid;
+    String name;
+    JsonRpcHandlers handlers;
+};
+
+void connect_team_players(TeamManager& manager,
+                          std::initializer_list<std::reference_wrapper<TeamRpcPlayer const>> players) {
+    StringMap<List<Uuid>> connected;
+    for (auto const& player : players)
+        connected[player.get().name] = {player.get().uuid};
+    manager.set_connected_players(std::move(connected));
+}
+
+void expect_team_reply(std::expected<Json, StarException> result, Json const& expected) {
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(*result, expected);
+}
+
+void send_team_invitation(TeamRpcPlayer const& inviter, TeamRpcPlayer const& invitee) {
+    expect_team_reply(inviter.invite(invitee), JsonArray{JsonArray{invitee.name, invitee.uuid.hex()}});
+}
+
+void receive_team_invitation(TeamRpcPlayer const& invitee, TeamRpcPlayer const& inviter) {
+    expect_team_reply(invitee.poll(),
+                      JsonObject{{"inviterUuid", inviter.uuid.hex()}, {"inviterName", inviter.name}});
+}
+
+void join_team(TeamRpcPlayer const& inviter, TeamRpcPlayer const& invitee) {
+    send_team_invitation(inviter, invitee);
+    receive_team_invitation(invitee, inviter);
+    expect_team_reply(invitee.accept(inviter), {});
+}
+
+Json line_portrait(double width) {
+    return JsonObject{{"line", JsonArray{JsonArray{0, 0}, JsonArray{2, 3}}}, {"width", width}};
 }
 
 const GameTestRegistration TEAM_POLL_CADENCE(
@@ -367,5 +449,264 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         ASSERT_TRUE(File::write_file(intervalPatch, intervalPath));
         ASSERT_TRUE((*root)->hot_reload());
         ASSERT_TRUE(team.update());
+    });
+
+const GameTestRegistration TEAM_TRANSFER_AND_DISCONNECT(
+    "TeamManagerTest", "FullTargetPreservesOldTeamAndTransferDisbandsOldPair",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = team_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto manager = server_team_manager(**root);
+        ASSERT_TRUE(manager) << manager.error().what();
+        auto& server = **manager;
+        TeamRpcPlayer oldLeader(server, **root, "Ally");
+        TeamRpcPlayer oldMate(server, **root, "Beck");
+        TeamRpcPlayer targetLeader(server, **root, "Cam");
+        TeamRpcPlayer targetMate(server, **root, "Drew");
+        TeamRpcPlayer targetExtra(server, **root, "Ellis");
+        connect_team_players(server, {oldLeader, oldMate, targetLeader, targetMate, targetExtra});
+        join_team(oldLeader, oldMate);
+        join_team(targetLeader, targetMate);
+        join_team(targetLeader, targetExtra);
+        auto oldTeam = server.get_team(oldLeader.uuid);
+        auto targetTeam = server.get_team(targetLeader.uuid);
+        ASSERT_TRUE(oldTeam);
+        ASSERT_TRUE(targetTeam);
+        ASSERT_NE(oldTeam, targetTeam);
+        auto oldBefore = oldMate.fetch();
+        auto targetBefore = targetLeader.fetch();
+        ASSERT_TRUE(oldBefore) << oldBefore.error().what();
+        ASSERT_TRUE(targetBefore) << targetBefore.error().what();
+
+        send_team_invitation(targetLeader, oldLeader);
+        receive_team_invitation(oldLeader, targetLeader);
+        expect_team_reply(oldLeader.accept(targetLeader), "acceptInvitationFailed");
+        expect_team_reply(oldLeader.accept(targetLeader), "noInvitationPending");
+        EXPECT_EQ(server.get_team(oldLeader.uuid), oldTeam);
+        EXPECT_EQ(server.get_team(oldMate.uuid), oldTeam);
+        expect_team_reply(oldMate.fetch(), *oldBefore);
+        expect_team_reply(targetLeader.fetch(), *targetBefore);
+
+        server.player_disconnected(targetExtra.uuid);
+        EXPECT_FALSE(server.get_team(targetExtra.uuid));
+        EXPECT_EQ(server.get_pvp_team(targetExtra.uuid), 0);
+        ASSERT_EQ(server.get_team(targetLeader.uuid), targetTeam);
+        ASSERT_EQ(server.get_team(targetMate.uuid), targetTeam);
+        join_team(targetLeader, oldLeader);
+        EXPECT_EQ(server.get_team(oldLeader.uuid), targetTeam);
+        EXPECT_EQ(server.get_team(targetLeader.uuid), targetTeam);
+        EXPECT_EQ(server.get_team(targetMate.uuid), targetTeam);
+        auto pvpTeam = server.get_pvp_team(targetLeader.uuid);
+        EXPECT_NE(pvpTeam, 0);
+        EXPECT_EQ(server.get_pvp_team(oldLeader.uuid), pvpTeam);
+        EXPECT_FALSE(server.get_team(oldMate.uuid));
+        EXPECT_EQ(server.get_pvp_team(oldMate.uuid), 0);
+        expect_team_reply(oldMate.fetch(), JsonObject{{"version", TEAM_MANAGER_VERSION}});
+
+        server.player_disconnected(oldLeader.uuid);
+        EXPECT_FALSE(server.get_team(oldLeader.uuid));
+        EXPECT_EQ(server.get_team(targetLeader.uuid), targetTeam);
+        EXPECT_EQ(server.get_team(targetMate.uuid), targetTeam);
+        server.player_disconnected(targetLeader.uuid);
+        EXPECT_FALSE(server.get_team(targetLeader.uuid));
+        EXPECT_FALSE(server.get_team(targetMate.uuid));
+    });
+
+const GameTestRegistration TEAM_STATUS_ATOMICITY(
+    "TeamManagerTest", "LateStatusAndPortraitErrorsPreservePublishedSnapshot",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = team_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto manager = server_team_manager(**root);
+        ASSERT_TRUE(manager) << manager.error().what();
+        TeamRpcPlayer subject(**manager, **root, "Subject");
+        TeamRpcPlayer peer(**manager, **root, "Peer");
+        connect_team_players(**manager, {subject, peer});
+        join_team(subject, peer);
+
+        Json original = JsonObject{{"playerUuid", subject.uuid.hex()},
+                                   {"name", "Original"},
+                                   {"entity", 11},
+                                   {"health", 0.75},
+                                   {"energy", 0.5},
+                                   {"x", 2.0},
+                                   {"y", 3.0},
+                                   {"warpMode", "BeamOnly"},
+                                   {"world", "CustomWorld:original"},
+                                   {"portrait", JsonArray{line_portrait(1.0)}},
+                                   {"version", 1}};
+        expect_team_reply(subject.call("team.updateStatus", original), {});
+        auto before = subject.fetch();
+        ASSERT_TRUE(before) << before.error().what();
+        auto beforeMembers = before->get_array("members");
+        ASSERT_TRUE(beforeMembers);
+        ASSERT_TRUE(std::ranges::any_of(*beforeMembers, [&](Json const& member) {
+            return member.get_string("uuid") == subject.uuid.hex() &&
+                   member.get_string("world") == "CustomWorld:original";
+        }));
+
+        Json updated = JsonObject{{"playerUuid", subject.uuid.hex()},
+                                  {"name", "Updated"},
+                                  {"entity", 22},
+                                  {"health", 0.25},
+                                  {"energy", 0.875},
+                                  {"x", 4.0},
+                                  {"y", 5.0},
+                                  {"warpMode", "DeployOnly"},
+                                  {"world", "CustomWorld:updated"},
+                                  {"portrait", JsonArray{line_portrait(4.0)}},
+                                  {"version", 0}};
+        const std::pair<String, Json> invalid[] = {
+            {"world", "not a world id"},
+            {"portrait", JsonArray{line_portrait(4.0), JsonObject{{"image", 9}}}},
+            {"version", "not an integer"},
+        };
+        for (auto const& [field, invalidValue] : invalid) {
+            SCOPED_TRACE(field.utf8());
+            auto malformed = updated.set(field, invalidValue);
+            ASSERT_TRUE(malformed) << malformed.error().what();
+            EXPECT_FALSE(subject.call("team.updateStatus", *malformed));
+            expect_team_reply(subject.fetch(), *before);
+        }
+
+        expect_team_reply(subject.call("team.updateStatus", updated), {});
+        auto after = subject.fetch();
+        ASSERT_TRUE(after) << after.error().what();
+        auto members = after->get_array("members");
+        ASSERT_TRUE(members);
+        auto status = std::ranges::find_if(*members, [&](Json const& member) {
+            return member.get_string("uuid") == subject.uuid.hex();
+        });
+        ASSERT_NE(status, members->end());
+        for (auto key : {"name", "entity", "health", "energy", "x", "y", "warpMode"}) {
+            String field{std::string_view{key}};
+            auto value = updated.get(field);
+            ASSERT_TRUE(value);
+            EXPECT_EQ(status->get(field), *value) << key;
+        }
+        EXPECT_EQ(status->get_string("world"), "InstanceWorld:testarena");
+        auto portrait = status->get_array("portrait");
+        ASSERT_TRUE(portrait);
+        ASSERT_EQ(portrait->size(), 1u);
+        EXPECT_EQ(portrait->front().get_float("width"), 4.0f);
+    });
+
+const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(
+    "TeamManagerTest", "BoundIdentityOverridesRequestAndKeepsMethodSpecificReplies",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = team_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto manager = server_team_manager(**root);
+        ASSERT_TRUE(manager) << manager.error().what();
+        TeamRpcPlayer leader(**manager, **root, "Leader");
+        TeamRpcPlayer member(**manager, **root, "Member");
+        TeamRpcPlayer invitee(**manager, **root, "Invitee");
+        connect_team_players(**manager, {leader, member, invitee});
+        join_team(leader, member);
+        auto teamId = (*manager)->get_team(leader.uuid);
+        ASSERT_TRUE(teamId);
+        auto before = leader.fetch();
+        ASSERT_TRUE(before) << before.error().what();
+
+        auto legacy = (*manager)->rpc_handlers();
+        expect_team_reply(invoke_team(legacy, "team.fetchTeamStatus",
+                                     JsonObject{{"playerUuid", leader.uuid.hex()}}),
+                          *before);
+        expect_team_reply(invitee.fetch(), JsonObject{{"version", TEAM_MANAGER_VERSION}});
+        expect_team_reply(invitee.call("team.updateStatus", JsonObject{{"playerUuid", invitee.uuid.hex()}}),
+                          "notAMemberOfTeam");
+        expect_team_reply(member.call("team.fetchTeamStatus", JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                                        {"_callerUuid", leader.uuid.hex()}}),
+                          {});
+        expect_team_reply(member.call("team.updateStatus", JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                                     {"_callerUuid", leader.uuid.hex()},
+                                                                     {"name", "Spoofed"},
+                                                                     {"health", 0.5}, {"energy", 0.5},
+                                                                     {"x", 0.0}, {"y", 0.0},
+                                                                     {"warpMode", "None"}}),
+                          "unauthorized");
+        expect_team_reply(member.call("team.invite", JsonObject{{"inviterUuid", leader.uuid.hex()},
+                                                               {"_callerUuid", leader.uuid.hex()},
+                                                               {"inviterName", leader.name},
+                                                               {"inviteeName", invitee.name}}),
+                          "unauthorized");
+        expect_team_reply(invitee.poll(), {});
+        expect_team_reply(member.call("team.makeLeader", JsonObject{{"playerUuid", member.uuid.hex()},
+                                                                   {"_callerUuid", leader.uuid.hex()},
+                                                                   {"teamUuid", teamId->hex()}}),
+                          "unauthorized");
+        expect_team_reply(member.call("team.removeFromTeam", JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                                       {"_callerUuid", leader.uuid.hex()},
+                                                                       {"teamUuid", teamId->hex()}}),
+                          "unauthorized");
+        expect_team_reply(leader.fetch(), *before);
+
+        send_team_invitation(leader, invitee);
+        expect_team_reply(member.call("team.pollInvitation", JsonObject{{"playerUuid", invitee.uuid.hex()},
+                                                                       {"_callerUuid", invitee.uuid.hex()}}),
+                          {});
+        receive_team_invitation(invitee, leader);
+        expect_team_reply(member.call("team.acceptInvitation", JsonObject{{"inviterUuid", leader.uuid.hex()},
+                                                                         {"inviteeUuid", invitee.uuid.hex()},
+                                                                         {"_callerUuid", invitee.uuid.hex()}}),
+                          "unauthorized");
+        expect_team_reply(invitee.accept(leader), {});
+        EXPECT_EQ((*manager)->get_team(invitee.uuid), teamId);
+    });
+
+const GameTestRegistration TEAM_INVITATION_LIFETIME(
+    "TeamManagerTest", "PollConsumesQueuedInvitationAndReplacementOrExpiryInvalidatesAccept",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = team_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto manager = server_team_manager(**root);
+        ASSERT_TRUE(manager) << manager.error().what();
+        TeamRpcPlayer first(**manager, **root, "First");
+        TeamRpcPlayer second(**manager, **root, "Second");
+        TeamRpcPlayer recipient(**manager, **root, "Recipient");
+        connect_team_players(**manager, {first, second, recipient});
+
+        send_team_invitation(first, recipient);
+        expect_team_reply(recipient.accept(first), "noInvitationPending");
+        receive_team_invitation(recipient, first);
+        expect_team_reply(recipient.poll(), {});
+        send_team_invitation(second, recipient);
+        expect_team_reply(recipient.accept(first), "noInvitationPending");
+        receive_team_invitation(recipient, second);
+        expect_team_reply(recipient.poll(), {});
+        expect_team_reply(recipient.accept(first), "noInvitationPending");
+        expect_team_reply(recipient.accept(second), {});
+        expect_team_reply(recipient.accept(second), "noInvitationPending");
+
+        send_team_invitation(first, recipient);
+        send_team_invitation(first, second);
+        receive_team_invitation(second, first);
+        (*manager)->player_disconnected(first.uuid);
+        expect_team_reply(recipient.poll(), {});
+        expect_team_reply(second.accept(first), "noInvitationPending");
+
+        // A zero timeout expires an already-polled invitation without a sleep or test clock.
+        auto expiring = server_team_manager(**root, 0.0);
+        ASSERT_TRUE(expiring) << expiring.error().what();
+        TeamRpcPlayer sender(**expiring, **root, "Sender");
+        TeamRpcPlayer receiver(**expiring, **root, "Receiver");
+        connect_team_players(**expiring, {sender, receiver});
+        send_team_invitation(sender, receiver);
+        receive_team_invitation(receiver, sender);
+        expect_team_reply(receiver.accept(sender), "noInvitationPending");
+        EXPECT_FALSE((*expiring)->get_team(receiver.uuid));
+        EXPECT_FALSE((*expiring)->get_team(sender.uuid));
     });
 }  // namespace

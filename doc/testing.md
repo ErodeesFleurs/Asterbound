@@ -811,6 +811,14 @@ immediate solo replies and a delayed invitation. The roster test also feeds a
 malformed second member while an unrelated invite is in flight: the previous
 HUD snapshot must survive, and the late invite result must still be delivered.
 
+For server-side changes, run `TeamManagerTest.*` with `TeamClientTest.*` and
+`UniverseServerTest.SynchronizesPartyChatAndPvpTeams`. The manager tests drive
+the registered RPC handlers; the universe test checks what party members and
+solo clients actually receive for PvP teams and chat channel membership.
+For performance comparisons, use the same server-side handler and universe
+update boundaries on both builds. Measure full status uploads separately from
+dynamic updates and roster reads: only the full upload supplies a portrait.
+
 Run the asset-backed `game_tests --gtest_filter=LuaComponentLifecycle.ClientEntityMessagesPreserveOrigin`
 to check entity-message origin at the Lua handler. A direct call on the owner
 is local; a server request and a request relayed from another client are not.
