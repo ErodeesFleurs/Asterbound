@@ -64,12 +64,11 @@ ChatProcessor::disconnect_client(ConnectionId clientId) {
         return std::unexpected(std::move(session.error()));
     auto& client = **session;
     nicks_.remove(client.nick);
-    for (auto channel = channels_.begin(); channel != channels_.end();) {
-        channel->second.remove(clientId);
-        if (channel->second.empty())
-            channel = channels_.erase(channel);
-        else
-            ++channel;
+    while (!client.channels.empty()) {
+        auto last = client.channels.end() - 1;
+        auto& channel = last->get();
+        client.channels.erase(last);
+        remove_channel_member_(clientId, channel);
     }
     if (!clients_.empty()) {
         ChatReceivedMessage notice{{MessageContext::Broadcast},
@@ -153,25 +152,85 @@ std::expected<String, StarException> ChatProcessor::renick_locked_(ConnectionId 
 
 bool ChatProcessor::join_channel(ConnectionId clientId, String const& channelName) {
     auto guard = lock_();
-    return clients_.contains(clientId) && channels_[channelName].add(clientId);
+    auto client = clients_.find(clientId);
+    return client != clients_.end() &&
+           join_channel_locked_(clientId, *client->second, channelName.utf8());
+}
+
+bool ChatProcessor::join_channel_locked_(ConnectionId clientId, ClientInfo& client,
+                                        std::string_view channelName) {
+    auto channel = channels_.find(channelName);
+    if (channel != channels_.end() && channel->second.contains(clientId))
+        return false;
+
+    client.channels.reserve(client.channels.size() + 1);
+    if (channel == channels_.end())
+        channel = channels_.try_emplace(String(channelName), Set<ConnectionId>{clientId}).first;
+    else
+        channel->second.add(clientId);
+    client.channels.emplace_back(*channel);
+    return true;
 }
 
 bool ChatProcessor::leave_channel(ConnectionId clientId, String const& channelName) {
     auto guard = lock_();
-    auto channel = channels_.find(channelName);
-    if (channel == channels_.end() || !channel->second.remove(clientId))
+    auto client = clients_.find(clientId);
+    if (client == clients_.end())
         return false;
-    if (channel->second.empty())
-        channels_.erase(channel);
+    auto& subscriptions = client->second->channels;
+    auto found = std::ranges::find_if(subscriptions, [&](auto channel) {
+        return channel.get().first == channelName;
+    });
+    if (found == subscriptions.end())
+        return false;
+    auto& channel = found->get();
+    subscriptions.erase(found);
+    remove_channel_member_(clientId, channel);
     return true;
+}
+
+void ChatProcessor::remove_channel_member_(ConnectionId clientId, Channel& channel) {
+    channel.second.remove(clientId);
+    if (channel.second.empty())
+        channels_.remove(channel.first);
+}
+
+void ChatProcessor::reconcile_channels(ConnectionId clientId, std::string_view worldChannel,
+                                       std::optional<std::string_view> partyChannel) {
+    auto guard = lock_();
+    auto position = clients_.find(clientId);
+    if (position == clients_.end())
+        return;
+    auto& client = *position->second;
+    auto& subscriptions = client.channels;
+    bool hasParty = false;
+    for (std::size_t i = 0; i < subscriptions.size();) {
+        auto& channel = subscriptions[i].get();
+        bool isParty = partyChannel && channel.first == *partyChannel;
+        if (isParty || channel.first == worldChannel) {
+            hasParty |= isParty;
+            ++i;
+        } else {
+            // Order is immaterial; fill the hole without moving the remaining list.
+            auto last = subscriptions.end() - 1;
+            subscriptions[i] = *last;
+            subscriptions.erase(last);
+            remove_channel_member_(clientId, channel);
+        }
+    }
+    if (partyChannel && !hasParty)
+        join_channel_locked_(clientId, client, *partyChannel);
 }
 
 StringList ChatProcessor::client_channels(ConnectionId clientId) const {
     auto guard = lock_();
     StringList channels;
-    for (auto const& [name, members] : channels_)
-        if (members.contains(clientId))
-            channels.push_back(name);
+    if (auto client = clients_.find(clientId); client != clients_.end()) {
+        auto const& subscriptions = client->second->channels;
+        channels.reserve(subscriptions.size());
+        for (auto channel : subscriptions)
+            channels.push_back(channel.get().first);
+    }
     return channels;
 }
 

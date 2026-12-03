@@ -121,8 +121,54 @@ TEST(ChatRouting, ChannelMembershipExistsOnlyForConnectedMembers) {
     EXPECT_EQ(chat.client_channels(2), StringList{"shared"});
     ASSERT_TRUE(chat.admin_message(MessageContext::Local, "shared", "still connected"));
     expect_inbox(chat, 2, {"Player 'Player_1' disconnected", "still connected"});
+    ASSERT_TRUE(chat.connect_client(1));
+    EXPECT_TRUE(chat.client_channels(1).empty());
+    EXPECT_FALSE(chat.leave_channel(1, "shared"));
     EXPECT_TRUE(chat.leave_channel(2, "shared"));
     EXPECT_TRUE(chat.active_channels().empty());
+}
+
+TEST(ChatRouting, ReconcilesOnlyCurrentWorldAndPartySubscriptions) {
+    ChatProcessor chat;
+    ASSERT_EQ(chat.connect_client(1, "Duo"), String("Duo"));
+    ASSERT_EQ(chat.connect_client(2, "Duo"), String("Duo_"));
+    expect_inbox(chat, 1, {"Player 'Duo_' connected"});
+
+    ASSERT_TRUE(chat.join_channel(1, "world"));
+    ASSERT_TRUE(chat.join_channel(2, "other-world"));
+    ASSERT_TRUE(chat.join_channel(2, "old-party"));
+    ASSERT_TRUE(chat.join_channel(1, "old-party"));
+    for (unsigned i = 0; i < 80; ++i)
+        ASSERT_TRUE(chat.join_channel(1, Star::format("arbitrary-{}", i)));
+
+    chat.reconcile_channels(3, "world", "absent-client-party");
+    chat.reconcile_channels(1, "world", "party");
+    chat.reconcile_channels(1, "world", "party");
+    EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(1), StringList{"world", "party"}));
+    EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(2),
+                                            StringList{"other-world", "old-party"}));
+    EXPECT_TRUE(std::ranges::is_permutation(
+        chat.active_channels(), StringList{"world", "party", "other-world", "old-party"}));
+    ASSERT_TRUE(chat.message(1, MessageContext::Party, "party", "for new party"));
+    ASSERT_TRUE(chat.admin_message(MessageContext::Party, "old-party", "for old party"));
+    expect_inbox(chat, 1, {"for new party"});
+    expect_inbox(chat, 2, {"for old party"});
+
+    chat.reconcile_channels(1, "other-world", std::nullopt);
+    EXPECT_TRUE(chat.client_channels(1).empty());
+    chat.reconcile_channels(1, "absent-world", "old-party");
+    EXPECT_EQ(chat.client_channels(1), StringList{"old-party"});
+    ASSERT_TRUE(chat.leave_channel(1, "old-party"));
+    chat.reconcile_channels(1, "world", std::nullopt);
+    EXPECT_TRUE(chat.client_channels(1).empty());
+    EXPECT_TRUE(std::ranges::is_permutation(chat.active_channels(),
+                                            StringList{"other-world", "old-party"}));
+
+    chat.reset();
+    ASSERT_TRUE(chat.connect_client(2, "Duo"));
+    EXPECT_TRUE(chat.client_channels(2).empty());
+    EXPECT_TRUE(chat.active_channels().empty());
+    EXPECT_TRUE(chat.join_channel(2, "other-world"));
 }
 
 TEST(ChatRouting, AbandonedCommandsCannotStopLiveRepliesOrReachReusedIds) {

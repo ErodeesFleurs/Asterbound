@@ -31,13 +31,52 @@ import star.system_world_client;
 import star.system_world_server;
 import star.system_world_server_thread;
 import star.time;
+import star.universe_server;
 import star.universe_connection;
 import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.warping;
+import star.world_server_thread;
 
 #include "gtest/gtest.h"
+
+namespace Star {
+struct UniverseServerTempWorldTestAccess {
+    static void set_clock(UniverseServer& server, std::int64_t milliseconds) {
+        server.universeClock_->stop();
+        server.universeClock_->set_milliseconds(milliseconds);
+    }
+
+    static auto create_world(UniverseServer& server, InstanceWorldId const& id) {
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
+        return server.create_world_(id);
+    }
+
+    static void register_system(UniverseServer& server,
+                                std::shared_ptr<SystemWorldServerThread> const& system) {
+        std::lock_guard lock(server.mainLock_);
+        server.systemWorlds_.set(system->location(), system);
+    }
+
+    static auto expire(UniverseServer& server) {
+        std::lock_guard lock(server.mainLock_);
+        return server.expire_temp_worlds_();
+    }
+
+    static auto sweep(UniverseServer& server) {
+        return server.shutdown_inactive_worlds_();
+    }
+
+    static std::expected<VersionedJson, StarException>
+    checkpoint(UniverseServer& server, String const& path) {
+        if (auto saved = server.save_temp_world_index_(); !saved)
+            return std::unexpected(std::move(saved.error()));
+        return VersionedJson::read_file(path);
+    }
+};
+}  // namespace Star
 
 using namespace Star;
 
@@ -95,6 +134,184 @@ void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world,
     ASSERT_TRUE(loaded) << loaded.error().what();
     world = std::move(*loaded);
 }
+
+std::expected<void, StarException> write_temp_index(Root& root, String const& path,
+                                                   JsonObject content) {
+    auto database = root.versioning_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto index = (*database)->make_current_versioned_json("TempWorldIndex", std::move(content));
+    if (!index)
+        return std::unexpected(std::move(index.error()));
+    return VersionedJson::write_file(*index, path);
+}
+
+auto temp_index_root(GameTest& fixture, String const& directory,
+                     std::optional<String> overlay = {}) {
+    auto settings = fixture.root_settings();
+    if (overlay)
+        settings.assetSources.push_back(std::move(*overlay));
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile = String("temp-index.config");
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    return Root::create(std::move(settings));
+}
+
+const GameTestRegistration TEMP_WORLD_LIFECYCLE(
+    "UniverseServerTempWorlds", "PublishesAndExpiresOnlyInactiveUndockedWorlds",
+    [](GameTest& fixture) {
+        using Access = UniverseServerTempWorldTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        auto storage = File::relative_to(*directory, "universe");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::create_directory(storage));
+        ASSERT_TRUE(File::write_file(
+            String(R"([
+                {"op":"add","path":"/outpost/persistent","value":false},
+                {"op":"add","path":"/outpost/tempWorldDeleteTime","value":1000}
+            ])"), File::relative_to(overlay, "instance_worlds.config.patch")));
+        auto root = temp_index_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+
+        Uuid const dockUuid{(*root)->random()};
+        InstanceWorldId const dockId{"temp-index-dock", dockUuid, 2};
+        InstanceWorldId const idleId{"temp-index-idle"};
+        InstanceWorldId const producedId{"outpost"};
+        auto const dockKey = print_world_id(dockId);
+        auto const idleKey = print_world_id(idleId);
+        auto const producedKey = print_world_id(producedId);
+        ASSERT_TRUE(dockKey && idleKey && producedKey);
+        auto const dockFile = File::relative_to(
+            storage, Star::format("temp-index-dock-{}-2.tempworld", dockUuid.hex()));
+        auto const idleFile = File::relative_to(storage, "temp-index-idle.tempworld");
+        auto const producedFile = File::relative_to(storage, "outpost.tempworld");
+        auto const indexFile = File::relative_to(storage, "tempworlds.index");
+        Json const initialExpiry = JsonArray{100, 1000};
+        ASSERT_TRUE(File::write_file(String("docked instance"), dockFile));
+        ASSERT_TRUE(File::write_file(String("idle instance"), idleFile));
+        auto seeded = write_temp_index(
+            **root, indexFile, JsonObject{{*dockKey, initialExpiry}, {*idleKey, initialExpiry}});
+        ASSERT_TRUE(seeded) << seeded.error().what();
+
+        auto universe = UniverseServer::create(**root, storage, true);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        auto& server = **universe;
+        Access::set_clock(server, 100);
+        // This waits under the main lock for the real worker to publish the entry.
+        auto produced = Access::create_world(server, producedId);
+        ASSERT_TRUE(produced && *produced)
+            << (produced ? "instance producer did not start a world" : produced.error().what());
+        ASSERT_EQ(File::is_regular_file(producedFile), true);
+        auto published = Access::checkpoint(server, indexFile);
+        ASSERT_TRUE(published) << published.error().what();
+        EXPECT_EQ(published->content.get(*producedKey), initialExpiry);
+
+        std::shared_ptr<SystemWorldServer> system;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(**root, system));
+        auto dockConfig = system->system_object_config("playerstation", dockUuid);
+        ASSERT_TRUE(dockConfig) << dockConfig.error().what();
+        dockConfig->warpAction = WarpToWorld{InstanceWorldId(dockId.instance)};
+        dockConfig->threatLevel = 2;
+        auto station = SystemObject::create(**root, std::move(*dockConfig), dockUuid, {20, 30});
+        ASSERT_TRUE(station) << station.error().what();
+        ASSERT_EQ(system->add_object(*station), true);
+        auto systemThread = std::make_shared<SystemWorldServerThread>(
+            system->location(), system, File::relative_to(storage, "temp-index.system"));
+        systemThread->set_pause(std::make_shared<std::atomic<bool>>(true));
+        ASSERT_TRUE(systemThread->add_client(1, Uuid{(*root)->random()}, 1, dockUuid));
+        ASSERT_TRUE(systemThread->update());
+        List<InstanceWorldId> const activeDocks{dockId};
+        ASSERT_EQ(systemThread->active_instance_worlds(), activeDocks);
+        Access::register_system(server, systemThread);
+
+        Access::set_clock(server, 1100);
+        auto atDeadline = Access::expire(server);
+        ASSERT_TRUE(atDeadline) << atDeadline.error().what();
+        EXPECT_EQ(File::is_regular_file(idleFile), true);
+        Access::set_clock(server, 1101);
+        auto afterDeadline = Access::expire(server);
+        ASSERT_TRUE(afterDeadline) << afterDeadline.error().what();
+        EXPECT_EQ(File::is_regular_file(idleFile), false);
+        EXPECT_EQ(File::is_regular_file(dockFile), true);
+        EXPECT_EQ(File::is_regular_file(producedFile), true);
+
+        Access::set_clock(server, 1200);
+        ASSERT_TRUE((*produced)->stop());
+        auto retired = Access::sweep(server);
+        ASSERT_TRUE(retired) << retired.error().what();
+        auto afterRetirement = Access::checkpoint(server, indexFile);
+        ASSERT_TRUE(afterRetirement) << afterRetirement.error().what();
+        EXPECT_EQ(afterRetirement->content.contains(*idleKey), false);
+        EXPECT_EQ(afterRetirement->content.get(*dockKey), initialExpiry);
+        Json const retiredExpiry = JsonArray{1200, 1000};
+        EXPECT_EQ(afterRetirement->content.get(*producedKey), retiredExpiry);
+
+        ASSERT_TRUE(systemThread->remove_client(1));
+        ASSERT_TRUE(systemThread->update());
+        ASSERT_TRUE(systemThread->active_instance_worlds().empty());
+        Access::set_clock(server, 2201);
+        auto expired = Access::sweep(server);
+        ASSERT_TRUE(expired) << expired.error().what();
+        EXPECT_EQ(File::is_regular_file(dockFile), false);
+        EXPECT_EQ(File::is_regular_file(producedFile), false);
+        auto finalIndex = Access::checkpoint(server, indexFile);
+        ASSERT_TRUE(finalIndex) << finalIndex.error().what();
+        EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
+    });
+
+const GameTestRegistration TEMP_WORLD_EXPIRY_FAILURE(
+    "UniverseServerTempWorlds", "ExpiryFailureRetainsCurrentAndLaterEntries",
+    [](GameTest& fixture) {
+        using Access = UniverseServerTempWorldTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        // The shared game-test root clears universe files during server startup.
+        auto root = temp_index_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto const indexFile = File::relative_to(*directory, "tempworlds.index");
+        auto const firstFile = File::relative_to(*directory, "a-first.tempworld");
+        auto const lastFile = File::relative_to(*directory, "z-last.tempworld");
+        // Real path lookup fails on this component without relying on permissions.
+        String const blockedName(std::string(4096, 'm'));
+        auto const blockedFile = File::relative_to(*directory, blockedName + ".tempworld");
+        ASSERT_FALSE(File::is_regular_file(blockedFile));
+        auto const firstKey = print_world_id(InstanceWorldId{"a-first"});
+        auto const blockedKey = print_world_id(InstanceWorldId{blockedName});
+        auto const lastKey = print_world_id(InstanceWorldId{"z-last"});
+        ASSERT_TRUE(firstKey && blockedKey && lastKey);
+        ASSERT_TRUE(File::write_file(String("first"), firstFile));
+        ASSERT_TRUE(File::write_file(String("last"), lastFile));
+        Json const expiry = JsonArray{5, 10};
+        auto seeded = write_temp_index(**root, indexFile,
+            JsonObject{{*firstKey, expiry}, {*blockedKey, expiry}, {*lastKey, expiry}});
+        ASSERT_TRUE(seeded) << seeded.error().what();
+
+        auto universe = UniverseServer::create(**root, *directory, true);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        Access::set_clock(**universe, 16);
+        auto failed = Access::sweep(**universe);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(File::is_regular_file(firstFile), false);
+        EXPECT_EQ(File::is_regular_file(lastFile), true);
+        auto published = Access::checkpoint(**universe, indexFile);
+        ASSERT_TRUE(published) << published.error().what();
+        Json const remaining = JsonObject{{*blockedKey, expiry}, {*lastKey, expiry}};
+        EXPECT_EQ(published->content, remaining);
+    });
 
 const GameTestRegistration DOCK_EXPIRY(
     "SystemWorld", "SpawnBetweenOrbitsAndRetainExpiredDockUntilShipRemoval", [](GameTest& fixture) {

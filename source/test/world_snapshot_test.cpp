@@ -1298,6 +1298,50 @@ const GameTestRegistration
         EXPECT_EQ(firstHash, 0x96a3df5c62832b0bull) << "update the expected hash (printed above)";
     });
 
+const GameTestRegistration WORLD_WORKER_QUEUE(
+    "WorldSnapshot", "WorkerDrainsInterleavedPacketsAndReportsOnlyDetachedClients",
+    [](GameTest& fixture) {
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+        ASSERT_TRUE(world) << world.error().what();
+        auto worker = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(worker) << worker.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*worker)->close()); });
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID;
+        constexpr ConnectionId SECOND = FIRST + 1;
+        for (auto id : {FIRST, SECOND}) {
+            auto added = (*worker)->add_client(id, SpawnTargetPosition(1024, 1024), true, false,
+                                               NetCompatibilityRules{});
+            ASSERT_EQ(added, true);
+        }
+        EXPECT_TRUE((*worker)->errored_clients().empty());
+        // An error in a world update detaches the client from the underlying
+        // world before the universe has removed its worker registration.
+        ASSERT_TRUE((*world)->remove_client(SECOND));
+        EXPECT_EQ((*worker)->errored_clients(), List<ConnectionId>{SECOND});
+
+        auto property = [](int value) {
+            return std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"queueOrder", value}});
+        };
+        (*worker)->push_incoming_packet(FIRST, property(0)); // Before world acknowledgement.
+        (*worker)->push_incoming_packets(FIRST, {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                 property(1)});
+        (*worker)->push_incoming_packet(FIRST, property(2));
+        auto final = (*worker)->remove_client(FIRST);
+        ASSERT_TRUE(final) << final.error().what();
+        List<Json> changes;
+        for (auto const& packet : *final) {
+            if (auto update = as<UpdateWorldPropertiesPacket>(packet)) {
+                if (auto value = update->updatedProperties.find_ref("queueOrder"))
+                    changes.push_back(value->get());
+            }
+        }
+        EXPECT_EQ(changes, (List<Json>{1, 2}));
+        ASSERT_TRUE((*worker)->remove_client(SECOND));
+        EXPECT_TRUE((*worker)->errored_clients().empty());
+    });
+
 const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE_CHUNKS(
     "WorldSnapshot", "StoppedWorldRetainsClientsAndExportsRecoverableChunks",
     [](GameTest& fixture) {

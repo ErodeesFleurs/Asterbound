@@ -89,6 +89,15 @@ struct UniverseServerPersistenceTestAccess {
     static auto reap(UniverseServer& server) {
         return server.reap_connections_();
     }
+    static void use_two_client_ids(UniverseServer& server) {
+        server.clients_ =
+            decltype(server.clients_)::with_range<MIN_CLIENT_CONNECTION_ID,
+                                                  MIN_CLIENT_CONNECTION_ID + 1>();
+    }
+    static auto pending_disconnect_order(UniverseServer& server) {
+        std::lock_guard lock(server.mainLock_);
+        return server.pendingDisconnections_.keys();
+    }
     static auto sync_teams(UniverseServer& server) {
         return server.update_teams_();
     }
@@ -1013,6 +1022,83 @@ const GameTestRegistration RETIRED_CONTEXT_RETRY(
         fixture.check(expected && saved->content == *expected,
                       expected ? "the retry writes the retained context data unchanged"
                                : expected.error().what());
+    });
+
+const GameTestRegistration PENDING_DISCONNECTION_RETRY(
+    "ContextSession", "FailedDisconnectPreservesUnvisitedSessionAndReason", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] {
+            auto closed = server.close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        Access::use_two_client_ids(server);
+
+        auto left = connect_local_peer(server, Uuid(root.random()), "Pending Left");
+        ASSERT_TRUE(left) << left.error().what();
+        auto right = connect_local_peer(server, Uuid(root.random()), "Pending Right");
+        ASSERT_TRUE(right) << right.error().what();
+        String const leftReason = "Left requested disconnect";
+        String const rightReason = "Right requested disconnect";
+        ASSERT_TRUE(server.disconnect_client(left->id, leftReason));
+        ASSERT_TRUE(server.disconnect_client(right->id, rightReason));
+        // Fail the first attempted session independently of the hash-table order.
+        auto order = Access::pending_disconnect_order(server);
+        ASSERT_EQ(order.size(), 2u);
+        bool const leftFirst = order.front() == left->id;
+        auto& first = leftFirst ? *left : *right;
+        auto& second = leftFirst ? *right : *left;
+        auto firstContext = Access::context(server, first.id);
+        auto secondContext = Access::context(server, second.id);
+        ASSERT_TRUE(firstContext && secondContext);
+        auto filename = File::relative_to(*directory, firstContext->player_uuid().hex() +
+                                                          ".clientcontext");
+        auto blocked = File::create_directory(filename);
+        ASSERT_TRUE(blocked) << blocked.error().what();
+        auto unblock = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(filename)); });
+
+        auto failed = Access::reap(server);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(Access::context(server, first.id), firstContext);
+        EXPECT_EQ(Access::context(server, second.id), secondContext);
+        EXPECT_TRUE(second.connection.is_open());
+
+        auto removed = File::remove_all(filename);
+        ASSERT_TRUE(removed) << removed.error().what();
+        unblock.release();
+        auto retried = Access::reap(server);
+        ASSERT_TRUE(retried) << retried.error().what();
+        EXPECT_FALSE(Access::context(server, first.id));
+        EXPECT_FALSE(Access::context(server, second.id));
+        EXPECT_TRUE(VersionedJson::read_file(filename));
+
+        // The synchronous send has populated the local pipe. receive_any() could
+        // return on an older decoded handshake packet without draining that pipe.
+        auto received = second.connection.receive();
+        ASSERT_TRUE(received) << received.error().what();
+        auto packets = second.connection.pull();
+        ASSERT_TRUE(packets) << packets.error().what();
+        StringList reasons;
+        for (auto const& packet : *packets) {
+            if (auto disconnected = as<ServerDisconnectPacket>(packet))
+                reasons.push_back(disconnected->reason);
+        }
+        EXPECT_EQ(reasons, StringList{leftFirst ? rightReason : leftReason});
+
+        auto replacement = connect_local_peer(server, Uuid(root.random()), "Pending Replacement");
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        EXPECT_EQ(replacement->id, left->id);  // The two-slot ID space has wrapped.
+        auto replacementContext = Access::context(server, replacement->id);
+        ASSERT_TRUE(replacementContext);
+        EXPECT_NE(replacementContext, replacement->id == first.id ? firstContext : secondContext);
+        ASSERT_TRUE(Access::reap(server));
+        EXPECT_EQ(Access::context(server, replacement->id), replacementContext);
     });
 
 const GameTestRegistration SUB_WORLD_HANDLES(

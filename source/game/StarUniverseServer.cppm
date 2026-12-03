@@ -297,6 +297,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
     friend struct UniverseServerPersistenceTestAccess;
+    friend struct UniverseServerTempWorldTestAccess;
 
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException> run_loop_(std::stop_token stopToken);
@@ -352,6 +353,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> handle_world_messages_();
     [[nodiscard]] std::expected<void, StarException> handle_universe_messages_();
     [[nodiscard]] std::expected<void, StarException> shutdown_inactive_worlds_();
+    // The main lock must be held to fence world registration during expiry.
+    [[nodiscard]] std::expected<void, StarException> expire_temp_worlds_();
     [[nodiscard]] std::expected<void, StarException> do_triggered_storage_();
     [[nodiscard]] std::expected<void, StarException>
     sync_connected_client_storage_(std::shared_ptr<ServerClientContext> const& client);
@@ -495,6 +498,10 @@ private:
     std::shared_ptr<CelestialMasterDatabase> celestialDatabase_;
     std::shared_ptr<Clock> universeClock_;
     std::shared_ptr<UniverseSettings> universeSettings_;
+    // Workers can update the index while the caller waits for them under mainLock_.
+    // The index and its lock outlive the workers.
+    mutable std::mutex tempWorldIndexMutex_;
+    Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> tempWorldIndex_;
     WorkerPool workerPool_;
 
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
@@ -525,7 +532,6 @@ private:
     // Stopped instances awaiting the existing warp/disconnect paths to deliver
     // their clients' final packets.  They must not block same-ID recreation.
     List<std::shared_ptr<WorldServerThread>> retiringWorlds_;
-    Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> tempWorldIndex_;
     Map<Vec3I, std::shared_ptr<SystemWorldServerThread>> systemWorlds_;
     std::shared_ptr<UniverseConnectionServer> connectionServer_;
     std::unique_ptr<TcpServer> tcpServer_;

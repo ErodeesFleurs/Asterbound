@@ -85,6 +85,7 @@ public:
     // outgoing packets should be sent to them.
     List<ConnectionId> errored_clients() const;
 
+    void push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
     void push_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
     List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
 

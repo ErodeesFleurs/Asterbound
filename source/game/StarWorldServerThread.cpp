@@ -379,8 +379,18 @@ ClientSubWorldId WorldServerThread::client_sub_world(ConnectionId clientId) cons
 List<ConnectionId> WorldServerThread::errored_clients() const {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto unerroredClients = HashSet<ConnectionId>::from(worldServer_->client_ids());
-    return clients_.difference(unerroredClients).values();
+    List<ConnectionId> missing;
+    for (auto id : clients_) {
+        if (!worldServer_->has_client(id))
+            missing.push_back(id);
+    }
+    return missing;
+}
+
+void WorldServerThread::push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet) {
+    std::unique_lock queueLocker(queueMutex_, std::defer_lock);
+    lock_with_diagnostics(queueLocker);
+    incomingPacketQueue_[clientId].push_back(std::move(packet));
 }
 
 void WorldServerThread::push_incoming_packets(ConnectionId clientId,

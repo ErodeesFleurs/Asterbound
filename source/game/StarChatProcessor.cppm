@@ -11,6 +11,7 @@ import star.game_types;
 import star.message_types;
 import star.chat_types;
 import star.set;
+import star.small_vector;
 
 namespace Star {
 
@@ -47,7 +48,11 @@ public:
     // True only if a connected client's membership changed.
     bool join_channel(ConnectionId clientId, String const& channelName);
     bool leave_channel(ConnectionId clientId, String const& channelName);
+    // Keep the world subscription if present, replace other subscriptions with the party.
+    void reconcile_channels(ConnectionId clientId, std::string_view worldChannel,
+                            std::optional<std::string_view> partyChannel);
 
+    // Channel snapshots do not guarantee an order.
     StringList client_channels(ConnectionId clientId) const;
     StringList active_channels() const;
 
@@ -72,9 +77,13 @@ public:
     void clear_command_handler();
     [[nodiscard]] std::expected<void, StarException> update_promises();
 private:
+    using Channels = StableStringMap<Set<ConnectionId>>;
+    using Channel = Channels::value_type;
+
     struct ClientInfo {
         String nick;
         List<ChatReceivedMessage> pendingMessages;
+        SmallVector<std::reference_wrapper<Channel>, 2> channels{};
     };
     struct PendingCommand {
         std::weak_ptr<ClientInfo> recipient;
@@ -86,6 +95,9 @@ private:
     String unique_nick_(String nick, ConnectionId owner) const;
     [[nodiscard]] std::expected<String, StarException> renick_locked_(ConnectionId clientId,
                                                                       String const& nick);
+    bool join_channel_locked_(ConnectionId clientId, ClientInfo& client,
+                              std::string_view channelName);
+    void remove_channel_member_(ConnectionId clientId, Channel& channel);
     [[nodiscard]] std::expected<void, StarException>
     send_locked_(Audience audience, ConnectionId source, ConnectionId target,
                  MessageContext context, String const& text, JsonObject data);
@@ -94,9 +106,10 @@ private:
 
     // The externally supplied handler can synchronously route another message.
     mutable std::recursive_mutex mutex_;
+    // Map nodes keep each client's subscribed channel references valid across rehashes.
+    Channels channels_;
     HashMap<ConnectionId, std::shared_ptr<ClientInfo>> clients_;
     StringMap<ConnectionId> nicks_;
-    StringMap<Set<ConnectionId>> channels_;
     std::shared_ptr<CommandHandler const> commandHandler_;
     std::list<PendingCommand> commandPromises_;
     bool polling_ = false;

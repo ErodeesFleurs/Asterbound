@@ -1329,6 +1329,14 @@ polling remote ingress at the 1 ms interval when idle; outgoing work wakes only
 its own worker. A callback may remove and re-add the same ID, so membership
 changes invalidate the worker's snapshot even when the count is unchanged.
 
+`WorldSnapshot.WorkerDrainsInterleavedPacketsAndReportsOnlyDetachedClients`
+checks the world worker's single-packet and batch paths against one FIFO:
+updates before the world acknowledgement are ignored, later updates reach the
+final packet drain in order. A client detached from the world remains visible
+to the universe's error survey until the worker registration is removed.
+`CelestialDatabase.ServerDeliversMapDataAfterOneChunkFails` checks that a failed
+map request does not suppress successful replies from the same queue.
+
 Reuse `byte_array_benchmarks --benchmark_filter='^ByteArray/(Zlib|Zstd)/'`.
 Its eight owning one-shot rows use 17/4096-byte independent fixtures, full native
 decode validation and four operations per batch, including destruction. Preserve
