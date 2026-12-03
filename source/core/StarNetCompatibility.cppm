@@ -7,6 +7,7 @@ namespace Star {
 
 inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 18;
 inline constexpr char STATUS_EFFECT_NAMES_CAPABILITY[] = "asterboundStatusEffectNames";
+inline constexpr char SUB_WORLD_RETIREMENT_CAPABILITY[] = "asterboundSubWorldRetirement";
 
 inline constexpr VersionNumber ANY_VERSION = 0xFFFFFFFF;
 inline constexpr VersionNumber LEGACY_VERSION = 0;
@@ -37,6 +38,9 @@ public:
     constexpr bool supports_status_effect_names() const {
         return statusEffectNames_;
     }
+    constexpr bool supports_sub_world_retirement() const {
+        return subWorldRetirement_;
+    }
 
     constexpr NetCompatibilityRules with_status_effect_names(bool enabled) const {
         auto rules = *this;
@@ -44,19 +48,27 @@ public:
         return rules;
     }
 
+    constexpr NetCompatibilityRules with_sub_world_retirement(bool enabled) const {
+        auto rules = *this;
+        rules.subWorldRetirement_ = enabled && version_ >= 16;
+        return rules;
+    }
+
     bool operator==(NetCompatibilityRules const&) const = default;
 private:
     VersionNumber version_ = OPEN_PROTOCOL_VERSION;
     bool admin_ = false;
+    bool subWorldRetirement_ = false;
     bool statusEffectNames_ = false;
 };
 
 template <>
 struct ValueHash<NetCompatibilityRules> {
     std::size_t operator()(NetCompatibilityRules const& rules) const {
-        return (static_cast<std::size_t>(rules.version()) << 2) |
-               (static_cast<std::size_t>(rules.is_admin()) << 1) |
-               rules.supports_status_effect_names();
+        return (static_cast<std::size_t>(rules.version()) << 3) |
+               (static_cast<std::size_t>(rules.is_admin()) << 2) |
+               (static_cast<std::size_t>(rules.supports_status_effect_names()) << 1) |
+               rules.supports_sub_world_retirement();
     }
 };
 
@@ -72,6 +84,7 @@ struct ValueHash<NetCompatibilityRules>;
 export namespace Star {
 using ::Star::OPEN_PROTOCOL_VERSION;
 using ::Star::STATUS_EFFECT_NAMES_CAPABILITY;
+using ::Star::SUB_WORLD_RETIREMENT_CAPABILITY;
 using ::Star::ANY_VERSION;
 using ::Star::LEGACY_VERSION;
 using ::Star::NetCompatibilityRules;

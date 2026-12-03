@@ -121,6 +121,8 @@ import star.world_server;
 import star.world_client;
 import star.world_client_state;
 import star.status_controller;
+import star.lua;
+import star.lua_components;
 
 #include "gtest/gtest.h"
 
@@ -950,13 +952,14 @@ const GameTestRegistration LOCAL_LEGACY_HANDSHAKE(
         ASSERT_TRUE(legacy) << legacy.error().what();
         auto context = (*legacy)->client()->client_context();
         fixture.check(context &&
+                          !context->net_compatibility_rules().supports_sub_world_retirement() &&
                           !context->net_compatibility_rules().supports_status_effect_names() &&
                           !(*legacy)
                                ->world_client()
                                ->client_state()
                                .net_compatibility_rules()
                                .supports_status_effect_names(),
-                      "force-legacy never enables the status-effect name capability");
+                      "force-legacy never enables negotiated Open protocol capabilities");
         ASSERT_TRUE((*legacy)->close());
 
         auto config = fixture.root().configuration();
@@ -1232,6 +1235,187 @@ const GameTestRegistration SUBWORLD_PACKET_REPLACEMENT(
         DataStreamReader last(empty.span());
         fixture.check(bool(target.read(last)) && target.subWorldId == 23 && target.packets.empty(),
                       "empty group clears the previous generation");
+    });
+
+const GameTestRegistration SUBWORLD_RETIREMENT(
+    "UniverseConnections", "SubworldRetirementFencesMailboxAndIdReuse", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"([
+    {"op":"add","path":"/universeScriptContexts","value":{"subWorldFence":["/subworld_universe.lua"]}},
+    {"op":"add","path":"/subWorldScriptContexts","value":{"subWorldFence":["/subworld_mailbox.lua"]}}
+  ])"), File::relative_to(overlay, "client.config.patch")));
+        ASSERT_TRUE(File::write_file(String(R"(
+    function init()
+      message.setHandler("subworldDeferredReply", subWorldFence.deferReply)
+    end
+    function onClientSubWorldRejectPacket()
+      subWorldFence.interceptRejection()
+    end
+    function subWorldRejected(id)
+      subWorldFence.recordRejection(id)
+    end
+    function uninit()
+      subWorldFence.testShutdownAdmission()
+    end
+  )"), File::relative_to(overlay, "subworld_universe.lua")));
+        ASSERT_TRUE(File::write_file(String(R"(
+    function init()
+      local generation = root.getConfiguration("subWorldTestGeneration") + 1
+      root.setConfiguration("subWorldTestGeneration", generation)
+      message.setHandler("subworldObserve", function(_, _, tag)
+        return {generation, tag}
+      end)
+      message.setHandler("subworldDeferred", function()
+        local pending = universe.sendOwnUniverseMessage("subworldDeferredReply")
+        root.setConfiguration("subWorldTestDeferredDispatched", true)
+        return pending
+      end)
+    end
+  )"), File::relative_to(overlay, "subworld_mailbox.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto config = (*root)->configuration();
+        ASSERT_TRUE(config);
+        ASSERT_TRUE((*config)->set("disallowClientSubWorlds", true));
+        ASSERT_TRUE((*config)->set("subWorldTestGeneration", 0));
+        ASSERT_TRUE((*config)->set("subWorldTestDeferredDispatched", false));
+
+        bool cancelAtRejection = true;
+        bool staleRejectionSeen = false;
+        bool rejectedDuringShutdown = false;
+        WorldId ship;
+        List<ClientSubWorldId> reportedRejections;
+        auto deferredReply = RpcPromise<Json>::make_pair();
+        auto universe = TestUniverse::create(**root, Vec2U(100, 100));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& client = *(*universe)->client();
+        ASSERT_TRUE(client.client_context()->net_compatibility_rules().supports_sub_world_retirement());
+        auto uuid = client.main_player()->uuid();
+        ASSERT_TRUE(uuid);
+        ship = ClientShipWorldId(*uuid);
+        auto id = client.create_sub_world();
+        ASSERT_TRUE(id) << id.error().what();
+        LuaCallbacks callbacks;
+        ASSERT_TRUE(callbacks.register_callback("interceptRejection",
+            [&]() -> std::expected<void, StarException> {
+                if (!std::exchange(cancelAtRejection, false))
+                    return {};
+                staleRejectionSeen = true;
+                return client.destroy_sub_world_on_world(ship);
+            }));
+        ASSERT_TRUE(callbacks.register_callback("recordRejection", [&](ClientSubWorldId rejected) {
+            reportedRejections.push_back(rejected);
+        }));
+        ASSERT_TRUE(callbacks.register_callback("deferReply", [&] {
+            return deferredReply.first;
+        }));
+        ASSERT_TRUE(callbacks.register_callback("testShutdownAdmission",
+            [&]() -> std::expected<void, StarException> {
+                auto message = client.send_sub_world_on_world_message(ship, "subworldObserve");
+                if (!message)
+                    return std::unexpected(std::move(message.error()));
+                auto failed = message->failed();
+                if (!failed)
+                    return std::unexpected(std::move(failed.error()));
+                rejectedDuringShutdown = *failed && !client.create_sub_world() &&
+                                         !client.sub_world_exists_on_world(ship);
+                return {};
+            }));
+        ASSERT_TRUE(client.set_lua_callbacks("subWorldFence", callbacks));
+        ASSERT_TRUE(client.start_lua_scripts());
+        auto script = client.script_context("subWorldFence");
+        ASSERT_TRUE(script && script->context()) << "load the isolated universe script";
+        auto hook = script->context()->get<LuaFunction>("onClientSubWorldRejectPacket");
+        ASSERT_TRUE(hook) << hook.error().what();
+
+        auto waitUntil = [&](auto&& condition) {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!condition()) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    return false;
+                auto updated = (*universe)->update();
+                if (!updated) {
+                    ADD_FAILURE() << updated.error().what();
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto isFinished = [](RpcPromise<Json> const& promise) {
+            auto status = promise.finished();
+            EXPECT_TRUE(status);
+            return status && *status;
+        };
+
+        ASSERT_TRUE(client.set_sub_world_world(*id, ship));
+        auto old = client.send_sub_world_on_world_message(ship, "subworldObserve", {"discard"});
+        ASSERT_TRUE(old);
+        EXPECT_FALSE(isFinished(*old));
+        EXPECT_TRUE(client.sub_world_exists_on_world(ship));
+        // The real server rejected the request. The Lua packet interceptor
+        // retires it before native dispatch of that same ID-only rejection.
+        ASSERT_TRUE(waitUntil([&] { return staleRejectionSeen || isFinished(*old); }))
+            << "the server never rejected the disallowed subworld";
+        ASSERT_TRUE(staleRejectionSeen) << "the packet interceptor did not retire the assignment";
+        EXPECT_EQ(old->status(), RpcPromiseStatus::Failed);
+        EXPECT_FALSE(client.sub_world_exists_on_world(ship));
+        EXPECT_TRUE(reportedRejections.empty());
+        EXPECT_FALSE(client.set_sub_world_world(*id, ship))
+            << "the old rejection cannot release a slot awaiting the detach acknowledgment";
+
+        ASSERT_TRUE(waitUntil([&] { return bool(client.set_sub_world_world(*id, ship)); }));
+        auto denied = client.send_sub_world_on_world_message(ship, "subworldObserve", {"denied"});
+        ASSERT_TRUE(denied);
+        ASSERT_TRUE(waitUntil([&] { return !reportedRejections.empty(); }));
+        EXPECT_EQ(reportedRejections, (List<ClientSubWorldId>{*id}));
+        EXPECT_EQ(denied->status(), RpcPromiseStatus::Failed);
+        EXPECT_FALSE(client.sub_world_exists_on_world(ship));
+
+        ASSERT_TRUE((*config)->set("disallowClientSubWorlds", false));
+        ASSERT_TRUE(client.set_sub_world_world(*id, ship));
+        auto first = client.send_sub_world_on_world_message(ship, "subworldObserve", {"first"});
+        ASSERT_TRUE(first);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*first); }));
+        EXPECT_EQ(first->result(), Json(JsonArray{1, "first"}));
+
+        auto deferred = client.send_sub_world_on_world_message(ship, "subworldDeferred");
+        ASSERT_TRUE(deferred);
+        ASSERT_TRUE(waitUntil([&] {
+            return (*config)->get("subWorldTestDeferredDispatched") == Json(true);
+        })) << "the ready worker never dispatched the deferred message";
+        EXPECT_FALSE(isFinished(*deferred));
+        ASSERT_TRUE(client.destroy_sub_world_on_world(ship));
+        EXPECT_EQ(deferred->status(), RpcPromiseStatus::Cancelled);
+        EXPECT_FALSE(client.sub_world_exists_on_world(ship));
+        EXPECT_FALSE(client.set_sub_world_world(*id, ship));
+
+        ASSERT_TRUE(waitUntil([&] { return bool(client.set_sub_world_world(*id, ship)); }));
+        auto second = client.send_sub_world_on_world_message(ship, "subworldObserve", {"second"});
+        ASSERT_TRUE(second);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*second); }));
+        EXPECT_EQ(second->result(), Json(JsonArray{2, "second"}));
+
+        ASSERT_TRUE(client.destroy_sub_world_on_world(ship));
+        auto replacement = client.get_sub_world_on_world(ship);
+        ASSERT_TRUE(replacement);
+        EXPECT_NE(*replacement, *id);
+        auto disconnected =
+            client.send_sub_world_on_world_message(ship, "subworldObserve", {"disconnect"});
+        ASSERT_TRUE(disconnected);
+        ASSERT_TRUE((*universe)->close());
+        EXPECT_EQ(disconnected->status(), RpcPromiseStatus::Failed);
+        EXPECT_TRUE(rejectedDuringShutdown);
     });
 
 const GameTestRegistration

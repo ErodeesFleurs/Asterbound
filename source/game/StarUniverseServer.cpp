@@ -2076,79 +2076,124 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
         }
     }
 
-    for (auto const& clientId : pendingSubWorlds_.keys()) {
-        auto pending = pendingSubWorlds_.get(clientId);
-        if (!pending)
-            return std::unexpected(std::move(pending.error()));
-        auto& pendingSubWorlds = pending->get();
-        auto clientContext = clients_.value(clientId);
-        if (!clientContext)
-            continue;
+    auto relockAfterWorld = [&] {
+        // Do not contend for the main lock while pinning the client registry:
+        // a disconnect can already hold mainLock_ and await its exclusive lock.
+        clientsLocker.unlock();
+        lock_with_diagnostics(locker);
+        clientsLocker.lock();
+    };
+    auto changes = std::exchange(subWorldChanges_, {});
+    for (auto&& [clientId, change] : changes) {
+        for (auto&& [id, world] : change.requests) {
+            auto const& client = change.client;
+            if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                break;
+            if (auto pending = pendingSubWorlds_.find_ref(clientId))
+                pending->get().remove(id);
 
-        for (auto const& swid : pendingSubWorlds.keys()) {
-            auto worldEntry = pendingSubWorlds.get(swid);
-            if (!worldEntry)
-                return std::unexpected(std::move(worldEntry.error()));
-            auto const& worldId = worldEntry->get();
-            auto created = trigger_world_creation_(worldId);
-            if (!created)
-                return std::unexpected(std::move(created.error()));
-            if (*created) {
-                auto name = Star::print_world_id(worldId);
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                if (auto logged =
-                        root_.logger().info("UniverseServer: Sending player {} subworld {} to {}",
-                                            clientId, swid, *name);
+            // A canceled pending add and a detached active world both reach
+            // this fence. remove_client shares the world worker lock with its
+            // outbound publisher; no old producer can send after it returns.
+            auto detached = [&]() -> std::expected<void, StarException> {
+                List<std::shared_ptr<Packet>> finalPackets;
+                if (auto currentWorld = client->sub_world(id)) {
+                    locker.unlock();
+                    auto removed =
+                        currentWorld->remove_client(main_to_sub_world_connection_id(clientId));
+                    if (removed) {
+                        client->clear_sub_world(id);
+                        finalPackets = std::move(*removed);
+                    }
+                    relockAfterWorld();
+                    if (!removed)
+                        return std::unexpected(std::move(removed.error()));
+                    if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                        return {};
+                }
+                if (!world)
+                    finalPackets.push_back(std::make_shared<ClientSubWorldReject>(id));
+                else if (std::holds_alternative<std::monostate>(*world) &&
+                         client->net_rules().supports_sub_world_retirement())
+                    finalPackets.push_back(std::make_shared<ClientSubWorldPackets>(
+                        id, List<std::shared_ptr<Packet>>{
+                                std::make_shared<WorldStopPacket>(String(SUB_WORLD_RETIREMENT_ACK))}));
+                if (finalPackets.empty())
+                    return {};
+                return connectionServer_->send_packets(clientId, std::move(finalPackets));
+            }();
+            if (!detached) {
+                if (clients_.value(clientId) == client && !disconnectingClients_.contains(clientId))
+                    pendingDisconnections_[clientId] = "Client subworld detach failed";
+                if (auto logged = root_.logger().error_exception(
+                        "UniverseServer: Client subworld detach failed",
+                        ExceptionDiagnostic(detached.error()));
                     !logged)
                     return std::unexpected(std::move(logged.error()));
-                if (auto toWorld = **created) {
-                    locker.unlock();
-                    auto clientAdded =
-                        toWorld->add_client(main_to_sub_world_connection_id(clientId),
-                                            SpawnTarget(), !clientContext->remote_address(),
-                                            clientContext->can_become_admin(),
-                                            clientContext->net_rules(), swid);
-                    lock_with_diagnostics(locker);
-                    if (!clientAdded)
-                        return std::unexpected(std::move(clientAdded.error()));
-                    if (*clientAdded) {
-                        clientContext->set_sub_world(swid, toWorld);
-                    } else {
-                        if (auto logged =
-                                root_.logger().info("UniverseServer: Player {} subworld {} failed",
-                                                    clientId, swid);
-                            !logged)
-                            return std::unexpected(std::move(logged.error()));
-                        if (auto sent =
-                                connectionServer_
-                                    ->send_packets(clientId,
-                                                   {std::make_shared<ClientSubWorldReject>(swid)});
-                            !sent)
-                            return std::unexpected(std::move(sent.error()));
-                    }
-                } else {
-                    if (auto logged =
-                            root_.logger().info("UniverseServer: Player {} subworld {} failed, "
-                                                "invalid world '{}' or world failed to load",
-                                                clientId, swid, *name);
-                        !logged)
-                        return std::unexpected(std::move(logged.error()));
-                    if (auto sent =
-                            connectionServer_->send_packets(clientId,
-                                                            {std::make_shared<ClientSubWorldReject>(
-                                                                swid)});
-                        !sent)
-                        return std::unexpected(std::move(sent.error()));
-                }
-                pendingSubWorlds.remove(swid);
-            } else {
-                // If the world is not created yet, wait for it to create.
+                break;
             }
+            if (world && !std::holds_alternative<std::monostate>(*world) &&
+                clients_.value(clientId) == client && !disconnectingClients_.contains(clientId))
+                pendingSubWorlds_[clientId][id] = std::move(*world);
         }
-        if (pendingSubWorlds.empty()) {
+    }
+
+    for (auto clientId : pendingSubWorlds_.keys()) {
+        auto client = clients_.value(clientId);
+        if (!client || disconnectingClients_.contains(clientId)) {
             pendingSubWorlds_.remove(clientId);
+            continue;
         }
+        for (auto id : pendingSubWorlds_[clientId].keys()) {
+            if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                break;
+            auto& pending = pendingSubWorlds_[clientId];
+            auto world = pending.get(id);
+            if (!world)
+                return std::unexpected(std::move(world.error()));
+            auto created = trigger_world_creation_(world->get());
+            if (!created)
+                return std::unexpected(std::move(created.error()));
+            if (!*created)
+                continue;
+            auto name = Star::print_world_id(world->get());
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            if (auto logged = root_.logger().info("UniverseServer: Sending player {} subworld {} to {}",
+                                                  clientId, id, *name);
+                !logged)
+                return std::unexpected(std::move(logged.error()));
+
+            if (auto toWorld = **created) {
+                locker.unlock();
+                auto added = toWorld->add_client(main_to_sub_world_connection_id(clientId),
+                                                 SpawnTarget(), !client->remote_address(),
+                                                 client->can_become_admin(), client->net_rules(), id);
+                if (added && *added)
+                    client->set_sub_world(id, toWorld);
+                relockAfterWorld();
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+                if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                    break;
+                if (*added) {
+                    pendingSubWorlds_[clientId].remove(id);
+                    continue;
+                }
+            }
+            if (auto logged = root_.logger().info("UniverseServer: Player {} subworld {} failed "
+                                                  "to enter world '{}'",
+                                                  clientId, id, *name);
+                !logged)
+                return std::unexpected(std::move(logged.error()));
+            if (auto sent = connectionServer_->send_packets(
+                    clientId, {std::make_shared<ClientSubWorldReject>(id)});
+                !sent)
+                return std::unexpected(std::move(sent.error()));
+            pendingSubWorlds_[clientId].remove(id);
+        }
+        if (auto pending = pendingSubWorlds_.find_ref(clientId); pending && pending->get().empty())
+            pendingSubWorlds_.remove(clientId);
     }
     return {};
 }
@@ -3807,16 +3852,10 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                 clientsLocker.unlock();
                 locker.unlock();
             } else if (auto cwtRequest = as<ClientSubWorldRequest>(packet)) {
-                if (auto currentWorld = clientContext->sub_world(cwtRequest->subWorldId)) {
-                    auto removed =
-                        currentWorld->remove_client(main_to_sub_world_connection_id(clientId));
-                    if (!removed)
-                        return std::unexpected(std::move(removed.error()));
-                    if (auto sent = connectionServer_->send_packets(clientId, std::move(*removed));
-                        !sent)
-                        return std::unexpected(std::move(sent.error()));
-                    clientContext->clear_sub_world(cwtRequest->subWorldId);
-                }
+                if (clientContext->net_rules().version() < 16 ||
+                    cwtRequest->subWorldId == MAIN_CLIENT_WORLD_ID)
+                    continue;
+                std::optional<WorldId> requested = cwtRequest->worldId;
                 if (!std::holds_alternative<std::monostate>(cwtRequest->worldId)) {
                     auto configuration = root_.configuration();
                     if (!configuration)
@@ -3865,22 +3904,20 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                                                     clientId, cwtRequest->subWorldId, *name);
                             !logged)
                             return std::unexpected(std::move(logged.error()));
-                        if (auto sent = connectionServer_
-                                            ->send_packets(clientId,
-                                                           {std::make_shared<ClientSubWorldReject>(
-                                                               cwtRequest->subWorldId)});
-                            !sent)
-                            return std::unexpected(std::move(sent.error()));
-                    } else {
-                        pendingSubWorlds_[clientId][cwtRequest->subWorldId] = cwtRequest->worldId;
-                    }
-                } else {
-                    if (pendingSubWorlds_.contains(clientId)) {
-                        if (pendingSubWorlds_[clientId].contains(cwtRequest->subWorldId)) {
-                            pendingSubWorlds_[clientId].remove(cwtRequest->subWorldId);
-                        }
+                        requested.reset();
                     }
                 }
+                std::unique_lock locker(mainLock_, std::defer_lock);
+                lock_with_diagnostics(locker);
+                clientsLocker.lock();
+                if (clients_.value(clientId) == clientContext &&
+                    !disconnectingClients_.contains(clientId)) {
+                    auto& change = subWorldChanges_[clientId];
+                    change.client = clientContext;
+                    change.requests[cwtRequest->subWorldId] = std::move(requested);
+                }
+                clientsLocker.unlock();
+                locker.unlock();
             } else if (auto cwtPackets = as<ClientSubWorldPackets>(packet)) {
                 if (auto currentWorld = clientContext->sub_world(cwtPackets->subWorldId))
                     currentWorld->push_incoming_packets(main_to_sub_world_connection_id(clientId),
@@ -4091,7 +4128,8 @@ UniverseServer::accept_connection_(UniverseConnection connection,
                 return std::unexpected(std::move(modeName.error()));
             response->info = JsonObject{{"compression", modeName->get()},
                                         {"openProtocolVersion", OPEN_PROTOCOL_VERSION},
-                                        {STATUS_EFFECT_NAMES_CAPABILITY, true}};
+                                        {STATUS_EFFECT_NAMES_CAPABILITY, true},
+                                        {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
         }
         if (auto pushed = connection.push_single(response); !pushed)
             return std::unexpected(std::move(pushed.error()));
@@ -4281,6 +4319,10 @@ UniverseServer::accept_connection_(UniverseConnection connection,
             if (!capability)
                 return std::unexpected(std::move(capability.error()));
             rules = rules.with_status_effect_names(*capability);
+            auto retirement = connect->info.get_bool(SUB_WORLD_RETIREMENT_CAPABILITY, false);
+            if (!retirement)
+                return std::unexpected(std::move(retirement.error()));
+            rules = rules.with_sub_world_retirement(*retirement);
         }
         socket->get().set_net_rules(rules);
         if (auto logged = root_.logger().log(LogLevel::Info, connectionLog.utf8()); !logged)
@@ -4701,6 +4743,8 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
         return false;
     };
     if (disconnectingClients_.add(clientId)) {
+        subWorldChanges_.remove(clientId);
+        pendingSubWorlds_.remove(clientId);
         for (auto&& script : scriptContexts_)
             record(recover_lua_script_error(script.second->invoke("doDisconnection", clientId)));
         teamManager_->player_disconnected(client->player_uuid());

@@ -26,7 +26,6 @@ struct Packet;
 enum class PacketType : std::uint8_t;
 
 struct PacketStats {
-    HashMap<PacketType, float> packetBytesPerSecond;
     float bytesPerSecond;
     PacketType worstPacketType;
     std::size_t worstPacketSize;

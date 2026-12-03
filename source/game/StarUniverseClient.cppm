@@ -300,6 +300,12 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     handle_packets_(List<std::shared_ptr<Packet>> const& packets);
     [[nodiscard]] std::expected<void, StarException>
+    retire_sub_world_(ClientSubWorldId id, bool serverFinished = false);
+    [[nodiscard]] std::expected<void, StarException> handle_sub_world_reject_(ClientSubWorldId id);
+    [[nodiscard]] std::expected<void, StarException>
+    route_sub_world_packets_(ClientSubWorldId id, std::span<std::shared_ptr<Packet> const> packets);
+    void stop_sub_world_admission_();
+    [[nodiscard]] std::expected<void, StarException>
     persist_context_updates_(ClientContext& clientContext);
     [[nodiscard]] std::expected<void, StarException> reset_();
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
@@ -307,6 +313,8 @@ private:
     [[nodiscard]] std::expected<Json, StarException>
     character_state_(std::shared_ptr<Player> const& player, bool loaded,
                      bool includeIdentity = false) const;
+    Json character_state_(std::shared_ptr<Player> const& player, Uuid const& id, bool loaded,
+                          bool includeIdentity) const;
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
     add_character_(Uuid const& uuid);
     struct CharacterCreation {
@@ -371,8 +379,6 @@ private:
     std::shared_ptr<ClientContext> unsavedContext_;
     std::shared_ptr<TeamClient> teamClient_;
 
-    std::shared_ptr<QuestManager> questManager_;
-
     WarpAction pendingWarp_;
     GameTimer warpDelay_;
     std::optional<GameTimer> warpCinemaCancelTimer_;
@@ -393,9 +399,22 @@ private:
 
     StringMap<std::shared_ptr<UniverseClient::ScriptComponent>> scriptContexts_;
 
+    enum class SubWorldPhase {
+        Reserved,
+        Pending,
+        Started, // The worker opens its mailbox only after applying WorldStart.
+        Closing,
+        AwaitingRetirementAck,
+        LegacyAwaitingStart,
+        LegacyAwaitingStop
+    };
+    struct SubWorldSlot {
+        SubWorldPhase phase = SubWorldPhase::Reserved;
+        std::shared_ptr<WorldClientThread> thread;
+    };
     BiMap<ClientSubWorldId, WorldId> subWorlds_;
-    IdMap<ClientSubWorldId, std::shared_ptr<WorldClientThread>> subWorldThreads_ =
-        decltype(subWorldThreads_)::with_range<MIN_CLIENT_SUB_WORLD_ID, MAX_CLIENT_SUB_WORLD_ID>();
+    IdMap<ClientSubWorldId, SubWorldSlot> subWorldSlots_ =
+        decltype(subWorldSlots_)::with_range<MIN_CLIENT_SUB_WORLD_ID, MAX_CLIENT_SUB_WORLD_ID>();
 
     ReloadPlayerCallback playerReloadPreCallback_;
     ReloadPlayerCallback playerReloadCallback_;

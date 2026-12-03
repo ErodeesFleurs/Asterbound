@@ -1261,6 +1261,21 @@ coverage includes `AssetsTest.OggCloneIndependentCursorsAndLifetime` at nonzero/
 decompression positions and `MainMixerTest.*` for initially muted/live settings.
 The latter permits one LSB after perceptual conversion and int16 quantization.
 
+### Universe client sessions
+
+`CelestialLua.MainWorldWorkerUsesConnectedStarMap` queries a cold region
+through the primary world's worker callback table, then waits for the live
+connection to deliver it. A headless world constructed *after* the handshake
+does not exercise capture of the primary world's celestial database.
+
+Compare roster enumeration with the same ordered saves and active players;
+include the full Lua-visible rows, not just their count. For world packet
+dispatch, preserve packet order, hooks and WorldStart/WorldStop generations.
+For network diagnostics use a populated TCP or P2P statistics window, not a
+local socket: only compare matching totals and worst-packet measurements.
+Keep setup outside the timings and distinguish per-query costs from whole
+client update time.
+
 ### Compression contracts and comparison
 
 `star.compression` exposes span-based `compress`, `decompress` and

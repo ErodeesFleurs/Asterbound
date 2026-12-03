@@ -20,6 +20,7 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.lua;
+import star.lua_game_converters;
 import star.lua_root;
 import star.map;
 import star.net_compatibility;
@@ -31,6 +32,7 @@ import star.player_storage;
 import star.player_universe_map;
 import star.player_types;
 import star.root;
+import star.rpc_promise;
 import star.server_client_context;
 import star.set;
 import star.string;
@@ -46,6 +48,7 @@ import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.warping;
+import star.world_client;
 import star.world_server;
 import star.world_server_thread;
 import star.world_storage;
@@ -267,6 +270,240 @@ const GameTestRegistration
         fixture.check(player->universe_map()->is_mapped(second) == true,
                       "reselecting the first server restores its saved partition");
         player->set_client_context({});
+    });
+
+const GameTestRegistration RELOAD_PREFLIGHT(
+    "CharacterSession", "LegacyReloadVetoAndPreparationFailureDoNotReviveDetachedPlayer",
+    [](GameTest& fixture) {
+        auto universe = TestUniverse::create(fixture.root(), {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        auto client = (*universe)->client();
+        auto player = client->main_player();
+        auto system = client->system_world_client();
+        ASSERT_TRUE(system);
+        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!player->in_world() || player->is_teleporting() ||
+               system->current_system().is_null()) {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+            auto tick = (*universe)->update();
+            ASSERT_TRUE(tick) << tick.error().what();
+        }
+        auto world = client->world_client();
+        auto context = client->client_context();
+        auto const originalId = context->player_uuid();
+        auto const targetId = Uuid(fixture.root().random());
+        auto const originalEntity = player->entity_id();
+        auto original = player->disk_store();
+        ASSERT_TRUE(original) << original.error().what();
+        auto incoming = original->set("uuid", targetId.hex());
+        ASSERT_TRUE(incoming) << incoming.error().what();
+
+        // Use the live system rather than replacing its object baseline while
+        // the server can still send deltas for that baseline during disconnect.
+        auto const location = system->current_system();
+        auto map = player->universe_map();
+        ASSERT_EQ(map->is_mapped(location), true);
+        auto unmapped = PlayerUniverseMap::create(JsonObject{});
+        ASSERT_TRUE(unmapped) << unmapped.error().what();
+        unmapped->set_server_uuid(context->server_uuid());
+        *map = std::move(*unmapped);
+
+        auto cleanCallbacks = make_scope_exit([&] {
+            client->player_reload_pre_callback() = {};
+            client->player_reload_callback() = {};
+        });
+        unsigned preCalls = 0, postCalls = 0;
+        auto const veto = StarException("UI vetoed character reload");
+        client->player_reload_pre_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            ++preCalls;
+            return std::unexpected(veto);
+        };
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            ++postCalls;
+            return {};
+        };
+        // Observe queueing rather than the remaining entity set: the legacy
+        // transient indicator could already have been removed on return.
+        auto vetoed = client->reload_player(*incoming, targetId, true, true);
+        ASSERT_FALSE(vetoed);
+        EXPECT_EQ(vetoed.error().what(), veto.what());
+        EXPECT_EQ(preCalls, 1u);
+        EXPECT_EQ(postCalls, 0u);
+        EXPECT_EQ(world->entity(originalEntity), player);
+        EXPECT_TRUE(world->get_outgoing_packets().empty());
+        EXPECT_EQ(map->is_mapped(location), false);
+
+        auto detached = world->remove_entity(originalEntity, false);
+        ASSERT_TRUE(detached) << detached.error().what();
+        ASSERT_FALSE(player->in_world());
+        auto detachedVeto = client->reload_player(*incoming, targetId, true, true);
+        ASSERT_FALSE(detachedVeto);
+        EXPECT_EQ(detachedVeto.error().what(), veto.what());
+        EXPECT_EQ(preCalls, 2u);
+        EXPECT_EQ(postCalls, 0u);
+        EXPECT_FALSE(player->in_world());
+        EXPECT_EQ(map->is_mapped(location), false);
+
+        // Reject the movement splice after validation, before Player::disk_load
+        // can replace any state. No snapshot restore or re-entry is needed.
+        auto changedInput = *incoming;
+        auto humanoid = player->humanoid();
+        client->player_reload_pre_callback() = [&](bool) -> std::expected<void, StarException> {
+            changedInput = Json(false);
+            return {};
+        };
+        auto failedPreparation = client->reload_player(changedInput, targetId, true, true);
+        EXPECT_FALSE(failedPreparation);
+        EXPECT_EQ(player->uuid(), originalId);
+        EXPECT_EQ(player->humanoid(), humanoid);
+        EXPECT_FALSE(player->in_world());
+        EXPECT_EQ(map->is_mapped(location), false);
+        EXPECT_EQ(postCalls, 1u);
+
+        // A valid splice followed by a partial disk_load must restore, attach
+        // the same instance with an allocated ID, then synchronize and bind UI.
+        auto broken = incoming->set("codexes", false);
+        ASSERT_TRUE(broken) << broken.error().what();
+        client->player_reload_pre_callback() = {};
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            EXPECT_EQ(client->main_player(), player);
+            EXPECT_EQ(player->uuid(), originalId);
+            EXPECT_TRUE(player->in_world());
+            EXPECT_EQ(world->entity(player->entity_id()), player);
+            EXPECT_EQ(map->is_mapped(location), true);
+            ++postCalls;
+            return {};
+        };
+        EXPECT_FALSE(client->reload_player(*broken, targetId, true));
+        EXPECT_EQ(postCalls, 2u);
+
+        auto const allocatedEntity = player->entity_id();
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            EXPECT_EQ(client->main_player(), player);
+            EXPECT_EQ(player->uuid(), targetId);
+            EXPECT_EQ(player->entity_id(), allocatedEntity);
+            EXPECT_EQ(world->entity(allocatedEntity), player);
+            ++postCalls;
+            return {};
+        };
+        auto reloaded = client->reload_player(*incoming, targetId, true);
+        EXPECT_EQ(reloaded, true);
+        EXPECT_EQ(postCalls, 3u);
+
+        // Return to the login identity while the live world and save owner are
+        // still available. Leave all detach and recreate packets queued in order.
+        client->player_reload_callback() = {};
+        auto restored = client->reload_player(*original, originalId, true);
+        ASSERT_TRUE(restored) << restored.error().what();
+        ASSERT_TRUE(*restored);
+        EXPECT_EQ(player->uuid(), originalId);
+    });
+
+const GameTestRegistration REMOTE_DEFERRED_REPLIES(
+    "UniverseMessages", "RemoteDeferredRepliesPreserveNullAndFailure", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"add","path":"/universeScriptContexts","value":{"probe":["/reply.lua"]}}])"),
+            File::relative_to(overlay, "client.config.patch")));
+        ASSERT_TRUE(File::write_file(
+            String(R"(function init()
+                message.setHandler("deferred", function(_, _, index) return probe.reply(index) end)
+            end)"),
+            File::relative_to(overlay, "reply.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        std::array replies{RpcPromise<Json>::make_pair(), RpcPromise<Json>::make_pair()};
+        std::array<bool, 2> received{};
+        auto universe = TestUniverse::create(**root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto const& client = (*universe)->client();
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("reply", [&](unsigned index) {
+            received.at(index) = true;
+            return replies.at(index).first;
+        }));
+        ASSERT_TRUE(client->set_lua_callbacks("probe", host));
+        ASSERT_TRUE(client->start_lua_scripts());
+        auto request = [&](int index) {
+            return (*universe)->server()->send_universe_message(
+                client->client_context()->connection_id(), "deferred", {Json(index)});
+        };
+        auto first = request(0);
+        auto second = request(1);
+        ASSERT_TRUE(first && second);
+        auto until = [&](auto ready) {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!ready() && std::chrono::steady_clock::now() < deadline) {
+                if (auto updated = (*universe)->update(); !updated)
+                    return fixture.check(false, updated.error().what());
+            }
+            return ready();
+        };
+        ASSERT_TRUE(until([&] { return received[0] && received[1]; }));
+        ASSERT_EQ(first->finished(), false);
+        ASSERT_EQ(second->finished(), false);
+        ASSERT_TRUE(replies[1].second.fail("declined"));
+        ASSERT_TRUE(until([&] { return second->finished() == true; }));
+        EXPECT_EQ(first->finished(), false);
+        auto failure = second->error();
+        ASSERT_TRUE(failure);
+        EXPECT_EQ(*failure, std::optional<String>("declined"));
+        ASSERT_TRUE(replies[0].second.fulfill(Json()));
+        ASSERT_TRUE(until([&] { return first->finished() == true; }));
+        auto success = first->result();
+        ASSERT_TRUE(success);
+        EXPECT_EQ(*success, std::optional<Json>(Json()));
+    });
+
+const GameTestRegistration MAIN_WORLD_CELESTIAL_CALLBACKS(
+    "CelestialLua", "MainWorldWorkerUsesConnectedStarMap", [](GameTest& fixture) {
+        auto universe = TestUniverse::create(fixture.root(), {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto callbacks = (*universe)->world_client()->lua_thread_callbacks();
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        auto celestial = callbacks->get("celestial");
+        ASSERT_TRUE(celestial);
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        ASSERT_TRUE(context->set_callbacks("celestial", celestial->get()));
+
+        auto loaded = [&] {
+            return context->eval<bool>(
+                "return celestial.scanRegionFullyLoaded({321001,-123001,321002,-123000})");
+        };
+        ASSERT_EQ(loaded(), false);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            ASSERT_TRUE((*universe)->update());
+            auto ready = loaded();
+            ASSERT_TRUE(ready) << ready.error().what();
+            if (*ready)
+                return;
+        }
+        FAIL() << "The connected session did not fulfill its main world's celestial request";
     });
 
 const GameTestRegistration SYSTEM_ENUMERATION(

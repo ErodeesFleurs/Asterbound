@@ -46,6 +46,8 @@ public:
     std::size_t player_count() const;
     // Returns nothing if index is out of bounds.
     std::optional<Uuid> player_uuid_at(std::size_t index) const;
+    // Capture the ordered UUIDs and their immutable save data under one lock.
+    [[nodiscard]] std::vector<std::pair<Uuid, Json>> ordered_player_data() const;
     // Returns nothing if name doesn't match a player.
     [[nodiscard]] std::expected<std::optional<Uuid>, StarException>
     player_uuid_by_name(String const& name, std::optional<Uuid> except = {}) const;

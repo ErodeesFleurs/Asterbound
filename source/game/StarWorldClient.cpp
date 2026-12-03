@@ -2051,6 +2051,16 @@ void WorldClient::set_collision_debug(bool collisionDebug) {
 }
 
 namespace {
+std::expected<void, StarException> load_packet_database(Root& root, auto load, auto& database) {
+    if (!database) {
+        auto loaded = (root.*load)();
+        if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+        database = std::move(*loaded);
+    }
+    return {};
+}
+
 std::expected<void, StarException>
 apply_net_tile(ClientTileSectorArray& tiles, ClientTile& tile, Vec2I const& position,
                NetTile const& netTile, MaterialDatabase const& materials,
@@ -2121,7 +2131,8 @@ apply_net_tile(ClientTileSectorArray& tiles, ClientTile& tile, Vec2I const& posi
 
 std::expected<void, StarException>
 apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& packet,
-                     MaterialDatabase const& materials, HashMap<Vec2I, PredictedTile>& predictions) {
+                     Root& root, std::shared_ptr<MaterialDatabase const>& materials,
+                     HashMap<Vec2I, PredictedTile>& predictions) {
     auto const width = packet.array.extent(0);
     auto const height = packet.array.extent(1);
     int const worldWidth = static_cast<int>(tiles.size()[0]);
@@ -2134,6 +2145,8 @@ apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& 
     int const yMax = static_cast<int>(std::min(worldHeight, inputY + std::int64_t(height)));
     if (yMin >= yMax)
         return {};
+    if (auto loaded = load_packet_database(root, &Root::material_database, materials); !loaded)
+        return loaded;
 
     int x = positive_mod(packet.min[0], worldWidth);
     auto prepare = [&](RectI const& coverage) {
@@ -2197,7 +2210,7 @@ apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& 
                 for (int y = firstY; y < endY; ++y) {
                     auto& tile = block(localX + dx, y - baseY);
                     auto const& netTile = packet.array(inputX + dx, y - inputY);
-                    auto result = apply_net_tile(tiles, tile, {x + dx, y}, netTile, materials,
+                    auto result = apply_net_tile(tiles, tile, {x + dx, y}, netTile, *materials,
                                                  predictions, false);
                     if (!result)
                         return result;
@@ -2214,16 +2227,10 @@ apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& 
 }  // namespace
 
 std::expected<void, StarException>
-WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packets) {
+WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> packets) {
     auto& root = this->root();
-    auto result90 = root.material_database();
-    if (!result90)
-        return std::unexpected(std::move(result90.error()));
-    auto materialDatabase = (std::move(*result90));
-    auto result91 = root.item_database();
-    if (!result91)
-        return std::unexpected(std::move(result91.error()));
-    auto itemDatabase = (std::move(*result91));
+    std::shared_ptr<MaterialDatabase const> materialDatabase;
+    std::shared_ptr<ItemDatabase const> itemDatabase;
     std::shared_ptr<EntityFactory const> entityFactory;
 
     for (auto const& packet : packets) {
@@ -2378,13 +2385,17 @@ WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packet
                 return std::unexpected(std::move(result112.error()));
             centralStructure_ = (std::move(*result112));
         } else if (auto tileArrayUpdate = as<TileArrayUpdatePacket>(packet)) {
-            auto result = apply_net_tile_array(*tileArray_, *tileArrayUpdate, *materialDatabase,
+            auto result = apply_net_tile_array(*tileArray_, *tileArrayUpdate, root, materialDatabase,
                                                predictedTiles_);
             if (!result)
                 return result;
         } else if (auto tileUpdate = as<TileUpdatePacket>(packet)) {
             auto const position = geometry_.xwrap(tileUpdate->position);
             if (auto tile = tileArray_->modify_tile(position)) {
+                if (auto loaded = load_packet_database(root, &Root::material_database,
+                                                       materialDatabase);
+                    !loaded)
+                    return loaded;
                 auto result = apply_net_tile(*tileArray_, tile->get(), position, tileUpdate->tile,
                                              *materialDatabase, predictedTiles_, true);
                 if (!result)
@@ -2449,21 +2460,29 @@ WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packet
 
                 if (request && (*request)->owner) {
                     auto const& batch = **request;
-                    auto refund = batch.refund;
-                    if (!refund) {
-                        if (auto material = std::get_if<PlaceMaterial>(&modification.second)) {
-                            auto drop = materialDatabase->material_item_drop(material->material);
+                    ItemDescriptor inferredRefund;
+                    if (!batch.refund) {
+                        auto const material = std::get_if<PlaceMaterial>(&modification.second);
+                        auto const mod = std::get_if<PlaceMod>(&modification.second);
+                        if (material || mod) {
+                            if (auto loaded = load_packet_database(root, &Root::material_database,
+                                                                   materialDatabase);
+                                !loaded)
+                                return loaded;
+                            auto drop = material
+                                            ? materialDatabase->material_item_drop(material->material)
+                                            : materialDatabase->mod_item_drop(mod->mod);
                             if (!drop)
                                 return std::unexpected(std::move(drop.error()));
-                            refund = std::move(*drop);
-                        } else if (auto mod = std::get_if<PlaceMod>(&modification.second)) {
-                            auto drop = materialDatabase->mod_item_drop(mod->mod);
-                            if (!drop)
-                                return std::unexpected(std::move(drop.error()));
-                            refund = std::move(*drop);
+                            inferredRefund = std::move(*drop);
                         }
                     }
+                    auto const& refund = batch.refund ? batch.refund : inferredRefund;
                     if (refund) {
+                        if (auto loaded = load_packet_database(root, &Root::item_database,
+                                                               itemDatabase);
+                            !loaded)
+                            return loaded;
                         auto item = itemDatabase->item(refund);
                         if (!item)
                             return std::unexpected(std::move(item.error()));
@@ -2488,6 +2507,9 @@ WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packet
             if (headless_) {
                 // TODO: call something on world script
             } else {
+                if (auto loaded = load_packet_database(root, &Root::item_database, itemDatabase);
+                    !loaded)
+                    return loaded;
                 auto result122 = itemDatabase->item(giveItem->item);
                 if (!result122)
                     return std::unexpected(std::move(result122.error()));

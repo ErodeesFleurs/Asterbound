@@ -127,21 +127,15 @@ public:
 
     [[nodiscard]]
     std::expected<void, StarException> start();
-    // Signals the WorldClientThread to stop and then joins it.
+    void request_stop();
     [[nodiscard]]
-    std::expected<void, StarException> stop();
+    std::expected<void, StarException> close();
     void set_pause(std::shared_ptr<const std::atomic<bool>> pause);
 
-    // A world failure has been logged and stopped the client thread.
-    bool error_occurred();
-    bool should_expire();
+    // Whether the owning universe should retire this assignment.
+    bool should_retire() const;
 
-    // Clients that have caused an error with incoming packets are removed from
-    // the world and no further packets are handled from them.  They are still
-    // added to this WorldClientThread, and must be removed and the final
-    // outgoing packets should be sent to them.
-
-    void push_incoming_packets(List<std::shared_ptr<Packet>> packets);
+    void push_incoming_packets(std::span<std::shared_ptr<Packet> const> packets);
     List<std::shared_ptr<Packet>> pull_outgoing_packets();
 
     // Executes an action under the world lock; returns its failure to the caller.
@@ -152,15 +146,15 @@ public:
     // also in a thread safe context.
     void set_update_action(WorldClientAction updateAction);
 
-    //
-    void pass_message(Message&& message);
     [[nodiscard]]
-    std::expected<void, StarException> clear_messages();
+    std::expected<void, StarException> pass_message(Message&& message);
 protected:
     [[nodiscard]]
     std::expected<void, StarException> run() override;
 private:
     WorldClientThread(ClientSubWorldId subWorldId, std::shared_ptr<WorldClient> worldClient);
+    [[nodiscard]]
+    std::expected<void, StarException> clear_messages_();
     [[nodiscard]]
     std::expected<void, StarException> update_();
     [[nodiscard]]
@@ -181,8 +175,8 @@ private:
 
     std::stop_source stopSource_;
     std::shared_ptr<const std::atomic<bool>> pause_;
-    mutable std::atomic<bool> errorOccurred_;
-    mutable std::atomic<bool> shouldExpire_;
+    std::atomic<bool> shouldRetire_ = false;
+    bool closed_ = false;
 };
 
 }  // namespace Star

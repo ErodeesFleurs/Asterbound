@@ -1,4 +1,5 @@
 import std;
+import star.algorithm;
 import star.byte_array;
 import star.celestial_coordinate;
 import star.client_context;
@@ -9,6 +10,7 @@ import star.data_stream_extra;
 import star.format;
 import star.file;
 import star.game_test;
+import star.game_types;
 import star.json;
 import star.json_rpc;
 import star.list;
@@ -29,7 +31,9 @@ import star.vector;
 import star.string;
 import star.uuid;
 import star.warping;
+import star.world_client;
 import star.world_storage;
+import star.world_template;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -509,6 +513,58 @@ const GameTestRegistration SYSTEM_SHIP_DISPATCH(
         auto stale = client.handle_incoming_packet(hit);
         ASSERT_FALSE(stale);
         EXPECT_TRUE(std::string_view(stale.error().what()).contains(remote.hex().utf8()));
+    });
+
+const GameTestRegistration WORLD_PACKET_DATABASES(
+    "WorldClientTest", "PacketDependenciesAreLoadedOnlyWhenNeeded", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String("{}"),
+                                     File::relative_to(overlay, "packet-test-broken.material")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logFile.reset();
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseClient::create(**root, {}, {},
+                                               File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto world = WorldClient::create(**root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto worldTemplate = WorldTemplate::create(**root, Vec2U{32, 32});
+        ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
+        auto templateData = (*worldTemplate)->store();
+        ASSERT_TRUE(templateData) << templateData.error().what();
+
+        auto start = std::make_shared<WorldStartPacket>();
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->respawnInWorld = false;
+        start->templateData = std::move(*templateData);
+        auto unloadedTile = std::make_shared<TileUpdatePacket>();
+        unloadedTile->position = {1, 1};
+        auto started = (*world)->handle_incoming_packets(
+            {start, std::make_shared<TileArrayUpdatePacket>(), unloadedTile});
+        ASSERT_TRUE(started) << started.error().what();
+        ASSERT_TRUE((*world)->in_world());
+
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {1, 1};
+        ASSERT_TRUE(patch->array.set_size({1, 1}));
+        auto setProperty = [](int value) {
+            return std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"packet-order", value}});
+        };
+        std::array<std::shared_ptr<Packet>, 3> const packets{setProperty(1), patch, setProperty(2)};
+        auto received = (*world)->handle_incoming_packets(std::span{packets});
+        ASSERT_FALSE(received);
+        EXPECT_TRUE(std::string_view(received.error().what()).contains("packet-test-broken.material"));
+        EXPECT_EQ((*world)->get_property("packet-order"), Json(1));
     });
 
 }  // namespace

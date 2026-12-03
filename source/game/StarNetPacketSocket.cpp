@@ -127,8 +127,6 @@ void PacketStatCollector::calculate_() {
                 stats_.worstPacketType = pair.first;
                 stats_.worstPacketSize = pair.second;
             }
-
-            stats_.packetBytesPerSecond[pair.first] = std::round(pair.second / elapsedTime.count());
         }
         stats_.bytesPerSecond = std::round(static_cast<float>(totalBytes_) / elapsedTime.count());
         totalBytes_ = 0;

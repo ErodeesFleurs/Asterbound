@@ -1174,6 +1174,10 @@ struct ClientCustomWorldCreate
     Json templateData;
 };
 
+// A stop with this reason, alone in a subworld group, fences an explicit
+// detach. Only peers that negotiate subworld retirement use it.
+inline constexpr std::string_view SUB_WORLD_RETIREMENT_ACK = "asterbound:subworld-retired";
+
 // wrapper packet for client world threads
 struct ClientSubWorldPackets
     : TypedPacket<ClientSubWorldPackets, PacketType::ClientSubWorldPackets> {
@@ -1350,6 +1354,7 @@ using ::Star::UpdateWorldTemplatePacket;
 using ::Star::ClientCustomWorldRequest;
 using ::Star::ClientCustomWorldResponse;
 using ::Star::ClientCustomWorldCreate;
+using ::Star::SUB_WORLD_RETIREMENT_ACK;
 using ::Star::ClientSubWorldPackets;
 using ::Star::ClientSubWorldRequest;
 using ::Star::ClientSubWorldReject;

@@ -4137,7 +4137,9 @@ std::expected<void, StarException> WorldServer::queue_update_packets_(
         }
     }
 
-    auto netRules = clientInfo->clientState->net_compatibility_rules();
+    // Retirement is negotiated at the universe layer; it does not change entity bytes.
+    auto netRules =
+        clientInfo->clientState->net_compatibility_rules().with_sub_world_retirement(false);
     for (auto const& monitoredEntity : monitoredEntities) {
         EntityId entityId = monitoredEntity->entity_id();
         auto owner = connection_for_entity(entityId);

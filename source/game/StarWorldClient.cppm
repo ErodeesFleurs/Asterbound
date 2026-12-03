@@ -410,7 +410,11 @@ public:
     void set_collision_debug(bool collisionDebug);
 
     [[nodiscard]] std::expected<void, StarException>
-    handle_incoming_packets(List<std::shared_ptr<Packet>> const& packets);
+    handle_incoming_packets(std::span<std::shared_ptr<Packet> const> packets);
+    [[nodiscard]] std::expected<void, StarException>
+    handle_incoming_packets(std::initializer_list<std::shared_ptr<Packet>> packets) {
+        return handle_incoming_packets(std::span<std::shared_ptr<Packet> const>(packets));
+    }
     List<std::shared_ptr<Packet>> get_outgoing_packets();
 
     // Set the rendering window for this client.

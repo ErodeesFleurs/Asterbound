@@ -547,6 +547,13 @@ private:
         WarpAttempt attempt = WarpAttempt::Requested;
     };
     HashMap<ConnectionId, PendingPlayerWarp> pendingPlayerWarps_;
+    struct ClientSubWorldChange {
+        std::shared_ptr<ServerClientContext> client;
+        HashMap<ClientSubWorldId, std::optional<WorldId>> requests;
+    };
+    // Network threads only stage changes. The universe thread owns detach,
+    // pending creation, and the retirement acknowledgment.
+    HashMap<ConnectionId, ClientSubWorldChange> subWorldChanges_;
     HashMap<ConnectionId, HashMap<ClientSubWorldId, WorldId>> pendingSubWorlds_;
     HashMap<ConnectionId, std::pair<std::tuple<Vec3I, SystemLocation, Json>, std::optional<double>>>
         queuedFlights_;

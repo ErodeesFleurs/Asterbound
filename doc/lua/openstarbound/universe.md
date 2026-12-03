@@ -213,7 +213,8 @@ The following callbacks are only available on the client main thread.
 
 #### `bool` universe.subWorldActive(`String` worldId)
 
-Returns if a subworld is currently active or requested on the given world.
+Returns true while the given world is requested or active. A true result does
+not mean its scripts are ready to receive messages.
 
 ---
 
@@ -239,8 +240,10 @@ If a subworld is active on the given world, unloads it.
 
 #### `RpcPromise<Json>` universe.sendSubWorldMessage(`String` worldId, `String` messageName, [`Json` args ...])
 
-Loads the given world as a subworld if it is not loaded.
-If it is loaded, sends a message to the subworld on the given world.
+Requests the given world if necessary. A message queued during loading waits
+for that assignment's world scripts. If the assignment is rejected or retired
+before delivery, the promise fails; the message is not forwarded to the next
+world loaded on the same connection.
 
 ---
 

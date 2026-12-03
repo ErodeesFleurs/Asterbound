@@ -322,6 +322,16 @@ std::optional<Uuid> PlayerStorage::player_uuid_at(std::size_t index) const {
     return {};
 }
 
+std::vector<std::pair<Uuid, Json>> PlayerStorage::ordered_player_data() const {
+    std::unique_lock locker(mutex_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    std::vector<std::pair<Uuid, Json>> result;
+    result.reserve(savedPlayers_.size());
+    for (auto const& [uuid, entry] : savedPlayers_)
+        result.emplace_back(uuid, entry->data);
+    return result;
+}
+
 std::expected<std::optional<Uuid>, StarException>
 PlayerStorage::player_uuid_by_name(String const& name, std::optional<Uuid> except) const {
     auto normalized = normalize_search_name(name);

@@ -17,6 +17,7 @@ import star.item_descriptor;
 import star.item_drop;
 import star.json;
 import star.liquids_database;
+import star.logging;
 import star.lua;
 import star.lua_root;
 import star.material_database;
@@ -467,6 +468,95 @@ const GameTestRegistration ADD_CONTROL_REMOVE(
         EXPECT_EQ(saved_marker(universe, *alternateUuid), String("alternate edit"));
     });
 
+const GameTestRegistration ORDERED_CHARACTER_ROSTER(
+    "CharacterSession", "RosterKeepsStorageOrderAndAppendsTemporariesMainFirst",
+    [](GameTest& fixture) {
+        CharacterSession session;
+        auto started = session.start(fixture.root());
+        ASSERT_TRUE(started) << started.error().what();
+        auto& universe = *session.universe;
+        auto client = universe.client();
+        auto original = client->main_player();
+        auto const originalId = client->client_context()->player_uuid();
+        auto liveId = save_character(*client, "saved before joining");
+        ASSERT_TRUE(liveId) << liveId.error().what();
+        auto offlineId = save_character(*client, "offline save");
+        ASSERT_TRUE(offlineId) << offlineId.error().what();
+        auto added = run_request(universe, Operation::Add, *liveId);
+        ASSERT_TRUE(added) << added.error().what();
+        auto live = secondary(*client, *liveId);
+        ASSERT_TRUE(live);
+
+        auto identity = original->identity().to_json();
+        ASSERT_TRUE(identity) << identity.error().what();
+        auto createTemporary = [&]() -> std::expected<Uuid, StarException> {
+            auto requested = client->request_create_character(*identity, {}, StringMap<String>{});
+            auto settled = update_until(universe, "a temporary roster member",
+                                        [&] { return requested.finished(); });
+            if (!settled)
+                return std::unexpected(std::move(settled.error()));
+            return completed(requested)
+                .and_then([](Json const& state) { return state.get_string("uuid"); })
+                .and_then([](String const& hex) { return Uuid::from_hex(hex.utf8()); });
+        };
+        auto firstTemporaryId = createTemporary();
+        ASSERT_TRUE(firstTemporaryId) << firstTemporaryId.error().what();
+        auto secondTemporaryId = createTemporary();
+        ASSERT_TRUE(secondTemporaryId) << secondTemporaryId.error().what();
+        auto controlled = run_request(universe, Operation::Control, *secondTemporaryId);
+        ASSERT_TRUE(controlled) << controlled.error().what();
+        auto firstTemporary = secondary(*client, *firstTemporaryId);
+        auto secondTemporary = client->main_player();
+        ASSERT_TRUE(firstTemporary);
+        ASSERT_EQ(secondTemporary->uuid(), *secondTemporaryId);
+        ASSERT_TRUE(original->set_name("live original"));
+        ASSERT_TRUE(live->set_name("live secondary"));
+        ASSERT_TRUE(firstTemporary->set_name("first temporary"));
+        ASSERT_TRUE(secondTemporary->set_name("second temporary"));
+        auto storage = client->player_storage();
+        ASSERT_TRUE(storage->move_to_front(*liveId));
+        ASSERT_TRUE(storage->move_to_front(*offlineId));
+
+        auto roster = client->characters();
+        ASSERT_TRUE(roster) << roster.error().what();
+        ASSERT_EQ(roster->size(), 5u);
+        auto expectRow = [&](std::size_t index, Uuid const& id, String const& name,
+                             std::optional<EntityId> entityId, bool temporary, bool focused) {
+            auto const& row = (*roster)[index];
+            EXPECT_EQ(row.get_string("uuid"), id.hex());
+            EXPECT_EQ(row.get_string("name"), name);
+            EXPECT_EQ(row.get_string("species"), original->species());
+            EXPECT_EQ(row.get_bool("loaded"), entityId.has_value());
+            EXPECT_EQ(row.get_bool("inWorld"), entityId.has_value());
+            EXPECT_EQ(row.get_bool("temporary"), temporary);
+            EXPECT_EQ(row.get_bool("controlled"), focused);
+            if (entityId)
+                EXPECT_EQ(row.get_int("entityId"), *entityId);
+            else
+                EXPECT_FALSE(row.get("entityId"));
+        };
+        expectRow(0, *offlineId, "offline save", {}, false, false);
+        expectRow(1, *liveId, "live secondary", live->entity_id(), false, false);
+        expectRow(2, originalId, "live original", original->entity_id(), false, false);
+        expectRow(3, *secondTemporaryId, "second temporary", secondTemporary->entity_id(), true,
+                  true);
+        expectRow(4, *firstTemporaryId, "first temporary", firstTemporary->entity_id(), true,
+                  false);
+
+        // A partial disk load can leave a malformed UUID on a live instance.
+        // The roster must report the lookup error, not fall back to a saved row.
+        auto restoreId = make_scope_exit([&] {
+            EXPECT_FALSE(live->disk_load(JsonObject{{"uuid", liveId->hex()}}));
+            EXPECT_EQ(live->uuid(), *liveId);
+        });
+        ASSERT_FALSE(live->disk_load(JsonObject{{"uuid", "not-a-uuid"}}));
+        auto invalidId = live->uuid();
+        ASSERT_FALSE(invalidId);
+        auto invalidRoster = client->characters();
+        ASSERT_FALSE(invalidRoster);
+        EXPECT_EQ(invalidRoster.error().what(), invalidId.error().what());
+    });
+
 const GameTestRegistration REPLACE_CURRENT(
     "CharacterSession", "ReplaceRetainsTheOtherLiveCharacter", [](GameTest& fixture) {
         CharacterSession session;
@@ -511,8 +601,35 @@ const GameTestRegistration REPLACE_CURRENT(
 
 const GameTestRegistration REPLACE_SAVE_FAILURE(
     "CharacterSession", "ReplaceSaveFailureKeepsFocusAndAllowsRetry", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanupAssets = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"add","path":"/genericScriptContexts/teardownProbe","value":"/teardownProbe.lua"}])"),
+            File::relative_to(overlay, "player.config.patch")));
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+function uninit()
+  if not player.getProperty("characterSessionTeardownProbe") then return end
+  local previous = player.getProperty("characterSessionMarker")
+  player.setProperty("characterSessionMarker",
+    previous == "first teardown" and "second teardown" or "first teardown")
+  sb.logInfo("character session teardown save probe")
+end
+)LUA"),
+                                     File::relative_to(overlay, "teardownProbe.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = "character-session.config";
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(settings);
+        ASSERT_TRUE(root) << root.error().what();
         CharacterSession session;
-        auto started = session.start(fixture.root());
+        auto started = session.start(**root);
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
@@ -521,10 +638,12 @@ const GameTestRegistration REPLACE_SAVE_FAILURE(
         auto originalEntity = original->entity_id();
         auto candidate = save_character(*client, "Character session retry candidate");
         ASSERT_TRUE(candidate) << candidate.error().what();
+        auto const stage = File::relative_to(
+            File::relative_to(universe.storage_directory(), "player"),
+            originalUuid.hex() + ".player.new");
 
         {
-            auto directory = File::relative_to(universe.storage_directory(), "player");
-            auto stage = File::relative_to(directory, originalUuid.hex() + ".player.new");
+            auto const originalEpoch = original->presentation_epoch();
             bool collisionCreated = false;
             auto cleanup = make_scope_exit([&] {
                 client->player_reload_pre_callback() = {};
@@ -552,6 +671,52 @@ const GameTestRegistration REPLACE_SAVE_FAILURE(
             EXPECT_EQ(client->main_player(), original);
             EXPECT_EQ(universe.world_client()->client_state().player_id(), originalEntity);
             EXPECT_EQ(universe.world_client()->entity(originalEntity), original);
+            EXPECT_EQ(original->presentation_epoch(), originalEpoch);
+            EXPECT_FALSE(secondary(*client, *candidate));
+        }
+
+        {
+            // The real uninit hook changes the snapshot and occupies the staging file only
+            // after the post-UI save. Reject the final write, not the earlier preflight.
+            class TeardownCollision final : public LogSink {
+            public:
+                explicit TeardownCollision(String path)
+                    : path_(std::move(path)) {
+                    set_level(LogLevel::Info);
+                }
+                std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                    if (std::this_thread::get_id() != clientThread_ || created ||
+                        !message.contains("character session teardown save probe"))
+                        return {};
+                    auto written = File::write_file(String("owned teardown collision"), path_);
+                    created = bool(written);
+                    return written;
+                }
+                bool created = false;
+
+            private:
+                String path_;
+                std::thread::id clientThread_ = std::this_thread::get_id();
+            };
+            auto sink = std::make_shared<TeardownCollision>(stage);
+            (*root)->logger().add_sink(sink);
+            auto cleanup = make_scope_exit([&] {
+                (*root)->logger().remove_sink(sink);
+                if (sink->created)
+                    EXPECT_TRUE(File::remove(stage));
+            });
+            original->set_generic_property("characterSessionTeardownProbe", true);
+            auto const originalEpoch = original->presentation_epoch();
+            auto failed = run_request(universe, Operation::Replace, *candidate);
+            EXPECT_FALSE(failed);
+            ASSERT_TRUE(sink->created);
+            EXPECT_EQ(File::read_file_string(stage), String("owned teardown collision"));
+            EXPECT_EQ(saved_marker(universe, originalUuid), String("edit at cutover"));
+            EXPECT_EQ(original->get_generic_property("characterSessionMarker"), "first teardown");
+            EXPECT_GT(original->presentation_epoch(), originalEpoch);
+            EXPECT_EQ(client->main_player(), original);
+            EXPECT_EQ(universe.world_client()->client_state().player_id(), originalEntity);
+            EXPECT_EQ(universe.world_client()->entity(originalEntity), original);
             EXPECT_FALSE(secondary(*client, *candidate));
         }
 
@@ -559,7 +724,7 @@ const GameTestRegistration REPLACE_SAVE_FAILURE(
         ASSERT_TRUE(retried) << retried.error().what();
         EXPECT_EQ(client->main_player()->uuid(), *candidate);
         EXPECT_FALSE(original->in_world());
-        EXPECT_EQ(saved_marker(universe, originalUuid), String("edit at cutover"));
+        EXPECT_EQ(saved_marker(universe, originalUuid), String("second teardown"));
     });
 
 const GameTestRegistration RECONNECT_SAVE_FAILURE(
