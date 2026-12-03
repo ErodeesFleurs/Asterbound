@@ -2,11 +2,16 @@ import std;
 import star.algorithm;
 import star.asset_path;
 import star.assets;
+import star.buffer;
+import star.casting;
 import star.collision_block;
+import star.drawable;
 import star.file;
 import star.format;
 import star.game_test;
 import star.game_types;
+import star.image;
+import star.item;
 import star.image_metadata_database;
 import star.item_database;
 import star.json;
@@ -21,8 +26,10 @@ import star.material_types;
 import star.particle_database;
 import star.rect;
 import star.root;
+import star.static_random;
 import star.string;
 import star.tile_damage;
+import star.tile_drawer;
 import star.unicode;
 import star.vector;
 
@@ -351,6 +358,178 @@ const GameTestRegistration PROFILE_BOUNDS(
 JsonObject material_fixture(std::int64_t id, String name = "fixture") {
     return {{"materialId", id}, {"materialName", std::move(name)}, {"category", "fixture"}};
 }
+
+const GameTestRegistration MATERIAL_PREVIEW(
+    "MaterialTypesTest", "GeneratedPreviewKeepsAtlasSeedAndRetries", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto put = [&](String const& name, String const& contents) {
+            return File::write_file(contents, File::relative_to(overlay, name));
+        };
+        ASSERT_TRUE(put("preview.template", R"json({
+          "representativePiece":"tile", "texture":"/previewatlas.png", "variants":4,
+          "pieces":{
+            "tile":{"texturePosition":[0,0],"textureSize":[4,4],"variantStride":[4,0]},
+            "edge":{"texturePosition":[0,4],"textureSize":[4,4],"variantStride":[4,0]}
+          },
+          "rules":{
+            "self":{"entries":[{"type":"EqualsSelf","matchHue":true}]},
+            "space":{"entries":[{"type":"Connects","inverse":true}]}
+          },
+          "matches":[["main",[
+            {"requiredLayer":"foreground","matchAllPoints":[
+              [[0,0],"self"],[[-2,0],"space"],[[1,0],"space"],[[0,2],"space"]
+            ],"pieces":[["tile",[0,0]]],"subMatches":[{"pieces":[["edge",[8,0]]]}]}
+          ]]]
+        })json"));
+        Buffer atlas;
+        ASSERT_TRUE(Image::filled({16, 8}, {13, 17, 19, 255})
+                        .write_png(fixture.root().logger(), atlas));
+        ASSERT_TRUE(File::write_file(atlas.take_data(),
+                                     File::relative_to(overlay, "previewatlas.png")));
+
+        auto stockMaterials = fixture.root().material_database();
+        ASSERT_TRUE(stockMaterials) << stockMaterials.error().what();
+        struct PreviewCase {
+            MaterialId id;
+            std::string_view collision;
+            TileDrawer::TerrainLayer layer;
+        };
+        using enum TileDrawer::TerrainLayer;
+        constexpr std::array CASES{PreviewCase{64000, "block", Foreground},
+                                   PreviewCase{64001, "platform", Midground}};
+        for (auto const& test : CASES) {
+            ASSERT_FALSE((*stockMaterials)->is_valid_material_id(test.id));
+            auto name = Star::format("asterboundpreview{}", test.id);
+            auto material = material_fixture(test.id, name);
+            material["collisionKind"] = String(test.collision);
+            material["renderTemplate"] = "/preview.template";
+            material["renderParameters"] = JsonObject{};
+            auto text = Json(std::move(material)).repr();
+            ASSERT_TRUE(text) << text.error().what();
+            ASSERT_TRUE(put(name + ".material", *text));
+        }
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logDirectory.reset();
+        settings.logFile.reset();
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto drawer = TileDrawer::create(**root);
+        ASSERT_TRUE(drawer) << drawer.error().what();
+        auto missingDrawer = TileDrawer::create(fixture.root());
+        ASSERT_TRUE(missingDrawer) << missingDrawer.error().what();
+        auto metadata = (*root)->image_metadata_database();
+        ASSERT_TRUE(metadata) << metadata.error().what();
+        auto items = fixture.root().item_database();
+        ASSERT_TRUE(items) << items.error().what();
+        auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
+        ASSERT_TRUE(dirt) << dirt.error().what();
+
+        constexpr Vec2I FIRST_POSITION{-39, 17};
+        for (auto const& test : CASES) {
+            auto config = dirt->config.set("materialId", test.id);
+            ASSERT_TRUE(config) << config.error().what();
+            auto item = MaterialItem::create(**root, *config, dirt->directory,
+                                              JsonObject{{"materialHueShift", 90}});
+            ASSERT_TRUE(item) << item.error().what();
+
+            // Cold item cache with a real drawer, authored match graph and atlas.
+            auto first = (*item)->generated_preview(std::ref(**drawer), FIRST_POSITION);
+            ASSERT_TRUE(first) << first.error().what();
+            auto const& drawables = first->get();
+            ASSERT_EQ(drawables.size(), 2);
+            auto crop_x = [&](Vec2I const& seed) {
+                return (static_random_u32(seed[0], seed[1], static_cast<int>(test.layer), "main") %
+                        4) *
+                       4;
+            };
+            auto hue = material_hue_to_degrees((*item)->material_hue_shift());
+            auto image_path = [&](Vec2I const& seed, int cropY) {
+                auto cropX = crop_x(seed);
+                return Star::format("/previewatlas.png?crop={};{};{};{}?hueshift={}", cropX, cropY,
+                                    cropX + 4, cropY + 4, hue);
+            };
+            for (std::size_t i = 0; i != drawables.size(); ++i) {
+                auto const& drawable = drawables[i];
+                ASSERT_TRUE(drawable.is_image());
+                auto cropY = i == 0 ? 4 : 0;
+                EXPECT_EQ(AssetPath::join(drawable.image_part().image),
+                          image_path(FIRST_POSITION, cropY));
+            }
+            auto bounds = Drawable::bound_box_all(**metadata, drawables, true);
+            ASSERT_TRUE(bounds) << bounds.error().what();
+            ASSERT_FALSE(bounds->is_empty());
+            EXPECT_EQ(bounds->center(), Vec2F());
+            EXPECT_EQ(drawables[1].position - drawables[0].position, Vec2F(1, 0));
+            auto expected = drawables;
+
+            auto icons = (*item)->icon_drawables();
+            ASSERT_TRUE(icons) << icons.error().what();
+            auto fallback = (*item)->generated_preview(std::nullopt);
+            ASSERT_TRUE(fallback) << fallback.error().what();
+            EXPECT_EQ(fallback->get(), *icons);
+            for (int attempt = 0; attempt != 2; ++attempt) {
+                auto failed = (*item)->generated_preview(std::ref(**missingDrawer), FIRST_POSITION);
+                ASSERT_FALSE(failed);
+                EXPECT_TRUE(failed.error().is<MaterialException>());
+            }
+            auto retained = (*item)->generated_preview(std::nullopt, FIRST_POSITION);
+            ASSERT_TRUE(retained) << retained.error().what();
+            EXPECT_EQ(retained->get(), *icons);
+            auto retried = (*item)->generated_preview(std::ref(**drawer), FIRST_POSITION);
+            ASSERT_TRUE(retried) << retried.error().what();
+            EXPECT_EQ(retried->get(), expected);
+
+            // Keep the equivalence/retry path above independent of the cache-key
+            // regression: both the tooltip and the drop can be the first caller.
+            constexpr Vec2I TOOLTIP_POSITION{};
+            constexpr std::array DROP_POSITIONS{FIRST_POSITION, Vec2I{-40, 17}, Vec2I{-41, 17},
+                                                 Vec2I{-42, 17}, Vec2I{-43, 17}};
+            auto drop = std::ranges::find_if(DROP_POSITIONS, [&](Vec2I const& seed) {
+                return crop_x(seed) != crop_x(TOOLTIP_POSITION);
+            });
+            ASSERT_NE(drop, DROP_POSITIONS.end());
+            auto check_variant = [&](List<Drawable> const& preview, Vec2I const& seed) {
+                ASSERT_EQ(preview.size(), 2);
+                ASSERT_TRUE(preview.front().is_image());
+                EXPECT_EQ(AssetPath::join(preview.front().image_part().image), image_path(seed, 4));
+            };
+            auto droppedFirst = (*item)->generated_preview(std::ref(**drawer), *drop);
+            ASSERT_TRUE(droppedFirst) << droppedFirst.error().what();
+            check_variant(droppedFirst->get(), *drop);
+            auto clonedItem = (*item)->clone();
+            ASSERT_TRUE(clonedItem) << clonedItem.error().what();
+            auto clone = as_ref<MaterialItem>(**clonedItem);
+            ASSERT_TRUE(clone);
+            auto cloneTooltip = clone->get().preview(std::ref(**drawer));
+            ASSERT_TRUE(cloneTooltip) << cloneTooltip.error().what();
+            check_variant(*cloneTooltip, TOOLTIP_POSITION);
+            auto cloneDrop = clone->get().generated_preview(std::ref(**drawer), *drop);
+            ASSERT_TRUE(cloneDrop) << cloneDrop.error().what();
+            check_variant(cloneDrop->get(), *drop);
+
+            auto tooltipAfterDrop = (*item)->preview(std::ref(**drawer));
+            ASSERT_TRUE(tooltipAfterDrop) << tooltipAfterDrop.error().what();
+            check_variant(*tooltipAfterDrop, TOOLTIP_POSITION);
+            auto tooltipFirst = MaterialItem::create(**root, *config, dirt->directory,
+                                                      JsonObject{{"materialHueShift", 90}});
+            ASSERT_TRUE(tooltipFirst) << tooltipFirst.error().what();
+            auto tooltip = (*tooltipFirst)->preview(std::ref(**drawer));
+            ASSERT_TRUE(tooltip) << tooltip.error().what();
+            check_variant(*tooltip, TOOLTIP_POSITION);
+            auto dropAfterTooltip = (*tooltipFirst)->generated_preview(std::ref(**drawer), *drop);
+            ASSERT_TRUE(dropAfterTooltip) << dropAfterTooltip.error().what();
+            check_variant(dropAfterTooltip->get(), *drop);
+        }
+    });
 
 JsonObject mod_fixture(std::int64_t id, String name = "fixture") {
     return {{"modId", id}, {"modName", std::move(name)}};

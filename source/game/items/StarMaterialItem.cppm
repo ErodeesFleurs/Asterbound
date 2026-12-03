@@ -143,8 +143,6 @@ import star.parallax;
 import star.weather_types;
 import star.cellular_light_array;
 import star.cellular_lighting;
-import star.world_render_data;
-import star.material_render_profile;
 import star.animated_part_set;
 import star.networked_animator;
 import star.humanoid;
@@ -237,6 +235,8 @@ public:
 
     [[nodiscard]]
     std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
+
+    // A successful cache miss invalidates the previously returned borrow.
     [[nodiscard]]
     std::expected<std::reference_wrapper<List<Drawable> const>, StarException>
     generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
@@ -276,8 +276,12 @@ private:
     mutable float lastTileAreaRadiusCache_ = 0.0f;
     mutable List<Vec2I> tileAreasCache_;
 
-    mutable std::optional<List<Drawable>> generatedPreviewCache_;
-    mutable bool generatedPreviewUsesTileDrawer_ = false;
+    struct GeneratedPreview {
+        // A seed position is only meaningful when drawing a material, not its icon.
+        std::optional<Vec2I> position;
+        List<Drawable> drawables;
+    };
+    mutable std::optional<GeneratedPreview> generatedPreviewCache_;
 };
 
 }  // namespace Star
@@ -961,73 +965,38 @@ MaterialId MaterialItem::material_id() const {
 std::expected<std::reference_wrapper<List<Drawable> const>, StarException>
 MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                                 Vec2I position) const {
-    if (!generatedPreviewCache_ || generatedPreviewUsesTileDrawer_ != tileDrawer.has_value()) {
+    auto const previewPosition = tileDrawer ? std::optional(position) : std::nullopt;
+    if (!generatedPreviewCache_ || generatedPreviewCache_->position != previewPosition) {
         if (tileDrawer) {
-            auto locker = tileDrawer->get().lock_render_data();
-            WorldRenderData& renderData = tileDrawer->get().render_data();
-            renderData.geometry = WorldGeometry(3, 3);
-            auto resized = renderData.tiles.set_size({3, 3});
-            if (!resized)
-                return std::unexpected(std::move(resized.error()));
-            renderData.tiles.fill(TileDrawer::DEFAULT_RENDER_TILE);
-            renderData.tileMinPosition = {0, 0};
-            auto tile = renderData.tiles.at({1, 1});
-            if (!tile)
-                return std::unexpected(std::move(tile.error()));
-            tile->get().foreground = material_;
-            tile->get().foregroundHueShift = materialHueShift_;
-            tile->get().foregroundColorVariant = 0;
-
-            List<Drawable> drawables;
-            TileDrawer::Drawables tileDrawables;
             auto database = root().material_database();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto collision = (*database)->material_collision_kind(material_);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
-            bool isBlock = BLOCK_COLLISION_SET.contains(*collision);
-            TileDrawer::TerrainLayer layer = isBlock ? TileDrawer::TerrainLayer::Foreground
-                                                     : TileDrawer::TerrainLayer::Midground;
-            for (int x = 0; x != 3; ++x) {
-                for (int y = 0; y != 3; ++y) {
-                    auto produced =
-                        tileDrawer->get().produce_terrain_drawables(tileDrawables, layer, {x, y},
-                                                                    renderData, 1.0f / TILE_PIXELS,
-                                                                    position - Vec2I(1, 1));
-                    if (!produced)
-                        return std::unexpected(std::move(produced.error()));
-                }
-            }
-
-            locker.unlock();
-            for (auto& index : tileDrawables.keys()) {
-                auto taken = tileDrawables.extract_value(index);
-                if (!taken)
-                    return std::unexpected(std::move(taken.error()));
-                drawables.append_range(std::move(*taken));
-            }
+            bool const isBlock = BLOCK_COLLISION_SET.contains(*collision);
+            auto drawables =
+                tileDrawer->get().material_preview(material_, materialHueShift_, isBlock, position);
+            if (!drawables)
+                return std::unexpected(std::move(drawables.error()));
             auto metadata = root().image_metadata_database();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
-            auto boundBox = Drawable::bound_box_all(**metadata, drawables, true);
+            auto boundBox = Drawable::bound_box_all(**metadata, *drawables, true);
             if (!boundBox)
                 return std::unexpected(std::move(boundBox.error()));
-            if (!boundBox->is_empty()) {
-                for (auto& drawable : drawables)
-                    drawable.translate(-boundBox->center());
-            }
+            if (!boundBox->is_empty())
+                Drawable::translate_all(*drawables, -boundBox->center());
 
-            generatedPreviewCache_.emplace(std::move(drawables));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*drawables));
         } else {
             auto icons = icon_drawables();
             if (!icons)
                 return std::unexpected(std::move(icons.error()));
-            generatedPreviewCache_.emplace(std::move(*icons));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*icons));
         }
-        generatedPreviewUsesTileDrawer_ = tileDrawer.has_value();
     }
-    return std::cref(*generatedPreviewCache_);
+    return std::cref(generatedPreviewCache_->drawables);
 }
 
 std::expected<void, StarException> MaterialItem::update_properties_from_player_(Player& player) {

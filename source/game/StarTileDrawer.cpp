@@ -10,10 +10,10 @@ import star.game_types;
 import star.json;
 import star.json_extra;
 import star.liquid_types;
+import star.list;
 import star.material_database;
 import star.material_render_profile;
 import star.material_types;
-import star.math_common;
 import star.rect;
 import star.root;
 import star.static_random;
@@ -83,132 +83,11 @@ std::expected<void, StarException> TileDrawer::initialize_tile_drawer() {
     return {};
 }
 
-std::expected<bool, StarException>
-TileDrawer::produce_terrain_drawables(Drawables& drawables, TerrainLayer terrainLayer,
-                                      Vec2I const& pos, WorldRenderData const& renderData,
-                                      float scale, Vec2I variantOffset,
-                                      std::optional<TerrainLayer> variantLayer) {
-    auto materialDatabaseResult = root_.material_database();
-    if (!materialDatabaseResult)
-        return std::unexpected(std::move(materialDatabaseResult.error()));
-    auto const& materialDatabase = **materialDatabaseResult;
-    auto imageMetadataResult = root_.image_metadata_database();
-    if (!imageMetadataResult)
-        return std::unexpected(std::move(imageMetadataResult.error()));
-    auto const& imageMetadata = *imageMetadataResult;
-
-    RenderTile const& tile = get_render_tile_(renderData, pos);
-    bool const isBackground = terrainLayer == TerrainLayer::Background;
-    auto material = isBackground ? tile.background : tile.foreground;
-
-    // render non-block colliding things in the midground
-    auto collision = materialDatabase.material_collision_kind(material);
-    if (!collision)
-        return std::unexpected(std::move(collision.error()));
-    bool const isBlock = BLOCK_COLLISION_SET.contains(*collision);
-    if ((isBlock && terrainLayer == TerrainLayer::Midground) ||
-        (!isBlock && terrainLayer == TerrainLayer::Foreground))
-        return false;
-
-    auto layer = isBackground ? TileLayer::Background : TileLayer::Foreground;
-    auto materialHue = isBackground ? tile.backgroundHueShift : tile.foregroundHueShift;
-    auto colorVariant = isBackground ? tile.backgroundColorVariant : tile.foregroundColorVariant;
-    auto mod = isBackground ? tile.backgroundMod : tile.foregroundMod;
-    auto modHue = isBackground ? tile.backgroundModHueShift : tile.foregroundModHueShift;
-    auto damageLevel =
-        byte_to_float(isBackground ? tile.backgroundDamageLevel : tile.foregroundDamageLevel);
-    auto damageType = isBackground ? tile.backgroundDamageType : tile.foregroundDamageType;
-    auto color = Color::rgba(isBackground ? backgroundLayerColor_ : foregroundLayerColor_);
-
-    bool occlude = false;
-    MaterialPieceResultList pieces;
-    auto addPieces = [&](MaterialRenderProfile const& profile,
-                         bool isMod) -> std::expected<void, StarException> {
-        pieces.clear();
-        auto matched = determine_matching_pieces(pieces, std::ref(occlude), materialDatabase,
-                                                 profile, renderData, pos, layer, isMod);
-        if (!matched)
-            return std::unexpected(std::move(matched.error()));
-        if (pieces.empty())
-            return {};
-
-        auto selectedColor = profile.world_color_variant(colorVariant);
-        auto hue = isMod ? modHue : materialHue;
-        auto zLevel = isMod ? mod_z_level_(profile.zLevel, mod, hue, selectedColor)
-                            : material_z_level_(profile.zLevel, material, hue, selectedColor);
-        auto& drawList = drawables[zLevel];
-        auto variantIndex = static_cast<int>(variantLayer.value_or(terrainLayer));
-        auto wrappedX = renderData.geometry.xwrap(pos[0]);
-        auto variance = isMod ? static_random_u32(wrappedX, pos[1], variantIndex, "mod")
-                              : static_random_u32(wrappedX + variantOffset[0],
-                                                  pos[1] + variantOffset[1], variantIndex, "main");
-        auto directives = profile.color_directive(selectedColor);
-        auto origin = Vec2F(pos);
-        for (auto const& [piece, offset] : pieces) {
-            auto rect = piece.get().world_rectangle(variance, selectedColor);
-            if (!rect)
-                continue;
-            auto const& box = rect->get();
-            auto path = hue == 0
-                            ? Star::format("{}?crop={};{};{};{}", piece.get().texture, box.x_min(),
-                                           box.y_min(), box.x_max(), box.y_max())
-                            : Star::format("{}?crop={};{};{};{}?hueshift={}", piece.get().texture,
-                                           box.x_min(), box.y_min(), box.x_max(), box.y_max(),
-                                           material_hue_to_degrees(hue));
-            AssetPath image{std::string_view(path)};
-            if (directives)
-                image.directives += directives->get();
-            auto drawable = Drawable::make_image(*imageMetadata, std::move(image), scale, false,
-                                                 offset * scale + origin, color);
-            if (!drawable)
-                return std::unexpected(std::move(drawable.error()));
-            drawList.emplace_back(std::move(*drawable));
-        }
-        return {};
-    };
-
-    auto materialProfile = materialDatabase.material_render_profile(material);
-    if (materialProfile) {
-        occlude = materialProfile->get().occludesBehind;
-        auto added = addPieces(materialProfile->get(), false);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    if (auto modProfile = materialDatabase.mod_render_profile(mod)) {
-        auto added = addPieces(modProfile->get(), true);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-
-    if (materialProfile && damageLevel > 0 && isBlock) {
-        auto& drawList = drawables[damage_z_level_()];
-        auto crackingImage = materialProfile->get().damage_image(damageLevel, damageType);
-        if (!crackingImage)
-            return std::unexpected(std::move(crackingImage.error()));
-        auto const& [image, offset] = crackingImage->get();
-        auto drawable = Drawable::make_image(*imageMetadata, image, scale, false,
-                                             offset * scale + Vec2F(pos), color);
-        if (!drawable)
-            return std::unexpected(std::move(drawable.error()));
-        drawList.emplace_back(std::move(*drawable));
-    }
-
-    return occlude;
-}
-
-WorldRenderData& TileDrawer::render_data() {
-    return tempRenderData_;
-}
-
-std::unique_lock<std::mutex> TileDrawer::lock_render_data() {
-    return std::unique_lock(tempRenderDataMutex_);
-}
-
 RenderTile const& TileDrawer::get_render_tile_(WorldRenderData const& renderData,
                                                Vec2I const& worldPos) {
     auto const& tileMin = renderData.tileMinPosition;
     int x = renderData.geometry.pdiff(worldPos[0], tileMin[0]);
-    int y = worldPos[1] - tileMin[1];
+    auto y = std::int64_t{worldPos[1]} - tileMin[1];
     auto const& size = renderData.tiles.extents();
     if (x >= 0 && y >= 0 && std::cmp_less(x, size[0]) && std::cmp_less(y, size[1]))
         return renderData.tiles(Vec2S(x, y));
@@ -232,6 +111,7 @@ TileDrawer::QuadZLevel TileDrawer::damage_z_level_() {
     return std::numeric_limits<QuadZLevel>::max();
 }
 
+template <typename TileAt>
 struct TileDrawer::MatchEvaluator {
     struct LayerTile {
         std::uint16_t id;
@@ -242,8 +122,7 @@ struct TileDrawer::MatchEvaluator {
     std::optional<std::reference_wrapper<bool>> occlude;
     MaterialDatabase const& materialDatabase;
     MaterialRenderProfile const& profile;
-    WorldRenderData const& renderData;
-    Vec2I const& basePos;
+    TileAt tileAt;
     TileLayer layer;
     bool isMod;
     LayerTile baseLayer;
@@ -289,7 +168,7 @@ struct TileDrawer::MatchEvaluator {
             bool const allRules = rule.join == MaterialJoinType::All;
             bool rulesValid = allRules;
             if (!rule.entries.empty()) {
-                auto const& neighbor = get_render_tile_(renderData, basePos + point.position);
+                auto const& neighbor = tileAt(point.position);
                 auto neighborMaterial =
                     layer == TileLayer::Foreground ? neighbor.foreground : neighbor.background;
                 auto neighborLayer = select_layer_tile(neighbor, neighborMaterial);
@@ -380,14 +259,89 @@ std::expected<bool, StarException> TileDrawer::determine_matching_pieces(
     if (matches.empty())
         return false;
 
+    auto tileAt = [&](Vec2I const& offset) -> RenderTile const& {
+        return get_render_tile_(renderData, basePos + offset);
+    };
     auto const& tile = get_render_tile_(renderData, basePos);
-    MatchEvaluator evaluator{resultList, occlude,    materialDatabase,
-                             profile,    renderData, basePos,
-                             layer,      isMod,      {}};
+    MatchEvaluator<decltype(tileAt)> evaluator{resultList, occlude, materialDatabase, profile,
+                                               tileAt, layer, isMod, {}};
     evaluator.baseLayer =
         evaluator.select_layer_tile(tile, layer == TileLayer::Foreground ? tile.foreground
                                                                          : tile.background);
     return evaluator.append_matches(matches);
+}
+
+std::expected<List<Drawable>, StarException>
+TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
+                             Vec2I const& position) const {
+    auto database = root_.material_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto metadata = root_.image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+
+    // The item and drawer may use different roots. Preserve the drawer's layer
+    // check after loading its metadata, even when there is no render profile.
+    auto const& materials = **database;
+    auto collision = materials.material_collision_kind(material);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    if (BLOCK_COLLISION_SET.contains(*collision) != isBlock)
+        return List<Drawable>{};
+    auto materialProfile = materials.material_render_profile(material);
+    if (!materialProfile)
+        return List<Drawable>{};
+    auto const& profile = materialProfile->get();
+
+    auto center = DEFAULT_RENDER_TILE;
+    center.foreground = material;
+    center.foregroundHueShift = hue;
+    // Only the center is occupied in the logical 3-by-3 preview. Coordinates
+    // repeat horizontally, but an offset in Y never reaches the center.
+    auto tileAt = [&](Vec2I const& offset) -> RenderTile const& {
+        return offset[0] % 3 == 0 && offset[1] == 0 ? center : DEFAULT_RENDER_TILE;
+    };
+    MaterialPieceResultList pieces;
+    MatchEvaluator<decltype(tileAt)> evaluator{pieces, {}, materials, profile, tileAt,
+                                               TileLayer::Foreground, false, {material, hue}};
+    auto matched = evaluator.append_matches(profile.main_matches());
+    if (!matched)
+        return std::unexpected(std::move(matched.error()));
+
+    List<Drawable> drawables;
+    if (pieces.empty())
+        return drawables;
+    constexpr float SCALE = 1.0f / TILE_PIXELS;
+    Vec2F const origin{1.0f, 1.0f};
+    auto const color = Color::rgba(foregroundLayerColor_);
+    auto const layer = isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground;
+    auto const variance = static_random_u32(position[0], position[1], static_cast<int>(layer),
+                                            "main");
+    auto const selectedColor = profile.world_color_variant(DEFAULT_MATERIAL_COLOR_VARIANT);
+    auto const directives = profile.color_directive(selectedColor);
+    for (auto const& [piece, offset] : pieces) {
+        auto const& renderPiece = piece.get();
+        auto rect = renderPiece.world_rectangle(variance, selectedColor);
+        if (!rect)
+            continue;
+        auto const& box = rect->get();
+        auto path = hue == 0
+                        ? Star::format("{}?crop={};{};{};{}", renderPiece.texture, box.x_min(),
+                                       box.y_min(), box.x_max(), box.y_max())
+                        : Star::format("{}?crop={};{};{};{}?hueshift={}", renderPiece.texture,
+                                       box.x_min(), box.y_min(), box.x_max(), box.y_max(),
+                                       material_hue_to_degrees(hue));
+        AssetPath image{std::string_view(path)};
+        if (directives)
+            image.directives += directives->get();
+        auto drawable = Drawable::make_image(**metadata, std::move(image), SCALE, false,
+                                             offset * SCALE + origin, color);
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        drawables.emplace_back(std::move(*drawable));
+    }
+    return drawables;
 }
 
 }  // namespace Star

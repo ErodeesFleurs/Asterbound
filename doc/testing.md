@@ -1109,6 +1109,15 @@ facade. Keep cached/fresh framebuffer comparisons and
 setup-failure/recovery checks before timing. This isolated renderer workload is
 not production frame pacing or FPS evidence.
 
+`TilePainter/Setup/Stable` times warm chunk lookup, not terrain submission;
+`Foreground` exercises local rebuilds and `Reload` starts with a fresh painter.
+To compare submission work, time the background, midground and foreground
+render calls separately from `setup`, liquid, presentation and pixel readback.
+`VulkanRendererRegression.TerrainChunkSeamPreservesTranslucentSubmissionOrder`
+compares a cached edit against a fresh frame: a translucent fringe from the
+preceding chunk must appear underneath the next tile, just as it does inside
+a chunk. The left edge of this fixture also exercises the wrapped hash halo.
+
 ### Batch accounting and correctness oracles
 
 - **Units and boundaries:** batch CPU time is not single-call latency. Use each

@@ -1,5 +1,6 @@
 #include <stddef.h>
 import std;
+import star.algorithm;
 import star.json;
 import star.json_extra;
 import star.xx_hash;
@@ -303,63 +304,75 @@ std::size_t TilePainter::TextureKeyHash::operator()(TextureKey const& key) const
 
 std::expected<std::pair<TilePainter::ChunkHash, TilePainter::ChunkHash>, StarException>
 TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) {
+    constexpr int CHUNK_SIZE = RENDER_CHUNK_SIZE;
+    constexpr int HALO = MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
+    constexpr int MIN_CHUNK = (std::numeric_limits<int>::min() + HALO) / CHUNK_SIZE;
+    constexpr int MAX_CHUNK = (std::numeric_limits<int>::max() - HALO - CHUNK_SIZE) / CHUNK_SIZE;
+    if (chunkIndex.x() < MIN_CHUNK || chunkIndex.x() > MAX_CHUNK ||
+        chunkIndex.y() < MIN_CHUNK || chunkIndex.y() > MAX_CHUNK)
+        return std::unexpected(StarException("Tile painter chunk halo exceeds coordinate range"));
+
     constexpr std::size_t TERRAIN_BYTES = offsetof(RenderTile, liquidId);
     constexpr std::size_t LIQUID_BYTES =
         sizeof(RenderTile::liquidId) + sizeof(RenderTile::liquidLevel);
     auto terrainBuffer = terrainHashBuffer_.span();
     auto liquidBuffer = liquidHashBuffer_.span();
-    std::size_t terrainOffset = 0;
-    std::size_t liquidOffset = 0;
-    RectI tileRange =
-        RectI::with_size(chunkIndex * RENDER_CHUNK_SIZE, Vec2I::filled(RENDER_CHUNK_SIZE))
-            .padded(MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE);
-    auto traversed =
-        for_each_render_tile(renderData, tileRange,
-                             [&](Vec2I const&,
-                                 RenderTile const& tile) -> std::expected<void, StarException> {
-                                 // Preserve terrain bytes and traversal order exactly. Both fixed-capacity
-                                 // scratch buffers are sized at construction; no per-tile growth is needed.
-                                 std::memcpy(terrainBuffer.subspan(terrainOffset, TERRAIN_BYTES)
-                                                 .data(),
-                                             &tile, TERRAIN_BYTES);
-                                 terrainOffset += TERRAIN_BYTES;
-                                 std::memcpy(liquidBuffer.subspan(liquidOffset, LIQUID_BYTES)
-                                                 .data(),
-                                             &tile.liquidId, LIQUID_BYTES);
-                                 liquidOffset += LIQUID_BYTES;
-                                 // Liquid geometry depends on whether the tile immediately below is empty.
-                                 // Include only that foreground property, not material identity/mod/hue.
-                                 liquidBuffer[liquidOffset++] =
-                                     tile.foreground == EMPTY_MATERIAL_ID;
-                                 return {};
-                             });
-    if (!traversed)
-        return std::unexpected(std::move(traversed.error()));
-    return std::pair{xx_hash3(terrainBuffer.first(terrainOffset)),
-                     xx_hash3(liquidBuffer.first(liquidOffset))};
+    constexpr int WIDTH = CHUNK_SIZE + 2 * HALO;
+    auto const origin = chunkIndex * CHUNK_SIZE - Vec2I::filled(HALO);
+    auto writeTile = [&](std::size_t slot, RenderTile const& tile) {
+        std::memcpy(terrainBuffer.data() + slot * TERRAIN_BYTES, &tile, TERRAIN_BYTES);
+        auto liquid = liquidBuffer.subspan(slot * (LIQUID_BYTES + 1), LIQUID_BYTES + 1);
+        std::memcpy(liquid.data(), &tile.liquidId, LIQUID_BYTES);
+        liquid[LIQUID_BYTES] = tile.foreground == EMPTY_MATERIAL_ID;
+    };
+
+    auto const& tiles = renderData.tiles;
+    auto const period = renderData.geometry.width();
+    auto const x0 = std::int64_t{renderData.geometry.pdiff(origin.x(),
+                                                          renderData.tileMinPosition.x())};
+    auto const y0 = std::int64_t{origin.y()} - renderData.tileMinPosition.y();
+    // Full columns need neither clipping nor wrapping. Keep the fixed-size inner
+    // loop visible to the compiler; this is also the all-cache-hit frame path.
+    if (x0 >= 0 && y0 >= 0 && std::cmp_less_equal(x0 + WIDTH, tiles.extent(0)) &&
+        std::cmp_less_equal(y0 + WIDTH, tiles.extent(1)) && (!period || x0 + WIDTH <= period)) {
+        auto storage = tiles.elements();
+        for (int x = 0; x < WIDTH; ++x) {
+            auto column = storage.subspan(static_cast<std::size_t>(x0 + x) * tiles.extent(1) +
+                                          static_cast<std::size_t>(y0), WIDTH);
+            for (int y = 0; y < WIDTH; ++y)
+                writeTile(x * WIDTH + y, column[y]);
+        }
+    } else {
+        // A slot always describes the same world coordinate, even across a seam
+        // or where the snapshot has no tile. Use the renderer's point sampler.
+        for (int x = 0; x < WIDTH; ++x)
+            for (int y = 0; y < WIDTH; ++y)
+                writeTile(x * WIDTH + y, get_render_tile_(renderData, origin + Vec2I{x, y}));
+    }
+    return std::pair{xx_hash3(terrainBuffer), xx_hash3(liquidBuffer)};
 }
 
 std::expected<void, StarException> TilePainter::render_terrain_chunks_(WorldCamera const& camera,
                                                                        TerrainLayer terrainLayer) {
-    Map<QuadZLevel, List<std::shared_ptr<RenderBuffer>>> zOrderBuffers;
-    for (auto const& chunk : pendingTerrainChunks_) {
-        if (auto layer = chunk->find_ref(terrainLayer)) {
-            for (auto const& pair : layer->get())
-                zOrderBuffers[pair.first].push_back(pair.second);
-        }
+    auto clear = make_scope_exit([&] { terrainSubmissions_.clear(); });
+    for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
+        auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
+        for (auto const& [z, buffer] : layer)
+            terrainSubmissions_.push_back({z, i, std::cref(buffer)});
     }
+    std::ranges::sort(terrainSubmissions_, [](auto const& a, auto const& b) {
+        return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
+    });
 
     Mat3F transformation = Mat3F::identity();
     transformation.translate(-Vec2F(camera.world_tile_rect().min()));
     transformation.scale(TILE_PIXELS * camera.pixel_ratio());
     transformation.translate(camera.tile_min_screen());
 
-    for (auto const& pair : zOrderBuffers) {
-        for (auto const& buffer : pair.second) {
-            auto rendered = renderer_->render_buffer(buffer, transformation);
-            if (!rendered)
-                return std::unexpected(std::move(rendered.error()));
-        }
+    for (auto const& entry : terrainSubmissions_) {
+        auto rendered = renderer_->render_buffer(entry.buffer.get(), transformation);
+        if (!rendered)
+            return std::unexpected(std::move(rendered.error()));
     }
 
     return renderer_->flush();
@@ -379,8 +392,7 @@ TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, C
                      auto materialDatabase = root_.material_database();
                      if (!materialDatabase)
                          return std::unexpected(std::move(materialDatabase.error()));
-                     HashMap<TerrainLayer, HashMap<QuadZLevel, List<RenderPrimitive>>>
-                         terrainPrimitives;
+                     TerrainPrimitives terrainPrimitives;
                      // Matching appends to this per-chunk scratch list. Reuse its capacity
                      // across tiles/layers; the material catalog owns every borrowed piece.
                      MaterialPieceResultList pieces;
@@ -389,29 +401,17 @@ TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, C
                                                         Vec2I::filled(RENDER_CHUNK_SIZE));
                      for (int x = tileRange.x_min(); x < tileRange.x_max(); ++x) {
                          for (int y = tileRange.y_min(); y < tileRange.y_max(); ++y) {
-                             auto foreground =
-                                 produce_terrain_primitives_(terrainPrimitives
-                                                                 [TerrainLayer::Foreground],
-                                                             pieces, TerrainLayer::Foreground,
-                                                             {x, y}, renderData, *assets,
-                                                             **materialDatabase);
-                             if (!foreground)
-                                 return std::unexpected(std::move(foreground.error()));
-                             auto midground =
-                                 produce_terrain_primitives_(terrainPrimitives
-                                                                 [TerrainLayer::Midground],
-                                                             pieces, TerrainLayer::Midground,
-                                                             {x, y}, renderData, *assets,
-                                                             **materialDatabase);
-                             if (!midground)
-                                 return std::unexpected(std::move(midground.error()));
-                             if (!*foreground && !*midground) {
-                                 auto background =
-                                     produce_terrain_primitives_(terrainPrimitives
-                                                                     [TerrainLayer::Background],
-                                                                 pieces, TerrainLayer::Background,
-                                                                 {x, y}, renderData, *assets,
-                                                                 **materialDatabase);
+                             Vec2I pos{x, y};
+                             auto const& tile = get_render_tile_(renderData, pos);
+                             auto front = produce_terrain_primitives_(
+                                 terrainPrimitives, pieces, TileLayer::Foreground, tile, pos,
+                                 renderData, *assets, **materialDatabase);
+                             if (!front)
+                                 return std::unexpected(std::move(front.error()));
+                             if (!*front) {
+                                 auto background = produce_terrain_primitives_(
+                                     terrainPrimitives, pieces, TileLayer::Background, tile, pos,
+                                     renderData, *assets, **materialDatabase);
                                  if (!background)
                                      return std::unexpected(std::move(background.error()));
                              }
@@ -420,15 +420,18 @@ TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, C
 
                      auto chunk = std::make_shared<TerrainChunk>();
 
-                     for (auto&& layerPair : terrainPrimitives) {
-                         for (auto&& zLevelPair : layerPair.second) {
+                     for (std::size_t i = 0; i < terrainPrimitives.size(); ++i) {
+                         auto& primitives = terrainPrimitives[i];
+                         auto& buffers = (*chunk)[i];
+                         buffers.reserve(primitives.size());
+                         for (auto&& [zLevel, quads] : primitives) {
                              auto rb = renderer_->create_render_buffer();
                              if (!rb)
                                  return std::unexpected(std::move(rb.error()));
-                             auto populated = (*rb)->set(zLevelPair.second);
+                             auto populated = (*rb)->set(quads);
                              if (!populated)
                                  return std::unexpected(std::move(populated.error()));
-                             (*chunk)[layerPair.first][zLevelPair.first] = std::move(*rb);
+                             buffers.emplace_back(zLevel, std::move(*rb));
                          }
                      }
 
@@ -492,72 +495,46 @@ TilePainter::setup_texture_(std::shared_ptr<Image const> const& image) {
 }
 
 std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
-    HashMap<QuadZLevel, List<RenderPrimitive>>& primitives, MaterialPieceResultList& pieces,
-    TerrainLayer terrainLayer, Vec2I const& pos, WorldRenderData const& renderData,
+    TerrainPrimitives& layers, MaterialPieceResultList& pieces, TileLayer tileLayer,
+    RenderTile const& tile, Vec2I const& pos, WorldRenderData const& renderData,
     std::shared_ptr<Assets const> const& assets, MaterialDatabase const& materialDatabase) {
-
-    RenderTile const& tile = get_render_tile_(renderData, pos);
-
-    MaterialId material = EMPTY_MATERIAL_ID;
-    MaterialHue materialHue = 0;
-    MaterialColorVariant colorVariant = 0;
-    ModId mod = NO_MOD_ID;
-    MaterialHue modHue = 0;
-    float damageLevel = 0.0f;
-    TileDamageType damageType = TileDamageType::Protected;
-    Vec4B color;
-
-    bool occlude = false;
-
-    if (terrainLayer == TerrainLayer::Background) {
-        material = tile.background;
-        materialHue = tile.backgroundHueShift;
-        colorVariant = tile.backgroundColorVariant;
-        mod = tile.backgroundMod;
-        modHue = tile.backgroundModHueShift;
-        damageLevel = byte_to_float(tile.backgroundDamageLevel);
-        damageType = tile.backgroundDamageType;
-        color = backgroundLayerColor_;
-    } else {
-        material = tile.foreground;
-        materialHue = tile.foregroundHueShift;
-        colorVariant = tile.foregroundColorVariant;
-        mod = tile.foregroundMod;
-        modHue = tile.foregroundModHueShift;
-        damageLevel = byte_to_float(tile.foregroundDamageLevel);
-        damageType = tile.foregroundDamageType;
-        color = foregroundLayerColor_;
-    }
-
-    // render non-block colliding things in the midground
+    bool isBackground = tileLayer == TileLayer::Background;
+    auto material = isBackground ? tile.background : tile.foreground;
     auto collisionKind = materialDatabase.material_collision_kind(material);
     if (!collisionKind)
         return std::unexpected(std::move(collisionKind.error()));
     bool isBlock = BLOCK_COLLISION_SET.contains(*collisionKind);
-    if (terrainLayer == (isBlock ? TerrainLayer::Midground : TerrainLayer::Foreground))
-        return false;
+    auto terrainLayer =
+        isBackground ? TerrainLayer::Background
+                     : (isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground);
+    auto& primitives = layers[static_cast<std::size_t>(terrainLayer)];
+
+    auto materialHue = isBackground ? tile.backgroundHueShift : tile.foregroundHueShift;
+    auto colorVariant = isBackground ? tile.backgroundColorVariant : tile.foregroundColorVariant;
+    auto mod = isBackground ? tile.backgroundMod : tile.foregroundMod;
+    auto modHue = isBackground ? tile.backgroundModHueShift : tile.foregroundModHueShift;
+    auto damageLevel =
+        byte_to_float(isBackground ? tile.backgroundDamageLevel : tile.foregroundDamageLevel);
+    auto damageType = isBackground ? tile.backgroundDamageType : tile.foregroundDamageType;
+    auto const& color = isBackground ? backgroundLayerColor_ : foregroundLayerColor_;
+    bool occlude = false;
 
     auto drawProfile = [&](MaterialRenderProfile const& profile, MaterialId id, MaterialHue hue,
                            std::uint32_t variance,
                            bool isMod) -> std::expected<void, StarException> {
-        auto selectedColor = profile.world_color_variant(colorVariant);
-        auto& quads = primitives[isMod ? mod_z_level_(profile.zLevel, id, hue, selectedColor)
-                                       : material_z_level_(profile.zLevel, id, hue, selectedColor)];
         pieces.clear();
         auto matching = determine_matching_pieces(pieces, std::ref(occlude), materialDatabase,
-                                                  profile, renderData, pos,
-                                                  terrainLayer == TerrainLayer::Background
-                                                      ? TileLayer::Background
-                                                      : TileLayer::Foreground,
-                                                  isMod);
+                                                  profile, renderData, pos, tileLayer, isMod);
         if (!matching)
             return std::unexpected(std::move(matching.error()));
         if (pieces.empty())
             return {};
 
+        auto selectedColor = profile.world_color_variant(colorVariant);
         // Wrapping an 8-bit color index cannot produce a larger slot.
         auto directiveSlot =
             static_cast<MaterialColorVariant>(profile.color_directive_slot(selectedColor));
+        std::optional<std::reference_wrapper<List<RenderPrimitive>>> quads;
         for (auto const& [pieceRef, offset] : pieces) {
             auto const& piece = pieceRef.get();
             auto cached =
@@ -577,18 +554,24 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
                                   });
             if (!cached)
                 return std::unexpected(std::move(cached.error()));
+            // The texture lookup can still fail when a piece has no world rectangle.
             auto rectangle = piece.world_rectangle(variance, selectedColor);
             if (!rectangle)
                 continue;
             auto const& textureCoords = rectangle->get();
             auto worldCoords = RectF::with_size(offset / TILE_PIXELS + Vec2F(pos),
                                                 textureCoords.size() / TILE_PIXELS);
-            quads.emplace_back(std::in_place_type_t<RenderQuad>(), cached->get(), worldCoords.min(),
-                               textureCoords.min(), Vec2F(worldCoords.x_max(), worldCoords.y_min()),
-                               Vec2F(textureCoords.x_max(), textureCoords.y_min()),
-                               worldCoords.max(), textureCoords.max(),
-                               Vec2F(worldCoords.x_min(), worldCoords.y_max()),
-                               Vec2F(textureCoords.x_min(), textureCoords.y_max()), color, 1.0f);
+            if (!quads) {
+                auto zLevel = isMod ? mod_z_level_(profile.zLevel, id, hue, selectedColor)
+                                    : material_z_level_(profile.zLevel, id, hue, selectedColor);
+                quads = std::ref(primitives[zLevel]);
+            }
+            quads->get().emplace_back(
+                std::in_place_type_t<RenderQuad>(), cached->get(), worldCoords.min(),
+                textureCoords.min(), Vec2F(worldCoords.x_max(), worldCoords.y_min()),
+                Vec2F(textureCoords.x_max(), textureCoords.y_min()), worldCoords.max(),
+                textureCoords.max(), Vec2F(worldCoords.x_min(), worldCoords.y_max()),
+                Vec2F(textureCoords.x_min(), textureCoords.y_max()), color, 1.0f);
         }
         return {};
     };
@@ -613,7 +596,6 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
     }
 
     if (materialProfile && damageLevel > 0 && isBlock) {
-        auto& quads = primitives[damage_z_level_()];
         auto crackingImage = materialProfile->get().damage_image(damageLevel, damageType);
         if (!crackingImage)
             return std::unexpected(std::move(crackingImage.error()));
@@ -635,6 +617,7 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
         RectF worldCoords = RectF::with_size(crackingImage->get().second / TILE_PIXELS + Vec2F(pos),
                                              textureCoords.size() / TILE_PIXELS);
 
+        auto& quads = primitives[damage_z_level_()];
         quads.emplace_back(std::in_place_type_t<RenderQuad>(), std::move(texture),
                            worldCoords.min(), textureCoords.min(),
                            Vec2F(worldCoords.x_max(), worldCoords.y_min()),

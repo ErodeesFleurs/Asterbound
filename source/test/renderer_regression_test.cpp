@@ -626,24 +626,21 @@ protected:
     }
 };
 
-class TileDirectiveRegression : public VulkanRendererRegression {
-    void TestBody() override {
+class TileTestAssets {
+public:
+    TileTestAssets() {
         RandomService random(0);
-        auto directory = checked(File::temporary_directory(random));
-        auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
-        auto overlay = File::relative_to(directory, "assets");
-        checked(File::create_directory(overlay));
-        auto writeAsset = [&](std::string_view name, std::string_view text) {
-            checked(File::write_file(String(text), File::relative_to(overlay, name)));
-        };
-        writeAsset("preload.config", "[]");
-        writeAsset("metamaterials.config", "[]");
-        writeAsset("client.config", R"({"defaultFootstepSound":""})");
-        writeAsset("rendering.config", R"({
+        directory_ = checked(File::temporary_directory(random));
+        overlay_ = File::relative_to(directory_, "assets");
+        checked(File::create_directory(overlay_));
+        write_asset("preload.config", "[]");
+        write_asset("metamaterials.config", "[]");
+        write_asset("client.config", R"({"defaultFootstepSound":""})");
+        write_asset("rendering.config", R"({
       "backgroundLayerColor":[255,255,255,255], "foregroundLayerColor":[255,255,255,255],
       "liquidDrawLevels":[0,1], "chunkCacheTimeout":600000, "textureTimeout":600000
     })");
-        writeAsset("liquids.config", R"({
+        write_asset("liquids.config", R"({
       "liquidEngineParameters":{
         "lateralMoveFactor":0, "spreadOverfillUpFactor":0, "spreadOverfillLateralFactor":0,
         "spreadOverfillDownFactor":0, "pressureEqualizeFactor":0, "pressureMoveFactor":0,
@@ -651,13 +648,48 @@ class TileDirectiveRegression : public VulkanRendererRegression {
         "minimumLivenLevelChange":0, "minimumLiquidLevel":0, "interactTransformationLevel":0
       }, "backgroundDrain":0
     })");
-        writeAsset("directive.material", R"({
+    }
+
+    ~TileTestAssets() {
+        checked(File::remove_all(directory_));
+    }
+
+    void write_asset(std::string_view name, std::string_view text) const {
+        checked(File::write_file(String(text), File::relative_to(overlay_, name)));
+    }
+
+    void write_png(Logger& logger, std::string_view name, Image const& image) const {
+        Buffer png;
+        checked(image.write_png(logger, png));
+        checked(File::write_file(png.take_data(), File::relative_to(overlay_, name)));
+    }
+
+    auto open_root() const {
+        Root::Settings settings{};
+        settings.assetSources = {overlay_};
+        settings.assetsSettings.assetTimeToLive = 600;
+        settings.assetsSettings.allowRemoteAssets = false;
+        settings.defaultConfiguration = JsonObject{};
+        settings.storageDirectory = File::relative_to(directory_, "storage");
+        settings.logLevel = LogLevel::Error;
+        return checked(Root::create(std::move(settings)));
+    }
+
+private:
+    String directory_;
+    String overlay_;
+};
+
+class TileDirectiveRegression : public VulkanRendererRegression {
+    void TestBody() override {
+        TileTestAssets assets;
+        assets.write_asset("directive.material", R"({
       "materialId":1, "materialName":"directive", "category":"test",
       "damageTable":{"damageFactors":{},"damageRecovery":0},
       "renderTemplate":"/directive.config",
       "renderParameters":{"colorDirectives":["?setcolor=ff0000","?setcolor=00ff00"]}
     })");
-        writeAsset("directive.matmod", R"({
+        assets.write_asset("directive.matmod", R"({
       "modId":1, "modName":"directive",
       "damageTable":{"damageFactors":{},"damageRecovery":0},
       "renderTemplate":"/directive.config",
@@ -666,24 +698,14 @@ class TileDirectiveRegression : public VulkanRendererRegression {
     })");
         // Both slots sample exactly the same atlas rectangle. The material and
         // mod occupy opposite halves so that neither can hide the other's pixels.
-        writeAsset("directive.config", R"({
+        assets.write_asset("directive.config", R"({
       "texture":"/directive.png", "multiColored":true, "colorVariants":2,
       "representativePiece":"half", "rules":{},
       "pieces":{"half":{"textureSize":[4,8],"texturePosition":[0,0],"colorStride":[0,0]}},
       "matches":[["main",[{"matchAllPoints":[],"pieces":[["half",[0,0]]]}]]]
     })");
-        Buffer png;
-        checked(Image::filled({4, 8}, {255, 255, 255, 255}).write_png(logger, png));
-        checked(File::write_file(png.take_data(), File::relative_to(overlay, "directive.png")));
-
-        Root::Settings settings{};
-        settings.assetSources = {overlay};
-        settings.assetsSettings.assetTimeToLive = 600;
-        settings.assetsSettings.allowRemoteAssets = false;
-        settings.defaultConfiguration = JsonObject{};
-        settings.storageDirectory = File::relative_to(directory, "storage");
-        settings.logLevel = LogLevel::Error;
-        auto root = checked(Root::create(std::move(settings)));
+        assets.write_png(logger, "directive.png", Image::filled({4, 8}, {255, 255, 255, 255}));
+        auto root = assets.open_root();
 
         WorldRenderData data;
         data.geometry = WorldGeometry(128, 128);
@@ -750,6 +772,67 @@ auto const TILE_DIRECTIVE_REGISTRATION = [] {
                                      return std::make_unique<TileDirectiveRegression>().release();
                                  });
 }();
+
+TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionOrder) {
+    TileTestAssets assets;
+    assets.write_asset("fringe.material", R"({
+      "materialId":1, "materialName":"fringe", "category":"test",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/fringe.config", "renderParameters":{}
+    })");
+    assets.write_asset("fringe.config", R"({
+      "texture":"/fringe.png", "representativePiece":"body", "rules":{},
+      "pieces":{"body":{"textureSize":[8,8],"texturePosition":[0,0]},
+                "edge":{"textureSize":[8,8],"texturePosition":[8,0]}},
+      "matches":[["main",[{"matchAllPoints":[],"pieces":[["body",[0,0]],["edge",[8,0]]]}]]]
+    })");
+    auto atlas = Image::filled({16, 8}, {0, 255, 0, 128});
+    checked(atlas.fill_rect({8, 0}, {8, 8}, Vec4B(255, 0, 0, 128)));
+    assets.write_png(logger, "fringe.png", atlas);
+    auto root = assets.open_root();
+
+    WorldRenderData data;
+    data.geometry = WorldGeometry(128, 128);
+    data.tileMinPosition = {0, 0};
+    checked(data.tiles.set_size({48, 48}));
+    RenderTile empty{};
+    empty.foreground = empty.background = EMPTY_MATERIAL_ID;
+    empty.foregroundMod = empty.backgroundMod = NO_MOD_ID;
+    data.tiles.fill(empty);
+    // 13 -> 14 overlaps within one chunk; 15 -> 16 spans two chunks with equal z.
+    for (auto x : {13, 14, 16})
+        data.tiles(x, 8).foreground = 1;
+    WorldCamera camera;
+    camera.set_world_geometry(data.geometry);
+    camera.set_screen_size({WIDTH, HEIGHT});
+    camera.set_pixel_ratio(1.0f);
+    camera.set_center_world_position({16, 8}, true);
+    auto draw = [&](TilePainter& painter) {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter.setup(camera, data));
+        checked(painter.render_foreground(camera));
+        auto frame = pixels();
+        painter.cleanup();
+        return frame;
+    };
+    auto sample = [&](auto const& frame, float x) {
+        auto p = camera.world_to_screen({x, 8.5f});
+        return frame[static_cast<unsigned>(p.y()) * WIDTH + static_cast<unsigned>(p.x())];
+    };
+    auto painter = checked(TilePainter::create(*root, renderer));
+    auto before = draw(*painter);
+    auto overlap = sample(before, 14.5f);
+    ASSERT_GT(overlap[0], 0);
+    ASSERT_GT(overlap[1], overlap[0]); // Green body is drawn over the preceding red edge.
+    ASSERT_NE(sample(before, 16.5f), overlap);
+
+    data.tiles(15, 8).foreground = 1; // Chunk zero's hash range starts at world x = -2.
+    auto after = draw(*painter);
+    EXPECT_EQ(sample(after, 16.5f), overlap);
+    auto fresh = checked(TilePainter::create(*root, renderer));
+    EXPECT_EQ(after, draw(*fresh));
+}
 
 TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {
     RandomService random(0);

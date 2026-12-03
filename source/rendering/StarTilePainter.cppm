@@ -123,10 +123,9 @@ private:
 
     TilePainter(Root& root, std::shared_ptr<Renderer> renderer);
 
-    using QuadZLevel = std::uint64_t;
     using ChunkHash = std::uint64_t;
 
-    enum class TerrainLayer { Background, Midground, Foreground };
+    static constexpr std::size_t TERRAIN_LAYER_COUNT = 3;
 
     struct LiquidInfo {
         TexturePtr texture;
@@ -135,7 +134,9 @@ private:
         float textureMovementFactor;
     };
 
-    using TerrainChunk = HashMap<TerrainLayer, HashMap<QuadZLevel, std::shared_ptr<RenderBuffer>>>;
+    using TerrainPrimitives = std::array<HashMap<QuadZLevel, List<RenderPrimitive>>, TERRAIN_LAYER_COUNT>;
+    using TerrainChunk =
+        std::array<List<std::pair<QuadZLevel, std::shared_ptr<RenderBuffer>>>, TERRAIN_LAYER_COUNT>;
     using LiquidChunk = HashMap<LiquidId, std::shared_ptr<RenderBuffer>>;
 
     // The cache owns whole textures: a directive slot changes pixels, while an
@@ -165,8 +166,8 @@ private:
     get_liquid_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
 
     [[nodiscard]] std::expected<bool, StarException> produce_terrain_primitives_(
-        HashMap<QuadZLevel, List<RenderPrimitive>>& primitives, MaterialPieceResultList& pieces,
-        TerrainLayer terrainLayer, Vec2I const& pos, WorldRenderData const& renderData,
+        TerrainPrimitives& layers, MaterialPieceResultList& pieces, TileLayer tileLayer,
+        RenderTile const& tile, Vec2I const& pos, WorldRenderData const& renderData,
         std::shared_ptr<Assets const> const& assets, MaterialDatabase const& materialDatabase);
     [[nodiscard]] std::expected<void, StarException>
     produce_liquid_primitives_(HashMap<LiquidId, List<RenderPrimitive>>& primitives,
@@ -193,6 +194,13 @@ private:
     List<std::shared_ptr<LiquidChunk const>> pendingLiquidChunks_;
     List<std::shared_ptr<TerrainChunk const>> setupTerrainChunks_;
     List<std::shared_ptr<LiquidChunk const>> setupLiquidChunks_;
+    struct TerrainSubmission {
+        QuadZLevel z;
+        std::size_t chunkOrder;
+        std::reference_wrapper<std::shared_ptr<RenderBuffer> const> buffer;
+    };
+    // Borrows pending chunks only during one terrain pass; retain the capacity, not the entries.
+    std::vector<TerrainSubmission> terrainSubmissions_;
     // Only deduplicates uploads within setup; never retains an extra frame owner.
     HashMap<std::shared_ptr<Image const>, TexturePtr> setupTextures_;
 

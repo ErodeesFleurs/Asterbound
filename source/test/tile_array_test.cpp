@@ -442,6 +442,47 @@ TEST(TileDamageWire, LegacyFactorBytesKeepUnknownKeysAndFirstDuplicate) {
     EXPECT_TRUE(std::ranges::equal(output.span(), expected.span()));
 }
 
+TEST(TileDrawerTraversal, ClipsRowsAndVisitsRepeatedWrappedColumnsInWorldOrder) {
+    WorldRenderData renderData;
+    renderData.geometry = WorldGeometry(8, 16);
+    renderData.tileMinPosition = {6, 10};
+    ASSERT_TRUE(renderData.tiles.set_size({3, 2}, TileDrawer::DEFAULT_RENDER_TILE));
+    for (unsigned x = 0; x < 3; ++x)
+        for (unsigned y = 0; y < 2; ++y)
+            renderData.tiles(x, y).foreground = static_cast<MaterialId>(1 + 2 * x + y);
+
+    List<std::pair<Vec2I, MaterialId>> samples;
+    auto result = TileDrawer::for_each_render_tile(
+        renderData, RectI{{-4, 8}, {10, 14}},
+        [&](Vec2I pos, RenderTile const& tile) -> std::expected<void, StarException> {
+            samples.emplace_back(pos, tile.foreground);
+            return {};
+        });
+    ASSERT_TRUE(result);
+    List<std::pair<Vec2I, MaterialId>> const expected{
+        {{-2, 10}, 1}, {{-2, 11}, 2}, {{-1, 10}, 3}, {{-1, 11}, 4}, {{0, 10}, 5}, {{0, 11}, 6},
+        {{6, 10}, 1},  {{6, 11}, 2},  {{7, 10}, 3},  {{7, 11}, 4},  {{8, 10}, 5}, {{8, 11}, 6}};
+    EXPECT_EQ(samples, expected);
+}
+
+TEST(TileDrawerTraversal, ClipsEuclideanIntegerExtremesAndStopsOnCallbackError) {
+    constexpr int LOW = std::numeric_limits<int>::min();
+    constexpr int HIGH = std::numeric_limits<int>::max();
+    WorldRenderData renderData;
+    renderData.tileMinPosition = {HIGH - 1, HIGH - 2};
+    ASSERT_TRUE(renderData.tiles.set_size({1, 2}, TileDrawer::DEFAULT_RENDER_TILE));
+
+    List<Vec2I> positions;
+    auto result = TileDrawer::for_each_render_tile(
+        renderData, RectI{{LOW, LOW}, {HIGH, HIGH}},
+        [&](Vec2I pos, RenderTile const&) -> std::expected<void, StarException> {
+            positions.push_back(pos);
+            return std::unexpected(StarException("tile traversal stopped"));
+        });
+    ASSERT_FALSE(result);
+    EXPECT_EQ(positions, (List<Vec2I>{{HIGH - 1, HIGH - 2}}));
+}
+
 TEST(TileAreaBrush, SortsAcrossTheSigned32BitDistanceBoundary) {
     List<Vec2I> const expected{{46340, 0}, {46340, 1}, {46341, 0}, {46341, 1}};
     EXPECT_EQ(tile_area_brush(2.0f, {46341.0f, 1.0f}, true), expected);
