@@ -33,6 +33,7 @@ import star.player_storage;
 import star.player_tech;
 import star.player_types;
 import star.root;
+import star.root_lua_bindings;
 import star.string;
 import star.tech_database;
 import star.uuid;
@@ -130,6 +131,117 @@ concept can_borrow_player_tech = requires(T&& player) { std::forward<T>(player).
 static_assert(std::same_as<decltype(std::declval<Player&>().techs()), PlayerTech&>);
 static_assert(std::same_as<decltype(std::declval<Player const&>().techs()), PlayerTech const&>);
 static_assert(!can_borrow_player_tech<Player> && !can_borrow_player_tech<Player const>);
+
+const GameTestRegistration TECH_CATALOG(
+    "TechDatabaseTest", "CatalogValidationAndDuplicatePrecedence", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto techDirectory = File::relative_to(*directory, "tech");
+        ASSERT_TRUE(File::create_directory(techDirectory));
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        Logger logger;
+        auto loadAssets = [&] {
+            Assets::Settings settings{};
+            settings.workerPoolSize = 1;
+            return Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                  settings, {*directory});
+        };
+        auto writeTech = [&](String const& file, Json const& config) {
+            return config.repr().and_then([&](String const& text) {
+                return File::write_file(text, File::relative_to(techDirectory, file));
+            });
+        };
+        Json const config = JsonObject{{"name", "CatalogFixture"},
+                                       {"type", "hEaD"},
+                                       {"scripts", JsonArray{"scripts/sample.lua", "/other.lua"}},
+                                       {"animator", "sample.animation"},
+                                       {"description", "Long description"},
+                                       {"shortDescription", "Short description"},
+                                       {"rarity", "uNcOmMoN"},
+                                       {"icon", "images/sample.png"},
+                                       {"customParameter", JsonObject{{"value", 7}}}};
+        auto checkInvalid = [&](std::expected<Json, StarException> malformed,
+                                std::string_view reason) {
+            ASSERT_TRUE(malformed) << malformed.error().what();
+            ASSERT_TRUE(writeTech("first.tech", *malformed));
+            auto assets = loadAssets();
+            ASSERT_TRUE(assets) << assets.error().what();
+            auto catalog = TechDatabase::create(**assets);
+            ASSERT_FALSE(catalog);
+            EXPECT_EQ(catalog.error().diagnostic_summary()->asset, "/tech/first.tech");
+            EXPECT_TRUE(std::string_view(catalog.error().what()).contains(reason))
+                << catalog.error().what();
+        };
+        for (String const& field :
+             StringList{"name", "type", "scripts", "description", "shortDescription", "rarity",
+                        "icon"}) {
+            SCOPED_TRACE(field.utf8());
+            ASSERT_NO_FATAL_FAILURE(checkInvalid(
+                config.erase(field), Star::format(R"(No such key in Json::get("{}"))", field)));
+            ASSERT_NO_FATAL_FAILURE(checkInvalid(
+                config.set(field, false), field == "scripts" ? "Improper conversion to JsonArray from bool"
+                                                            : "Cannot convert from bool to string"));
+        }
+        ASSERT_NO_FATAL_FAILURE(checkInvalid(config.set("type", "Cape"), "Unknown tech type 'Cape'"));
+        ASSERT_NO_FATAL_FAILURE(
+            checkInvalid(config.set("rarity", "Impossible"), "Unknown tech rarity 'Impossible'"));
+        ASSERT_NO_FATAL_FAILURE(checkInvalid(config.set("scripts", JsonArray{"good.lua", 7}),
+                                             "Cannot convert from int to string"));
+        ASSERT_NO_FATAL_FAILURE(
+            checkInvalid(config.set("animator", false), "Cannot convert from bool to string"));
+
+        ASSERT_TRUE(writeTech("first.tech", config));
+        auto cased = config.set("name", "catalogfixture").and_then([](Json const& variant) {
+            return variant.set("animator", Json());
+        });
+        ASSERT_TRUE(cased);
+        ASSERT_TRUE(writeTech("second.tech", *cased));
+        {
+            auto assets = loadAssets();
+            ASSERT_TRUE(assets) << assets.error().what();
+            auto catalog = TechDatabase::create(**assets);
+            ASSERT_TRUE(catalog) << catalog.error().what();
+            auto tech = (*catalog)->require_tech("CatalogFixture");
+            auto other = (*catalog)->require_tech("catalogfixture");
+            ASSERT_TRUE(tech);
+            ASSERT_TRUE(other);
+            EXPECT_FALSE((*catalog)->find_tech("CATALOGFIXTURE"));
+            EXPECT_EQ(tech->get().type, TechType::Head);
+            EXPECT_EQ(tech->get().scripts, (StringList{"/tech/scripts/sample.lua", "/other.lua"}));
+            EXPECT_EQ(tech->get().animationConfig, String("/tech/sample.animation"));
+            EXPECT_EQ(tech->get().icon, String("/tech/images/sample.png"));
+            EXPECT_EQ(tech->get().parameters, config);
+            EXPECT_EQ(other->get().parameters, *cased);
+            EXPECT_FALSE(other->get().animationConfig);
+        }
+
+        ASSERT_TRUE(writeTech("second.tech", config));
+        for (bool malformed : {false, true}) {
+            auto assets = loadAssets();
+            ASSERT_TRUE(assets) << assets.error().what();
+            auto files = (*assets)->scan_extension("tech");
+            ASSERT_TRUE(files);
+            ASSERT_EQ(files->get().size(), 2u);
+            // Only the second declaration can test whether validation outranks duplication.
+            auto const& second = std::next(files->get().begin())->string();
+            if (malformed) {
+                auto badIcon = config.set("icon", false);
+                ASSERT_TRUE(badIcon);
+                ASSERT_TRUE(writeTech(File::base_name(second), *badIcon));
+            }
+            auto catalog = TechDatabase::create(**assets);
+            ASSERT_FALSE(catalog);
+            EXPECT_EQ(catalog.error().diagnostic_summary()->asset, second.utf8());
+            auto message = std::string_view(catalog.error().what());
+            EXPECT_EQ(message.contains("Duplicate tech named 'CatalogFixture'"), !malformed)
+                << message;
+            if (malformed) {
+                EXPECT_TRUE(message.contains("Error reading tech config")) << message;
+                EXPECT_TRUE(message.contains("Cannot convert from bool to string")) << message;
+            }
+        }
+    });
 
 std::expected<std::unique_ptr<Root>, StarException>
 create_player_tech_root(GameTest& fixture, String const& directory, bool brokenCatalog = false) {
@@ -275,8 +387,24 @@ const GameTestRegistration
                                live.to_json() == *roundTrip,
                            "reject a missing techs section without replacing the existing state"))
             return;
-        live.make_unavailable(body->get());
-        if (!fixture.check(live.equipped_techs().empty(),
+        live.make_available(body->get());
+        if (!fixture.check(live.enable(body->get()) && live.equip(**root, body->get()) &&
+                               live.equipped_techs().size() == 3,
+                           "equip from a borrowed legacy slot without losing that slot"))
+            return;
+        auto head = live.equipped_tech(TechType::Head);
+        if (!fixture.check(head && head->get() == "player-tech-fixture" &&
+                               live.equip(**root, head->get()),
+                           "reequip using a name borrowed from the destination slot"))
+            return;
+        head = live.equipped_tech(TechType::Head);
+        if (!fixture.check(head && head->get() == "player-tech-fixture",
+                           "reequipping preserves the borrowed name"))
+            return;
+        live.make_unavailable(head->get());
+        if (!fixture.check(live.equipped_techs().empty() &&
+                               live.available_techs() == StringSet{"player-tech-retired-visible"} &&
+                               live.enabled_techs() == StringSet{"player-tech-retired-enabled"},
                            "remove all duplicate slots using a borrowed equipped name"))
             return;
 
@@ -332,8 +460,20 @@ const GameTestRegistration
         if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks),
                            "bind the legacy player API"))
             return;
+        auto rootCallbacks = lua_bindings::make_root_callbacks(**root);
+        if (!fixture.check(rootCallbacks && context->set_callbacks("root", *rootCallbacks),
+                           "bind the Lua catalog API"))
+            return;
         auto checked = context->eval<bool>(R"LUA(
     local known, unknown = "player-tech-fixture", "player-tech-unknown"
+    assert(root.hasTech(known) and not root.hasTech(known:upper()))
+    assert(root.techType(known) == "Head")
+    local config = root.techConfig(known)
+    assert(config.name == known and config.type == "Head" and next(config.scripts) == nil)
+    assert(config.description == "Tech fixture" and config.shortDescription == "Tech fixture")
+    assert(config.rarity == "common" and config.icon == "/interface/missing.png")
+    config.shortDescription = "script edit"
+    assert(root.techConfig(known).shortDescription == "Tech fixture")
     local function has(list, name)
       for _, value in ipairs(list) do
         if value == name then return true end

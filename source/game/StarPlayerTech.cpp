@@ -98,7 +98,8 @@ std::expected<void, StarException> PlayerTech::equip(Root& root, String const& t
     auto tech = (*database)->require_tech(techName);
     if (!tech)
         return std::unexpected(std::move(tech.error()));
-    equippedTechs_[tech->get().type] = tech->get().name;
+    // The input may be borrowed from another equipped slot. Copy before insertion.
+    equippedTechs_.insert_or_assign(tech->get().type, String(techName));
     return {};
 }
 

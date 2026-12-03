@@ -1546,7 +1546,7 @@ expect_isolation_consumers(Root& root, LuaContext& context, String const& owner,
     auto tech = (*database)->require_tech("root-isolation");
     if (!tech)
         return std::unexpected(std::move(tech.error()));
-    EXPECT_EQ(tech->get().description, owner);
+    EXPECT_EQ(*tech->get().description, owner);
     auto configuration = root.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
@@ -7233,7 +7233,7 @@ const GameTestRegistration
                 EXPECT_EQ(*retainedDatabaseB, *databaseB);
                 auto retainedTech = (*databaseA)->require_tech("root-isolation");
                 ASSERT_TRUE(retainedTech) << retainedTech.error().what();
-                EXPECT_EQ(retainedTech->get().description, "A");
+                EXPECT_EQ(*retainedTech->get().description, "A");
                 // Existing closures follow their own owner's reloaded services, while
                 // already instantiated Lua functions keep their original script body.
                 ASSERT_TRUE(

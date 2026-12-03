@@ -630,6 +630,12 @@ tech pieces on both sides of the humanoid at the same interpolation value.
 When measuring `tick_master`, keep Lua update ticks separate from skipped
 ticks: movement controls and pending messages still run on skipped ticks.
 
+For tech catalog changes, compare `TechDatabase::create` on the same `.tech`
+assets with a fresh asset cache and with the JSON already loaded. Timing a
+second `Root::tech_database()` call only measures reuse of the published catalog.
+`InventoryPane.TechIconsRebindAndTooltipsFollowEquipment` exercises the native
+tooltip after a reload, including a changed description at the same icon path.
+
 ### Game timers
 
 `GameTimers.GlobalBreakRequestsFollowElapsedSteps` counts actual tile-entity

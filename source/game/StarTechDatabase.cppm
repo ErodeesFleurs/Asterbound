@@ -23,7 +23,6 @@ inline constexpr auto TECH_TYPE_NAMES =
         {{TechType::Head, "Head"}, {TechType::Body, "Body"}, {TechType::Legs, "Legs"}}));
 
 struct TechConfig {
-    String name;
     Json parameters;
 
     TechType type;
@@ -31,7 +30,7 @@ struct TechConfig {
     StringList scripts;
     std::optional<String> animationConfig;
 
-    String description;
+    std::shared_ptr<String const> description;
     String icon;
 };
 

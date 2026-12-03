@@ -683,7 +683,7 @@ TechController::prepare_tech_module_(PreparedTechModules& prepared, TechDatabase
     }
 
     // Retain only the config fields used by a live script, not the whole catalog generation.
-    auto& module = prepared.modules.emplace_back(root_, config.name, config.parameters);
+    auto& module = prepared.modules.emplace_back(root_, name, config.parameters);
     module.visible = *visible;
     if (auto installed = module.scriptComponent.set_scripts(config.scripts); !installed)
         return installed;

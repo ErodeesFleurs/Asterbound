@@ -879,7 +879,7 @@ InventoryPane::create_tooltip(Vec2I const& screenPosition) {
         if (!catalog)
             return std::unexpected(std::move(catalog.error()));
         if (auto tech = equipped_tech_config_(**catalog, TECH_TYPE_NAMES[i].first))
-            return simple_tooltip_builder::build_tooltip(context(), tech->get().description);
+            return simple_tooltip_builder::build_tooltip(context(), *tech->get().description);
     }
 
     return {};
