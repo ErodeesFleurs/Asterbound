@@ -1144,20 +1144,26 @@ std::expected<LiquidLevel, StarException> WorldClient::liquid_level(RectF const&
     return world_impl::liquid_level(*tileArray_, region);
 }
 
+std::expected<bool, StarException>
+WorldClient::can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                             bool allowEntityOverlap) const {
+    if (!in_world() || is_tile_protected(pos))
+        return false;
+    auto result = world_impl::validate_tile_modification(this->root(), entityMap_, pos, modification,
+                                                         allowEntityOverlap, tileGetterFunction_);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return *result == world_impl::TileModificationValidity::Valid;
+}
+
 std::expected<TileModificationList, StarException>
 WorldClient::valid_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) const {
     if (!in_world())
         return TileModificationList{};
-    auto split = world_impl::split_tile_modifications(this->root(), entityMap_, modificationList,
-                                                      allowEntityOverlap, tileGetterFunction_,
-                                                      [&self = *this](Vec2I pos, TileModification)
-                                                          -> std::expected<bool, StarException> {
-                                                          return !self.is_tile_protected(pos);
-                                                      });
-    if (!split)
-        return std::unexpected(std::move(split.error()));
-    return std::move(split->first);
+    return world_impl::filter_tile_modifications(
+        this->root(), entityMap_, modificationList, allowEntityOverlap, tileGetterFunction_,
+        [this](Vec2I const& pos) { return is_tile_protected(pos); });
 }
 
 WorldClient::TileEditKey WorldClient::tile_edit_key_(Vec2I const& position,
@@ -1194,58 +1200,92 @@ WorldClient::apply_tile_edits_(TileModificationList const& modificationList,
                                std::optional<std::reference_wrapper<Item const>> consumed) {
     if (!in_world() || drainingItemRequests_)
         return modificationList;
-    // thanks to new prediction: do each one by one so that previous modifications affect placeability
-    TileModificationList success, failures, temp;
-    std::reference_wrapper<TileModificationList const> list = modificationList;
+    TileModificationList success, failures;
     std::shared_ptr<TileEditBatch const> batch;
-    auto reject = [&](StarException error) -> std::expected<TileModificationList, StarException> {
-        if (batch)
-            for (auto const& [position, modification] : success)
-                pendingTileEdits_.erase(tile_edit_key_(position, modification));
-        return std::unexpected(std::move(error));
+    struct PreviousEdit {
+        TileEditKey key;
+        std::optional<PredictedTile> prediction;
+    };
+    SmallVector<PreviousEdit, 8> previousEdits;
+    // Edits can touch the same wrapped tile more than once. Unwind in reverse
+    // to recover its original prediction, including the expiry and liquid state.
+    auto rollback = make_scope_exit([&] {
+        for (auto const& [key, previous] : std::views::reverse(previousEdits)) {
+            if (batch)
+                pendingTileEdits_.erase(key);
+            auto prediction = predictedTiles_.find(key.first);
+            if (prediction == predictedTiles_.end())
+                continue;
+            invalidate_prediction_change_(key.first, prediction->second.collision,
+                                          previous ? previous->collision : std::nullopt);
+            if (previous)
+                prediction->second = *previous;
+            else
+                predictedTiles_.erase(prediction);
+        }
+    });
+
+    auto tryEdit = [&](TileModificationList::value_type const& edit)
+        -> std::expected<bool, StarException> {
+        auto const& [position, modification] = edit;
+        auto key = tile_edit_key_(position, modification);
+        // A wire rejection has no request ID. Keep at most one outstanding
+        // edit per field so it always refers to a single request.
+        if (pendingTileEdits_.contains(key) || is_tile_protected(position))
+            return false;
+
+        auto valid = world_impl::validate_tile_modification(root(), entityMap_, position,
+                                                           modification, allowEntityOverlap,
+                                                           tileGetterFunction_);
+        if (!valid)
+            return std::unexpected(std::move(valid.error()));
+        if (*valid != world_impl::TileModificationValidity::Valid)
+            return false;
+
+        previousEdits.emplace_back(key, std::nullopt);
+        auto predicted =
+            inform_tile_prediction_(key.first, modification, previousEdits[previousEdits.size() - 1].prediction);
+        if (!predicted) {
+            previousEdits.erase(previousEdits.end() - 1);
+            return std::unexpected(std::move(predicted.error()));
+        }
+        if (!headless_) {
+            if (!batch)
+                batch = std::make_shared<TileEditBatch>(
+                    TileEditBatch{itemRequestSequence_ + 1, owner,
+                                  consumed ? consumed->get().descriptor().with_count(1)
+                                           : ItemDescriptor{}});
+            pendingTileEdits_.emplace(key, batch);
+        }
+        return true;
     };
 
-    while (true) {
-        bool yay = false;
-        for (std::size_t i = 0; i != list.get().size(); ++i) {
-            auto const& pair = list.get()[i];
-            auto key = tile_edit_key_(pair.first, pair.second);
-            // A wire rejection has no request ID. Keep at most one outstanding
-            // edit per field so it always refers to a single request.
-            if (!pendingTileEdits_.contains(key) && !is_tile_protected(pair.first)) {
-                auto result =
-                    world_impl::validate_tile_modification(this->root(), entityMap_, pair.first,
-                                                           pair.second, allowEntityOverlap,
-                                                           tileGetterFunction_);
-
-                if (!result)
-                    return reject(std::move(result.error()));
-                if (result->first) {
-                    auto predicted = inform_tile_prediction_(key.first, pair.second);
-                    if (!predicted)
-                        return reject(std::move(predicted.error()));
-                    if (!headless_) {
-                        if (!batch)
-                            batch = std::make_shared<TileEditBatch>(
-                                TileEditBatch{itemRequestSequence_ + 1, owner,
-                                              consumed ? consumed->get().descriptor().with_count(1)
-                                                       : ItemDescriptor{}});
-                        pendingTileEdits_.emplace(key, batch);
-                    }
-                    success.push_back(pair);
-                    yay = true;
-                    continue;
-                }
+    // Apply immediately so later edits see the current prediction. Compact
+    // retries in place, keeping their order and reusing the same capacity.
+    for (auto const& edit : modificationList) {
+        auto applied = tryEdit(edit);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
+        (*applied ? success : failures).push_back(edit);
+    }
+    while (!success.empty() && !failures.empty()) {
+        std::size_t retained = 0;
+        for (std::size_t i = 0; i != failures.size(); ++i) {
+            auto& edit = failures[i];
+            auto applied = tryEdit(edit);
+            if (!applied)
+                return std::unexpected(std::move(applied.error()));
+            if (*applied) {
+                success.push_back(std::move(edit));
+            } else {
+                if (retained != i)
+                    failures[retained] = std::move(edit);
+                ++retained;
             }
-            failures.push_back(pair);
         }
-        if (yay) {
-            list = std::cref(temp = std::move(failures));
-            failures = {};
-            continue;
-        } else {
+        if (retained == failures.size())
             break;
-        }
+        failures.resize(retained);
     }
 
     if (!success.empty()) {
@@ -1254,6 +1294,7 @@ WorldClient::apply_tile_edits_(TileModificationList const& modificationList,
         if (batch)
             itemRequestSequence_ = batch->sequence;
     }
+    rollback.release();
 
     return failures;
 }
@@ -1280,14 +1321,12 @@ WorldClient::replace_tile_edits_(TileModificationList const& modificationList,
                                  std::optional<std::reference_wrapper<Item const>> consumed) {
     if (!in_world() || drainingItemRequests_)
         return modificationList;
-    // Tell client it can't send a replace packet
-    auto netRules = clientState_->net_compatibility_rules();
-    if (netRules.version() <= 3)
+    if (!net_compatibility_rules().supports_tile_replacement())
         return modificationList;
 
     TileModificationList success, failures;
     std::shared_ptr<TileEditBatch const> batch;
-    for (auto pair : modificationList) {
+    for (auto const& pair : modificationList) {
         bool valid = false;
         auto key = tile_edit_key_(pair.first, pair.second);
         if (!pendingTileEdits_.contains(key) && !is_tile_protected(pair.first)) {
@@ -1309,9 +1348,9 @@ WorldClient::replace_tile_edits_(TileModificationList const& modificationList,
                                                : ItemDescriptor{}});
                 pendingTileEdits_.emplace(key, batch);
             }
-            success.push_back(std::move(pair));
+            success.push_back(pair);
         } else {
-            failures.push_back(std::move(pair));
+            failures.push_back(pair);
         }
     }
 
@@ -1384,6 +1423,10 @@ RectI WorldClient::client_window() const {
 
 WorldClientState& WorldClient::client_state() {
     return *clientState_;
+}
+
+NetCompatibilityRules WorldClient::net_compatibility_rules() const {
+    return clientState_->net_compatibility_rules();
 }
 
 std::shared_ptr<VisitableWorldParameters const> WorldClient::directive_parameters_() const {
@@ -2610,22 +2653,21 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                                std::chrono::duration<float, std::milli>(2000.f));
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    Star::erase_if(predictedTiles_, [&, &self = *this](auto&& pair) {
+    auto& spatialLog = root().spatial_logger();
+    Star::erase_if(predictedTiles_, [&](auto const& pair) {
         float expiry =
             std::chrono::duration<float, std::milli>(float((now - pair.second.time).count())) /
             expireTime;
-        auto center = Vec2F(pair.first) + Vec2F::filled(0.5f);
-        auto size = Vec2F::filled(0.875f - expiry * 0.875f);
-        auto poly = PolyF(RectF::with_center(center, size));
-        self.root()
-            .spatial_logger()
-            .log_poly("world", poly, Color::PALETTE_CYAN.mix(Color::PALETTE_RED, expiry).to_rgba());
-        if (expiry >= 1.0f) {
-            self.invalidate_prediction_change_(pair.first, pair.second.collision, {});
-            return true;
-        } else {
-            return false;
+        if (spatialLog.observed()) {
+            auto center = Vec2F(pair.first) + Vec2F::filled(0.5f);
+            auto size = Vec2F::filled(0.875f - expiry * 0.875f);
+            spatialLog.log_poly("world", PolyF(RectF::with_center(center, size)),
+                                Color::PALETTE_CYAN.mix(Color::PALETTE_RED, expiry).to_rgba());
         }
+        if (expiry < 1.0f)
+            return false;
+        invalidate_prediction_change_(pair.first, pair.second.collision, {});
+        return true;
     });
 
     if (!headless_) {
@@ -4998,45 +5040,45 @@ std::expected<void, StarException> WorldClient::render_collision_debug_() {
 }
 
 std::expected<void, StarException>
-WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& modification) {
+WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& modification,
+                                    std::optional<PredictedTile>& previous) {
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    if (std::holds_alternative<PlaceMaterial>(modification) &&
-        std::get<PlaceMaterial>(modification).layer == TileLayer::Foreground) {
-        auto const& placement = std::get<PlaceMaterial>(modification);
+    auto placement = std::get_if<PlaceMaterial>(&modification);
+    std::optional<CollisionKind> collision;
+    bool stationary = false;
+    if (placement && placement->layer == TileLayer::Foreground) {
         auto materials = root().material_database();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
-        auto behavior = (*materials)->falling_behavior(placement.material);
+        auto behavior = (*materials)->falling_behavior(placement->material);
         if (!behavior)
             return std::unexpected(std::move(behavior.error()));
-        CollisionKind collision;
-        if (placement.collisionOverride == TileCollisionOverride::None) {
-            auto kind = (*materials)->material_collision_kind(placement.material);
+        stationary = *behavior == FallingBehavior::Stationary;
+        if (placement->collisionOverride == TileCollisionOverride::None) {
+            auto kind = (*materials)->material_collision_kind(placement->material);
             if (!kind)
                 return std::unexpected(std::move(kind.error()));
             collision = *kind;
         } else {
-            collision = collision_kind_from_override(placement.collisionOverride);
+            collision = collision_kind_from_override(placement->collisionOverride);
         }
-
-        auto& prediction = predictedTiles_[pos];
-        auto previous = prediction.collision;
-        bool stationary = *behavior == FallingBehavior::Stationary;
-        prediction.foreground = stationary ? placement.material : STRUCTURE_MATERIAL_ID;
-        prediction.foregroundHueShift = stationary ? placement.materialHueShift : std::nullopt;
-        prediction.collision = collision;
-        prediction.time = now;
-        invalidate_prediction_change_(pos, previous, collision);
-        return {};
     }
 
-    auto& p = predictedTiles_[pos];
+    auto [entry, inserted] = predictedTiles_.try_emplace(pos);
+    auto& p = entry->second;
+    if (!inserted)
+        previous.emplace(p);
     p.time = now;
-    if (std::holds_alternative<PlaceMaterial>(modification)) {
-        auto const& placement = std::get<PlaceMaterial>(modification);
-        p.background = placement.material;
-        p.backgroundHueShift = placement.materialHueShift;
+    if (collision) {
+        p.foreground = stationary ? placement->material : STRUCTURE_MATERIAL_ID;
+        p.foregroundHueShift = stationary ? placement->materialHueShift : std::nullopt;
+        p.collision = collision;
+        invalidate_prediction_change_(pos, previous ? previous->collision : std::nullopt,
+                                      collision);
+    } else if (placement) {
+        p.background = placement->material;
+        p.backgroundHueShift = placement->materialHueShift;
     } else if (std::holds_alternative<PlaceMod>(modification)) {
         auto const& placeMod = std::get<PlaceMod>(modification);
         if (placeMod.layer == TileLayer::Foreground) {

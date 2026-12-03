@@ -4,6 +4,7 @@ import std;
 import star.algorithm;
 import star.casting;
 import star.client_context;
+import star.collision_block;
 import star.entity;
 import star.file;
 import star.format;
@@ -38,6 +39,7 @@ import star.versioning_database;
 import star.warping;
 import star.world_client;
 import star.world_client_state;
+import star.world_tiles;
 import star.world_server;
 
 using namespace Star;
@@ -816,10 +818,10 @@ const GameTestRegistration OWNED_REFUNDS(
             ASSERT_EQ(alternate->has_count_of_item(descriptors[i], true), alternateCounts[i] - 1);
         }
 
-        // Reject both real requests on the server before the client sends its
-        // optimistic batch. The results must travel back through the packet stream.
+        // Change only the authoritative state after prediction. The material becomes
+        // protected; the liquid's unprotected destination becomes a solid block.
         constexpr DungeonId PROTECTED_AREA = 59;
-        auto protectedTiles =
+        auto changed =
             universe.server()
                 ->execute_for_client(client->client_context()->connection_id(),
                                      [&](WorldServer& server, std::shared_ptr<Player>)
@@ -829,21 +831,24 @@ const GameTestRegistration OWNED_REFUNDS(
                                                  server.set_tile_protection(PROTECTED_AREA, true);
                                              !enabled)
                                              return enabled;
-                                         for (auto const& pos : positions) {
-                                             if (auto set =
-                                                     server.set_dungeon_id(RectI::with_size(*pos,
-                                                                                            {1, 1}),
-                                                                           PROTECTED_AREA);
-                                                 !set)
-                                                 return set;
-                                             if (!server.is_tile_protected(*pos))
-                                                 return std::unexpected(
-                                                     StarException("Placement fixture tile was not "
-                                                                   "loaded on the server"));
-                                         }
+                                         if (auto set = server.set_dungeon_id(
+                                                 RectI::with_size(*positions[0], {1, 1}),
+                                                 PROTECTED_AREA); !set)
+                                             return set;
+                                         if (!server.is_tile_protected(*positions[0]))
+                                             return std::unexpected(StarException(
+                                                 "Material refund fixture tile is not protected"));
+                                         auto blocked = server.modify_server_tile(*positions[1]);
+                                         if (!blocked)
+                                             return std::unexpected(std::move(blocked.error()));
+                                         if (!*blocked || server.is_tile_protected(*positions[1]))
+                                             return std::unexpected(StarException(
+                                                 "Liquid refund fixture needs a loaded, unprotected tile"));
+                                         (*blocked)->get().foreground = *dirt;
+                                         (*blocked)->get().update_collision(CollisionKind::Block);
                                          return {};
                                      });
-        ASSERT_EQ(protectedTiles, true);
+        ASSERT_EQ(changed, true);
 
         auto refunded =
             update_until(universe, "server rejection refunding both exact descriptors", [&] {

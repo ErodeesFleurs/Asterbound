@@ -28,6 +28,12 @@ public:
     constexpr bool is_legacy() const {
         return version_ == LEGACY_VERSION;
     }
+    constexpr bool supports_tile_replacement() const {
+        return version_ >= 4;
+    }
+    constexpr bool supports_tile_replacement_damage() const {
+        return version_ >= 7;
+    }
     constexpr bool supports_status_effect_names() const {
         return statusEffectNames_;
     }

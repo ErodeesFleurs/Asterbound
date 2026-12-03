@@ -31,6 +31,16 @@ import star.world_tiles;
 #include "gtest/gtest.h"
 
 import star.array;
+import star.algorithm;
+import star.file;
+import star.liquids_database;
+import star.net_packets;
+import star.tile_modification;
+import star.universe_client;
+import star.warping;
+import star.world;
+import star.world_client;
+import star.world_server;
 import star.game_test;
 import star.root;
 import star.game_types;
@@ -42,6 +52,154 @@ import star.world_render_data;
 using namespace Star;
 
 namespace {
+
+const GameTestRegistration TILE_PREFLIGHT_ORDER(
+    "TileModificationPreflight", "SingletonAndBatchPreserveSupportOrderingAndProtection",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto server = WorldServer::create(root, {128, 128}, *storage);
+        ASSERT_TRUE(server) << server.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto generated = (*server)->generate_region({8, 0, 32, 22});
+        ASSERT_TRUE(generated) << generated.error().what();
+
+        Vec2I const deferredA(12, 12), deferredB(16, 16);
+        Vec2I const definiteA(20, 0), definiteB(24, 0), protectedPosition(28, 0);
+        DungeonId const protectedDungeon = 42;
+        (*server)->set_tile_protection_enabled(true);
+        ASSERT_TRUE((*server)->set_dungeon_id(RectI::with_size(protectedPosition, {1, 1}),
+                                              protectedDungeon));
+        ASSERT_TRUE((*server)->set_tile_protection(protectedDungeon, true));
+        ASSERT_TRUE((*server)->is_tile_protected(protectedPosition));
+
+        World const& world = **server;
+        TileModification const material =
+            PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt, .materialHueShift = {}};
+        for (auto const& [position, expected] :
+             std::array{std::pair{deferredA, false}, std::pair{deferredB, false},
+                        std::pair{definiteA, true}, std::pair{definiteB, true},
+                        std::pair{protectedPosition, false}}) {
+            SCOPED_TRACE(testing::PrintToString(position));
+            EXPECT_EQ(world.can_modify_tile(position, material, true), expected);
+            auto single = world.valid_tile_modifications({{position, material}}, true);
+            ASSERT_TRUE(single) << single.error().what();
+            EXPECT_EQ(single->size(), expected ? 1u : 0u);
+        }
+
+        auto deferredOnly =
+            world.valid_tile_modifications({{deferredB, material}, {deferredA, material}}, true);
+        ASSERT_TRUE(deferredOnly) << deferredOnly.error().what();
+        EXPECT_TRUE(deferredOnly->empty());
+
+        MaterialId const unknownMaterial = FIRST_META_MATERIAL_ID - 1;
+        ASSERT_FALSE((*materials)->is_valid_material_id(unknownMaterial));
+        TileModification const invalid = PlaceMaterial{
+            .layer = TileLayer::Background, .material = unknownMaterial, .materialHueShift = {}};
+        EXPECT_EQ(world.can_modify_tile(protectedPosition, invalid, true), false);
+        EXPECT_FALSE(world.can_modify_tile(definiteA, invalid, true).has_value());
+
+        auto valid = world.valid_tile_modifications(
+            {{deferredB, material}, {definiteB, material}, {protectedPosition, invalid},
+             {deferredA, material}, {definiteA, material}, {definiteB, std::monostate{}}},
+            true);
+        ASSERT_TRUE(valid) << valid.error().what();
+        ASSERT_EQ(valid->size(), 4u);
+        EXPECT_EQ((*valid)[0].first, definiteB);
+        EXPECT_EQ((*valid)[1].first, definiteA);
+        EXPECT_EQ((*valid)[2].first, deferredB);
+        EXPECT_EQ((*valid)[3].first, deferredA);
+        auto invalidBatch =
+            world.valid_tile_modifications({{definiteB, material}, {definiteA, invalid}}, true);
+        EXPECT_FALSE(invalidBatch.has_value());
+    });
+
+const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
+    "TileModificationPreflight", "ClientKeepsCenterSupportAcrossPredictedNeighborReads",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.material_database();
+        auto liquids = root.liquids_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        ASSERT_TRUE(liquids) << liquids.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto water = (*liquids)->liquid_id("water");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        ASSERT_TRUE(water) << water.error().what();
+
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto server = WorldServer::create(root, {128, 128}, *storage);
+        ASSERT_TRUE(server) << server.error().what();
+        auto closeServer = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+
+        TileModification const foreground =
+            PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt, .materialHueShift = {}};
+        TileModification const background =
+            PlaceMaterial{.layer = TileLayer::Background, .material = *dirt, .materialHueShift = {}};
+        TileModification const liquid = PlaceLiquid{.liquid = *water, .liquidLevel = 0.5f};
+        Vec2I const supported(10, 10), unsupported(15, 10), lastNeighbor(1, 1);
+        EXPECT_EQ((*client)->can_modify_tile(supported, foreground, true), false);
+
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(31, 42)), true);
+        ASSERT_TRUE(accepted) << accepted.error().what();
+        ASSERT_TRUE(*accepted);
+        auto start = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(start) << start.error().what();
+        auto started = (*client)->handle_incoming_packets(*start);
+        ASSERT_TRUE(started) << started.error().what();
+        auto acknowledged = (*server)->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                               (*client)->get_outgoing_packets());
+        ASSERT_TRUE(acknowledged) << acknowledged.error().what();
+        ASSERT_TRUE((*client)->in_world());
+
+        auto tiles = std::make_shared<TileArrayUpdatePacket>();
+        tiles->min = {8, 8};
+        auto sized = tiles->array.set_size({10, 5});
+        ASSERT_TRUE(sized) << sized.error().what();
+        NetTile empty;
+        empty.foreground = empty.background = EMPTY_MATERIAL_ID;
+        empty.collision = CollisionKind::None;
+        tiles->array.fill(empty);
+        tiles->array(2, 1).background = *dirt;  // Support the prediction at the first center.
+        tiles->array(9, 3).background = *dirt;  // Support the last neighbor of the second center.
+        auto loaded = (*client)->handle_incoming_packets({tiles});
+        ASSERT_TRUE(loaded) << loaded.error().what();
+
+        auto pending = (*client)->apply_tile_modifications(
+            {{supported, background}, {supported + lastNeighbor, liquid}, {unsupported, liquid},
+             {unsupported + lastNeighbor, background}},
+            true);
+        ASSERT_TRUE(pending) << pending.error().what();
+        ASSERT_TRUE(pending->empty());
+
+        // Both center reads borrow the client's prediction scratch tile. The last
+        // neighbor overwrites that scratch with precisely the opposite support state.
+        World const& world = **client;
+        EXPECT_EQ(world.can_modify_tile(supported, foreground, true), true);
+        EXPECT_EQ(world.can_modify_tile(unsupported, foreground, true), false);
+        auto valid =
+            world.valid_tile_modifications({{unsupported, foreground}, {supported, foreground}},
+                                           true);
+        ASSERT_TRUE(valid) << valid.error().what();
+        ASSERT_EQ(valid->size(), 2u);
+        EXPECT_EQ((*valid)[0].first, supported);
+        EXPECT_EQ((*valid)[1].first, unsupported);
+    });
 
 const GameTestRegistration TILE_MATCH_RULES(
     "TileDrawerTest", "RuleJoinsPreserveFailuresAndLayerSemantics", [](GameTest& fixture) {

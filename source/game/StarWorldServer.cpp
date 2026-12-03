@@ -942,6 +942,39 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         return std::unexpected(std::move(result68.error()));
     auto itemDatabase = std::move(*result68);
 
+    auto submitTileEdits = [&](TileModificationList const& edits, auto validId, auto apply,
+                               bool logRejected) -> std::expected<void, StarException> {
+        TileModificationList accepted, rejected;
+        for (auto it = edits.begin(); it != edits.end(); ++it) {
+            if (validId(it->second)) {
+                if (!rejected.empty())
+                    accepted.push_back(*it);
+            } else {
+                // Borrow the packet list unless we actually encounter an invalid ID.
+                if (rejected.empty())
+                    accepted.insert(accepted.end(), edits.begin(), it);
+                rejected.push_back(*it);
+                if (logRejected) {
+                    auto logged = root.logger().warn(
+                        "WorldServer: dropped tile mod with invalid id from client {}", clientId);
+                    if (!logged)
+                        return logged;
+                }
+            }
+        }
+        auto failures = apply(rejected.empty() ? edits : accepted);
+        if (!failures)
+            return std::unexpected(std::move(failures.error()));
+        if (failures->empty())
+            failures->swap(rejected);
+        else
+            failures->append_range(std::move(rejected));
+        if (!failures->empty())
+            clientInfo->outgoingPackets.push_back(
+                std::make_shared<TileModificationFailurePacket>(std::move(*failures)));
+        return {};
+    };
+
     for (auto const& packet : packets) {
         if (auto worldStartAcknowledge = as<WorldStartAcknowledgePacket>(packet)) {
             clientInfo->started = true;
@@ -976,70 +1009,36 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             auto liquidsDatabase = this->root().liquids_database();
             if (!liquidsDatabase)
                 return std::unexpected(std::move(liquidsDatabase.error()));
-            auto result73 = this->root().material_database();
-            if (!result73)
-                return std::unexpected(std::move(result73.error()));
-            auto materialDb = std::move(*result73);
-            TileModificationList sanitized;
-            TileModificationList rejected;
-            sanitized.reserve(mtpacket->modifications.size());
-            for (auto const& pair : mtpacket->modifications) {
-                bool ok = true;
-                if (std::holds_alternative<PlaceLiquid>(pair.second))
-                    ok = (*liquidsDatabase)
-                             ->is_valid_liquid_id(std::get<PlaceLiquid>(pair.second).liquid);
-                else if (std::holds_alternative<PlaceMaterial>(pair.second))
-                    ok = materialDb->is_valid_material_id(
-                        std::get<PlaceMaterial>(pair.second).material);
-                else if (std::holds_alternative<PlaceMod>(pair.second))
-                    ok = materialDb->is_valid_mod_id(std::get<PlaceMod>(pair.second).mod);
-                if (ok)
-                    sanitized.push_back(pair);
-                else {
-                    rejected.push_back(pair);
-                    auto result74 =
-                        this->root()
-                            .logger()
-                            .warn("WorldServer: dropped tile mod with invalid id from client {}",
-                                  clientId);
-                    if (!result74)
-                        return std::unexpected(std::move(result74.error()));
-                }
-            }
-            auto result75 = apply_tile_modifications(sanitized, mtpacket->allowEntityOverlap);
-            if (!result75)
-                return std::unexpected(std::move(result75.error()));
-            auto unappliedModifications = std::move(*result75);
-            unappliedModifications.append_range(rejected);
-            if (!unappliedModifications.empty())
-                clientInfo->outgoingPackets.push_back(
-                    std::make_shared<TileModificationFailurePacket>(unappliedModifications));
+            auto materials = root.material_database();
+            if (!materials)
+                return std::unexpected(std::move(materials.error()));
+            auto validId = [&](TileModification const& edit) {
+                if (auto liquid = std::get_if<PlaceLiquid>(&edit))
+                    return (*liquidsDatabase)->is_valid_liquid_id(liquid->liquid);
+                if (auto material = std::get_if<PlaceMaterial>(&edit))
+                    return (*materials)->is_valid_material_id(material->material);
+                if (auto mod = std::get_if<PlaceMod>(&edit))
+                    return (*materials)->is_valid_mod_id(mod->mod);
+                return true;
+            };
+            auto applied = submitTileEdits(mtpacket->modifications, validId, [&](auto const& edits) {
+                return apply_tile_modifications(edits, mtpacket->allowEntityOverlap);
+            }, true);
+            if (!applied)
+                return applied;
         } else if (auto rtpacket = as<ReplaceTileListPacket>(packet)) {
-            auto result76 = this->root().material_database();
-            if (!result76)
-                return std::unexpected(std::move(result76.error()));
-            auto materialDb = std::move(*result76);
-            TileModificationList sanitized;
-            TileModificationList rejected;
-            for (auto const& pair : rtpacket->modifications) {
-                bool ok = true;
-                if (std::holds_alternative<PlaceMaterial>(pair.second))
-                    ok = materialDb->is_valid_material_id(
-                        std::get<PlaceMaterial>(pair.second).material);
-                if (ok)
-                    sanitized.push_back(pair);
-                else {
-                    rejected.push_back(pair);
-                }
-            }
-            auto result77 = replace_tiles(sanitized, rtpacket->tileDamage, rtpacket->applyDamage);
-            if (!result77)
-                return std::unexpected(std::move(result77.error()));
-            auto unappliedModifications = std::move(*result77);
-            unappliedModifications.append_range(rejected);
-            if (!unappliedModifications.empty())
-                clientInfo->outgoingPackets.push_back(
-                    std::make_shared<TileModificationFailurePacket>(unappliedModifications));
+            auto materials = root.material_database();
+            if (!materials)
+                return std::unexpected(std::move(materials.error()));
+            auto validId = [&](TileModification const& edit) {
+                auto material = std::get_if<PlaceMaterial>(&edit);
+                return !material || (*materials)->is_valid_material_id(material->material);
+            };
+            auto applied = submitTileEdits(rtpacket->modifications, validId, [&](auto const& edits) {
+                return replace_tiles(edits, rtpacket->tileDamage, rtpacket->applyDamage);
+            }, false);
+            if (!applied)
+                return applied;
         } else if (auto dtgpacket = as<DamageTileGroupPacket>(packet)) {
             auto result78 =
                 damage_tiles(dtgpacket->tilePositions, dtgpacket->layer, dtgpacket->sourcePosition,
@@ -2186,19 +2185,24 @@ void WorldServer::set_property_listener(String const& propertyName,
     worldPropertyListeners_[propertyName] = std::move(listener);
 }
 
+std::expected<bool, StarException>
+WorldServer::can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                             bool allowEntityOverlap) const {
+    if (is_tile_protected(pos))
+        return false;
+    auto result = world_impl::validate_tile_modification(this->root(), entityMap_, pos, modification,
+                                                         allowEntityOverlap, tileGetterFunction_);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return *result == world_impl::TileModificationValidity::Valid;
+}
+
 std::expected<TileModificationList, StarException>
 WorldServer::valid_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) const {
-    auto result218 =
-        world_impl::split_tile_modifications(this->root(), entityMap_, modificationList,
-                                             allowEntityOverlap, tileGetterFunction_,
-                                             [&world = *this](Vec2I pos, TileModification)
-                                                 -> std::expected<bool, StarException> {
-                                                 return !world.is_tile_protected(pos);
-                                             });
-    if (!result218)
-        return std::unexpected(std::move(result218.error()));
-    return std::move(*result218).first;
+    return world_impl::filter_tile_modifications(
+        this->root(), entityMap_, modificationList, allowEntityOverlap, tileGetterFunction_,
+        [this](Vec2I const& pos) { return is_tile_protected(pos); });
 }
 
 std::expected<TileModificationList, StarException>
@@ -2231,136 +2235,164 @@ WorldServer::force_apply_tile_modifications(TileModificationList const& modifica
 std::expected<bool, StarException> WorldServer::replace_tile(Vec2I const& pos,
                                                              TileModification const& modification,
                                                              TileDamage const& tileDamage) {
-    if (is_tile_protected(pos))
+    if (!std::holds_alternative<PlaceMaterial>(modification))
         return false;
+    return replace_tile_(pos, std::get<PlaceMaterial>(modification), tileDamage, false)
+        .transform([](auto result) { return result == TileSwapResult::Replaced; });
+}
 
-    auto result223 = world_impl::validate_tile_replacement(this->root(), modification);
-    if (!result223)
-        return std::unexpected(std::move(result223.error()));
-    if (!std::move(*result223))
-        return false;
+std::expected<WorldServer::TileSwapResult, StarException>
+WorldServer::replace_tile_(Vec2I pos, PlaceMaterial const& placement, TileDamage const& tileDamage,
+                           bool applyDamage) {
+    using enum TileSwapResult;
+    pos = geometry_.xwrap(pos);
+    if (!is_real_material(placement.material) || is_tile_protected(pos))
+        return Rejected;
+    auto tile = tileArray_->modify_tile(pos);
+    if (!tile)
+        return Rejected;
 
-    if (std::holds_alternative<PlaceMaterial>(modification)) {
-        auto const& placeMaterial = std::get<PlaceMaterial>(modification);
-        auto result224 = is_tile_connectable(pos, placeMaterial.layer, true);
-        if (!result224)
-            return std::unexpected(std::move(result224.error()));
-        if (!std::move(*result224))
-            return false;
+    auto& target = tile->get();
+    auto const layer = placement.layer;
+    auto const oldMaterial = target.material(layer);
+    if (!is_connectable_material(oldMaterial) || oldMaterial == placement.material)
+        return Rejected;
 
-        if (auto tile = tileArray_->modify_tile(pos)) {
-            auto materials = root().material_database();
-            if (!materials)
-                return std::unexpected(std::move(materials.error()));
-            std::optional<TileDamageParameters> combined;
-            auto damageParameters =
-                world_impl::tile_damage_parameters(**materials, tile->get(), placeMaterial.layer,
-                                                   tileDamage.type, combined);
-            if (!damageParameters)
-                return std::unexpected(std::move(damageParameters.error()));
-            bool harvested =
-                tileDamage.amount >= 0 &&
-                tileDamage.harvestLevel >= damageParameters->get().required_harvest_level();
-            auto damage = placeMaterial.layer == TileLayer::Foreground
-                              ? tile->get().foregroundDamage
-                              : tile->get().backgroundDamage;
-            Vec2F dropPosition = center_of_tile(pos);
+    auto materials = root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    if (!(*materials)->is_valid_material_id(placement.material))
+        return Rejected;
 
-            auto result226 =
-                destroy_block(placeMaterial.layer, pos, harvested,
-                              !tile_damage_is_penetrating(damage.damage_type()), false);
-            if (!result226)
-                return std::unexpected(std::move(result226.error()));
-            for (auto const& drop : std::move(*result226)) {
-                auto result227 = ItemDrop::create_randomized_drop(this->root(), drop, dropPosition);
-                if (!result227)
-                    return std::unexpected(std::move(result227.error()));
-                auto result228 = add_entity(std::move(*result227), NULL_ENTITY_ID);
-                if (!result228)
-                    return std::unexpected(std::move(result228.error()));
-            }
-
-            return true;
-        }
+    auto const oldMod = target.mod(layer);
+    auto damageOnly = [&]() -> std::expected<TileSwapResult, StarException> {
+        if (!applyDamage)
+            return Rejected;
+        // Nonlethal hits and hits that only mine the mod do not buy a placement.
+        return (*materials)->can_place_in_layer(placement.material, layer)
+            .transform([](bool allowed) { return allowed ? DamageOnly : Rejected; });
+    };
+    if (is_real_mod(oldMod) && !tile_damage_is_penetrating(tileDamage.type)) {
+        auto breaksWithTile = (*materials)->mod_breaks_with_tile(oldMod);
+        if (!breaksWithTile)
+            return std::unexpected(std::move(breaksWithTile.error()));
+        if (!*breaksWithTile)
+            return damageOnly();
     }
 
-    return false;
+    std::optional<TileDamageParameters> combined;
+    auto parameters =
+        world_impl::tile_damage_parameters(**materials, target, layer, tileDamage.type, combined);
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    auto& status = layer == TileLayer::Foreground ? target.foregroundDamage
+                                                  : target.backgroundDamage;
+    if (applyDamage &&
+        !(parameters->get().damage_fraction(tileDamage) + status.damage_percentage() >= 1.0f))
+        return damageOnly();
+
+    auto const allowTileOverlap =
+        placement.collisionOverride != TileCollisionOverride::None &&
+        collision_kind_from_override(placement.collisionOverride) < CollisionKind::Dynamic;
+    auto canPlace = world_impl::can_place_material(root(), entityMap_, pos, layer,
+                                                   placement.material, true, allowTileOverlap,
+                                                   tileGetterFunction_, true);
+    if (!canPlace)
+        return std::unexpected(std::move(canPlace.error()));
+    if (!*canPlace)
+        return Rejected;
+    auto prepared = prepare_material_installation_(target, placement, **materials);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+
+    std::optional<LiquidStore> oceanFill;
+    auto const otherLayer = layer == TileLayer::Foreground ? TileLayer::Background
+                                                          : TileLayer::Foreground;
+    if (target.material(otherLayer) == EMPTY_MATERIAL_ID) {
+        auto info = worldTemplate_->block_info(pos[0], pos[1]);
+        if (!info)
+            return std::unexpected(std::move(info.error()));
+        if (info->oceanLiquid != EMPTY_LIQUID_ID && !info->encloseLiquids &&
+            pos[1] < info->oceanLiquidLevel)
+            oceanFill = LiquidStore::endless(info->oceanLiquid, info->oceanLiquidLevel - pos[1]);
+    }
+
+    SmallVector<std::shared_ptr<Entity>, 2> drops;
+    if (tileDamage.amount >= 0 &&
+        tileDamage.harvestLevel >= parameters->get().required_harvest_level()) {
+        auto prepareDrop = [&](std::expected<ItemDescriptor, StarException> descriptor)
+            -> std::expected<void, StarException> {
+            if (!descriptor)
+                return std::unexpected(std::move(descriptor.error()));
+            if (descriptor->is_empty())
+                return {};
+            auto drop = ItemDrop::create_randomized_drop(root(), *descriptor, center_of_tile(pos));
+            if (!drop)
+                return std::unexpected(std::move(drop.error()));
+            drops.push_back(std::move(*drop));
+            return {};
+        };
+        if (auto block = prepareDrop((*materials)->material_item_drop(oldMaterial)); !block)
+            return std::unexpected(std::move(block.error()));
+        if (auto mod = prepareDrop((*materials)->mod_item_drop(oldMod)); !mod)
+            return std::unexpected(std::move(mod.error()));
+    }
+
+    // Install directly; no observer sees an empty tile and no placement check can
+    // reject after we have removed the old block or published one of its drops.
+    auto& mod = layer == TileLayer::Foreground ? target.foregroundMod : target.backgroundMod;
+    mod = NO_MOD_ID;
+    status.reset();
+    if (oceanFill)
+        target.liquid = *oceanFill;
+    install_material_(target, pos, placement, *prepared);
+    if (auto queued = queue_tile_updates_(pos); !queued)
+        return std::unexpected(std::move(queued.error()));
+    if (auto queued = queue_tile_damage_updates_(pos, layer); !queued)
+        return std::unexpected(std::move(queued.error()));
+    liquidEngine_->visit_location(pos);
+    fallingBlocksAgent_->visit_location(pos);
+    if (auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1))); !checked)
+        return std::unexpected(std::move(checked.error()));
+    for (auto const& drop : drops) {
+        if (auto added = add_entity(drop, NULL_ENTITY_ID); !added)
+            return std::unexpected(std::move(added.error()));
+    }
+    return Replaced;
 }
 
 std::expected<TileModificationList, StarException>
 WorldServer::replace_tiles(TileModificationList const& modificationList,
                            TileDamage const& tileDamage, bool applyDamage) {
-    TileModificationList success, failures;
-
-    if (applyDamage) {
-        List<Vec2I> toDamage;
-        TileLayer layer;
-
-        for (auto pair : modificationList) {
-            if (std::holds_alternative<PlaceMaterial>(pair.second)) {
-                auto const& placeMaterial = std::get<PlaceMaterial>(pair.second);
-                layer = placeMaterial.layer;
-
-                if (placeMaterial.material == material(pair.first, layer)) {
-                    failures.push_back(pair);
-                    continue;
-                }
-
-                auto result229 = damage_would_destroy(pair.first, layer, tileDamage);
-                if (!result229)
-                    return std::unexpected(std::move(result229.error()));
-                if (std::move(*result229)) {
-                    auto result230 = replace_tile(pair.first, pair.second, tileDamage);
-                    if (!result230)
-                        return std::unexpected(std::move(result230.error()));
-                    if (std::move(*result230))
-                        success.push_back(pair);
-                    else {
-                        failures.push_back(pair);
-                    }
-                    continue;
-                }
-
-                toDamage.push_back(pair.first);
-                success.push_back(pair);
+    TileModificationList failures;
+    List<Vec2I> foregroundDamage, backgroundDamage;
+    for (auto const& entry : modificationList) {
+        auto const& [pos, modification] = entry;
+        if (std::holds_alternative<PlaceMaterial>(modification)) {
+            auto const& placement = std::get<PlaceMaterial>(modification);
+            auto replaced = replace_tile_(pos, placement, tileDamage, applyDamage);
+            if (!replaced)
+                return std::unexpected(std::move(replaced.error()));
+            if (*replaced == TileSwapResult::Replaced)
                 continue;
-            }
-
-            failures.push_back(pair);
-        }
-
-        if (!toDamage.empty()) {
-            auto result231 =
-                damage_tiles(toDamage, layer, Vec2F(), tileDamage, std::optional<EntityId>());
-            if (!result231)
-                return std::unexpected(std::move(result231.error()));
-        }
-    } else {
-        for (auto pair : modificationList) {
-            auto result232 = replace_tile(pair.first, pair.second, tileDamage);
-            if (!result232)
-                return std::unexpected(std::move(result232.error()));
-            if (std::move(*result232))
-                success.push_back(pair);
-            else {
-                failures.push_back(pair);
+            if (*replaced == TileSwapResult::DamageOnly) {
+                auto& group = placement.layer == TileLayer::Foreground ? foregroundDamage
+                                                                       : backgroundDamage;
+                group.push_back(pos);
             }
         }
+        // Both rejection and damage-only require the caller to retain/refund the item.
+        failures.push_back(entry);
     }
-
-    auto result233 = do_apply_tile_modifications_(success, true, false, false);
-    if (!result233)
-        return std::unexpected(std::move(result233.error()));
-    failures.append_range(std::move(*result233));
-
-    for (auto pair : success) {
-        auto result234 = check_entity_breaks_(RectF::with_size(Vec2F(pair.first), Vec2F(1, 1)));
-        if (!result234)
-            return std::unexpected(std::move(result234.error()));
-        liquidEngine_->visit_location(pair.first);
-        fallingBlocksAgent_->visit_location(pair.first);
+    for (auto layer : {TileLayer::Foreground, TileLayer::Background}) {
+        auto const& group = layer == TileLayer::Foreground ? foregroundDamage : backgroundDamage;
+        if (!group.empty()) {
+            // One hit per layer preserves damage_tiles' wrapped-position and entity deduplication.
+            auto damaged = damage_tiles(group, layer, Vec2F{}, tileDamage);
+            if (!damaged)
+                return std::unexpected(std::move(damaged.error()));
+        }
     }
-
     return failures;
 }
 
@@ -3261,232 +3293,234 @@ WorldServer::processing_limit_(ProcessingLimit limitConfiguration) {
     return *cached;
 }
 
+std::expected<WorldServer::PreparedMaterialInstallation, StarException>
+WorldServer::prepare_material_installation_(ServerTile const& tile, PlaceMaterial const& placement,
+                                           MaterialDatabase const& materials) const {
+    PreparedMaterialInstallation prepared;
+    if (placement.materialHueShift) {
+        prepared.hue = *placement.materialHueShift;
+    } else {
+        auto hue = worldTemplate_->biome_material_hue_shift(tile.blockBiomeIndex,
+                                                            placement.material);
+        if (!hue)
+            return std::unexpected(std::move(hue.error()));
+        prepared.hue = *hue;
+    }
+
+    if (placement.layer == TileLayer::Foreground) {
+        if (placement.collisionOverride != TileCollisionOverride::None) {
+            prepared.collision = collision_kind_from_override(placement.collisionOverride);
+        } else {
+            auto collision = materials.material_collision_kind(placement.material);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            prepared.collision = *collision;
+        }
+        auto blocksLiquid = materials.blocks_liquid_flow(placement.material);
+        if (!blocksLiquid)
+            return std::unexpected(std::move(blocksLiquid.error()));
+        prepared.blocksLiquid = *blocksLiquid;
+    }
+    return prepared;
+}
+
+void WorldServer::install_material_(ServerTile& tile, Vec2I const& pos,
+                                    PlaceMaterial const& placement,
+                                    PreparedMaterialInstallation const& prepared) {
+    if (placement.layer == TileLayer::Background) {
+        tile.background = placement.material;
+        tile.backgroundHueShift = prepared.hue;
+        tile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        if (tile.background == EMPTY_MATERIAL_ID) {
+            tile.backgroundMod = NO_MOD_ID;
+        } else if (tile.liquid.source) {
+            tile.liquid.pressure = 1.0f;
+            tile.liquid.source = false;
+        }
+    } else {
+        tile.foreground = placement.material;
+        tile.foregroundHueShift = prepared.hue;
+        tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        if (tile.update_collision(prepared.collision))
+            world_impl::invalidate_collision_cache(*tileArray_, RectI::with_size(pos, {1, 1}));
+        if (tile.foreground == EMPTY_MATERIAL_ID)
+            tile.foregroundMod = NO_MOD_ID;
+        if (prepared.blocksLiquid)
+            tile.liquid = {};
+    }
+    tile.dungeonId = CONSTRUCTION_DUNGEON_ID;
+}
+
 std::expected<TileModificationList, StarException>
 WorldServer::do_apply_tile_modifications_(TileModificationList const& modificationList,
                                           bool allowEntityOverlap, bool ignoreTileProtection,
                                           bool updateNeighbors) {
-    auto result333 = this->root().material_database();
-    if (!result333)
-        return std::unexpected(std::move(result333.error()));
-    auto materialDatabase = std::move(*result333);
+    auto materials = root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
 
-    TileModificationList unapplied = modificationList;
-    std::size_t unappliedSize = unapplied.size();
-    auto it = unapplied.begin();
-    while (it != unapplied.end()) {
-        auto current = it++;
-        Vec2I pos;
-        TileModification modification;
-        std::tie(pos, modification) = *current;
-
+    auto apply = [&](Vec2I const& pos,
+                     TileModification const& modification) -> std::expected<bool, StarException> {
         if (!ignoreTileProtection && is_tile_protected(pos))
-            continue;
+            return false;
 
         if (std::holds_alternative<PlaceMaterial>(modification)) {
-            auto const& placeMaterial = std::get<PlaceMaterial>(modification);
+            auto const& placement = std::get<PlaceMaterial>(modification);
             bool allowTileOverlap =
-                placeMaterial.collisionOverride != TileCollisionOverride::None &&
-                collision_kind_from_override(placeMaterial.collisionOverride) <
-                    CollisionKind::Dynamic;
-            auto result336 =
-                world_impl::can_place_material(this->root(), entityMap_, pos, placeMaterial.layer,
-                                               placeMaterial.material, allowEntityOverlap,
-                                               allowTileOverlap, tileGetterFunction_);
-            if (!result336)
-                return std::unexpected(std::move(result336.error()));
-            if (!std::move(*result336))
-                continue;
+                placement.collisionOverride != TileCollisionOverride::None &&
+                collision_kind_from_override(placement.collisionOverride) < CollisionKind::Dynamic;
+            auto allowed = world_impl::can_place_material(root(), entityMap_, pos, placement.layer,
+                                                           placement.material, allowEntityOverlap,
+                                                           allowTileOverlap, tileGetterFunction_);
+            if (!allowed)
+                return std::unexpected(std::move(allowed.error()));
+            if (!*allowed)
+                return false;
 
             auto tile = tileArray_->modify_tile(pos);
             if (!tile)
-                continue;
-
-            if (placeMaterial.layer == TileLayer::Background) {
-                tile->get().background = placeMaterial.material;
-                if (placeMaterial.materialHueShift)
-                    tile->get().backgroundHueShift = *placeMaterial.materialHueShift;
-                else {
-                    auto result337 =
-                        worldTemplate_->biome_material_hue_shift(tile->get().blockBiomeIndex,
-                                                                 placeMaterial.material);
-                    if (!result337)
-                        return std::unexpected(std::move(result337.error()));
-                    tile->get().backgroundHueShift = std::move(*result337);
-                }
-
-                tile->get().backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-                if (tile->get().background == EMPTY_MATERIAL_ID) {
-                    // Remove the background mod if removing the background.
-                    tile->get().backgroundMod = NO_MOD_ID;
-                } else if (tile->get().liquid.source) {
-                    tile->get().liquid.pressure = 1.0f;
-                    tile->get().liquid.source = false;
-                }
-            } else {
-                tile->get().foreground = placeMaterial.material;
-                if (placeMaterial.materialHueShift)
-                    tile->get().foregroundHueShift = *placeMaterial.materialHueShift;
-                else {
-                    auto result338 =
-                        worldTemplate_->biome_material_hue_shift(tile->get().blockBiomeIndex,
-                                                                 placeMaterial.material);
-                    if (!result338)
-                        return std::unexpected(std::move(result338.error()));
-                    tile->get().foregroundHueShift = std::move(*result338);
-                }
-
-                tile->get().foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-                CollisionKind kind;
-                if (placeMaterial.collisionOverride != TileCollisionOverride::None) {
-                    kind = collision_kind_from_override(placeMaterial.collisionOverride);
-                } else {
-                    auto materialKind =
-                        materialDatabase->material_collision_kind(tile->get().foreground);
-                    if (!materialKind)
-                        return std::unexpected(std::move(materialKind.error()));
-                    kind = *materialKind;
-                }
-                if (tile->get().update_collision(kind))
-                    world_impl::invalidate_collision_cache(*tileArray_,
-                                                           RectI::with_size(pos, {1, 1}));
-                if (tile->get().foreground == EMPTY_MATERIAL_ID) {
-                    // Remove the foreground mod if removing the foreground.
-                    tile->get().foregroundMod = NO_MOD_ID;
-                }
-                auto result340 = materialDatabase->blocks_liquid_flow(tile->get().foreground);
-                if (!result340)
-                    return std::unexpected(std::move(result340.error()));
-                if (std::move(*result340))
-                    tile->get().liquid = LiquidStore();
-            }
-
-            tile->get().dungeonId = CONSTRUCTION_DUNGEON_ID;
+                return false;
+            auto prepared = prepare_material_installation_(tile->get(), placement, **materials);
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+            install_material_(tile->get(), pos, placement, *prepared);
 
             if (updateNeighbors) {
-                auto result341 = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1)));
-                if (!result341)
-                    return std::unexpected(std::move(result341.error()));
+                auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1)));
+                if (!checked)
+                    return std::unexpected(std::move(checked.error()));
                 liquidEngine_->visit_location(pos);
                 fallingBlocksAgent_->visit_location(pos);
             }
-
-            auto result343 = queue_tile_updates_(pos);
-            if (!result343)
-                return std::unexpected(std::move(result343.error()));
         } else if (std::holds_alternative<PlaceMod>(modification)) {
-            auto const& placeMod = std::get<PlaceMod>(modification);
-            auto result344 = world_impl::can_place_mod(this->root(), pos, placeMod.layer,
-                                                       placeMod.mod, tileGetterFunction_);
-            if (!result344)
-                return std::unexpected(std::move(result344.error()));
-            if (!std::move(*result344))
-                continue;
+            auto const& placement = std::get<PlaceMod>(modification);
+            auto allowed = world_impl::can_place_mod(root(), pos, placement.layer, placement.mod,
+                                                      tileGetterFunction_);
+            if (!allowed)
+                return std::unexpected(std::move(allowed.error()));
+            if (!*allowed)
+                return false;
 
             auto tile = tileArray_->modify_tile(pos);
             if (!tile)
-                continue;
-
-            if (placeMod.layer == TileLayer::Background) {
-                tile->get().backgroundMod = placeMod.mod;
-                if (placeMod.modHueShift)
-                    tile->get().backgroundModHueShift = *placeMod.modHueShift;
-                else {
-                    auto result345 =
-                        worldTemplate_->biome_mod_hue_shift(tile->get().blockBiomeIndex,
-                                                            placeMod.mod);
-                    if (!result345)
-                        return std::unexpected(std::move(result345.error()));
-                    tile->get().backgroundModHueShift = std::move(*result345);
-                }
+                return false;
+            auto& target = tile->get();
+            MaterialHue hue;
+            if (placement.modHueShift) {
+                hue = *placement.modHueShift;
             } else {
-                tile->get().foregroundMod = placeMod.mod;
-                if (placeMod.modHueShift)
-                    tile->get().foregroundModHueShift = *placeMod.modHueShift;
-                else {
-                    auto result346 =
-                        worldTemplate_->biome_mod_hue_shift(tile->get().blockBiomeIndex,
-                                                            placeMod.mod);
-                    if (!result346)
-                        return std::unexpected(std::move(result346.error()));
-                    tile->get().foregroundModHueShift = std::move(*result346);
-                }
+                auto naturalHue =
+                    worldTemplate_->biome_mod_hue_shift(target.blockBiomeIndex, placement.mod);
+                if (!naturalHue)
+                    return std::unexpected(std::move(naturalHue.error()));
+                hue = *naturalHue;
             }
-
+            if (placement.layer == TileLayer::Background) {
+                target.backgroundMod = placement.mod;
+                target.backgroundModHueShift = hue;
+            } else {
+                target.foregroundMod = placement.mod;
+                target.foregroundModHueShift = hue;
+            }
             liquidEngine_->visit_location(pos);
-            auto result347 = queue_tile_updates_(pos);
-            if (!result347)
-                return std::unexpected(std::move(result347.error()));
         } else if (std::holds_alternative<PlaceMaterialColor>(modification)) {
-            auto const& placeMaterialColor = std::get<PlaceMaterialColor>(modification);
-            auto result348 = world_impl::can_place_material_color_variant(this->root(), pos,
-                                                                          placeMaterialColor.layer,
-                                                                          placeMaterialColor.color,
-                                                                          tileGetterFunction_);
-            if (!result348)
-                return std::unexpected(std::move(result348.error()));
-            if (!std::move(*result348))
-                continue;
-
+            auto const& placement = std::get<PlaceMaterialColor>(modification);
             auto tile = tileArray_->modify_tile(pos);
             if (!tile)
-                continue;
-
-            if (placeMaterialColor.layer == TileLayer::Background) {
-                tile->get().backgroundHueShift = 0;
-                auto result349 = materialDatabase->is_multi_color(tile->get().background);
-                if (!result349)
-                    return std::unexpected(std::move(result349.error()));
-                if (!std::move(*result349))
-                    continue;
-                tile->get().backgroundColorVariant = placeMaterialColor.color;
-            } else {
-                tile->get().foregroundHueShift = 0;
-                auto result350 = materialDatabase->is_multi_color(tile->get().foreground);
-                if (!result350)
-                    return std::unexpected(std::move(result350.error()));
-                if (!std::move(*result350))
-                    continue;
-                tile->get().foregroundColorVariant = placeMaterialColor.color;
-            }
-
-            auto result351 = queue_tile_updates_(pos);
-            if (!result351)
-                return std::unexpected(std::move(result351.error()));
+                return false;
+            auto& target = tile->get();
+            bool foreground = placement.layer == TileLayer::Foreground;
+            auto& hue = foreground ? target.foregroundHueShift : target.backgroundHueShift;
+            auto& color =
+                foreground ? target.foregroundColorVariant : target.backgroundColorVariant;
+            if (hue == 0 && color == placement.color)
+                return false;
+            auto multiColor = (*materials)->is_multi_color(target.material(placement.layer));
+            if (!multiColor)
+                return std::unexpected(std::move(multiColor.error()));
+            if (hue == 0 && !*multiColor)
+                return false;
+            hue = 0;
+            if (*multiColor)
+                color = placement.color;
         } else if (std::holds_alternative<PlaceLiquid>(modification)) {
-            auto const& plpacket = std::get<PlaceLiquid>(modification);
-            auto liquidsDatabase = this->root().liquids_database();
-            if (!liquidsDatabase)
-                return std::unexpected(std::move(liquidsDatabase.error()));
-            if (!(*liquidsDatabase)->is_valid_liquid_id(plpacket.liquid)) {
-                auto result353 =
-                    this->root().logger().warn("WorldServer: rejected PlaceLiquid with invalid "
-                                               "liquid id {} at ({}, {})",
-                                               static_cast<int>(plpacket.liquid), pos[0], pos[1]);
-                if (!result353)
-                    return std::unexpected(std::move(result353.error()));
-                continue;
-                // leave in `unapplied` so caller sees a failure
+            auto const& placement = std::get<PlaceLiquid>(modification);
+            auto liquids = root().liquids_database();
+            if (!liquids)
+                return std::unexpected(std::move(liquids.error()));
+            if (!(*liquids)->is_valid_liquid_id(placement.liquid)) {
+                auto warned = root().logger().warn("WorldServer: rejected PlaceLiquid with invalid "
+                                                  "liquid id {} at ({}, {})",
+                                                  static_cast<int>(placement.liquid), pos[0],
+                                                  pos[1]);
+                if (!warned)
+                    return std::unexpected(std::move(warned.error()));
+                return false;
             }
-            auto result354 = modify_liquid(pos, plpacket.liquid, plpacket.liquidLevel, true);
-            if (!result354)
-                return std::unexpected(std::move(result354.error()));
+            auto tile = tileArray_->modify_tile(pos);
+            if (!tile)
+                return false;
+            auto modified =
+                modify_liquid_(tile->get(), pos, placement.liquid, placement.liquidLevel, true,
+                                **materials);
+            if (!modified)
+                return std::unexpected(std::move(modified.error()));
+            if (*modified != LiquidModificationResult::Applied)
+                return false;
             liquidEngine_->visit_location(pos);
             fallingBlocksAgent_->visit_location(pos);
+            return true;
+        } else {
+            return false;
         }
 
-        it = unapplied.erase(current);
+        auto queued = queue_tile_updates_(pos);
+        if (!queued)
+            return std::unexpected(std::move(queued.error()));
+        return true;
+    };
 
-        if (it == unapplied.end()) {
-            // If we are at the end, but have made progress by applying at least one
-            // modification, then start over at the beginning and keep trying more
-            // modifications until we can't make any more progress.
-            if (unapplied.size() != unappliedSize) {
-                unappliedSize = unapplied.size();
-                it = unapplied.begin();
-            }
-        }
+    // Leading refusals are already contiguous in the input. Copy that range
+    // once instead of growing a retry buffer for every unsupported tile.
+    auto current = modificationList.begin();
+    auto const end = modificationList.end();
+    for (; current != end; ++current) {
+        auto applied = apply(current->first, current->second);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
+        if (*applied)
+            break;
+    }
+    if (current == end)
+        return modificationList;
+
+    TileModificationList unapplied(modificationList.begin(), current);
+    for (++current; current != end; ++current) {
+        auto applied = apply(current->first, current->second);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
+        if (!*applied)
+            unapplied.push_back(*current);
     }
 
+    // A successful write can provide support for subsequent attempts. Compact
+    // each complete pass in place, preserving the order of the remaining work.
+    while (!unapplied.empty()) {
+        auto next = unapplied.begin();
+        for (auto current = unapplied.begin(); current != unapplied.end(); ++current) {
+            auto applied = apply(current->first, current->second);
+            if (!applied)
+                return std::unexpected(std::move(applied.error()));
+            if (!*applied) {
+                if (next != current)
+                    *next = std::move(*current);
+                ++next;
+            }
+        }
+        if (next == unapplied.end())
+            break;
+        unapplied.erase(next, unapplied.end());
+    }
     return unapplied;
 }
 
@@ -3768,50 +3802,58 @@ std::shared_ptr<Sky> WorldServer::sky() const {
     return sky_;
 }
 
+std::expected<WorldServer::LiquidModificationResult, StarException>
+WorldServer::modify_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float quantity,
+                            bool additive, MaterialDatabase const& materials) {
+    if (tile.foreground != EMPTY_MATERIAL_ID) {
+        auto collision = materials.material_collision_kind(tile.foreground);
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        if (is_solid_colliding(*collision))
+            return LiquidModificationResult::Blocked;
+    }
+    if (tile.liquid.source && tile.liquid.liquid != liquid)
+        return LiquidModificationResult::ProtectedSource;
+    if (additive && liquid == tile.liquid.liquid)
+        quantity += tile.liquid.level;
+
+    update_liquid_(tile, pos, liquid, quantity, tile.liquid.pressure);
+    return LiquidModificationResult::Applied;
+}
+
+void WorldServer::update_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float level,
+                                 float pressure) {
+    if (liquid == EMPTY_LIQUID_ID)
+        level = 0;
+    if (!tile.liquid.update(liquid, level, pressure) || clientInfo_.empty())
+        return;
+
+    auto const sector = tileArray_->sector_for(pos);
+    for (auto const& [_, client] : clientInfo_) {
+        if (client->activeSectors.contains(sector))
+            client->pendingLiquidUpdates.add(pos);
+    }
+}
+
 std::expected<void, StarException> WorldServer::modify_liquid(Vec2I const& pos, LiquidId liquid,
                                                               float quantity, bool additive) {
-    if (liquid == EMPTY_LIQUID_ID)
-        quantity = 0;
-
     if (auto tile = tileArray_->modify_tile(pos)) {
-        auto result373 = this->root().material_database();
-        if (!result373)
-            return std::unexpected(std::move(result373.error()));
-        auto materialDatabase = std::move(*result373);
-        bool condition375 = static_cast<bool>(tile->get().foreground == EMPTY_MATERIAL_ID);
-        if (!condition375) {
-            auto result374 = materialDatabase->material_collision_kind(tile->get().foreground);
-            if (!result374)
-                return std::unexpected(std::move(result374.error()));
-            condition375 = static_cast<bool>(!is_solid_colliding(std::move(*result374)));
-        }
-        if (condition375) {
-            if (additive && liquid == tile->get().liquid.liquid)
-                quantity += tile->get().liquid.level;
-
-            auto result376 = set_liquid(pos, liquid, quantity, tile->get().liquid.pressure);
-            if (!result376)
-                return std::unexpected(std::move(result376.error()));
+        auto materials = root().material_database();
+        if (!materials)
+            return std::unexpected(std::move(materials.error()));
+        auto modified = modify_liquid_(tile->get(), pos, liquid, quantity, additive, **materials);
+        if (!modified)
+            return std::unexpected(std::move(modified.error()));
+        if (*modified != LiquidModificationResult::Blocked)
             liquidEngine_->visit_location(pos);
-        }
     }
     return {};
 }
 
 std::expected<void, StarException> WorldServer::set_liquid(Vec2I const& pos, LiquidId liquid,
                                                            float level, float pressure) {
-    if (auto tile = tileArray_->modify_tile(pos)) {
-        if (liquid == EMPTY_LIQUID_ID)
-            level = 0;
-
-        if (tile->get().liquid.update(liquid, level, pressure) && !clientInfo_.empty()) {
-            auto const sector = tileArray_->sector_for(pos);
-            for (auto const& [_, client] : clientInfo_) {
-                if (client->activeSectors.contains(sector))
-                    client->pendingLiquidUpdates.add(pos);
-            }
-        }
-    }
+    if (auto tile = tileArray_->modify_tile(pos))
+        update_liquid_(tile->get(), pos, liquid, level, pressure);
     return {};
 }
 

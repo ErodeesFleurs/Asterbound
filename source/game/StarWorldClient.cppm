@@ -238,6 +238,9 @@ public:
     LiquidLevel liquid_level(Vec2I const& pos) const override;
     [[nodiscard]] std::expected<LiquidLevel, StarException>
     liquid_level(RectF const& region) const override;
+    [[nodiscard]] std::expected<bool, StarException>
+    can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                    bool allowEntityOverlap) const override;
     [[nodiscard]] std::expected<TileModificationList, StarException>
     valid_tile_modifications(TileModificationList const& modificationList,
                              bool allowEntityOverlap) const override;
@@ -416,6 +419,7 @@ public:
     void center_client_window_on_player();
     RectI client_window() const;
     WorldClientState& client_state();
+    NetCompatibilityRules net_compatibility_rules() const;
 
     [[nodiscard]] MessageResponseResult
     receive_message(ConnectionId fromConnection, String const& message, JsonArray const& args);
@@ -668,7 +672,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> render_collision_debug_();
 
     [[nodiscard]] std::expected<void, StarException>
-    inform_tile_prediction_(Vec2I const& pos, TileModification const& modification);
+    inform_tile_prediction_(Vec2I const& pos, TileModification const& modification,
+                            std::optional<PredictedTile>& previous);
 
     void set_tile_protection_(DungeonId dungeonId, bool isProtected);
 

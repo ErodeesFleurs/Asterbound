@@ -1033,7 +1033,7 @@ std::expected<void, StarException> ReplaceTileListPacket::read(DataStream& ds) {
         return std::unexpected(std::move(result.error()));
     if (auto result = ds.read(tileDamage); !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() >= 7)
+    if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
         return ds.read(applyDamage);
     applyDamage = false;
     return {};
@@ -1044,7 +1044,7 @@ std::expected<void, StarException> ReplaceTileListPacket::write(DataStream& ds) 
         return std::unexpected(std::move(result.error()));
     if (auto result = ds.write(tileDamage); !result)
         return std::unexpected(std::move(result.error()));
-    if (ds.stream_compatibility_version() >= 7)
+    if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
         return ds.write(applyDamage);
     return {};
 }

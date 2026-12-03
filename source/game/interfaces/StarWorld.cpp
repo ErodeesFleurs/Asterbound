@@ -152,15 +152,6 @@ std::expected<List<Vec2I>, StarException> World::find_empty_tiles(Vec2I pos, uns
     return res;
 }
 
-std::expected<bool, StarException> World::can_modify_tile(Vec2I const& pos,
-                                                          TileModification const& modification,
-                                                          bool allowEntityOverlap) const {
-    auto valid = valid_tile_modifications({{pos, modification}}, allowEntityOverlap);
-    if (!valid)
-        return std::unexpected(std::move(valid.error()));
-    return !valid->empty();
-}
-
 std::expected<bool, StarException> World::modify_tile(Vec2I const& pos,
                                                       TileModification const& modification,
                                                       bool allowEntityOverlap) {

@@ -570,6 +570,22 @@ integer half-size on either side, so an odd requested size rounds down.
 bounds. Use `intersects` when a yes/no answer is sufficient: a directed
 integer `intersection` requires a signed type wide enough for the displacement.
 
+### Tile edits, prediction and refunds
+
+Check both the returned **ordered** list of unplaced edits and the resulting
+world. `WorldServerTileEdits.*` covers authoritative application and failure
+replies; `WorldServerTileSwap.*` distinguishes replacement from damage alone.
+`CharacterSession.RejectedTileEditsRefundSecondaryWhoPaid` drives a real
+rejection after prediction and checks the exact descriptor and paying player.
+`TileEditWire.*` keeps the version 4–6 replacement payload distinct from v7.
+
+For performance comparisons, use identical loaded tiles and reset their state
+outside the timed region. Measure single-position preflight separately from
+whole-batch application; include all-success, all-refused, and reverse-order
+support chains. A trailing permanent refusal must not prevent an earlier tile
+from using support installed mid-pass. A change in the number actually placed
+is a correctness result, not an equal-work speedup.
+
 ### Periodic scheduling
 
 `PeriodicTest.*` checks tick cadence and phase preservation when the interval changes.

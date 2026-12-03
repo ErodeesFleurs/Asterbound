@@ -98,6 +98,8 @@ import star.warping;
 import star.wiring;
 import star.player_types;
 import star.player;
+import star.player_inventory;
+import star.player_log;
 import star.player_factory;
 import star.entity_factory;
 import star.sky_parameters;
@@ -117,6 +119,7 @@ import star.sky_render_data;
 import star.parallax;
 import star.world_render_data;
 import star.world_client_state;
+import star.world_client;
 import star.interpolation_tracker;
 import star.spawn_type_database;
 import star.spawner;
@@ -132,6 +135,7 @@ import star.net_packet_socket;
 import star.universe_connection;
 import star.universe_settings;
 import star.universe_server;
+import star.universe_client;
 import star.command_processor;
 import star.message_types;
 import star.asset_source;
@@ -140,6 +144,7 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.game_test;
+import star.test_universe;
 import star.file;
 import star.algorithm;
 import star.vector;
@@ -147,8 +152,12 @@ import star.json_extra;
 import star.falling_blocks_agent;
 import star.material_types;
 import star.material_database;
+import star.liquids_database;
 import star.world_generation;
 import star.item;
+import star.inventory_types;
+import star.item_database;
+import star.material_item;
 import star.item_drop;
 import star.rect;
 import star.object;
@@ -306,6 +315,89 @@ TileDamage blockish_hit(TileDamageParameters const& parameters, float fraction) 
 }
 }  // namespace
 
+TEST(TileEditWire, ReplacementKeepsPlacementTagAndVersionedDamageFlag) {
+    constexpr std::array<char, 25> BYTES{
+        1, 0, 0, 0, 2, 0, 0, 0, 3, // One edit at (2, 3).
+        1, 4, 0x12, 0x34, 1, 0,    // Material, foreground block override, explicit zero hue.
+        3, 0x3f, '\x80', 0, 0, 0, 0, 0, 5, 1 // Beamish, amount, harvest, v7 applyDamage.
+    };
+    PlaceMaterial material{TileLayer::Foreground, 0x1234, MaterialHue{0}, TileCollisionOverride::Block};
+    ReplaceTileListPacket packet({{{2, 3}, material}}, {TileDamageType::Beamish, 1.0f, 5}, true);
+    ReplaceTileListPacket decoded;
+    for (unsigned version : {7, 6, 4}) {
+        SCOPED_TRACE(version);
+        auto bytes = std::span(BYTES).first(version >= 7 ? BYTES.size() : BYTES.size() - 1);
+        DataStreamBuffer out;
+        out.set_stream_compatibility_version(version);
+        ASSERT_TRUE(packet.write(out));
+        EXPECT_TRUE(std::ranges::equal(out.span(), bytes));
+        DataStreamExternalBuffer in(bytes);
+        in.set_stream_compatibility_version(version);
+        ASSERT_TRUE(decoded.read(in));
+        ASSERT_EQ(in.remaining(), 0u);
+        ASSERT_EQ(decoded.modifications.size(), 1u);
+        auto placed = std::get_if<PlaceMaterial>(&decoded.modifications.front().second);
+        ASSERT_TRUE(placed);
+        EXPECT_EQ(placed->layer, TileLayer::Foreground);
+        EXPECT_EQ(placed->collisionOverride, TileCollisionOverride::Block);
+        EXPECT_EQ(placed->materialHueShift, MaterialHue{0});
+        EXPECT_EQ(decoded.applyDamage, version >= 7);
+    }
+}
+
+const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
+    "WorldServerTileEdits", "ReturnsApplicationFailuresBeforeInvalidIds", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        auto joined = world.add_client(CLIENT, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+        ASSERT_TRUE(joined && *joined);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1023, 1023}, {6, 4})));
+
+        auto materials = fixture.root().material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        MaterialId missing = 0;
+        while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
+            ++missing;
+        ASSERT_TRUE(is_real_material(missing));
+        Vec2I const prefix{1024, 1024}, invalid{1025, 1024}, suffix{1026, 1024}, occupied{1027, 1024};
+        for (auto pos : {prefix, invalid, suffix, occupied}) {
+            auto tile = world.modify_server_tile(pos);
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = *dirt;
+            (*tile)->get().background = pos == occupied ? *dirt : EMPTY_MATERIAL_ID;
+            (*tile)->get().dungeonId = NO_DUNGEON_ID;
+        }
+        PlaceMaterial const valid{TileLayer::Background, *dirt, 17};
+        PlaceMaterial const unknown{TileLayer::Background, missing, 23};
+        auto request = std::make_shared<ModifyTileListPacket>(
+            TileModificationList{{prefix, valid}, {invalid, unknown}, {suffix, valid}, {occupied, valid}},
+            true);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {request}));
+        EXPECT_EQ(world.material(prefix, TileLayer::Background), *dirt);
+        EXPECT_EQ(world.material(suffix, TileLayer::Background), *dirt);
+        EXPECT_EQ(world.material(invalid, TileLayer::Background), EMPTY_MATERIAL_ID);
+        auto packets = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(packets);
+        List<Vec2I> refused;
+        for (auto const& packet : *packets)
+            if (auto failure = as<TileModificationFailurePacket>(packet))
+                for (auto const& [pos, edit] : failure->modifications) {
+                    auto material = std::get_if<PlaceMaterial>(&edit);
+                    ASSERT_TRUE(material);
+                    EXPECT_EQ(material->material, pos == invalid ? missing : *dirt);
+                    EXPECT_EQ(material->materialHueShift, pos == invalid ? 23 : 17);
+                    refused.push_back(pos);
+                }
+        EXPECT_EQ(refused, (List<Vec2I>{occupied, invalid}));
+    });
+
 const GameTestRegistration FIRST_REPLICA_RETRY(
     "WorldSnapshot", "FirstVisibilityRetriesUnpublishedPlayer", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -421,6 +513,214 @@ const GameTestRegistration SERVER_BREAK_CLOCK(
             world->update(0.03125f).value();
             EXPECT_EQ(chair->checks - before, step / 4) << step;
         }
+    });
+
+const GameTestRegistration APPLY_TILE_EDITS_RETRY_CHAIN(
+    "WorldServerTileEdits", "RetriesSupportChainDespiteTrailingRejections", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1018, 1018}, {20, 16})));
+
+        auto materials = fixture.root().material_database().value();
+        auto dirt = materials->material_id("dirt");
+        auto stone = materials->material_id("cobblestone");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        ASSERT_TRUE(stone) << stone.error().what();
+        Vec2I const seed{1023, 1024}, near{1024, 1024}, middle{1025, 1024}, far{1026, 1024},
+            tip{1027, 1024}, unsupported{1033, 1024}, trailing{1034, 1024};
+        world.modify_server_tile(seed).value().value().get().background = *dirt;
+        for (auto pos : {near, middle, far, tip, unsupported}) {
+            auto& tile = world.modify_server_tile(pos).value().value().get();
+            tile.foreground = tile.background = EMPTY_MATERIAL_ID;
+        }
+
+        PlaceMaterial const earth{.layer = TileLayer::Background, .material = *dirt,
+                                  .materialHueShift = MaterialHue{13}};
+        PlaceMaterial const rock{.layer = TileLayer::Background, .material = *stone,
+                                 .materialHueShift = MaterialHue{17}};
+        auto failures =
+            world.apply_tile_modifications({{tip, earth}, {middle, earth}, {far, earth},
+                                            {unsupported, earth}, {near, earth}, {middle, rock},
+                                            {trailing, std::monostate{}}}, true);
+        ASSERT_TRUE(failures) << failures.error().what();
+        ASSERT_EQ(failures->size(), 3u);
+        EXPECT_EQ((*failures)[0].first, middle);
+        EXPECT_EQ(std::get<PlaceMaterial>((*failures)[0].second).material, *dirt);
+        EXPECT_EQ((*failures)[1].first, unsupported);
+        EXPECT_EQ((*failures)[2].first, trailing);
+        EXPECT_TRUE(std::holds_alternative<std::monostate>((*failures)[2].second));
+
+        // Rock reads the nearby write in the original pass and wins the
+        // middle cell over earth, which can now only fail on retry.
+        auto const& middleTile = world.get_server_tile(middle).value().get();
+        EXPECT_EQ(middleTile.background, *stone);
+        EXPECT_EQ(middleTile.backgroundHueShift, MaterialHue{17});
+        for (auto pos : {near, far, tip}) {
+            auto const& tile = world.get_server_tile(pos).value().get();
+            EXPECT_EQ(tile.background, *dirt) << pos.x();
+            EXPECT_EQ(tile.backgroundHueShift, MaterialHue{13}) << pos.x();
+        }
+        EXPECT_EQ(world.material(unsupported, TileLayer::Background), EMPTY_MATERIAL_ID);
+    });
+
+const GameTestRegistration APPLY_TILE_EDITS_COLOR(
+    "WorldServerTileEdits", "HueResetAndColorVariantPublishOnlyAcceptedEdits",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
+
+        auto materials = root.material_database().value();
+        std::optional<MaterialId> multiColor;
+        for (auto const& name : materials->material_names()) {
+            auto id = materials->material_id(name).value();
+            if (materials->is_multi_color(id).value()) {
+                multiColor = id;
+                break;
+            }
+        }
+        ASSERT_TRUE(multiColor) << "test assets must contain a colorable material";
+        ASSERT_EQ(materials->is_multi_color(STRUCTURE_MATERIAL_ID), false);
+
+        Vec2I const tinted{1024, 1024}, plain{1025, 1024}, colorable{1026, 1024};
+        for (auto pos : {tinted, plain}) {
+            auto& tile = world.modify_server_tile(pos).value().value().get();
+            tile.foreground = STRUCTURE_MATERIAL_ID;
+            tile.foregroundHueShift = pos == tinted ? MaterialHue{13} : MaterialHue{0};
+            tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+            tile.update_collision(CollisionKind::Block);
+        }
+        auto& colorTile = world.modify_server_tile(colorable).value().value().get();
+        colorTile.background = *multiColor;
+        colorTile.backgroundHueShift = 13;
+        colorTile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+
+        constexpr ConnectionId OBSERVER = MIN_CLIENT_CONNECTION_ID;
+        NetCompatibilityRules const rules(OPEN_PROTOCOL_VERSION);
+        auto state = WorldClientState::create(root);
+        ASSERT_TRUE(state) << state.error().what();
+        (*state)->set_net_compatibility_rules(rules);
+        (*state)->set_window(RectI(1016, 1016, 1032, 1032));
+        auto delta = (*state)->write_delta();
+        ASSERT_TRUE(delta) << delta.error().what();
+        auto added = world.add_client(OBSERVER, SpawnTargetPosition(Vec2F(tinted)), true, false,
+                                      rules);
+        ASSERT_TRUE(added && *added);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            OBSERVER, {std::make_shared<WorldStartAcknowledgePacket>(),
+                       std::make_shared<WorldClientStateUpdatePacket>(std::move(*delta))}));
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, OBSERVER, Vec2F(tinted)));
+        ASSERT_TRUE(world.get_outgoing_packets(OBSERVER));
+
+        constexpr MaterialColorVariant VARIANT = 1;
+        PlaceMaterialColor const foreground{.layer = TileLayer::Foreground, .color = VARIANT};
+        PlaceMaterialColor const background{.layer = TileLayer::Background, .color = VARIANT};
+        auto failures = world.apply_tile_modifications(
+            {{tinted, foreground}, {colorable, background}, {plain, foreground}}, true);
+        ASSERT_TRUE(failures) << failures.error().what();
+        ASSERT_EQ(failures->size(), 1u);
+        EXPECT_EQ(failures->front().first, plain);
+        auto const& tintedTile = world.get_server_tile(tinted).value().get();
+        EXPECT_EQ(tintedTile.foregroundHueShift, MaterialHue{0});
+        EXPECT_EQ(tintedTile.foregroundColorVariant, DEFAULT_MATERIAL_COLOR_VARIANT);
+        EXPECT_EQ(colorTile.backgroundHueShift, MaterialHue{0});
+        EXPECT_EQ(colorTile.backgroundColorVariant, VARIANT);
+
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, OBSERVER, Vec2F(tinted)));
+        auto packets = world.get_outgoing_packets(OBSERVER);
+        ASSERT_TRUE(packets) << packets.error().what();
+        unsigned hueUpdates = 0, variantUpdates = 0;
+        for (auto const& packet : *packets) {
+            auto update = as<TileUpdatePacket>(packet);
+            if (!update)
+                continue;
+            EXPECT_NE(update->position, plain);
+            if (update->position == tinted) {
+                ++hueUpdates;
+                EXPECT_EQ(update->tile.foregroundHueShift, MaterialHue{0});
+                EXPECT_EQ(update->tile.foregroundColorVariant, DEFAULT_MATERIAL_COLOR_VARIANT);
+            }
+            if (update->position == colorable) {
+                ++variantUpdates;
+                EXPECT_EQ(update->tile.backgroundHueShift, MaterialHue{0});
+                EXPECT_EQ(update->tile.backgroundColorVariant, VARIANT);
+            }
+        }
+        EXPECT_EQ(hueUpdates, 1u);
+        EXPECT_EQ(variantUpdates, 1u);
+    });
+
+const GameTestRegistration APPLY_TILE_EDITS_LIQUID(
+    "WorldServerTileEdits", "AcceptsSubByteChangesAndReportsLiquidRefusals",
+    [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
+
+        auto liquids = fixture.root().liquids_database().value();
+        auto water = liquids->liquid_id("water");
+        auto lava = liquids->liquid_id("lava");
+        ASSERT_TRUE(water) << water.error().what();
+        ASSERT_TRUE(lava) << lava.error().what();
+        Vec2I const open{1024, 1024}, source{1025, 1024}, blocked{1026, 1024},
+            missing{1027, -1};
+        world.modify_server_tile(open).value().value().get().foreground = EMPTY_MATERIAL_ID;
+        ASSERT_TRUE(world.set_liquid(open, *water, 0.25f, 0.75f));
+        auto const before = world.get_server_tile(open).value().get().liquid.net_update();
+        auto& sourceTile = world.modify_server_tile(source).value().value().get();
+        sourceTile.foreground = EMPTY_MATERIAL_ID;
+        sourceTile.liquid = LiquidStore::endless(*water, 2.0f);
+        auto& blockedTile = world.modify_server_tile(blocked).value().value().get();
+        blockedTile.foreground = STRUCTURE_MATERIAL_ID;
+        blockedTile.update_collision(CollisionKind::Block);
+        blockedTile.liquid = {};
+
+        constexpr float DELTA = 0.00001f;
+        auto failures = world.apply_tile_modifications({{source, PlaceLiquid{*lava, 0.5f}},
+                                                        {open, PlaceLiquid{*water, DELTA}},
+                                                        {blocked, PlaceLiquid{*water, 0.25f}},
+                                                        {source, PlaceLiquid{*water, 0.125f}},
+                                                        {missing, PlaceLiquid{*water, 0.25f}}}, true);
+        ASSERT_TRUE(failures) << failures.error().what();
+        ASSERT_EQ(failures->size(), 3u);
+        EXPECT_EQ((*failures)[0].first, source);
+        EXPECT_EQ((*failures)[1].first, blocked);
+        EXPECT_EQ((*failures)[2].first, missing);
+        auto const& updated = world.get_server_tile(open).value().get().liquid;
+        EXPECT_FLOAT_EQ(updated.level, 0.25f + DELTA);
+        EXPECT_FLOAT_EQ(updated.pressure, 0.75f);
+        EXPECT_EQ(updated.net_update().level, before.level);
+        EXPECT_EQ(sourceTile.liquid.liquid, *water);
+        EXPECT_FLOAT_EQ(sourceTile.liquid.level, 1.125f);
+        EXPECT_FLOAT_EQ(sourceTile.liquid.pressure, 2.0f);
+        EXPECT_TRUE(sourceTile.liquid.source);
+        EXPECT_EQ(blockedTile.liquid.liquid, EMPTY_LIQUID_ID);
+        EXPECT_EQ(world.modify_tile(source, PlaceLiquid{EMPTY_LIQUID_ID, 0.0f}, true), false);
+        EXPECT_EQ(world.modify_tile(open, PlaceLiquid{EMPTY_LIQUID_ID, 0.0f}, true), true);
+        EXPECT_EQ(updated.liquid, EMPTY_LIQUID_ID);
+        EXPECT_FLOAT_EQ(updated.pressure, 0.0f);
+
+        // Public helpers still report no exception for refused edits. Unlike
+        // modify_liquid, the direct setter remains usable by the liquid engine
+        // without a foreground collision check.
+        ASSERT_TRUE(world.modify_liquid(source, *lava, 0.75f, true));
+        ASSERT_TRUE(world.set_liquid(source, EMPTY_LIQUID_ID, 0.0f, 0.0f));
+        EXPECT_EQ(sourceTile.liquid.liquid, *water);
+        EXPECT_FLOAT_EQ(sourceTile.liquid.level, 1.125f);
+        ASSERT_TRUE(world.modify_liquid(blocked, *water, 0.5f));
+        EXPECT_EQ(blockedTile.liquid.liquid, EMPTY_LIQUID_ID);
+        ASSERT_TRUE(world.set_liquid(blocked, *water, 0.5f, 1.0f));
+        EXPECT_EQ(blockedTile.liquid.liquid, *water);
+        EXPECT_FLOAT_EQ(blockedTile.liquid.level, 0.5f);
+        EXPECT_TRUE(world.modify_liquid(missing, *water, 0.5f));
+        EXPECT_TRUE(world.set_liquid(missing, *water, 0.5f, 1.0f));
     });
 
 const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
@@ -621,6 +921,445 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         ASSERT_TRUE(frontDrop && frontDrop->item() && backDrop && backDrop->item());
         EXPECT_EQ(frontDrop->item()->name(), String("dirtmaterial"));
         EXPECT_EQ(backDrop->item()->name(), String("cobblestonematerial"));
+    });
+
+const GameTestRegistration SWAP_MIXED_LAYER_DAMAGE(
+    "WorldServerTileSwap", "InterleavedLayersDamageEachWrappedTileOnce", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({-3, 1022}, {6, 6})));
+
+        auto materials = fixture.root().material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt && stone);
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters);
+        ASSERT_GT(parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f}), 0.0f);
+        auto hit = blockish_hit(parameters->get(), 0.25f);
+        Vec2I const east{0, 1024}, west{2047, 1024};
+        for (auto const& pos : {east, west}) {
+            auto tile = world.modify_server_tile(pos);
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = (*tile)->get().background = *dirt;
+            (*tile)->get().update_collision(CollisionKind::Block);
+        }
+        PlaceMaterial const foreground{TileLayer::Foreground, *stone, 37};
+        PlaceMaterial const background{TileLayer::Background, *stone, 73};
+        TileModificationList const edits{{east, background}, {{2048, 1024}, foreground},
+                                         {{-1, 1024}, background}, {east, foreground},
+                                         {east, background}, {west, foreground}};
+        auto unplaced = world.replace_tiles(edits, hit, true);
+        ASSERT_TRUE(unplaced) << unplaced.error().what();
+        ASSERT_EQ(unplaced->size(), edits.size());
+        for (std::size_t i = 0; i < edits.size(); ++i) {
+            EXPECT_EQ((*unplaced)[i].first, edits[i].first);
+            EXPECT_EQ(std::get<PlaceMaterial>((*unplaced)[i].second).layer,
+                      std::get<PlaceMaterial>(edits[i].second).layer);
+        }
+        for (auto const& pos : {east, west}) {
+            auto const& tile = world.get_server_tile(pos).value().get();
+            EXPECT_EQ(tile.foreground, *dirt);
+            EXPECT_EQ(tile.background, *dirt);
+            EXPECT_FLOAT_EQ(tile.foregroundDamage.damage_percentage(), 0.25f);
+            EXPECT_FLOAT_EQ(tile.backgroundDamage.damage_percentage(), 0.25f);
+        }
+        EXPECT_TRUE(world.entity_ids().empty());
+    });
+
+const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
+    "WorldServerTileSwap", "GroupedSwingsReachARootedPlantOnce", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = plant_felling_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({-2, 1020}, {6, 8})));
+
+        Vec2I const origin{0, 1024}, support{0, 1023}, tip{-1, 1026};
+        auto materials = (*root)->material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt && stone);
+        auto& rootTile = world.modify_server_tile(support).value().value().get();
+        rootTile.foreground = *dirt;
+        rootTile.update_collision(CollisionKind::Block);
+        auto plant = create_felling_plant(
+            **root, origin, false,
+            {plant_felling_piece({0, 0}, 0, true), plant_felling_piece({-1, 2}, 1, true)});
+        ASSERT_TRUE(plant) << plant.error().what();
+        ASSERT_TRUE(world.add_entity(*plant));
+        ASSERT_EQ(rootTile.rootSource, origin);
+        auto& tipTile = world.modify_server_tile(tip).value().value().get();
+        tipTile.foreground = *dirt;
+        tipTile.update_collision(CollisionKind::Block);
+
+        PlaceMaterial const placement{TileLayer::Foreground, *stone, 0};
+        TileModificationList const edits{{{2047, 1026}, placement}, {support, placement},
+                                         {{2048, 1023}, placement}, {tip, placement}};
+        TileDamage const half{TileDamageType::Plantish, 0.5f};
+        TileDamage const quarter{TileDamageType::Plantish, 0.25f};
+        for (auto const& pos : {support, tip})
+            ASSERT_EQ(world.damage_would_destroy(pos, TileLayer::Foreground, half), false);
+        ASSERT_EQ(world.damage_tiles({support}, TileLayer::Foreground, {}, quarter),
+                  TileDamageResult::Normal);
+        auto unplaced = world.replace_tiles(edits, half, true);
+        ASSERT_TRUE(unplaced) << unplaced.error().what();
+        EXPECT_EQ(unplaced->size(), edits.size());
+        EXPECT_EQ((*plant)->pieces().size(), 2u); // A per-tile hit would already fell it.
+        auto last = world.replace_tiles(edits, quarter, true);
+        ASSERT_TRUE(last) << last.error().what();
+        EXPECT_EQ(last->size(), edits.size());
+        EXPECT_TRUE((*plant)->pieces().empty());
+        EXPECT_EQ(rootTile.foreground, *dirt);
+        EXPECT_EQ(tipTile.foreground, *dirt);
+    });
+
+const GameTestRegistration SWAP_PLACEMENT_PREFLIGHT(
+    "WorldServerTileSwap", "PreflightsSupportAndOccupancyBeforeRemoval", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1014, 1014}, {28, 22})));
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt && stone);
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters);
+        ASSERT_GT(parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f}), 0.0f);
+        auto hit = blockish_hit(parameters->get(), 2.0f);
+
+        Vec2I const isolated{1024, 1024}, occupied{1031, 1024};
+        ASSERT_FALSE(world.is_tile_protected(isolated));
+        ASSERT_FALSE(world.is_tile_protected(occupied));
+        auto& lone = world.modify_server_tile(isolated).value().value().get();
+        lone.foreground = *dirt;
+        lone.foregroundHueShift = 61;
+        lone.update_collision(CollisionKind::Block);
+        auto const loneDungeon = lone.dungeonId;
+        PlaceMaterial const placement{TileLayer::Foreground, *stone, 50};
+        auto unplaced = world.replace_tiles({{isolated, placement}}, hit, true);
+        ASSERT_TRUE(unplaced) << unplaced.error().what();
+        ASSERT_EQ(unplaced->size(), 1u);
+        EXPECT_EQ(lone.foreground, *dirt);
+        EXPECT_EQ(lone.foregroundHueShift, 61);
+        EXPECT_EQ(lone.dungeonId, loneDungeon);
+        EXPECT_EQ(lone.get_collision(), CollisionKind::Block);
+        EXPECT_TRUE(lone.foregroundDamage.healthy());
+        EXPECT_TRUE(world.entity_ids().empty());
+
+        for (int x = -3; x <= 3; ++x) {
+            auto& floor =
+                world.modify_server_tile(occupied + Vec2I(x, -1)).value().value().get();
+            floor.foreground = *dirt;
+            floor.update_collision(CollisionKind::Block);
+        }
+        auto chair = std::make_shared<BreakCountingChair>(root);
+        ASSERT_TRUE(chair->initialize(root.object_database().value()->get_config("woodenchair").value(),
+                                      JsonObject{}));
+        ASSERT_TRUE(chair->set_tile_position(occupied));
+        ASSERT_TRUE(world.add_entity(chair));
+        auto& blocked = world.modify_server_tile(occupied).value().value().get();
+        blocked.foreground = *dirt;
+        blocked.foregroundHueShift = 62;
+        auto const checks = chair->checks;
+        EXPECT_EQ(world.replace_tile(occupied, placement, hit), false);
+        EXPECT_EQ(blocked.foreground, *dirt);
+        EXPECT_EQ(blocked.foregroundHueShift, 62);
+        EXPECT_EQ(chair->checks, checks);
+        ASSERT_EQ(world.entity_ids().size(), 1u);
+
+        auto allowed = placement;
+        allowed.collisionOverride = TileCollisionOverride::Empty;
+        EXPECT_EQ(world.replace_tile(occupied, allowed, hit), true);
+        EXPECT_EQ(blocked.foreground, *stone);
+        EXPECT_EQ(blocked.foregroundHueShift, 50);
+        EXPECT_EQ(blocked.collision, CollisionKind::None);
+        EXPECT_EQ(blocked.dungeonId, CONSTRUCTION_DUNGEON_ID);
+        EXPECT_TRUE(blocked.foregroundDamage.healthy());
+        EXPECT_EQ(chair->checks, checks + 1);
+        auto ids = world.entity_ids();
+        ASSERT_EQ(ids.size(), 2u);
+        auto drop = as<ItemDrop>(world.entity(ids[ids.front() == chair->entity_id() ? 1 : 0]));
+        ASSERT_TRUE(drop && drop->item());
+        EXPECT_EQ(drop->item()->name(), String("dirtmaterial"));
+    });
+
+namespace {
+constexpr std::string_view SWAP_MOD_NAME = "tile-swap-test-ore";
+
+std::expected<std::unique_ptr<Root>, StarException>
+tile_swap_test_root(GameTest& fixture, String const& directory) {
+    auto materials = fixture.root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto id = static_cast<ModId>(FIRST_META_MOD - 1);
+    while (id != 0 && (*materials)->is_valid_mod_id(id))
+        --id;
+    if ((*materials)->is_valid_mod_id(id))
+        return std::unexpected(StarException("No free mod ID for tile swap fixture"));
+
+    auto overlay = File::relative_to(directory, "assets");
+    if (auto created = File::create_directories(overlay); !created)
+        return std::unexpected(std::move(created.error()));
+    Json const config = JsonObject{
+        {"modId", id}, {"modName", String(SWAP_MOD_NAME)}, {"breaksWithTile", false},
+        {"itemDrop", "copperore"},
+        {"damageTable", JsonObject{{"damageFactors", JsonObject{{"blockish", 1}}},
+                                  {"damageRecovery", 0}, {"totalHealth", 1}}}};
+    auto text = config.print_json();
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    if (auto written =
+            File::write_file(*text, File::relative_to(overlay, "tile-swap-test-ore.matmod"));
+        !written)
+        return std::unexpected(std::move(written.error()));
+    return plant_test_root(fixture, directory, overlay);
+}
+}  // namespace
+
+const GameTestRegistration SWAP_SEPARATE_MODS(
+    "WorldServerTileSwap", "SeparateModsAreMinedOnlyByTheDamagePath", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto isolated = tile_swap_test_root(fixture, *directory);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        JsonObject timing{{"blockDamageUpdate", JsonArray{1, 0}}};
+        for (std::string_view name : {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate",
+                                      "worldStorageTick", "worldStorageGenerate", "environmentUpdate"})
+            timing[name] = JsonArray{64, 0};
+        WorldServerTestAccess::set_configuration(world, JsonObject{{"high", std::move(timing)}});
+        ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1022, 1022}, {6, 6})));
+
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        auto ore = (*materials)->mod_id(String(SWAP_MOD_NAME));
+        ASSERT_TRUE(dirt && stone);
+        ASSERT_TRUE(ore) << ore.error().what();
+        ASSERT_EQ((*materials)->mod_breaks_with_tile(*ore), false);
+        auto parameters = (*materials)->mod_damage_parameters(*ore);
+        ASSERT_TRUE(parameters);
+        ASSERT_GT(parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f}), 0.0f);
+        auto hit = blockish_hit(parameters->get(), 2.0f);
+        Vec2I const pos{1024, 1024};
+        auto& tile = world.modify_server_tile(pos).value().value().get();
+        tile.foreground = tile.background = *dirt;
+        tile.foregroundMod = tile.backgroundMod = *ore;
+        tile.update_collision(CollisionKind::Block);
+        TileModificationList const edits{{pos, PlaceMaterial{TileLayer::Background, *stone, 0}},
+                                         {pos, PlaceMaterial{TileLayer::Foreground, *stone, 0}}};
+        auto explicitSwap = world.replace_tiles(edits, hit);
+        ASSERT_TRUE(explicitSwap) << explicitSwap.error().what();
+        EXPECT_EQ(explicitSwap->size(), edits.size());
+        EXPECT_EQ(tile.foregroundMod, *ore);
+        EXPECT_EQ(tile.backgroundMod, *ore);
+        EXPECT_TRUE(tile.foregroundDamage.healthy());
+        EXPECT_TRUE(tile.backgroundDamage.healthy());
+        EXPECT_TRUE(world.entity_ids().empty());
+
+        auto damageOnly = world.replace_tiles(edits, hit, true);
+        ASSERT_TRUE(damageOnly) << damageOnly.error().what();
+        EXPECT_EQ(damageOnly->size(), edits.size());
+        EXPECT_TRUE(tile.foregroundDamage.dead());
+        EXPECT_TRUE(tile.backgroundDamage.dead());
+        ASSERT_TRUE(world.update(1.0f / 60.0f));
+        EXPECT_EQ(tile.foreground, *dirt);
+        EXPECT_EQ(tile.background, *dirt);
+        EXPECT_EQ(tile.foregroundMod, NO_MOD_ID);
+        EXPECT_EQ(tile.backgroundMod, NO_MOD_ID);
+        auto ids = world.entity_ids();
+        ASSERT_EQ(ids.size(), 2u);
+        for (auto id : ids) {
+            auto drop = as<ItemDrop>(world.entity(id));
+            ASSERT_TRUE(drop && drop->item());
+            EXPECT_EQ(drop->item()->name(), String("copperore"));
+        }
+    });
+
+const GameTestRegistration SWAP_DROP_COMMIT(
+    "WorldServerTileSwap", "DoesNotReplayAfterOneDropWasPublished", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = tile_swap_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1022, 1022}, {6, 6})));
+        auto capacity = WorldServerTestAccess::limit_entity_ids(world, 500, 500);
+        auto removeDrops = make_scope_exit([&] {
+            for (auto id : world.entity_ids())
+                EXPECT_TRUE(world.remove_entity(id, false));
+        });
+
+        auto materials = (*root)->material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        auto ore = (*materials)->mod_id(String(SWAP_MOD_NAME));
+        ASSERT_TRUE(dirt && stone);
+        ASSERT_TRUE(ore) << ore.error().what();
+        Vec2I const pos{1024, 1024};
+        auto& tile = world.modify_server_tile(pos).value().value().get();
+        tile.foreground = tile.background = *dirt;
+        tile.foregroundMod = *ore;
+        tile.update_collision(CollisionKind::Block);
+        TileModificationList const edits{{pos, PlaceMaterial{TileLayer::Foreground, *stone, 35}}};
+        TileDamage const hit{TileDamageType::Explosive, 1000.0f, 999};
+        auto swapped = world.replace_tiles(edits, hit);
+        ASSERT_FALSE(swapped);
+        EXPECT_EQ(tile.foreground, *stone);
+        EXPECT_EQ(tile.foregroundHueShift, 35);
+        EXPECT_EQ(tile.foregroundMod, NO_MOD_ID);
+        auto drop = as<ItemDrop>(world.entity(500));
+        ASSERT_TRUE(drop && drop->item());
+        EXPECT_EQ(drop->item()->name(), String("dirtmaterial"));
+
+        ASSERT_TRUE(world.remove_entity(500, false));
+        auto repeated = world.replace_tiles(edits, hit);
+        ASSERT_TRUE(repeated) << repeated.error().what();
+        EXPECT_EQ(repeated->size(), 1u);
+        EXPECT_EQ(tile.foreground, *stone);
+        EXPECT_TRUE(world.entity_ids().empty());
+    });
+
+const GameTestRegistration SWAP_MATERIAL_ITEM_PROTOCOL(
+    "WorldServerTileSwap", "MaterialItemDoesNotRetryRejectedOrLegacySwapsAsDamage",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto player = (*universe)->client()->main_player();
+        player->log().set_intro_complete(true);
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        auto world = (*universe)->world_client();
+        ASSERT_TRUE(world && world->in_world());
+        // The fixed packet fixture is not near the outpost's actual warp point.
+        // Grant tool range after the handshake has assigned the player's privileges.
+        player->set_admin(true);
+        auto playerWorld = player->world();
+        ASSERT_TRUE(playerWorld);
+        ASSERT_EQ(&playerWorld->get(), world.get());
+        ASSERT_TRUE(player->set_secret_property("building.blockSwap", true));
+        ASSERT_EQ(player->get_secret_property("building.blockSwap"), Json(true));
+
+        auto materials = root.material_database();
+        auto items = root.item_database();
+        ASSERT_TRUE(materials && items);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters);
+        auto coefficient = parameters->get().damage_fraction({TileDamageType::Beamish, 1.0f});
+        ASSERT_GT(coefficient, 0);
+        float const amount = 0.25f / coefficient;
+        auto beamWithDamage =
+            ItemDescriptor::create("beamaxe", 1, JsonObject{{"tileDamage", amount}});
+        ASSERT_TRUE(beamWithDamage);
+        auto configuredBeam = (*items)->item(std::move(*beamWithDamage));
+        ASSERT_TRUE(configuredBeam && *configuredBeam);
+        player->inventory()->set_essential_item(EssentialItem::BeamAxe, *configuredBeam);
+        ASSERT_EQ(player->essential_item(EssentialItem::BeamAxe), *configuredBeam);
+
+        Vec2I const pos{11, 11};
+        NetTile solid;
+        solid.foreground = *dirt;
+        solid.background = EMPTY_MATERIAL_ID;
+        solid.collision = CollisionKind::Block;
+        solid.dungeonId = NO_DUNGEON_ID;
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {8, 8};
+        ASSERT_TRUE(patch->array.set_size({7, 7}, solid));
+        ASSERT_TRUE(world->handle_incoming_packets({patch}));
+        player->aim(center_of_tile(pos));
+        ASSERT_EQ(world->material(pos, TileLayer::Foreground), *dirt);
+        ASSERT_EQ(world->is_tile_connectable(pos, TileLayer::Foreground, true), true);
+        ASSERT_FALSE(world->is_tile_protected(pos));
+        ASSERT_EQ(player->in_tool_range(center_of_tile(pos)), true);
+        world->get_outgoing_packets();
+
+        for (std::uint32_t version : {3, 4, 6, 7}) {
+            SCOPED_TRACE(version);
+            world->client_state().set_net_compatibility_rules(NetCompatibilityRules{version});
+            bool const lethal = version == 3 || version == 6;
+            TileDamageStatus status;
+            if (lethal) {
+                status.damage(parameters->get(), {},
+                              {TileDamageType::Beamish, 0.875f / coefficient});
+            }
+            auto damageUpdate =
+                std::make_shared<TileDamageUpdatePacket>(pos, TileLayer::Foreground, status);
+            ASSERT_TRUE(world->handle_incoming_packets({damageUpdate}));
+            bool const queuesSwap = version >= 6;
+            TileModificationList unplaced;
+            for (int attempt = 0; attempt < (queuesSwap ? 2 : 1); ++attempt) {
+                SCOPED_TRACE(attempt);
+                auto descriptor = ItemDescriptor::create("cobblestonematerial", 2);
+                ASSERT_TRUE(descriptor);
+                auto created = (*items)->item(std::move(*descriptor));
+                ASSERT_TRUE(created) << created.error().what();
+                auto item = as<MaterialItem>(*created);
+                ASSERT_TRUE(item);
+                ASSERT_NE(item->material_id(), *dirt);
+                ASSERT_TRUE(item->init(*player, ToolHand::Primary));
+                auto uninit = make_scope_exit([&] { EXPECT_TRUE(item->uninit()); });
+                item->block_radius() = 1;
+                ASSERT_TRUE(item->ready());
+                auto fired = item->fire(FireMode::Primary, false, true);
+                ASSERT_TRUE(fired) << fired.error().what();
+
+                std::size_t replacements = 0, damageGroups = 0;
+                for (auto const& packet : world->get_outgoing_packets()) {
+                    if (auto swap = as<ReplaceTileListPacket>(packet)) {
+                        ++replacements;
+                        EXPECT_EQ(swap->applyDamage, version >= 7);
+                        ASSERT_EQ(swap->modifications.size(), 1u);
+                        EXPECT_EQ(swap->modifications.front().first, pos);
+                        unplaced = swap->modifications;
+                    } else if (auto hit = as<DamageTileGroupPacket>(packet)) {
+                        ++damageGroups;
+                        EXPECT_EQ(hit->layer, TileLayer::Foreground);
+                        ASSERT_EQ(hit->tilePositions.size(), 1u);
+                        EXPECT_EQ(hit->tilePositions.front(), pos);
+                    }
+                }
+                bool const firstSwap = queuesSwap && attempt == 0;
+                EXPECT_EQ(replacements, firstSwap ? 1u : 0u);
+                EXPECT_EQ(damageGroups, queuesSwap ? 0u : 1u);
+                EXPECT_EQ(item->count(), firstSwap ? 1u : 2u);
+            }
+            if (!unplaced.empty()) {
+                // Until the authority replies, the second swing was rejected locally
+                // for a pending edit; it must not fall back to a DamageTileGroupPacket.
+                ASSERT_TRUE(world->handle_incoming_packets(
+                    {std::make_shared<TileModificationFailurePacket>(std::move(unplaced))}));
+            }
+        }
     });
 
 const GameTestRegistration PLANT_FELLING(

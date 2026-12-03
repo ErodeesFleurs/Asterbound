@@ -832,15 +832,49 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
         return std::unexpected(std::move(harvest.error()));
     damage.harvestLevel = *harvest;
 
-    if (!placementHue && !swapPositions.empty()) {
-        auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
-        if (!prepared)
-            return std::unexpected(std::move(prepared.error()));
-    }
+    auto materialDatabase = root().material_database();
+    if (!materialDatabase)
+        return std::unexpected(std::move(materialDatabase.error()));
+    auto canPlaceInLayer = (*materialDatabase)->can_place_in_layer(material_id(), layer);
+    if (!canPlaceInLayer)
+        return std::unexpected(std::move(canPlaceInLayer.error()));
+    if (!*canPlaceInLayer)
+        return 0;
+
+    auto clientWorld = as_ref<WorldClient>(itemWorld->get());
+    auto rules = clientWorld ? clientWorld->get().net_compatibility_rules() : NetCompatibilityRules{};
+    bool const canReplace = rules.supports_tile_replacement();
+    bool const serverAppliesDamage = rules.supports_tile_replacement_damage();
 
     TileModificationList toSwap;
     List<Vec2I> willDamage;
     for (auto const& pos : swapPositions) {
+        bool damageOnly = !canReplace;
+        if (canReplace) {
+            auto destroys = itemWorld->get().damage_would_destroy(pos, layer, damage);
+            if (!destroys)
+                return std::unexpected(std::move(destroys.error()));
+            damageOnly = !*destroys;
+            if (!damageOnly) {
+                auto const mod = itemWorld->get().mod(pos, layer);
+                if (is_real_mod(mod)) {
+                    auto breaksWithTile = (*materialDatabase)->mod_breaks_with_tile(mod);
+                    if (!breaksWithTile)
+                        return std::unexpected(std::move(breaksWithTile.error()));
+                    damageOnly = !*breaksWithTile;
+                }
+            }
+        }
+        if (damageOnly)
+            willDamage.push_back(pos);
+        if (!canReplace || (!serverAppliesDamage && damageOnly))
+            continue;
+
+        if (!placementHue) {
+            auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+        }
         auto hue = placement_hue_at_(*placementHue, pos);
         if (!hue)
             return std::unexpected(std::move(hue.error()));
@@ -848,31 +882,25 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
                                                .material = material_id(),
                                                .materialHueShift = *hue,
                                                .collisionOverride = collisionOverride_});
-        auto destroys = itemWorld->get().damage_would_destroy(pos, layer, damage);
-        if (!destroys)
-            return std::unexpected(std::move(destroys.error()));
-        if (!*destroys)
-            willDamage.push_back(pos);
     }
 
     std::size_t success = 0;
-    auto clientWorld = as_ref<WorldClient>(itemWorld->get());
-    auto failed = clientWorld ? clientWorld->get().replace_tiles(toSwap, damage, true,
-                                                                 player->get().entity_id(), *this)
-                              : itemWorld->get().replace_tiles(toSwap, damage, true);
-    if (!failed)
-        return std::unexpected(std::move(failed.error()));
-
-    if (failed->size() < toSwap.size()) {
+    if (!toSwap.empty()) {
+        auto failed = clientWorld
+                          ? clientWorld->get().replace_tiles(toSwap, damage, serverAppliesDamage,
+                                                             player->get().entity_id(), *this)
+                          : itemWorld->get().replace_tiles(toSwap, damage, serverAppliesDamage);
+        if (!failed)
+            return std::unexpected(std::move(failed.error()));
         success = toSwap.size() - failed->size();
-        consume(success);
-    } else {
-        List<Vec2I> toDamage;
+        if (success)
+            consume(success);
+    }
 
-        for (auto const& pair : toSwap)
-            toDamage.push_back(pair.first);
-
-        auto damaged = itemWorld->get().damage_tiles(toDamage, layer, itemOwner->get().position(),
+    // Before v4 there is no swap request; v4–6 can swap but cannot apply damage.
+    // Neither an explicit rejection nor an unplaced damage-only edit warrants a second hit.
+    if (!serverAppliesDamage && !willDamage.empty()) {
+        auto damaged = itemWorld->get().damage_tiles(willDamage, layer, itemOwner->get().position(),
                                                      damage, itemOwner->get().entity_id());
         if (!damaged)
             return std::unexpected(std::move(damaged.error()));
@@ -881,9 +909,6 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
     if (willDamage.empty())
         return success;
 
-    auto materialDatabase = root().material_database();
-    if (!materialDatabase)
-        return std::unexpected(std::move(materialDatabase.error()));
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

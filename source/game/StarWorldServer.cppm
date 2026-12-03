@@ -121,6 +121,7 @@ class EntityMap;
 class EntityFactory;
 class WorldStorage;
 class FallingBlocksAgent;
+class MaterialDatabase;
 class DungeonDefinition;
 class TileEntity;
 class UniverseSettings;
@@ -257,6 +258,9 @@ public:
     [[nodiscard]] std::expected<LiquidLevel, StarException>
     liquid_level(RectF const& region) const override;
 
+    [[nodiscard]] std::expected<bool, StarException>
+    can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                    bool allowEntityOverlap) const override;
     [[nodiscard]] std::expected<TileModificationList, StarException>
     valid_tile_modifications(TileModificationList const& modificationList,
                              bool allowEntityOverlap) const override;
@@ -587,6 +591,29 @@ private:
     do_apply_tile_modifications_(TileModificationList const& modificationList,
                                  bool allowEntityOverlap, bool ignoreTileProtection = false,
                                  bool updateNeighbors = true);
+
+    struct PreparedMaterialInstallation {
+        MaterialHue hue{};
+        CollisionKind collision{CollisionKind::None};
+        bool blocksLiquid{};
+    };
+    [[nodiscard]] std::expected<PreparedMaterialInstallation, StarException>
+    prepare_material_installation_(ServerTile const& tile, PlaceMaterial const& placement,
+                                   MaterialDatabase const& materials) const;
+    void install_material_(ServerTile& tile, Vec2I const& pos, PlaceMaterial const& placement,
+                           PreparedMaterialInstallation const& prepared);
+
+    enum class TileSwapResult { Rejected, DamageOnly, Replaced };
+    [[nodiscard]] std::expected<TileSwapResult, StarException>
+    replace_tile_(Vec2I pos, PlaceMaterial const& placement, TileDamage const& tileDamage,
+                  bool applyDamage);
+
+    enum class LiquidModificationResult { Blocked, ProtectedSource, Applied };
+    [[nodiscard]] std::expected<LiquidModificationResult, StarException>
+    modify_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float quantity,
+                   bool additive, MaterialDatabase const& materials);
+    void update_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float level,
+                        float pressure);
 
     using SectorSnapshotCache =
         HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>>;

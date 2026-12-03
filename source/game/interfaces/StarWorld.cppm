@@ -90,6 +90,10 @@ public:
     [[nodiscard]] virtual std::expected<LiquidLevel, StarException>
     liquid_level(RectF const& region) const = 0;
 
+    // Tests a single modification without building a batch.
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                    bool allowEntityOverlap) const = 0;
     // Tests a tile modification list and returns the ones that are valid.
     [[nodiscard]] virtual std::expected<TileModificationList, StarException>
     valid_tile_modifications(TileModificationList const& modificationList,
@@ -301,9 +305,6 @@ public:
                      bool excludeEphemeral = false) const;
 
     // Do tile modification that only uses a single tile.
-    [[nodiscard]] std::expected<bool, StarException>
-    can_modify_tile(Vec2I const& pos, TileModification const& modification,
-                    bool allowEntityOverlap) const;
     [[nodiscard]] std::expected<bool, StarException>
     modify_tile(Vec2I const& pos, TileModification const& modification, bool allowEntityOverlap);
 

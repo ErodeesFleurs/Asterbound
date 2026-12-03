@@ -50,6 +50,7 @@ import star.rect;
 import star.codex;
 import star.codex_database;
 import star.tile_modification;
+import star.tile_damage;
 import star.utility_lua_bindings;
 import star.vector;
 import star.world_server;
@@ -2467,6 +2468,113 @@ const GameTestRegistration PREDICTION_LIQUID_UPDATE(
         EXPECT_EQ(predictedTile(invalidPos).foreground, EMPTY_MATERIAL_ID);
         EXPECT_EQ(predictedTile(invalidPos).liquidId, 1);
         EXPECT_EQ(predictedTile(invalidPos).liquidLevel, 255);
+    });
+
+const GameTestRegistration FAILED_TILE_EDIT_PREDICTION(
+    "WorldClientTest", "FailedTileEditBatchRestoresPredictions", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        (*universe)->client()->main_player()->log().set_intro_complete(true);
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        auto world = (*universe)->world_client();
+        ASSERT_TRUE(world);
+        ASSERT_FALSE(world->is_headless());
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        MaterialId missing = 0;
+        while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
+            ++missing;
+        ASSERT_TRUE(is_real_material(missing));
+
+        constexpr LiquidId WATER = 1;
+        Vec2I const position(11, 11), earlierPos(10, 11), invalidPos(11, 12);
+        NetTile air;
+        air.background = *dirt;
+        air.foreground = EMPTY_MATERIAL_ID;
+        air.collision = CollisionKind::None;
+        air.dungeonId = NO_DUNGEON_ID;
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {8, 8};
+        ASSERT_TRUE(patch->array.set_size({7, 7}, air));
+        auto index = position - patch->min;
+        patch->array(index[0], index[1]).liquid = {WATER, 255};
+        ASSERT_TRUE(world->handle_incoming_packets({patch}));
+        world->set_client_window(RectI::with_size(patch->min, {7, 7}));
+        world->set_full_bright(true);
+
+        // Remove the outgoing requests without acknowledging either one.
+        auto collected = world->collect_liquid({position}, WATER);
+        ASSERT_TRUE(collected && *collected);
+        TileModificationList const earlier{{earlierPos, PlaceLiquid{WATER, 1.0f}}};
+        auto prior = world->apply_tile_modifications(earlier, true);
+        ASSERT_TRUE(prior) << prior.error().what();
+        ASSERT_TRUE(prior->empty());
+        (void)world->get_outgoing_packets();
+
+        WorldRenderData frame;
+        auto renderedTile = [&](Vec2I pos) -> RenderTile const& {
+            auto local = pos - frame.tileMinPosition;
+            return frame.tiles(local[0], local[1]);
+        };
+        auto rendered = world->render(frame, 0, std::nullopt, PresentationContext());
+        ASSERT_TRUE(rendered) << rendered.error().what();
+        ASSERT_EQ(renderedTile(position).liquidId, EMPTY_LIQUID_ID);
+        ASSERT_EQ(renderedTile(position).liquidLevel, 0);
+        ASSERT_EQ(world->liquid_level(position).liquid, WATER);
+
+        auto inside = Vec2F(position) + Vec2F(0.625f, 0.625f);
+        auto before = world->point_collision(inside);
+        ASSERT_TRUE(before) << before.error().what();
+        ASSERT_FALSE(*before);
+        PlaceMaterial const terrain{TileLayer::Foreground, *dirt, 53, TileCollisionOverride::Block};
+        PlaceMaterial const malformed{TileLayer::Foreground, missing, {}};
+        TileModificationList const good{{position, PlaceLiquid{WATER, 0.25f}}, {position, terrain}};
+        auto broken = good;
+        broken.emplace_back(invalidPos, malformed);
+        EXPECT_FALSE(world->apply_tile_modifications(broken, true));
+        EXPECT_TRUE(world->get_outgoing_packets().empty());
+
+        auto after = world->point_collision(inside);
+        ASSERT_TRUE(after) << after.error().what();
+        EXPECT_FALSE(*after);
+        rendered = world->render(frame, 0, std::nullopt, PresentationContext());
+        ASSERT_TRUE(rendered) << rendered.error().what();
+        EXPECT_EQ(renderedTile(position).foreground, air.foreground);
+        EXPECT_EQ(renderedTile(position).foregroundHueShift, air.foregroundHueShift);
+        EXPECT_EQ(renderedTile(position).liquidId, EMPTY_LIQUID_ID);
+        EXPECT_EQ(renderedTile(position).liquidLevel, 0);
+        EXPECT_EQ(renderedTile(earlierPos).liquidId, WATER);
+        EXPECT_EQ(renderedTile(earlierPos).liquidLevel, 255);
+
+        auto duplicate = world->apply_tile_modifications(earlier, true);
+        ASSERT_TRUE(duplicate) << duplicate.error().what();
+        EXPECT_EQ(duplicate->size(), 1u);
+        EXPECT_TRUE(world->get_outgoing_packets().empty());
+
+        // Replacement preflight only looks up the material for background
+        // eligibility. Fail there after queuing the valid foreground key.
+        PlaceMaterial const malformedBackground{TileLayer::Background, missing, {}};
+        EXPECT_FALSE(
+            world->replace_tiles({{position, terrain}, {invalidPos, malformedBackground}},
+                                 TileDamage{}, false));
+        EXPECT_TRUE(world->get_outgoing_packets().empty());
+        auto retried = world->apply_tile_modifications(good, true);
+        ASSERT_TRUE(retried) << retried.error().what();
+        ASSERT_TRUE(retried->empty());
+        auto outgoing = world->get_outgoing_packets();
+        ASSERT_EQ(outgoing.size(), 1u);
+        auto packet = as<ModifyTileListPacket>(outgoing.front());
+        ASSERT_TRUE(packet);
+        ASSERT_EQ(packet->modifications.size(), 2u);
+        EXPECT_TRUE(std::holds_alternative<PlaceLiquid>(packet->modifications[0].second));
+        EXPECT_TRUE(std::holds_alternative<PlaceMaterial>(packet->modifications[1].second));
+        auto collided = world->point_collision(inside);
+        ASSERT_TRUE(collided) << collided.error().what();
+        EXPECT_TRUE(*collided);
     });
 
 const GameTestRegistration SIGNED_BROADCAST_LIFECYCLE(
