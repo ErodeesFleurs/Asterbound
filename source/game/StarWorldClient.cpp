@@ -2050,6 +2050,169 @@ void WorldClient::set_collision_debug(bool collisionDebug) {
     collisionDebug_ = collisionDebug;
 }
 
+namespace {
+std::expected<void, StarException>
+apply_net_tile(ClientTileSectorArray& tiles, ClientTile& tile, Vec2I const& position,
+               NetTile const& netTile, MaterialDatabase const& materials,
+               HashMap<Vec2I, PredictedTile>& predictions, bool invalidate) {
+    bool collisionChanged = invalidate && tile.collision != netTile.collision;
+    if (!predictions.empty()) {
+        auto prediction = predictions.find(position);
+        if (prediction != predictions.end()) {
+            auto& p = prediction->second;
+
+            // Whether confirmed or retained, an override keeps the same effective kind.
+            collisionChanged &= !p.collision;
+            if (p.collision && *p.collision == netTile.collision)
+                p.collision.reset();
+            if (p.foreground &&
+                (*p.foreground == STRUCTURE_MATERIAL_ID || *p.foreground == netTile.foreground))
+                p.foreground.reset();
+            if (p.foregroundMod && *p.foregroundMod == netTile.foregroundMod)
+                p.foregroundMod.reset();
+            if (p.foregroundHueShift && *p.foregroundHueShift == netTile.foregroundHueShift)
+                p.foregroundHueShift.reset();
+            if (p.foregroundModHueShift && *p.foregroundModHueShift == netTile.foregroundModHueShift)
+                p.foregroundModHueShift.reset();
+            if (p.background && *p.background == netTile.background)
+                p.background.reset();
+            if (p.backgroundMod && *p.backgroundMod == netTile.backgroundMod)
+                p.backgroundMod.reset();
+            if (p.backgroundHueShift && *p.backgroundHueShift == netTile.backgroundHueShift)
+                p.backgroundHueShift.reset();
+            if (p.backgroundModHueShift && *p.backgroundModHueShift == netTile.backgroundModHueShift)
+                p.backgroundModHueShift.reset();
+
+            p.liquidRemainder.reset();
+            p.liquidDelta.reset();
+            if (!p)
+                predictions.erase(prediction);
+        }
+    }
+
+    tile.background = netTile.background;
+    tile.backgroundHueShift = netTile.backgroundHueShift;
+    tile.backgroundColorVariant = netTile.backgroundColorVariant;
+    tile.backgroundMod = netTile.backgroundMod;
+    tile.backgroundModHueShift = netTile.backgroundModHueShift;
+    tile.foreground = netTile.foreground;
+    tile.foregroundHueShift = netTile.foregroundHueShift;
+    tile.foregroundColorVariant = netTile.foregroundColorVariant;
+    tile.foregroundMod = netTile.foregroundMod;
+    tile.foregroundModHueShift = netTile.foregroundModHueShift;
+    tile.collision = netTile.collision;
+    tile.blockBiomeIndex = netTile.blockBiomeIndex;
+    tile.environmentBiomeIndex = netTile.environmentBiomeIndex;
+    tile.liquid = netTile.liquid.liquid_level();
+    tile.dungeonId = netTile.dungeonId;
+    if (collisionChanged)
+        world_impl::invalidate_collision_cache(tiles, RectI::with_size(position, {1, 1}));
+
+    auto background = materials.background_light_transparent(tile.background);
+    if (!background)
+        return std::unexpected(std::move(background.error()));
+    tile.backgroundLightTransparent = *background;
+    auto foreground = materials.foreground_light_transparent(tile.foreground);
+    if (!foreground)
+        return std::unexpected(std::move(foreground.error()));
+    tile.foregroundLightTransparent = *foreground && tile.collision != CollisionKind::Dynamic;
+    return {};
+}
+
+std::expected<void, StarException>
+apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& packet,
+                     MaterialDatabase const& materials, HashMap<Vec2I, PredictedTile>& predictions) {
+    auto const width = packet.array.extent(0);
+    auto const height = packet.array.extent(1);
+    int const worldWidth = static_cast<int>(tiles.size()[0]);
+    auto const worldHeight = static_cast<std::int64_t>(tiles.size()[1]);
+    if (!width || !height || !worldWidth)
+        return {};
+
+    auto const inputY = std::int64_t(packet.min[1]);
+    int const yMin = std::max(0, packet.min[1]);
+    int const yMax = static_cast<int>(std::min(worldHeight, inputY + std::int64_t(height)));
+    if (yMin >= yMax)
+        return {};
+
+    int x = positive_mod(packet.min[0], worldWidth);
+    auto prepare = [&](RectI const& coverage) {
+        auto const first = tiles.sector_for(coverage.min());
+        auto const last = tiles.sector_for(coverage.max() - Vec2I(1, 1));
+        for (auto sx = first[0]; sx <= last[0]; ++sx) {
+            for (auto sy = first[1]; sy <= last[1]; ++sy) {
+                ClientTileSectorArray::Sector const id{sx, sy};
+                auto const region = tiles.sector_region(id);
+                bool const fullSnapshot = coverage.contains(region);
+                if (auto block = tiles.sector_array(id)) {
+                    if (fullSnapshot) {
+                        // A resend resets non-wire fields (notably damage) without reallocating.
+                        auto const defaultTile = tiles.default_tile();
+                        for (auto& tile : block->get().elements) {
+                            tile = defaultTile;
+                            tile.biomeTransition = false;
+                            tile.collisionCache.clear();
+                        }
+                    }
+                } else {
+                    // Array packets are the only source of new client sectors.
+                    tiles.load_default_sector(id);
+                    // Loading can expose outstanding predictions even outside the patch.
+                    if (!fullSnapshot)
+                        world_impl::invalidate_collision_cache(tiles, region);
+                }
+            }
+        }
+        world_impl::invalidate_collision_cache(tiles, coverage);
+    };
+    if (width >= static_cast<std::size_t>(worldWidth)) {
+        prepare(RectI(0, yMin, worldWidth, yMax));
+    } else {
+        int const count = static_cast<int>(width);
+        int const firstCount = std::min(count, worldWidth - x);
+        prepare(RectI(x, yMin, x + firstCount, yMax));
+        if (firstCount != count)
+            prepare(RectI(0, yMin, count - firstCount, yMax));
+    }
+
+    constexpr int SECTOR_SIZE = ClientTileSectorArray::SECTOR_SIZE;
+    int const firstSectorY = yMin / SECTOR_SIZE;
+    int const lastSectorY = (yMax - 1) / SECTOR_SIZE;
+    for (std::size_t inputX = 0; inputX < width;) {
+        int const localX = x % SECTOR_SIZE;
+        // Preserve x-then-y input order for failures and later wrapped images.
+        // A packet within one sector row can process a whole strip per borrow.
+        int const columns = firstSectorY == lastSectorY
+                                ? static_cast<int>(std::min(
+                                      width - inputX,
+                                      std::size_t(std::min(worldWidth - x, SECTOR_SIZE - localX))))
+                                : 1;
+        auto const sectorX = static_cast<std::size_t>(x / SECTOR_SIZE);
+        for (int sectorY = firstSectorY; sectorY <= lastSectorY; ++sectorY) {
+            auto& block = tiles.sector_array({sectorX, static_cast<std::size_t>(sectorY)})->get();
+            int const baseY = sectorY * SECTOR_SIZE;
+            int const firstY = std::max(yMin, baseY);
+            int const endY = sectorY == lastSectorY ? yMax : baseY + SECTOR_SIZE;
+            for (int dx = 0; dx < columns; ++dx) {
+                for (int y = firstY; y < endY; ++y) {
+                    auto& tile = block(localX + dx, y - baseY);
+                    auto const& netTile = packet.array(inputX + dx, y - inputY);
+                    auto result = apply_net_tile(tiles, tile, {x + dx, y}, netTile, materials,
+                                                 predictions, false);
+                    if (!result)
+                        return result;
+                }
+            }
+        }
+        inputX += columns;
+        x += columns;
+        if (x == worldWidth)
+            x = 0;
+    }
+    return {};
+}
+}  // namespace
+
 std::expected<void, StarException>
 WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packets) {
     auto& root = this->root();
@@ -2215,38 +2378,18 @@ WorldClient::handle_incoming_packets(List<std::shared_ptr<Packet>> const& packet
                 return std::unexpected(std::move(result112.error()));
             centralStructure_ = (std::move(*result112));
         } else if (auto tileArrayUpdate = as<TileArrayUpdatePacket>(packet)) {
-            RectI tileRegion =
-                RectI::with_size(tileArrayUpdate->min, Vec2I(tileArrayUpdate->array.extents()));
-
-            // NOTE: We're creating client side sectors on tileArrayUpdate here, and
-            // at no other time, and this is sort of a big assumption that
-            // tileArrayUpdate happens for all valid client side sectors first before
-            // any other tile updates.
-            {
-                auto result113 = tileArray_->valid_sectors_for(tileRegion);
-                if (!result113)
-                    return std::unexpected(std::move(result113.error()));
-                for (auto const& sector : (std::move(*result113))) {
-                    tileArray_->load_default_sector(sector);
-                    world_impl::invalidate_collision_cache(*tileArray_,
-                                                           tileArray_->sector_region(sector));
-                }
-            }
-
-            for (int x = tileRegion.x_min(); x < tileRegion.x_max(); ++x) {
-                for (int y = tileRegion.y_min(); y < tileRegion.y_max(); ++y) {
-                    auto result114 = read_net_tile_({x, y},
-                                                    tileArrayUpdate->array(x - tileRegion.x_min(),
-                                                                           y - tileRegion.y_min()),
-                                                    false);
-                    if (!result114)
-                        return std::unexpected(std::move(result114.error()));
-                }
-            }
+            auto result = apply_net_tile_array(*tileArray_, *tileArrayUpdate, *materialDatabase,
+                                               predictedTiles_);
+            if (!result)
+                return result;
         } else if (auto tileUpdate = as<TileUpdatePacket>(packet)) {
-            auto result115 = read_net_tile_(tileUpdate->position, tileUpdate->tile);
-            if (!result115)
-                return std::unexpected(std::move(result115.error()));
+            auto const position = geometry_.xwrap(tileUpdate->position);
+            if (auto tile = tileArray_->modify_tile(position)) {
+                auto result = apply_net_tile(*tileArray_, tile->get(), position, tileUpdate->tile,
+                                             *materialDatabase, predictedTiles_, true);
+                if (!result)
+                    return result;
+            }
         } else if (auto tileDamageUpdate = as<TileDamageUpdatePacket>(packet)) {
             if (auto tile = tileArray_->modify_tile(tileDamageUpdate->position)) {
                 if (tileDamageUpdate->layer == TileLayer::Foreground) {
@@ -3089,18 +3232,17 @@ std::expected<void, StarException> WorldClient::update(float dt) {
             return {};
         });
     for (auto const& monitoredRegion : monitoredRegions) {
-        auto result195 = tileArray_->valid_sectors_for(monitoredRegion.padded(WORLD_SECTOR_SIZE));
-        if (!result195)
-            return std::unexpected(std::move(result195.error()));
-        neededSectors.insert_range((std::move(*result195)));
+        if (auto result = tileArray_->append_valid_sectors(monitoredRegion.padded(WORLD_SECTOR_SIZE),
+                                                           neededSectors); !result)
+            return result;
     }
 
-    auto loadedSectors = tileArray_->loaded_sectors();
-    for (auto sector : loadedSectors) {
-        if (!neededSectors.contains(sector)) {
-            tileArray_->unload_sector(sector);
-            world_impl::invalidate_collision_cache(*tileArray_, tileArray_->sector_region(sector));
-        }
+    auto loadedCount = tileArray_->loaded_sector_count();
+    auto obsolete = tileArray_->loaded_sectors_if(
+        [&](auto const& sector) { return !neededSectors.contains(sector); });
+    for (auto const& sector : obsolete) {
+        tileArray_->unload_sector(sector);
+        world_impl::invalidate_collision_cache(*tileArray_, tileArray_->sector_region(sector));
     }
 
     if (collisionDebug_) {
@@ -3111,7 +3253,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
 
     this->root().log_map().set(Star::format("client_{}_entities", subWorldId_), entityMap_->size());
     this->root().log_map().set(Star::format("client_{}_sectors", subWorldId_),
-                               Star::to_string(loadedSectors.size()));
+                               Star::to_string(loadedCount));
     this->root().log_map().set(Star::format("client_{}_lua_mem", subWorldId_),
                                luaRoot_->lua_memory_usage());
     auto endPresentation = entityMap_->for_all_entities(
@@ -3740,7 +3882,8 @@ WorldClient::interact(InteractRequest const& request) {
 }
 
 std::expected<void, StarException>
-gather_client_lighting_tiles(CellularLightingCalculator& calculator, ClientTileSectorArray& tiles,
+gather_client_lighting_tiles(CellularLightingCalculator& calculator,
+                             ClientTileSectorArray const& tiles,
                              WorkerPool& workers, MaterialDatabase const& materials,
                              LiquidsDatabase const& liquids, Vec3F const& environmentLight,
                              float undergroundLevel) {
@@ -3768,7 +3911,6 @@ gather_client_lighting_tiles(CellularLightingCalculator& calculator, ClientTileS
     };
 
     RectI region = calculator.calculation_region();
-    int worldWidth = static_cast<int>(tiles.size()[0]);
     int worldHeight = static_cast<int>(tiles.size()[1]);
     int gatheredRows =
         std::clamp(region.y_max(), 0, worldHeight) - std::clamp(region.y_min(), 0, worldHeight);
@@ -3777,34 +3919,10 @@ gather_client_lighting_tiles(CellularLightingCalculator& calculator, ClientTileS
     constexpr std::int64_t CALLER_GATHER_CELL_LIMIT = 12 * 1024;
     bool useCaller =
         static_cast<std::int64_t>(region.width()) * gatheredRows <= CALLER_GATHER_CELL_LIMIT;
-    if (region.width() < worldWidth && region.x_min() >= -worldWidth &&
-        static_cast<std::int64_t>(region.x_max()) <= 2 * static_cast<std::int64_t>(worldWidth)) {
-        if (useCaller)
-            return tiles.tile_eval_columns(region, gatherColumn);
-        return tiles.tile_eval_columns_parallel(workers, region, gatherColumn);
-    }
-
-    // Whole-world tile traversal deduplicates wrapped x coordinates. Lighting
-    // instead needs every image in its unwrapped calculation region, including
-    // the configured border around large viewports and small worlds.
-    for (int destinationX = region.x_min(); destinationX < region.x_max();) {
-        int sourceX = positive_mod<int>(destinationX, worldWidth);
-        int stripWidth = std::min(region.x_max() - destinationX, worldWidth - sourceX);
-        RectI strip(sourceX, region.y_min(), sourceX + stripWidth, region.y_max());
-        auto gatherStrip =
-            [&](Vec2I const& pos,
-                std::span<ClientTile const> column) -> std::expected<void, StarException> {
-            return gatherColumn({destinationX + (pos[0] - sourceX), pos[1]}, column);
-        };
-        auto gathered = useCaller ? tiles.tile_eval_columns(strip, gatherStrip)
-                                  : tiles.tile_eval_columns_parallel(workers, strip, gatherStrip);
-        // The column API drains all borrowed jobs even on failure before either
-        // the translation captures or the world snapshot can be released.
-        if (!gathered)
-            return std::unexpected(std::move(gathered.error()));
-        destinationX += stripWidth;
-    }
-    return {};
+    constexpr auto MODE = ClientTileSectorArray::WrapMode::Repeat;
+    if (useCaller)
+        return tiles.tile_each_columns(region, gatherColumn, MODE);
+    return tiles.tile_each_columns_parallel(workers, region, gatherColumn, MODE);
 }
 
 std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
@@ -4457,97 +4575,6 @@ WorldClient::main_environment_biome_() const {
 
     Vec2I pos = environment_biome_track_position_();
     return worldTemplate_->environment_biome(pos[0], pos[1]);
-}
-
-std::expected<bool, StarException>
-WorldClient::read_net_tile_(Vec2I const& pos, NetTile const& netTile, bool invalidate) {
-    auto tile = tileArray_->modify_tile(pos);
-    if (!tile) {
-        return false;
-    }
-
-    bool collisionChanged = invalidate && tile->get().collision != netTile.collision;
-    if (!predictedTiles_.empty()) {
-        auto prediction = predictedTiles_.find(geometry_.xwrap(pos));
-        if (prediction != predictedTiles_.end()) {
-            auto& p = prediction->second;
-
-            // Whether confirmed or retained, an override keeps the same effective kind.
-            collisionChanged &= !p.collision;
-            if (p.collision && *p.collision == netTile.collision) {
-                p.collision.reset();
-            }
-            if (p.foreground &&
-                (*p.foreground == STRUCTURE_MATERIAL_ID || *p.foreground == netTile.foreground)) {
-                p.foreground.reset();
-            }
-            if (p.foregroundMod && *p.foregroundMod == netTile.foregroundMod) {
-                p.foregroundMod.reset();
-            }
-            if (p.foregroundHueShift && *p.foregroundHueShift == netTile.foregroundHueShift) {
-                p.foregroundHueShift.reset();
-            }
-            if (p.foregroundModHueShift &&
-                *p.foregroundModHueShift == netTile.foregroundModHueShift) {
-                p.foregroundModHueShift.reset();
-            }
-
-            if (p.background && *p.background == netTile.background) {
-                p.background.reset();
-            }
-            if (p.backgroundMod && *p.backgroundMod == netTile.backgroundMod) {
-                p.backgroundMod.reset();
-            }
-            if (p.backgroundHueShift && *p.backgroundHueShift == netTile.backgroundHueShift) {
-                p.backgroundHueShift.reset();
-            }
-            if (p.backgroundModHueShift &&
-                *p.backgroundModHueShift == netTile.backgroundModHueShift) {
-                p.backgroundModHueShift.reset();
-            }
-            p.liquidRemainder.reset();
-            p.liquidDelta.reset();
-
-            if (!p) {
-                predictedTiles_.erase(prediction);
-            }
-        }
-    }
-
-    tile->get().background = netTile.background;
-    tile->get().backgroundHueShift = netTile.backgroundHueShift;
-    tile->get().backgroundColorVariant = netTile.backgroundColorVariant;
-    tile->get().backgroundMod = netTile.backgroundMod;
-    tile->get().backgroundModHueShift = netTile.backgroundModHueShift;
-    tile->get().foreground = netTile.foreground;
-    tile->get().foregroundHueShift = netTile.foregroundHueShift;
-    tile->get().foregroundColorVariant = netTile.foregroundColorVariant;
-    tile->get().foregroundMod = netTile.foregroundMod;
-    tile->get().foregroundModHueShift = netTile.foregroundModHueShift;
-    tile->get().collision = netTile.collision;
-    tile->get().blockBiomeIndex = netTile.blockBiomeIndex;
-    tile->get().environmentBiomeIndex = netTile.environmentBiomeIndex;
-    tile->get().liquid = netTile.liquid.liquid_level();
-    tile->get().dungeonId = netTile.dungeonId;
-    if (collisionChanged)
-        world_impl::invalidate_collision_cache(*tileArray_,
-                                               RectI::with_size(geometry_.xwrap(pos), {1, 1}));
-
-    auto result298 = this->root().material_database();
-    if (!result298)
-        return std::unexpected(std::move(result298.error()));
-    auto materialDatabase = (std::move(*result298));
-    auto result299 = materialDatabase->background_light_transparent(tile->get().background);
-    if (!result299)
-        return std::unexpected(std::move(result299.error()));
-    tile->get().backgroundLightTransparent = (std::move(*result299));
-    auto result301 = materialDatabase->foreground_light_transparent(tile->get().foreground);
-    if (!result301)
-        return std::unexpected(std::move(result301.error()));
-    tile->get().foregroundLightTransparent =
-        (std::move(*result301)) && tile->get().collision != CollisionKind::Dynamic;
-
-    return true;
 }
 
 std::expected<float, StarException> WorldClient::light_level(Vec2F const& pos) const {

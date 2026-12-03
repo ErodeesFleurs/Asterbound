@@ -787,6 +787,61 @@ const GameTestRegistration CLIENT_LIGHTING_WIDE_POSITIVE_ORIGIN(
     "ClientLightingWideSnapshot", "SeveralWrapsPositiveOrigin",
     [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(139, 31, 299, 91)); });
 
+TEST(ClientLightingColumns, RepeatKeepsSparseColumnsAtEveryQueryCoordinate) {
+    constexpr int WORLD_WIDTH = 5;
+    TileSectorArray<int, 2> tiles({WORLD_WIDTH, 3});
+    tiles.load_default_sector({0, 0});
+    tiles.load_default_sector({1, 1});
+    tiles.load_default_sector({2, 0});
+    ASSERT_TRUE(tiles.tile_eval(RectI(0, 0, WORLD_WIDTH, 3),
+                                [](Vec2I const& pos, int& tile)
+                                    -> std::expected<void, StarException> {
+                                    tile = 1 + 10 * pos[0] + pos[1];
+                                    return {};
+                                }));
+
+    WorkerPool workers("Lighting repeated columns");
+    ASSERT_TRUE(workers.start(2));
+    auto const& snapshot = tiles;
+    using Mode = decltype(tiles)::WrapMode;
+    using Cell = std::tuple<int, int, int>;
+    for (RectI region :
+         {RectI(-2, -1, 2, 4), RectI(-2, -1, 3, 4), RectI(-13, -1, 14, 4), RectI(18, -1, 34, 4)}) {
+        for (auto mode : {Mode::Repeat, Mode::Canonical}) {
+            auto bounds = mode == Mode::Canonical && region.width() >= WORLD_WIDTH
+                              ? RectI(0, 0, WORLD_WIDTH, 3)
+                              : region;
+            std::vector<Cell> expected;
+            for (int x = bounds.x_min(); x < bounds.x_max(); ++x) {
+                for (int y = bounds.y_min(); y < bounds.y_max(); ++y) {
+                    if (Vec2I pos{x, y}; snapshot.tile_loaded(pos))
+                        expected.emplace_back(x, y, snapshot.tile(pos));
+                }
+            }
+            for (bool parallel : {false, true}) {
+                SCOPED_TRACE(std::format("x=[{}, {}) repeat={} parallel={}", region.x_min(),
+                                         region.x_max(), mode == Mode::Repeat, parallel));
+                std::mutex mutex;
+                std::vector<Cell> visited;
+                auto visit = [&](Vec2I const& pos, std::span<int const> column)
+                    -> std::expected<void, StarException> {
+                    std::scoped_lock lock(mutex);
+                    for (int y = 0; y < static_cast<int>(column.size()); ++y)
+                        visited.emplace_back(pos[0], pos[1] + y, column[y]);
+                    return {};
+                };
+                auto result =
+                    parallel ? snapshot.tile_each_columns_parallel(workers, region, visit, mode)
+                             : snapshot.tile_each_columns(region, visit, mode);
+                ASSERT_TRUE(result);
+                std::ranges::sort(visited);
+                EXPECT_EQ(visited, expected);
+            }
+        }
+    }
+    ASSERT_TRUE(workers.finish());
+}
+
 namespace {
 
 template <typename Traits>

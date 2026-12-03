@@ -176,12 +176,31 @@ struct WorldServerTestAccess {
     using Limit = WorldServer::ProcessingLimit;
 
     static std::expected<void, StarException>
-    snapshot_region(WorldServer& world, ConnectionId observer, Vec2F position) {
+    snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
+                    Vec2F position) {
         WorldServer::SectorSnapshotCache sectors;
         std::shared_ptr<EntityFactory const> factory;
-        return world.queue_update_packets_(observer, true,
-                                           {RectI::with_center(Vec2I::floor(position), {16, 16})},
-                                           sectors, factory);
+        List<RectI> const regions{RectI::with_center(Vec2I::floor(position), {16, 16})};
+        for (auto observer : observers) {
+            if (auto queued = world.queue_update_packets_(observer, true, regions, sectors, factory);
+                !queued)
+                return queued;
+        }
+        return {};
+    }
+
+    static std::expected<void, StarException>
+    snapshot_region(WorldServer& world, ConnectionId observer, Vec2F position) {
+        return snapshot_region(world, std::initializer_list{observer}, position);
+    }
+
+    static auto withhold_snapshot_tiles(WorldServer& world, ConnectionId observer, Vec2I position) {
+        auto& tiles = *world.tileArray_;
+        auto const sector = tiles.sector_for(position);
+        world.clientInfo_.get(observer).value().get()->pendingSectors.add(sector);
+        return make_scope_exit([&tiles, sector, block = tiles.unload_sector(sector)]() mutable {
+            tiles.load_sector(sector, std::move(block));
+        });
     }
 
     static auto limit_entity_ids(WorldServer& world, EntityId first, EntityId last) {
@@ -653,6 +672,136 @@ const GameTestRegistration APPLY_TILE_EDITS_COLOR(
         }
         EXPECT_EQ(hueUpdates, 1u);
         EXPECT_EQ(variantUpdates, 1u);
+    });
+
+const GameTestRegistration TILE_SECTOR_SNAPSHOT_BYTES(
+    "WorldServerTilePackets", "SharesClippedSnapshotAndPreservesDeltaAndMissingBytes",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        constexpr auto EDGE = static_cast<int>(3 * WORLD_SECTOR_SIZE);
+        auto created = WorldServer::create(root, Vec2U(EDGE + 5, EDGE + 3), *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID;
+        constexpr ConnectionId SECOND = FIRST + 1;
+        Vec2I const position(EDGE + 3, EDGE + 1);
+        NetCompatibilityRules const current(OPEN_PROTOCOL_VERSION), legacy(4u);
+        ASSERT_EQ(world.add_client(FIRST, SpawnTargetPosition(Vec2F(position)), true, false, current),
+                  true);
+        ASSERT_EQ(world.add_client(SECOND, SpawnTargetPosition(Vec2F(position)), true, false, legacy),
+                  true);
+
+        TileArrayUpdatePacket expected;
+        expected.min = {EDGE, EDGE};
+        ASSERT_TRUE(expected.array.set_size({5, 3}));
+        for (int x = 0; x < 5; ++x) {
+            for (int y = 0; y < 3; ++y) {
+                auto loaded = world.modify_server_tile(expected.min + Vec2I(x, y), false);
+                ASSERT_TRUE(loaded && *loaded);
+                auto& tile = (*loaded)->get();
+                auto& net = expected.array(x, y);
+                tile.foreground = net.foreground = static_cast<MaterialId>(0x100 + x);
+                tile.background = net.background = static_cast<MaterialId>(0x200 + y);
+                tile.foregroundHueShift = net.foregroundHueShift = static_cast<MaterialHue>(10 + y);
+                tile.backgroundHueShift = net.backgroundHueShift = static_cast<MaterialHue>(20 + x);
+                tile.foregroundColorVariant = net.foregroundColorVariant = 2;
+                tile.backgroundColorVariant = net.backgroundColorVariant = 3;
+                tile.foregroundMod = net.foregroundMod = 0x11;
+                tile.backgroundMod = net.backgroundMod = 0x22;
+                tile.foregroundModHueShift = net.foregroundModHueShift = 31;
+                tile.backgroundModHueShift = net.backgroundModHueShift = 41;
+                tile.update_collision(CollisionKind::None);
+                tile.update_object_collision(CollisionKind::Platform);
+                net.collision = CollisionKind::Platform;
+                tile.liquid = LiquidStore::filled(1, x % 2 ? 0.25f : 0.5f);
+                net.liquid = {1, static_cast<std::uint8_t>(x % 2 ? 63 : 127)};
+                tile.blockBiomeIndex = net.blockBiomeIndex = 7;
+                tile.environmentBiomeIndex = net.environmentBiomeIndex = 8;
+                tile.dungeonId = net.dungeonId = static_cast<DungeonId>(300 + x + 5 * y);
+            }
+        }
+
+        for (auto [observer, rules] : {std::pair{FIRST, current}, std::pair{SECOND, legacy}}) {
+            auto state = WorldClientState::create(root);
+            ASSERT_TRUE(state) << state.error().what();
+            (*state)->set_net_compatibility_rules(rules);
+            (*state)->set_window(RectI::with_size(expected.min, {5, 3}));
+            auto stateDelta = (*state)->write_delta();
+            ASSERT_TRUE(stateDelta) << stateDelta.error().what();
+            ASSERT_TRUE(world.handle_incoming_packets(
+                observer, {std::make_shared<WorldStartAcknowledgePacket>(),
+                           std::make_shared<WorldClientStateUpdatePacket>(std::move(*stateDelta))}));
+        }
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, {FIRST, SECOND}, Vec2F(position)));
+        auto findSnapshot = [&](List<std::shared_ptr<Packet>> const& packets) {
+            for (auto const& packet : packets) {
+                if (auto snapshot = as<TileArrayUpdatePacket>(packet);
+                    snapshot && snapshot->min == expected.min)
+                    return snapshot;
+            }
+            return std::shared_ptr<TileArrayUpdatePacket>{};
+        };
+        auto expectBytes = [](Packet const& actual, Packet const& reference,
+                              NetCompatibilityRules const& rules) {
+            DataStreamBuffer actualBytes, referenceBytes;
+            actualBytes.set_stream_compatibility_version(rules);
+            referenceBytes.set_stream_compatibility_version(rules);
+            ASSERT_TRUE(actual.write(actualBytes));
+            ASSERT_TRUE(reference.write(referenceBytes));
+            EXPECT_EQ(actualBytes.data(), referenceBytes.data());
+        };
+        auto first = world.get_outgoing_packets(FIRST);
+        auto second = world.get_outgoing_packets(SECOND);
+        ASSERT_TRUE(first && second);
+        auto snapshot = findSnapshot(*first);
+        ASSERT_TRUE(snapshot);
+        ASSERT_EQ(snapshot, findSnapshot(*second));
+        expectBytes(*snapshot, expected, current);
+        expectBytes(*snapshot, expected, legacy);
+
+        auto changed = world.modify_server_tile(position, false);
+        ASSERT_TRUE(changed && *changed);
+        (*changed)->get().foregroundHueShift = 91;
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, FIRST, Vec2F(position)));
+        auto packets = world.get_outgoing_packets(FIRST);
+        ASSERT_TRUE(packets);
+        TileUpdatePacket expectedDelta;
+        expectedDelta.position = position;
+        expectedDelta.tile = expected.array(3, 1);
+        expectedDelta.tile.foregroundHueShift = 91;
+        unsigned deltas = 0;
+        for (auto const& packet : *packets) {
+            if (auto delta = as<TileUpdatePacket>(packet)) {
+                ++deltas;
+                expectBytes(*delta, expectedDelta, current);
+            }
+        }
+        EXPECT_EQ(deltas, 1u);
+        expectBytes(*snapshot, expected, current);
+
+        // Keep active metadata but withhold the block until encoding finishes.
+        auto restore = WorldServerTestAccess::withhold_snapshot_tiles(world, SECOND, position);
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, SECOND, Vec2F(position)));
+        packets = world.get_outgoing_packets(SECOND);
+        ASSERT_TRUE(packets);
+        auto missing = findSnapshot(*packets);
+        ASSERT_TRUE(missing);
+        TileArrayUpdatePacket expectedMissing;
+        expectedMissing.min = expected.min;
+        ASSERT_TRUE(expectedMissing.array.set_size({5, 3}, NetTile{}));
+        expectBytes(*missing, expectedMissing, legacy);
+        expectedDelta.tile = {};
+        deltas = 0;
+        for (auto const& packet : *packets) {
+            if (auto delta = as<TileUpdatePacket>(packet)) {
+                ++deltas;
+                expectBytes(*delta, expectedDelta, legacy);
+            }
+        }
+        EXPECT_EQ(deltas, 1u);
     });
 
 const GameTestRegistration APPLY_TILE_EDITS_LIQUID(

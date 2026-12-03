@@ -126,6 +126,16 @@ public:
     List<Sector> loaded_sectors() const {
         return loadedSectors_.values();
     }
+    template <typename Predicate>
+    requires std::predicate<Predicate&, Sector const&>
+    List<Sector> loaded_sectors_if(Predicate&& matches) const {
+        List<Sector> selected;
+        for (auto const& id : loadedSectors_) {
+            if (std::invoke(matches, id))
+                selected.push_back(id);
+        }
+        return selected;
+    }
     std::size_t loaded_sector_count() const {
         return loadedSectors_.size();
     }

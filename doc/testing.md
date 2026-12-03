@@ -444,6 +444,24 @@ finish out of order: a `false` stops that strip, and all submitted work must
 finish before the callback or array can be released. Distinct logical cells
 of a packed-bit output are not necessarily independently writable.
 
+For non-sector-aligned worlds, horizontal *sector* steps wrap by sector count,
+not tile width. A wrapped monitoring window may touch the same sector ID twice
+through disjoint tile windows. Keep both windows for cell traversal, but only
+one ID for membership. `WorldClientTest.MonitoringRetainsWrappedTilesAndEvictsDistantSectors`
+checks the client through packets and ticks; `WorldSnapshot.ClientSnapshotsRetainPresenceAcrossCameraTransitions`
+checks server membership and shared packets as the camera moves.
+
+`WorldServerTilePackets.SharesClippedSnapshotAndPreservesDeltaAndMissingBytes`
+checks the shared sector encoder against single-tile deltas and the default for
+missing blocks. `WorldClientTest.TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage`
+distinguishes partial packets (update only the supplied cells) from full
+visible-sector snapshots (reset local damage even on resend).
+
+`ClientLightingWideSnapshot.*` and `ClientLightingColumns.*` cover lighting's
+different rule: every loaded image of a sector in the requested coordinate
+space contributes, even across several wraps. Preserve the gaps for missing
+sectors and the original (unwrapped) coordinates on both serial and worker paths.
+
 `MultiTable` validates nondecreasing axes once when configuring or adopting data.
 Duplicates and empty axes remain supported; failed configuration preserves the
 old table. `assign` move-adopts matching axes and data without a second grid.

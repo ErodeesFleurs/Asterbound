@@ -632,8 +632,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> queue_tile_updates_(Vec2I const& pos);
     [[nodiscard]] std::expected<void, StarException> queue_tile_damage_updates_(Vec2I const& pos,
                                                                                 TileLayer layer);
-    [[nodiscard]] std::expected<void, StarException> write_net_tile_(Vec2I const& pos,
-                                                                     NetTile& netTile) const;
+    static void write_net_tile_(ServerTile const& tile, NetTile& netTile);
 
     [[nodiscard]] std::expected<Vec2F, StarException>
     find_player_start_(std::optional<Vec2F> firstTry = {});

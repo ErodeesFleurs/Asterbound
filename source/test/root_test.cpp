@@ -2379,6 +2379,124 @@ const GameTestRegistration VANISHED_WARP_TARGET(
         EXPECT_TRUE(client->is_connected());
     });
 
+const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
+    "WorldClientTest", "TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        (*universe)->client()->main_player()->log().set_intro_complete(true);
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        auto world = (*universe)->world_client();
+        ASSERT_TRUE(world && world->in_world());
+
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        NetTile air;
+        air.foreground = EMPTY_MATERIAL_ID;
+        air.background = *dirt;
+        air.collision = CollisionKind::None;
+        auto solid = air;
+        solid.foreground = *dirt;
+        solid.collision = CollisionKind::Block;
+
+        constexpr int SIZE = WORLD_SECTOR_SIZE;
+        auto const geometry = world->geometry();
+        int const width = static_cast<int>(geometry.width());
+        int const height = static_cast<int>(geometry.height());
+        ASSERT_GT(width, SIZE);
+        ASSERT_GE(height, SIZE);
+        int const lastSectorX = (width - 1) / SIZE * SIZE;
+        Vec2I const damaged{8, 8}, predicted{11, 11}, haloSpace{width - 1, 9};
+        auto snapshot = std::make_shared<TileArrayUpdatePacket>();
+        snapshot->min = {0, 0};
+        ASSERT_TRUE(snapshot->array.set_size({SIZE, SIZE}, air));
+        snapshot->array(damaged[0], damaged[1]) = solid;
+        auto lastSector = std::make_shared<TileArrayUpdatePacket>();
+        lastSector->min = {lastSectorX, 0};
+        ASSERT_TRUE(lastSector->array.set_size(Vec2S(width - lastSectorX, SIZE), air));
+        lastSector->array(width - 1 - lastSectorX, 10).backgroundHueShift = 41;
+        ASSERT_TRUE(world->handle_incoming_packets({snapshot, lastSector}));
+
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters) << parameters.error().what();
+        auto const coefficient = parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f});
+        ASSERT_GT(coefficient, 0);
+        TileDamageStatus status;
+        status.damage(parameters->get(), {}, {TileDamageType::Blockish, 0.75f / coefficient});
+        auto foregroundDamage =
+            std::make_shared<TileDamageUpdatePacket>(damaged, TileLayer::Foreground, status);
+        auto backgroundDamage =
+            std::make_shared<TileDamageUpdatePacket>(damaged, TileLayer::Background, status);
+        ASSERT_TRUE(world->handle_incoming_packets({foregroundDamage, backgroundDamage}));
+        TileDamage const hit{TileDamageType::Blockish, 0.5f / coefficient};
+
+        PlaceMaterial const placement{TileLayer::Foreground, *dirt, 53, TileCollisionOverride::Block};
+        auto edit = world->apply_tile_modifications({{predicted, placement}}, true);
+        ASSERT_TRUE(edit) << edit.error().what();
+        ASSERT_TRUE(edit->empty());
+        auto const insidePrediction = Vec2F(predicted) + Vec2F(0.625f, 0.625f);
+        ASSERT_EQ(world->point_collision(insidePrediction), true);
+
+        auto const hasHaloBlock = [&] {
+            return world->collision_blocks_satisfy(
+                RectI::with_size(haloSpace, {1, 1}),
+                [](CollisionBlock const& block) -> std::expected<bool, StarException> {
+                    return block.kind == CollisionKind::Block;
+                });
+        };
+        ASSERT_EQ(hasHaloBlock(), false);
+        auto first = std::make_shared<TileArrayUpdatePacket>();
+        first->min = damaged;
+        ASSERT_TRUE(first->array.set_size({1, 1}, solid));
+        first->array(0, 0).foregroundHueShift = 37;
+        ASSERT_TRUE(world->handle_incoming_packets({first}));
+
+        // A tile at wrapped x=0 generates geometry in the preceding sector's
+        // already-warm, untouched output space.
+        auto second = std::make_shared<TileArrayUpdatePacket>();
+        second->min = {width, 10};
+        ASSERT_TRUE(second->array.set_size({1, 1}, solid));
+        ASSERT_TRUE(world->handle_incoming_packets({second}));
+        EXPECT_EQ(world->material_hue_shift(damaged, TileLayer::Foreground), MaterialHue{37});
+        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background), MaterialHue{41});
+        EXPECT_EQ(world->material({0, 10}, TileLayer::Foreground), *dirt);
+        for (auto layer : {TileLayer::Foreground, TileLayer::Background})
+            EXPECT_EQ(world->damage_would_destroy(damaged, layer, hit), true);
+        EXPECT_EQ(hasHaloBlock(), true);
+        EXPECT_EQ(world->point_collision(insidePrediction), true);
+
+        ASSERT_TRUE(world->handle_incoming_packets({snapshot}));
+        EXPECT_EQ(world->material_hue_shift(damaged, TileLayer::Foreground), MaterialHue{0});
+        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background), MaterialHue{41});
+        for (auto layer : {TileLayer::Foreground, TileLayer::Background})
+            EXPECT_EQ(world->damage_would_destroy(damaged, layer, hit), false);
+        EXPECT_EQ(hasHaloBlock(), false);
+        EXPECT_EQ(world->point_collision(insidePrediction), true);
+
+        auto confirm = std::make_shared<TileArrayUpdatePacket>();
+        confirm->min = predicted;
+        ASSERT_TRUE(confirm->array.set_size({1, 1}, solid));
+        confirm->array(0, 0).foregroundHueShift = 53;
+        ASSERT_TRUE(world->handle_incoming_packets({confirm}));
+        confirm->array(0, 0) = air;
+        ASSERT_TRUE(world->handle_incoming_packets({confirm}));
+        EXPECT_EQ(world->point_collision(insidePrediction), false);
+
+        // The same canonical tile occurs twice. Both images must be applied in payload order.
+        auto repeated = std::make_shared<TileArrayUpdatePacket>();
+        repeated->min = {-1, 12};
+        ASSERT_TRUE(repeated->array.set_size(Vec2S(width + 1, 1), air));
+        repeated->array(0, 0) = solid;
+        repeated->array(width, 0).backgroundHueShift = 77;
+        ASSERT_TRUE(world->handle_incoming_packets({repeated}));
+        EXPECT_EQ(world->material({width - 1, 12}, TileLayer::Foreground), EMPTY_MATERIAL_ID);
+        EXPECT_EQ(world->material_hue_shift({width - 1, 12}, TileLayer::Background), MaterialHue{77});
+    });
+
 const GameTestRegistration PREDICTION_LIQUID_UPDATE(
     "WorldClientTest", "LiquidPacketPreservesPredictedTerrain", [](GameTest& fixture) {
         auto& root = fixture.root();

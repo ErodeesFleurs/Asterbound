@@ -997,10 +997,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             if (!result70)
                 return std::unexpected(std::move(result70.error()));
             for (auto const& monitoredRegion : std::move(*result70)) {
-                auto result71 = tileArray_->valid_sectors_for(monitoredRegion);
-                if (!result71)
-                    return std::unexpected(std::move(result71.error()));
-                clientInfo->activeSectors.insert_range(std::move(*result71));
+                if (auto result = tileArray_->append_valid_sectors(monitoredRegion,
+                                                                   clientInfo->activeSectors);
+                    !result)
+                    return result;
             }
 
             clientInfo->pendingSectors.insert_range(
@@ -4042,20 +4042,24 @@ std::expected<void, StarException> WorldServer::queue_update_packets_(
         auto snapshot = sectorSnapshots.find(sector);
         if (snapshot == sectorSnapshots.end()) {
             auto tileArrayUpdate = std::make_shared<TileArrayUpdatePacket>();
-            auto sectorTiles = tileArray_->sector_region(sector);
-            tileArrayUpdate->min = sectorTiles.min();
-            auto resized =
-                tileArrayUpdate->array.set_size(Vec2S(sectorTiles.width(), sectorTiles.height()));
-            if (!resized)
-                return std::unexpected(std::move(resized.error()));
-            for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
-                for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
-                    auto result400 =
-                        write_net_tile_({x, y}, tileArrayUpdate->array(x - sectorTiles.x_min(),
-                                                                       y - sectorTiles.y_min()));
-                    if (!result400)
-                        return std::unexpected(std::move(result400.error()));
+            auto const region = tileArray_->sector_region(sector);
+            tileArrayUpdate->min = region.min();
+            Vec2S const shape(region.size());
+            auto const& tiles = std::as_const(*tileArray_);
+            if (auto block = tiles.sector_array(sector)) {
+                if (auto resized = tileArrayUpdate->array.set_size(shape); !resized)
+                    return std::unexpected(std::move(resized.error()));
+                auto const& source = block->get();
+                for (std::size_t x = 0; x < shape[0]; ++x) {
+                    for (std::size_t y = 0; y < shape[1]; ++y)
+                        write_net_tile_(source(x, y), tileArrayUpdate->array(x, y));
                 }
+            } else {
+                // The coordinate reader supplies the world's default for a missing block.
+                NetTile defaultTile;
+                write_net_tile_(tiles.tile(region.min()), defaultTile);
+                if (auto resized = tileArrayUpdate->array.set_size(shape, defaultTile); !resized)
+                    return std::unexpected(std::move(resized.error()));
             }
             snapshot = sectorSnapshots.insert(sector, std::move(tileArrayUpdate)).first;
         }
@@ -4067,9 +4071,7 @@ std::expected<void, StarException> WorldServer::queue_update_packets_(
     for (auto pos : clientInfo->pendingTileUpdates) {
         auto tileUpdate = std::make_shared<TileUpdatePacket>();
         tileUpdate->position = pos;
-        auto result401 = write_net_tile_(pos, tileUpdate->tile);
-        if (!result401)
-            return std::unexpected(std::move(result401.error()));
+        write_net_tile_(tileArray_->tile(pos), tileUpdate->tile);
 
         clientInfo->outgoingPackets.push_back(tileUpdate);
     }
@@ -4348,9 +4350,7 @@ std::expected<void, StarException> WorldServer::queue_tile_damage_updates_(Vec2I
     return {};
 }
 
-std::expected<void, StarException> WorldServer::write_net_tile_(Vec2I const& pos,
-                                                                NetTile& netTile) const {
-    auto const& tile = tileArray_->tile(pos);
+void WorldServer::write_net_tile_(ServerTile const& tile, NetTile& netTile) {
     netTile.foreground = tile.foreground;
     netTile.foregroundHueShift = tile.foregroundHueShift;
     netTile.foregroundColorVariant = tile.foregroundColorVariant;
@@ -4366,7 +4366,6 @@ std::expected<void, StarException> WorldServer::write_net_tile_(Vec2I const& pos
     netTile.blockBiomeIndex = tile.blockBiomeIndex;
     netTile.environmentBiomeIndex = tile.environmentBiomeIndex;
     netTile.dungeonId = tile.dungeonId;
-    return {};
 }
 
 std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId, bool andDie) {

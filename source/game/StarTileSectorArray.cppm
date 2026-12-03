@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.list;
+import star.math_common;
 import star.multi_array;
 import star.rect;
 import star.sector_array_2d;
@@ -71,6 +72,8 @@ public:
     using Sector = typename SectorArray::Sector;
     using Array = typename SectorArray::Array;
 
+    enum class WrapMode { Canonical, Repeat };
+
     TileSectorArray() = default;
     TileSectorArray(Vec2U const& size, Tile defaultTile = Tile()) {
         init(size, std::move(defaultTile));
@@ -106,23 +109,35 @@ public:
     [[nodiscard]] std::expected<List<Sector>, StarException>
     valid_sectors_for(RectI const& region) const {
         List<Sector> sectors;
+        if (auto result = append_valid_sectors(region, sectors); !result)
+            return std::unexpected(std::move(result.error()));
+        return sectors;
+    }
+
+    // Lists retain traversal order across the seam; sets collapse repeated IDs.
+    template <typename Target>
+    requires requires(Target& target, Sector id) { target.insert(target.end(), id); }
+    [[nodiscard]] std::expected<void, StarException>
+    append_valid_sectors(RectI const& region, Target& sectors) const {
         for (auto const split : split_rects_(y_clamp_rect_(region))) {
             auto range = tileSectors_.sector_range(split.rect.x_min(), split.rect.y_min(),
                                                    split.rect.width(), split.rect.height());
             if (!range)
                 return std::unexpected(std::move(range.error()));
-            auto width = range->max[0] - range->min[0];
-            auto height = range->max[1] - range->min[1];
-            if (height && width > (sectors.max_size() - sectors.size()) / height)
-                return std::unexpected(
-                    MultiArrayException("TileSectorArray sector list exceeds max_size"));
-            sectors.reserve(sectors.size() + width * height);
+            if constexpr (std::same_as<Target, List<Sector>>) {
+                auto width = range->max[0] - range->min[0];
+                auto height = range->max[1] - range->min[1];
+                if (height && width > (sectors.max_size() - sectors.size()) / height)
+                    return std::unexpected(
+                        MultiArrayException("TileSectorArray sector list exceeds max_size"));
+                sectors.reserve(sectors.size() + width * height);
+            }
             for (std::size_t x = range->min[0]; x < range->max[0]; ++x) {
                 for (std::size_t y = range->min[1]; y < range->max[1]; ++y)
-                    sectors.push_back({x, y});
+                    sectors.insert(sectors.end(), Sector{x, y});
             }
         }
-        return sectors;
+        return {};
     }
 
     RectI sector_region(Sector const& sector) const {
@@ -140,12 +155,12 @@ public:
     Sector adjacent_sector(Sector const& sector, Vec2I const& movement) const {
         if (!sector_valid(sector))
             return sector;
-        auto corner = tileSectors_.sector_corner(sector);
-        auto x = static_cast<std::int64_t>(corner[0]) + std::int64_t(movement[0]) * SECTOR_SIZE;
-        auto y = static_cast<std::int64_t>(corner[1]) + std::int64_t(movement[1]) * SECTOR_SIZE;
-        return tileSectors_.sector_for(wrapped_x_(x), std::in_range<unsigned>(y)
-                                                          ? static_cast<unsigned>(y)
-                                                          : std::numeric_limits<unsigned>::max());
+        auto columns = static_cast<std::int64_t>(tileSectors_.width() / SECTOR_SIZE);
+        auto x = positive_mod(static_cast<std::int64_t>(sector[0]) + movement[0], columns);
+        auto y = static_cast<std::int64_t>(sector[1]) + movement[1];
+        constexpr auto INVALID_ROW = std::numeric_limits<unsigned>::max() / SECTOR_SIZE;
+        return {static_cast<std::size_t>(x),
+                y >= 0 && y <= INVALID_ROW ? static_cast<unsigned>(y) : INVALID_ROW};
     }
 
     void load_sector(Sector const& sector, std::unique_ptr<Array> array) {
@@ -163,9 +178,7 @@ public:
     std::unique_ptr<Array> copy_sector(Sector const& sector) const
     requires std::is_copy_constructible_v<Array>
     {
-        if (sector_valid(sector))
-            return tileSectors_.copy_sector(sector);
-        return {};
+        return tileSectors_.copy_sector(sector);
     }
 
     std::unique_ptr<Array> unload_sector(Sector const& sector) {
@@ -180,6 +193,11 @@ public:
     List<Sector> loaded_sectors() const {
         return tileSectors_.loaded_sectors();
     }
+    template <typename Predicate>
+    requires std::predicate<Predicate&, Sector const&>
+    List<Sector> loaded_sectors_if(Predicate&& matches) const {
+        return tileSectors_.loaded_sectors_if(matches);
+    }
     std::size_t loaded_sector_count() const {
         return tileSectors_.loaded_sector_count();
     }
@@ -188,8 +206,7 @@ public:
     requires(std::same_as<std::remove_cvref_t<Self>, TileSectorArray> &&
              std::is_lvalue_reference_v<Self>)
     auto sector_array(this Self&& self, Sector const& sector) {
-        using Borrow = decltype(self.tileSectors_.sector(sector));
-        return self.sector_valid(sector) ? self.tileSectors_.sector(sector) : Borrow{};
+        return self.tileSectors_.sector(sector);
     }
 
     bool tile_loaded(Vec2I const& pos) const {
@@ -267,7 +284,7 @@ public:
             Vec2S(static_cast<std::size_t>(width), static_cast<std::size_t>(height)));
         if (!resized)
             return std::unexpected(std::move(resized.error()));
-        for (auto const split : split_rects_(region, false)) {
+        for (auto const split : split_rects_(region, WrapMode::Repeat)) {
             auto rect = y_clamp_rect_(split.rect);
             if (!rect.is_empty()) {
                 // The original callable handles out-of-world rows. Each loaded-world
@@ -388,25 +405,31 @@ public:
         return {};
     }
 
+    // Only loaded, in-world columns are visited. Repeat keeps every unwrapped
+    // query coordinate; Canonical visits the world once for full-width queries.
     template <typename Function>
     requires tile_array_callback<Function, std::span<Tile const>>
-    [[nodiscard]] std::expected<void, StarException> tile_each_columns(RectI const& region,
-                                                                       Function&& function) const {
-        return visit_columns_(region, function, std::nullopt);
+    [[nodiscard]] std::expected<void, StarException>
+    tile_each_columns(RectI const& region, Function&& function,
+                      WrapMode mode = WrapMode::Canonical) const {
+        return visit_columns_(region, function, std::nullopt, mode);
     }
 
     template <typename Function>
     requires tile_array_callback<Function, std::span<Tile>&>
     [[nodiscard]] std::expected<void, StarException> tile_eval_columns(RectI const& region,
                                                                        Function&& function) {
-        return visit_columns_(region, function, std::nullopt);
+        return visit_columns_(region, function, std::nullopt, WrapMode::Canonical);
     }
 
+    // Within one wrapped slice, callbacks may run concurrently. All jobs
+    // finish before the next slice starts or the function returns on error.
     template <typename Function>
-    requires tile_array_callback<Function, std::span<Tile>&>
+    requires tile_array_callback<Function, std::span<Tile const>>
     [[nodiscard]] std::expected<void, StarException>
-    tile_eval_columns_parallel(WorkerPool& workers, RectI const& region, Function&& function) {
-        return visit_columns_(region, function, std::ref(workers));
+    tile_each_columns_parallel(WorkerPool& workers, RectI const& region, Function&& function,
+                               WrapMode mode = WrapMode::Canonical) const {
+        return visit_columns_(region, function, std::ref(workers), mode);
     }
 
     template <typename Function>
@@ -471,12 +494,10 @@ private:
                 std::clamp(rect.y_max(), 0, limit)};
     }
 
-    // Full-world queries visit the canonical world once. Output arrays instead
-    // cover every requested coordinate, repeating the world as often as needed.
-    auto split_rects_(RectI const& rect, bool canonical = true) const {
+    auto split_rects_(RectI const& rect, WrapMode mode = WrapMode::Canonical) const {
         std::int64_t worldWidth = worldSize_[0];
         std::int64_t begin = rect.x_min(), end = rect.x_max();
-        if (worldWidth && canonical && end - begin >= worldWidth) {
+        if (worldWidth && mode == WrapMode::Canonical && end - begin >= worldWidth) {
             begin = 0;
             end = worldWidth;
         }
@@ -549,12 +570,10 @@ private:
                  std::conditional_t<std::is_const_v<Self>, std::span<Tile const>, std::span<Tile>&>>
     std::expected<void, StarException>
     visit_columns_(this Self& self, RectI const& region, Function& function,
-                   std::optional<std::reference_wrapper<WorkerPool>> workers) {
+                   std::optional<std::reference_wrapper<WorkerPool>> workers, WrapMode mode) {
         using Value = std::conditional_t<std::is_const_v<Self>, Tile const, Tile>;
-        for (auto const split : self.split_rects_(region)) {
-            auto rect = self.y_clamp_rect_(split.rect);
-            if (rect.is_empty())
-                continue;
+        for (auto const split : self.split_rects_(self.y_clamp_rect_(region), mode)) {
+            auto const& rect = split.rect;
             auto columnVisitor = [&](std::size_t x, std::size_t y,
                                      std::optional<std::span<Value>> column,
                                      std::size_t) -> std::expected<bool, StarException> {

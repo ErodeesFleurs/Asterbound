@@ -201,6 +201,60 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
         EXPECT_EQ((*valid)[1].first, unsupported);
     });
 
+const GameTestRegistration MONITORED_TILE_RETENTION(
+    "WorldClientTest", "MonitoringRetainsWrappedTilesAndEvictsDistantSectors", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto server = WorldServer::create(root, {1024, 128}, *storage);
+        ASSERT_TRUE(server) << server.error().what();
+        auto closeServer = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+        auto joined = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                            SpawnTargetPosition(Vec2F(4, 60)), true);
+        ASSERT_TRUE(joined && *joined);
+        auto start = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(start);
+        ASSERT_TRUE((*client)->handle_incoming_packets(*start));
+
+        Vec2I const left(1023, 60), right(0, 60), distant(512, 60);
+        auto const missing = (*client)->material(distant, TileLayer::Background);
+        ASSERT_NE(missing, *dirt);
+        NetTile marker;
+        marker.background = *dirt;
+        for (auto pos : {left, right, distant}) {
+            auto packet = std::make_shared<TileArrayUpdatePacket>();
+            packet->min = pos;
+            ASSERT_TRUE(packet->array.set_size({1, 1}, marker));
+            ASSERT_TRUE((*client)->handle_incoming_packets({packet}));
+        }
+        ASSERT_EQ((*client)->material(distant, TileLayer::Background), *dirt);
+
+        (*client)->set_client_window({-4, 56, 4, 64});
+        for (int tick = 0; tick != 2; ++tick) {
+            auto updated = (*client)->update(1.0f / 60.0f);
+            ASSERT_TRUE(updated) << updated.error().what();
+            EXPECT_EQ((*client)->material(left, TileLayer::Background), *dirt);
+            EXPECT_EQ((*client)->material(right, TileLayer::Background), *dirt);
+            EXPECT_EQ((*client)->material(distant, TileLayer::Background), missing);
+        }
+        (*client)->set_client_window({508, 56, 516, 64});
+        ASSERT_TRUE((*client)->update(1.0f / 60.0f));
+        EXPECT_EQ((*client)->material(left, TileLayer::Background), missing);
+        EXPECT_EQ((*client)->material(right, TileLayer::Background), missing);
+    });
+
 const GameTestRegistration TILE_MATCH_RULES(
     "TileDrawerTest", "RuleJoinsPreserveFailuresAndLayerSemantics", [](GameTest& fixture) {
         auto materials = fixture.root().material_database();
@@ -1072,6 +1126,22 @@ const GameTestRegistration
         EXPECT_FALSE(tileSectorArray.modify_tile({-1, -1}));
         EXPECT_TRUE(RectI(32, 32, 64, 64) == tileSectorArray.sector_region({1, 1}));
         EXPECT_TRUE(TileArray::Sector(0, 3) == tileSectorArray.adjacent_sector({3, 3}, {1, 0}));
+        EXPECT_EQ(tileSectorArray.adjacent_sector({0, 3}, {-1, 0}), TileArray::Sector(3, 3));
+        EXPECT_EQ(tileSectorArray.adjacent_sector({0, 1}, {-5, 1}), TileArray::Sector(3, 2));
+        EXPECT_FALSE(tileSectorArray.sector_valid(tileSectorArray.adjacent_sector({0, 0}, {0, -1})));
+        EXPECT_FALSE(tileSectorArray.sector_valid(tileSectorArray.adjacent_sector({3, 3}, {0, 1})));
+        EXPECT_FALSE(tileSectorArray.copy_sector({4, 0}));
+        EXPECT_FALSE(std::as_const(tileSectorArray).sector_array({4, 0}));
+
+        // These two disjoint tile windows both include sector 0. A list
+        // preserves split order while a membership query counts that ID once.
+        RectI const wrapped(6, 0, 105, 1);
+        auto wrappedIds = tileSectorArray.valid_sectors_for(wrapped);
+        ASSERT_TRUE(wrappedIds);
+        EXPECT_EQ(*wrappedIds, List<TileArray::Sector>({{0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 0}}));
+        Set<TileArray::Sector> monitored{{2, 1}};
+        ASSERT_TRUE(tileSectorArray.append_valid_sectors(wrapped, monitored));
+        EXPECT_EQ(monitored, Set<TileArray::Sector>({{2, 1}, {0, 0}, {1, 0}, {2, 0}, {3, 0}}));
 
         tileSectorArray.load_sector({0, 0}, std::make_unique<TileArray::Array>(1));
         tileSectorArray.load_sector({1, 0}, std::make_unique<TileArray::Array>(1));

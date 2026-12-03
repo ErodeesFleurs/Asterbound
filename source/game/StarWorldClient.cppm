@@ -136,7 +136,8 @@ class LiquidsDatabase;
 // The caller excludes tile mutation until all borrowed parallel work completes.
 // Wrapped tile images are retained even when the calculation spans a full world.
 [[nodiscard]] std::expected<void, StarException>
-gather_client_lighting_tiles(CellularLightingCalculator& calculator, ClientTileSectorArray& tiles,
+gather_client_lighting_tiles(CellularLightingCalculator& calculator,
+                             ClientTileSectorArray const& tiles,
                              WorkerPool& workers, MaterialDatabase const& materials,
                              LiquidsDatabase const& liquids, Vec3F const& environmentLight,
                              float undergroundLevel);
@@ -662,10 +663,6 @@ private:
     [[nodiscard]] std::expected<std::shared_ptr<Biome const>, StarException>
     main_environment_biome_() const;
 
-    // Populates foregroundTransparent / backgroundTransparent flag on ClientTile
-    // based on transparency rules.
-    [[nodiscard]] std::expected<bool, StarException>
-    read_net_tile_(Vec2I const& pos, NetTile const& netTile, bool invalidate = true);
     CollisionKind effective_collision_(Vec2I const& pos, ClientTile const& tile) const;
     void invalidate_prediction_change_(Vec2I const& pos, std::optional<CollisionKind> before,
                                        std::optional<CollisionKind> after);
