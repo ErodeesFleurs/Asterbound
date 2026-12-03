@@ -1316,6 +1316,19 @@ Run `CompressionTest.*:PathEmbedTest.*` in `core_tests`, and
 fixture. The transport regression includes two valid packets whose combined
 plaintext exceeds one packet budget.
 
+`UniverseConnections.RegistrationDeliversUnreadHandshakeBeforeFreshBatch` checks
+the handoff from the handshake reader to a network worker: unread packets must
+precede newly arrived packets in the same callback. On a local socket, check
+packet identity as well as order; `receive()` can report no wire I/O even when
+`pull()` has packets. `ShardCallbacksReenterAndRemovalReturnsUnprocessedQueues`
+covers callback reentry and the queues returned by removal. The existing
+`Network/SnapshotManyClients` benchmark exercises the TCP connection queues,
+not worker scheduling; measure idle wakeups and callback latency separately.
+An empty shard waits for membership or shutdown. An occupied shard continues
+polling remote ingress at the 1 ms interval when idle; outgoing work wakes only
+its own worker. A callback may remove and re-add the same ID, so membership
+changes invalidate the worker's snapshot even when the count is unchanged.
+
 Reuse `byte_array_benchmarks --benchmark_filter='^ByteArray/(Zlib|Zstd)/'`.
 Its eight owning one-shot rows use 17/4096-byte independent fixtures, full native
 decode validation and four operations per batch, including destruction. Preserve

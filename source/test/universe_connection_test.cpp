@@ -2432,6 +2432,83 @@ const GameTestRegistration
             EXPECT_FALSE(sendTransport.sent_packets_pending());
         });
 
+const GameTestRegistration CONNECTION_STATUS_TRACKS_ACTIVITY_AND_LIFETIME(
+    "UniverseConnections", "ConnectionStatusTracksActivityAndLifetime", [](GameTest& fixture) {
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer& server, ConnectionId id,
+               List<std::shared_ptr<Packet>> packets) {
+                return server.send_packets(id, std::move(packets));
+            },
+            1);
+        ASSERT_TRUE(server) << server.error().what();
+        ConnectionId const id = 1;
+        EXPECT_FALSE((*server)->connection_status(id));
+
+        auto pair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE((*server)->add_connection(id, UniverseConnection(std::move(pair.first))));
+        UniverseConnection client(std::move(pair.second));
+        auto initial = (*server)->connection_status(id);
+        ASSERT_TRUE(initial);
+        EXPECT_TRUE(initial->open);
+
+        // Cross a millisecond boundary before testing that receipt advances activity.
+        std::this_thread::sleep_until(initial->lastActivityTime + std::chrono::milliseconds(1));
+        ASSERT_TRUE(client.push_single(std::make_shared<ProtocolRequestPacket>(19)));
+        ASSERT_EQ(client.send_all(0), true);
+        ASSERT_EQ(client.receive_any(1000), true);
+        EXPECT_EQ(connection_test_version(client), 19u);
+        auto active = (*server)->connection_status(id);
+        ASSERT_TRUE(active);
+        EXPECT_TRUE(active->open);
+        EXPECT_GT(active->lastActivityTime, initial->lastActivityTime);
+
+        client.close();
+        auto closed = (*server)->connection_status(id);
+        ASSERT_TRUE(closed);
+        EXPECT_FALSE(closed->open);
+        EXPECT_EQ(closed->lastActivityTime, active->lastActivityTime);
+        ASSERT_TRUE((*server)->remove_connection(id));
+        EXPECT_FALSE((*server)->connection_status(id));
+    });
+
+const GameTestRegistration SERVER_RECEIVE_BACKLOG(
+    "UniverseConnections", "RegistrationDeliversUnreadHandshakeBeforeFreshBatch",
+    [](GameTest& fixture) {
+        auto handshake = std::make_shared<ProtocolRequestPacket>(1);
+        List<std::shared_ptr<Packet>> expected{std::make_shared<ProtocolRequestPacket>(2),
+                                               std::make_shared<ProtocolRequestPacket>(3),
+                                               std::make_shared<ProtocolRequestPacket>(4)};
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [&](UniverseConnectionServer& transport, ConnectionId id,
+                List<std::shared_ptr<Packet>> packets) -> std::expected<void, StarException> {
+                EXPECT_EQ(packets, expected);
+                return transport.send_packets(id, std::move(packets));
+            },
+            1);
+        ASSERT_TRUE(server) << server.error().what();
+        auto pair = LocalPacketSocket::open_pair();
+        UniverseConnection client(std::move(pair.first)), pending(std::move(pair.second));
+        ASSERT_TRUE(client.push({handshake, expected[0]}));
+        ASSERT_EQ(client.send_all(0), true);
+        ASSERT_EQ(pending.receive(), false);  // A local delivery performs no wire read.
+        auto first = pending.pull_single();
+        ASSERT_TRUE(first);
+        ASSERT_EQ(*first, handshake);
+
+        for (auto i : {1, 2}) {
+            ASSERT_TRUE(client.push_single(expected[i]));
+            ASSERT_EQ(client.send_all(0), true);
+        }
+        ASSERT_TRUE((*server)->add_connection(1, std::move(pending)));
+        ASSERT_EQ(client.receive_any(2000), true);
+        auto echoed = client.pull();
+        ASSERT_TRUE(echoed);
+        EXPECT_EQ(*echoed, expected);
+        ASSERT_TRUE((*server)->close());
+    });
+
 const GameTestRegistration
     UNIVERSE_CONNECTIONS_SHARD_CALLBACKS_REENTER_AND_REMOVAL_RETURNS_UNPROCESSED_QUEUES(
         "UniverseConnections", "ShardCallbacksReenterAndRemovalReturnsUnprocessedQueues",

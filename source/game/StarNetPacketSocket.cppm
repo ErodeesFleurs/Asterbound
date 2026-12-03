@@ -173,7 +173,7 @@ private:
     struct Pipe {
         std::mutex mutex;
         std::condition_variable ready;
-        Deque<std::shared_ptr<Packet>> queue;
+        List<std::shared_ptr<Packet>> queue;
         bool open = true;
         bool peerOpen = true;
     };

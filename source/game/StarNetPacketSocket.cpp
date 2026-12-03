@@ -211,7 +211,7 @@ void LocalPacketSocket::close() {
 
 std::expected<void, StarException>
 LocalPacketSocket::send_packets(List<std::shared_ptr<Packet>> packets) {
-    if (!is_open() || packets.empty())
+    if (packets.empty() || !is_open())
         return {};
 
     if (auto outgoingPipe = outgoingPipe_.lock()) {
@@ -243,7 +243,10 @@ LocalPacketSocket::send_packets(List<std::shared_ptr<Packet>> packets) {
             }
         }
 
-        outgoingPipe->queue.append_range(std::move(packets));
+        if (outgoingPipe->queue.empty())
+            outgoingPipe->queue = std::move(packets);
+        else
+            outgoingPipe->queue.append_range(std::move(packets));
         outgoingPipe->ready.notify_all();
     }
     return {};
@@ -257,9 +260,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> LocalPacketSocket::r
         return List<std::shared_ptr<Packet>>{};
 
     std::lock_guard locker(incomingPipe->mutex);
-    List<std::shared_ptr<Packet>> packets;
-    packets.append_range(std::exchange(incomingPipe->queue, {}));
-    return packets;
+    return std::exchange(incomingPipe->queue, {});
 }
 
 bool LocalPacketSocket::sent_packets_pending() const {

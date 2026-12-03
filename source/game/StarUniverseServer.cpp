@@ -1781,23 +1781,16 @@ std::expected<void, StarException> UniverseServer::reap_connections_() {
         auto client = clients_.value(clientId);
         if (!client)  // Another disconnect can complete while the clients lock is released below.
             continue;
-        std::expected<bool, StarException> open = false;
-        if (connectionServer_->has_connection(clientId))
-            open = connectionServer_->connection_is_open(clientId);
-        if (!open)
-            return std::unexpected(std::move(open.error()));
+        auto status = connectionServer_->connection_status(clientId);
         String reason;
-        if (!*open) {
+        if (!status || !status->open) {
             if (auto logged = root_.logger().info("UniverseServer: Client {} connection lost",
                                                   client->descriptive_name());
                 !logged)
                 return std::unexpected(std::move(logged.error()));
             reason = "Disconnected due to connection lost";
         } else if (client->remote_address()) {
-            auto activity = connectionServer_->last_activity_time(clientId);
-            if (!activity)
-                return std::unexpected(std::move(activity.error()));
-            if (start - *activity > std::chrono::milliseconds(*timeout)) {
+            if (start - status->lastActivityTime > std::chrono::milliseconds(*timeout)) {
                 if (auto logged =
                         root_.logger().info("UniverseServer: Kicking client {} due to inactivity",
                                             client->descriptive_name());
@@ -4833,22 +4826,18 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
     record(client->fail_world_requests());
     if (chatProcessor_.has_client(clientId))
         record(chatProcessor_.disconnect_client(clientId));
-    bool registered = connectionServer_->has_connection(clientId);
-    if (registered) {
-        auto open = connectionServer_->connection_is_open(clientId);
-        if (record(open) && *open) {
-            locker.unlock();
-            if (!record(refresh_client_world_chunks_(client, ClientStoragePhase::Disconnecting)))
-                departed = false;
-            lock_with_diagnostics(locker);
-            if (!record(send_client_context_update_(*client)))
-                departed = false;
-            // World final packets and context always precede the disconnect packet.
-            if (departed)
-                record(connectionServer_->send_packets(clientId,
-                                                       {std::make_shared<ServerDisconnectPacket>(
-                                                           reason)}));
-        }
+    auto status = connectionServer_->connection_status(clientId);
+    if (status && status->open) {
+        locker.unlock();
+        if (!record(refresh_client_world_chunks_(client, ClientStoragePhase::Disconnecting)))
+            departed = false;
+        lock_with_diagnostics(locker);
+        if (!record(send_client_context_update_(*client)))
+            departed = false;
+        // World final packets and context always precede the disconnect packet.
+        if (departed)
+            record(connectionServer_->send_packets(
+                clientId, {std::make_shared<ServerDisconnectPacket>(reason)}));
     }
     locker.unlock();
     bool persisted = record(save_client_context_(client, ClientStoragePhase::Disconnecting));
@@ -4870,7 +4859,7 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
     } else {
         pendingDisconnections_[clientId] = reason;
     }
-    if (registered && departed) {
+    if (status && departed) {
         auto removed = connectionServer_->remove_connection(clientId);
         if (record(removed))
             deadConnections_.push_back(

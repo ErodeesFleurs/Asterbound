@@ -150,12 +150,14 @@ public:
 
     bool has_connection(ConnectionId clientId) const;
     List<ConnectionId> all_connections() const;
-    [[nodiscard]] std::expected<bool, StarException>
-    connection_is_open(ConnectionId clientId) const;
-    [[nodiscard]] std::expected<
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>,
-        StarException>
-    last_activity_time(ConnectionId clientId) const;
+    struct ConnectionStatus {
+        bool open;
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
+            lastActivityTime;
+    };
+
+    // A missing entry has no status; a registered, closed socket still has activity history.
+    [[nodiscard]] std::optional<ConnectionStatus> connection_status(ConnectionId clientId) const;
 
     [[nodiscard]] std::expected<void, StarException> add_connection(ConnectionId clientId,
                                                                     UniverseConnection connection);
@@ -169,11 +171,6 @@ public:
     // queue. Socket transmission is asynchronous and cannot undo acceptance.
     [[nodiscard]] std::expected<void, StarException> enqueue_packet(ConnectionId clientId,
                                                                     std::shared_ptr<Packet> packet);
-
-    // Get total packets processed across all worker threads
-    std::uint64_t total_packets_processed() const;
-    // Get number of worker threads
-    std::size_t num_worker_threads() const;
 private:
     UniverseConnectionServer(Logger& logger, PacketReceiveCallback packetReceiver,
                              std::size_t numWorkerThreads);
@@ -189,29 +186,21 @@ private:
             lastActivityTime;
     };
 
-    struct WorkerStats {
-        std::atomic<std::uint64_t> packetsProcessed{0};
-        std::atomic<std::uint64_t> bytesReceived{0};
-        std::atomic<std::uint64_t> bytesSent{0};
-        std::atomic<std::uint64_t> connectionsHandled{0};
+    struct Shard {
+        HashMap<ConnectionId, std::shared_ptr<Connection>> members;
+        std::condition_variable ready;
+        bool membersChanged = false;
+        bool workPending = false;
 
-        WorkerStats() = default;
-        WorkerStats(WorkerStats&& other) noexcept
-            : packetsProcessed(other.packetsProcessed.load()),
-              bytesReceived(other.bytesReceived.load()),
-              bytesSent(other.bytesSent.load()),
-              connectionsHandled(other.connectionsHandled.load()) {};
-        WorkerStats(const WorkerStats&) = delete;
-        WorkerStats& operator=(WorkerStats&& other) noexcept {
-            if (this != &other) {
-                packetsProcessed = other.packetsProcessed.load();
-                bytesReceived = other.bytesReceived.load();
-                bytesSent = other.bytesSent.load();
-                connectionsHandled = other.connectionsHandled.load();
-            }
-            return *this;
-        };
-        WorkerStats& operator=(const WorkerStats&) = delete;
+        // Both predicates are published under connectionsMutex_.
+        void membership_changed() {
+            membersChanged = true;
+            ready.notify_one();
+        }
+        void request_poll() {
+            workPending = true;
+            ready.notify_one();
+        }
     };
 
     // The logger outlives this server and its joined processing threads.
@@ -219,16 +208,11 @@ private:
 
     PacketReceiveCallback const packetReceiver_;
 
-    mutable std::recursive_mutex connectionsMutex_;
-    // The registry itself is partitioned; workers never snapshot other shards.
-    List<HashMap<ConnectionId, std::shared_ptr<Connection>>> connections_;
+    mutable std::mutex connectionsMutex_;
+    std::vector<Shard> shards_;  // Fixed at construction; one waiter per shard.
 
     std::stop_source stopSource_{std::nostopstate};
     std::atomic<bool> closed_{false};
-    std::size_t numWorkerThreads_;
-    std::mutex workMutex_;
-    std::condition_variable workCondition_;
-    List<WorkerStats> workerStats_;
     List<ThreadFunction<void>> processingThreads_;
 };
 
