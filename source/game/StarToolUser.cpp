@@ -341,7 +341,10 @@ ToolUser::status_effects() const {
                 auto status = source->status_effects();
                 if (!status)
                     return std::unexpected(std::move(status.error()));
-                effects.append_range(*status);
+                if (effects.empty())
+                    effects = std::move(*status);
+                else
+                    effects.append_range(std::move(*status));
             }
         }
     }
@@ -460,6 +463,12 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
         return {};
     }
 
+    auto world = user_->get().world();
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    auto const angleSide =
+        get_angle_side(world->get().geometry().diff(aimPosition, position).angle());
+
     auto inner = [&](bool primary) -> std::expected<std::optional<Direction>, StarException> {
         std::optional<Direction> overrideFacingDirection;
 
@@ -471,12 +480,6 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
         };
 
         std::shared_ptr<Item> handItem = primary ? primaryHandItem_.get() : altHandItem_.get();
-
-        auto world = user_->get().world();
-        if (!world)
-            return std::unexpected(std::move(world.error()));
-        auto angleSide =
-            get_angle_side(world->get().geometry().diff(aimPosition, position).angle());
 
         if (auto swingItem = as<SwingableItem>(handItem)) {
             auto angle = swingItem->get_angle_dir(angleSide.first, angleSide.second);
@@ -622,7 +625,7 @@ ToolUser::query_shield_hit(DamageSource const& source) const {
             auto polygons = tool->shield_polys();
             if (!polygons)
                 return std::unexpected(std::move(polygons.error()));
-            for (auto poly : *polygons) {
+            for (auto& poly : *polygons) {
                 poly.translate(user_->get().position());
                 auto world = user_->get().world();
                 if (!world)
@@ -675,109 +678,57 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
     edgeSuppressedAlt_ = false;
 
     if (!suppress_.get()) {
-        if (item_safe_two_handed(primaryHandItem_.get()) && (fireMain_ || fireAlt_)) {
-            std::shared_ptr<FireableItem> fireableItem = as<FireableItem>(primaryHandItem_.get());
-            if (fireableItem) {
-                FireMode mode;
-                if (fireMain_)
-                    mode = FireMode::Primary;
-                else
-                    mode = FireMode::Alt;
-                auto fired =
-                    fireableItem->fire(mode, shifting, edgeTriggeredMain || edgeTriggeredAlt);
+        auto fireAndActivate = [shifting](NetItem const& slot, FireMode mode,
+                                         bool edge) -> std::expected<void, StarException> {
+            auto fireable = as<FireableItem>(slot.get());
+            if (fireable) {
+                auto fired = fireable->fire(mode, shifting, edge);
                 if (!fired)
-                    return std::unexpected(std::move(fired.error()));
+                    return fired;
             }
-            std::shared_ptr<ActivatableItem> activatableItem =
-                as<ActivatableItem>(primaryHandItem_.get());
-            if (activatableItem && activatableItem->usable()) {
-                auto activated = activatableItem->activate();
-                if (!activated)
-                    return std::unexpected(std::move(activated.error()));
-            }
-        } else if (edgeSuppressedMain ||
-                   (item_safe_two_handed(primaryHandItem_.get()) && edgeSuppressedAlt)) {
-            std::shared_ptr<FireableItem> fireableItem = as<FireableItem>(primaryHandItem_.get());
-            if (fireableItem) {
-                FireMode mode = FireMode::Primary;
-                auto ended = fireableItem->end_fire(mode, shifting);
+            // Keep the firing item alive, but activate whichever item now occupies the slot.
+            auto activatable = as<ActivatableItem>(slot.get());
+            if (activatable && activatable->usable())
+                return activatable->activate();
+            return {};
+        };
+
+        bool twoHanded = item_safe_two_handed(primaryHandItem_.get());
+        if (twoHanded && (fireMain_ || fireAlt_)) {
+            auto fired = fireAndActivate(primaryHandItem_,
+                                         fireMain_ ? FireMode::Primary : FireMode::Alt,
+                                         edgeTriggeredMain || edgeTriggeredAlt);
+            if (!fired)
+                return fired;
+        } else if (edgeSuppressedMain || edgeSuppressedAlt) {
+            // A primary release wins when both edges are present. A two-handed item
+            // ends in Primary mode even when only the alt button was released.
+            bool endPrimary = edgeSuppressedMain || twoHanded;
+            auto ending = as<FireableItem>((endPrimary ? primaryHandItem_ : altHandItem_).get());
+            if (ending) {
+                auto ended = ending->end_fire(endPrimary ? FireMode::Primary : FireMode::Alt, shifting);
                 if (!ended)
-                    return std::unexpected(std::move(ended.error()));
+                    return ended;
             }
 
-            if (fireAlt_) {
-                std::shared_ptr<FireableItem> fireableItem = as<FireableItem>(altHandItem_.get());
-                if (fireableItem) {
-                    auto fired = fireableItem->fire(FireMode::Alt, shifting, edgeTriggeredAlt);
-                    if (!fired)
-                        return std::unexpected(std::move(fired.error()));
-                }
-                std::shared_ptr<ActivatableItem> activatableItem =
-                    as<ActivatableItem>(altHandItem_.get());
-                if (activatableItem && activatableItem->usable()) {
-                    auto activated = activatableItem->activate();
-                    if (!activated)
-                        return std::unexpected(std::move(activated.error()));
-                }
+            if (endPrimary ? fireAlt_ : fireMain_) {
+                auto fired = endPrimary
+                                 ? fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt)
+                                 : fireAndActivate(primaryHandItem_, FireMode::Primary,
+                                                   edgeTriggeredMain);
+                if (!fired)
+                    return fired;
             }
-
-        } else if (edgeSuppressedAlt) {
-            std::shared_ptr<FireableItem> fireableItem = as<FireableItem>(altHandItem_.get());
-            if (fireableItem) {
-                FireMode mode = FireMode::Alt;
-                auto ended = fireableItem->end_fire(mode, shifting);
-                if (!ended)
-                    return std::unexpected(std::move(ended.error()));
-            }
-
-            if (fireMain_) {
-                std::shared_ptr<FireableItem> fireableItem =
-                    as<FireableItem>(primaryHandItem_.get());
-                if (fireableItem) {
-                    auto fired = fireableItem->fire(FireMode::Primary, shifting, edgeTriggeredMain);
-                    if (!fired)
-                        return std::unexpected(std::move(fired.error()));
-                }
-                std::shared_ptr<ActivatableItem> activatableItem =
-                    as<ActivatableItem>(primaryHandItem_.get());
-                if (activatableItem && activatableItem->usable()) {
-                    auto activated = activatableItem->activate();
-                    if (!activated)
-                        return std::unexpected(std::move(activated.error()));
-                }
-            }
-
         } else {
             if (fireMain_) {
-                std::shared_ptr<FireableItem> fireableItem =
-                    as<FireableItem>(primaryHandItem_.get());
-                if (fireableItem) {
-                    auto fired = fireableItem->fire(FireMode::Primary, shifting, edgeTriggeredMain);
-                    if (!fired)
-                        return std::unexpected(std::move(fired.error()));
-                }
-                std::shared_ptr<ActivatableItem> activatableItem =
-                    as<ActivatableItem>(primaryHandItem_.get());
-                if (activatableItem && activatableItem->usable()) {
-                    auto activated = activatableItem->activate();
-                    if (!activated)
-                        return std::unexpected(std::move(activated.error()));
-                }
+                auto fired = fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
+                if (!fired)
+                    return fired;
             }
             if (fireAlt_) {
-                std::shared_ptr<FireableItem> fireableItem = as<FireableItem>(altHandItem_.get());
-                if (fireableItem) {
-                    auto fired = fireableItem->fire(FireMode::Alt, shifting, edgeTriggeredAlt);
-                    if (!fired)
-                        return std::unexpected(std::move(fired.error()));
-                }
-                std::shared_ptr<ActivatableItem> activatableItem =
-                    as<ActivatableItem>(altHandItem_.get());
-                if (activatableItem && activatableItem->usable()) {
-                    auto activated = activatableItem->activate();
-                    if (!activated)
-                        return std::unexpected(std::move(activated.error()));
-                }
+                auto fired = fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt);
+                if (!fired)
+                    return fired;
             }
         }
     }
@@ -837,7 +788,10 @@ bool ToolUser::firing_alt() const {
             auto sources = toolItem->damage_sources();
             if (!sources)
                 return std::unexpected(std::move(sources.error()));
-            ds.append_range(*sources);
+            if (ds.empty())
+                ds = std::move(*sources);
+            else
+                ds.append_range(std::move(*sources));
         }
     }
     return ds;
@@ -886,7 +840,7 @@ ToolUser::collect_render_events(RenderCallback& renderCallback) {
 }
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::render(RenderCallback& renderCallback,
-                                                                  bool, bool shifting,
+                                                                  bool shifting,
                                                                   EntityRenderLayer renderLayer) {
     if (suppress_.get())
         return {};
@@ -988,6 +942,8 @@ ToolUser::receive_message(String const& message, bool localMessage, JsonArray co
 }
 
 [[nodiscard]] std::expected<float, StarException> ToolUser::beam_gun_radius() const {
+    if (!user_)
+        return std::unexpected(ToolUserItemException("Cannot query beam radius without a tool owner"));
     auto bonus =
         user_->get().status_controller().status_property("bonusBeamGunRadius", 0).to_float();
     if (!bonus)

@@ -107,7 +107,7 @@ public:
     collect_render_events(RenderCallback& renderCallback);
 
     [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderCallback,
-                                                            bool inToolRange, bool shifting,
+                                                            bool shifting,
                                                             EntityRenderLayer renderLayer);
 
     [[nodiscard]] std::expected<void, StarException>

@@ -2683,11 +2683,7 @@ std::expected<void, StarException> Player::render(RenderCallback& renderCallback
         if (auto result = renderCallback.add_overhead_bars(presentationBars_, position()); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto rangeResult = in_tool_range();
-    if (!rangeResult)
-        return std::unexpected(std::move(rangeResult.error()));
-    auto range = std::move(*rangeResult);
-    if (auto result = tools_->render(renderCallback, range, shifting_, layer); !result)
+    if (auto result = tools_->render(renderCallback, shifting_, layer); !result)
         return std::unexpected(std::move(result.error()));
     if (is_master())
         return deployment_->render(renderCallback, position());

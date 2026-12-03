@@ -1254,10 +1254,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
         !submitted)
         return submitted;
 
-    auto toolInRange = in_tool_range();
-    if (!toolInRange)
-        return std::unexpected(std::move(toolInRange.error()));
-    if (auto rendered = tools_->render(renderCallback, *toolInRange, shifting_.get(), renderLayer);
+    if (auto rendered = tools_->render(renderCallback, shifting_.get(), renderLayer);
         !rendered)
         return rendered;
 

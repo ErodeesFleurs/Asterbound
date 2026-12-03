@@ -61,6 +61,8 @@ import star.player_blueprints;
 import star.player_factory;
 import star.augment_item;
 import star.object_database;
+import star.instrument_item;
+import star.damage;
 import star.damage_types;
 import star.light_source;
 
@@ -75,6 +77,8 @@ import star.codex_item;
 import star.blueprint_item;
 import star.entity_rendering;
 import star.fireable_item;
+import star.activatable_item;
+import star.type_identity;
 import star.game_types;
 import star.particle;
 import star.line;
@@ -87,6 +91,9 @@ import star.item_drop;
 import star.image_metadata_database;
 import star.rect;
 import star.world_server;
+import star.world;
+import star.world_client;
+import star.universe_client;
 import star.liquid_types;
 import star.lua;
 import star.lua_root;
@@ -156,6 +163,32 @@ const GameTestRegistration ARMOR_EFFECT_ARRAYS(
                                                        JsonObject{{"effects", "not an array"}}}});
         fixture.check(!malformed && malformed.error().is<JsonException>(),
                       "wrong augment effects type remains a JSON error");
+    });
+
+const GameTestRegistration TOOL_HAND_EFFECTS(
+    "ToolUserTest", "HandEffectsKeepOrderAndDuplicates", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto tools = ToolUser::create(root);
+        ASSERT_TRUE(tools);
+        Json config = JsonObject{{"itemName", "handinstrument"}, {"rarity", "common"},
+                                 {"image", "/interface/inventory/portrait.png"},
+                                 {"activeImage", "/interface/inventory/portrait.png"},
+                                 {"activeAngle", 0}, {"kind", "piano"}};
+        auto primary = InstrumentItem::create(
+            root, config, "/", JsonObject{{"inactiveStatusEffects", JsonArray{"main", "shared"}}});
+        auto alt = InstrumentItem::create(
+            root, config, "/", JsonObject{{"inactiveStatusEffects", JsonArray{"shared", "alt"}}});
+        ASSERT_TRUE(primary && alt);
+        ASSERT_TRUE((*tools)->set_items(*primary, *alt));
+        auto effects = (*tools)->status_effects();
+        ASSERT_TRUE(effects);
+        List<PersistentStatusEffect> expected{String("main"), String("shared"), String("shared"),
+                                              String("alt")};
+        EXPECT_EQ(*effects, expected);
+        (*tools)->suppress_items(true);
+        auto suppressed = (*tools)->status_effects();
+        ASSERT_TRUE(suppressed);
+        EXPECT_TRUE(suppressed->empty());
     });
 
 TEST(ItemDescriptorTest, UsesCustomGoogleTestPrinter) {
@@ -3731,6 +3764,135 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
 }
 }  // namespace
 
+const GameTestRegistration TOOL_HAND_GEOMETRY(
+    "ToolUserTest", "DamageAndShieldGeometryFollowEquippedHands", [](GameTest& fixture) {
+        with_scripted_item_owner(fixture, R"(
+function init()
+  local hand = activeItem.hand()
+  local x = hand == "primary" and 0 or 8
+  activeItem.setDamageSources({{damage=3, line={{x,0},{x,2}}, damageSourceKind=hand}})
+  activeItem.setShieldPolys({{{x,0},{x+2,0},{x+2,2},{x,2}}})
+end
+)", [](Root& root, Player& player) {
+            auto tools = ToolUser::create(root);
+            ASSERT_TRUE(tools);
+            EXPECT_FALSE((*tools)->beam_gun_radius());
+            ASSERT_TRUE((*tools)->init(player));
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
+            EXPECT_TRUE((*tools)->beam_gun_radius());
+
+            Json config = JsonObject{{"itemName", "handgeometry"}, {"rarity", "common"},
+                                     {"animation", JsonObject{}},
+                                     {"scripts", JsonArray{"/active-item-test.lua"}}};
+            auto primary = ActiveItem::create(root, config, "/", JsonObject{});
+            auto alt = ActiveItem::create(root, config, "/", JsonObject{});
+            ASSERT_TRUE(primary && alt);
+            ASSERT_TRUE((*tools)->set_items(*primary, *alt));
+            auto sources = (*tools)->damage_sources();
+            ASSERT_TRUE(sources);
+            ASSERT_EQ(sources->size(), 2u);
+            EXPECT_EQ((*sources)[0].damageSourceKind, "primary");
+            EXPECT_EQ((*sources)[1].damageSourceKind, "alt");
+
+            auto checkHit = [&](float x, bool expected) {
+                auto origin = player.position() + Vec2F(x, 0);
+                DamageSource source;
+                source.damageArea = Line2F(origin + Vec2F(0, -1), origin + Vec2F(0, 3));
+                auto hit = (*tools)->query_shield_hit(source);
+                ASSERT_TRUE(hit) << hit.error().what();
+                EXPECT_EQ(*hit, expected);
+            };
+            checkHit(1, true);
+            checkHit(9, true);
+            checkHit(5, false);
+            ASSERT_TRUE((*tools)->set_items({}, *alt));
+            checkHit(1, false);
+            checkHit(9, true);
+            (*tools)->suppress_items(true);
+            checkHit(9, false);
+            ASSERT_TRUE((*tools)->uninit());
+            cleanup.release();
+            EXPECT_FALSE((*tools)->beam_gun_radius());
+        });
+    });
+
+const GameTestRegistration ACTIVE_ITEM_SHIELD_DEBUG(
+    "ItemTest", "ActiveItemShieldDebugRequiresObservedClient", [](GameTest& fixture) {
+        with_scripted_item_owner(fixture, R"(
+function init()
+  activeItem.setShieldPolys({{{0,0},{2,0},{0,3}}})
+end
+)", [](Root& root, Player& player) {
+            Json const config = JsonObject{{"itemName", "shielddebug"}, {"rarity", "common"},
+                                           {"animation", JsonObject{}},
+                                           {"scripts", JsonArray{"/active-item-test.lua"}}};
+            auto master = ActiveItem::create(root, config, "/", JsonObject{});
+            ASSERT_TRUE(master);
+            ASSERT_TRUE((*master)->init(player, ToolHand::Primary));
+            auto releaseMaster = make_scope_exit([&] { EXPECT_TRUE((*master)->uninit()); });
+
+            auto& logger = root.spatial_logger();
+            auto wasObserved = logger.observed();
+            auto restoreLogger = make_scope_exit([&] { logger.set_observed(wasObserved); });
+            logger.get_lines("world", true);
+            logger.set_observed(true);
+            ASSERT_TRUE((*master)->update(0, FireMode::None, false, {}));
+            EXPECT_TRUE(logger.get_lines("world", true).empty());
+
+            // Join the existing server with a headless client and transfer the item's
+            // real network state to a replica held by a client-world player.
+            auto world = player.world();
+            ASSERT_TRUE(world);
+            auto server = as_ref<WorldServer>(world->get());
+            ASSERT_TRUE(server);
+            auto universe = UniverseClient::create(root, {}, {}, root.to_storage_path("client"));
+            ASSERT_TRUE(universe) << universe.error().what();
+            auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
+            ASSERT_TRUE(client) << client.error().what();
+            auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+            auto accepted = server->get().add_client(MIN_CLIENT_CONNECTION_ID,
+                                                     SpawnTargetPosition(Vec2F(31, 42)), true);
+            ASSERT_TRUE(accepted && *accepted);
+            auto start = server->get().get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+            ASSERT_TRUE(start);
+            ASSERT_TRUE((*client)->handle_incoming_packets(*start));
+
+            auto factory = root.player_factory();
+            ASSERT_TRUE(factory);
+            auto owner = (*factory)->create();
+            ASSERT_TRUE(owner);
+            ASSERT_TRUE((*owner)->finalize_creation());
+            Entity& entity = **owner;
+            ASSERT_TRUE(entity.init(**client, 101, EntityMode::Slave));
+            auto releaseOwner = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
+            ASSERT_TRUE((*owner)->move_to(Vec2F(31, 42)));
+            auto replica = ActiveItem::create(root, config, "/", JsonObject{});
+            ASSERT_TRUE(replica);
+            ASSERT_TRUE((*replica)->init(**owner, ToolHand::Primary));
+            auto releaseReplica = make_scope_exit([&] { EXPECT_TRUE((*replica)->uninit()); });
+            DataStreamBuffer wire;
+            ASSERT_TRUE((*master)->net_store(wire));
+            ASSERT_TRUE(wire.seek(0));
+            ASSERT_TRUE((*replica)->net_load(wire, {}));
+
+            PolyF expected{{0, 0}, {2, 0}, {0, 3}};
+            expected.translate((*owner)->position());
+            for (bool observed : {false, true, false, true}) {
+                logger.set_observed(observed);
+                auto updated = (*replica)->update(0, FireMode::None, false, {});
+                ASSERT_TRUE(updated) << updated.error().what();
+                auto lines = logger.get_lines("world", true);
+                ASSERT_EQ(lines.size(), observed ? expected.sides() : 0u);
+                for (std::size_t i = 0; i < lines.size(); ++i) {
+                    auto side = expected.side(i);
+                    EXPECT_EQ(lines[i].begin, side.min());
+                    EXPECT_EQ(lines[i].end, side.max());
+                    EXPECT_EQ(lines[i].color, Vec4B(255, 255, 0, 255));
+                }
+            }
+        });
+    });
+
 const GameTestRegistration
     ITEM_FORCE_GEOMETRY("ItemTest", "ActiveItemForceRegions", [](GameTest& fixture) {
         with_scripted_item_owner(fixture, R"(
@@ -3959,6 +4121,214 @@ function uninit() visit("uninit") end
                                      EXPECT_TRUE((*invalid)->uninit());
                                      EXPECT_FALSE((*invalid)->initialized());
                                  });
+    });
+
+namespace {
+enum class DispatchHook { Update, Fire, End, Activate };
+
+struct DispatchEvent {
+    char item;
+    DispatchHook hook;
+    FireMode mode = FireMode::None;
+    bool edge = false;
+
+    bool operator==(DispatchEvent const&) const = default;
+};
+
+class ToolDispatchItem final : public Item, public FireableItem, public ActivatableItem {
+    using Result = std::expected<void, StarException>;
+
+public:
+    ToolDispatchItem(Root& root, char id, std::vector<DispatchEvent>& events)
+        : Item(root), id_(id), events_(events) {}
+
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ToolDispatchItem, Item, FireableItem, ActivatableItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ToolDispatchItem>();
+    }
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override {
+        return std::make_shared<ToolDispatchItem>(*this);
+    }
+
+    Result configure(bool twoHanded) {
+        auto item = initialize(JsonObject{{"itemName", "dispatchprobe"},
+                                          {"rarity", "common"},
+                                          {"inventoryIcon", "/interface/inventory/portrait.png"},
+                                          {"maxStack", 4},
+                                          {"twoHanded", twoHanded}},
+                               "/");
+        if (!item)
+            return item;
+        set_count(4);
+        return initialize_fireable(JsonObject{{"fireTime", 0},
+                                              {"edgeTrigger", true},
+                                              {"fireOnRelease", true},
+                                              {"scripts", JsonArray{"/active-item-test.lua"}}});
+    }
+
+    Result update(float dt, FireMode fireMode, bool shifting,
+                  HashSet<MoveControlType> const& moves) override {
+        EXPECT_TRUE(shifting);
+        if (auto recorded = record_(DispatchHook::Update, fireMode); !recorded)
+            return recorded;
+        return FireableItem::update(dt, fireMode, shifting, moves);
+    }
+    Result fire(FireMode fireMode, bool shifting, bool edge) override {
+        EXPECT_TRUE(shifting);
+        if (auto fired = FireableItem::fire(fireMode, shifting, edge); !fired)
+            return fired;
+        return record_(DispatchHook::Fire, fireMode, edge);
+    }
+    Result end_fire(FireMode fireMode, bool shifting) override {
+        EXPECT_TRUE(shifting);
+        if (auto ended = FireableItem::end_fire(fireMode, shifting); !ended)
+            return ended;
+        return record_(DispatchHook::End, fireMode);
+    }
+    std::expected<bool, StarException> active() const override { return active_; }
+    void set_active(bool active) override { active_ = active; }
+    bool usable() const override { return !empty(); }
+    Result activate() override {
+        active_ = true;
+        return record_(DispatchHook::Activate);
+    }
+
+    std::optional<DispatchHook> failOn;
+    std::function<Result(DispatchHook)> onHook;
+
+private:
+    Result record_(DispatchHook hook, FireMode fireMode = FireMode::None, bool edge = false) {
+        events_.get().emplace_back(id_, hook, fireMode, edge);
+        if (failOn == hook)
+            return std::unexpected(ItemException("dispatch callback failed"));
+        if (onHook)
+            return onHook(hook);
+        return {};
+    }
+
+    char id_;
+    std::reference_wrapper<std::vector<DispatchEvent>> events_;
+    bool active_ = false;
+};
+}  // namespace
+
+const GameTestRegistration TOOL_USER_FIRING_DISPATCH(
+    "ToolUserTest", "FiringDispatchPreservesCallbacksAndEdges", [](GameTest& fixture) {
+        with_scripted_item_owner(fixture, R"(
+function fireTriggered()
+  assert(item.consume(1))
+end
+)",
+                                 [](Root& root, Player& player) {
+            using enum DispatchHook;
+            using enum FireMode;
+            std::vector<DispatchEvent> events;
+            auto primary = std::make_shared<ToolDispatchItem>(root, 'p', events);
+            auto alt = std::make_shared<ToolDispatchItem>(root, 'a', events);
+            auto twoHanded = std::make_shared<ToolDispatchItem>(root, 't', events);
+            auto replacement = std::make_shared<ToolDispatchItem>(root, 'r', events);
+            ASSERT_TRUE(primary->configure(false));
+            ASSERT_TRUE(alt->configure(false));
+            ASSERT_TRUE(twoHanded->configure(true));
+            ASSERT_TRUE(replacement->configure(false));
+
+            auto created = ToolUser::create(root);
+            ASSERT_TRUE(created);
+            auto& tools = **created;
+            ASSERT_TRUE(tools.init(player));
+            auto uninit = make_scope_exit([&] { EXPECT_TRUE(tools.uninit()); });
+            auto expectTick = [&](std::initializer_list<DispatchEvent> expected, bool fails = false) {
+                auto ticked = tools.tick(1.f / 60, true, {});
+                if (fails) {
+                    ASSERT_FALSE(ticked);
+                    EXPECT_TRUE(ticked.error().is<ItemException>());
+                } else {
+                    ASSERT_TRUE(ticked) << ticked.error().what();
+                }
+                EXPECT_EQ(events, std::vector<DispatchEvent>(expected));
+                events.clear();
+            };
+
+            ASSERT_TRUE(tools.set_items(primary, alt));
+            tools.begin_primary_fire();
+            tools.begin_alt_fire();
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary},
+                        {'p', Fire, Primary, true}, {'p', Activate},
+                        {'a', Fire, Alt, true}, {'a', Activate}});
+            tools.end_primary_fire();
+            expectTick({{'p', Update, None}, {'a', Update, Primary}, {'p', End, Primary},
+                        {'a', Fire, Alt}, {'a', Activate}});
+            tools.begin_primary_fire();
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary},
+                        {'p', Fire, Primary, true}, {'p', Activate},
+                        {'a', Fire, Alt}, {'a', Activate}});
+            tools.end_primary_fire();
+            tools.end_alt_fire();
+            expectTick({{'p', Update, None}, {'a', Update, None}, {'p', End, Primary}});
+            EXPECT_EQ(primary->count(), 2u);
+            EXPECT_EQ(alt->count(), 4u);
+
+            ASSERT_TRUE(tools.set_items(twoHanded, alt));
+            tools.begin_primary_fire();
+            expectTick({{'t', Update, Primary}, {'t', Fire, Primary, true}, {'t', Activate}});
+            tools.begin_alt_fire();
+            expectTick({{'t', Update, Primary}, {'t', Fire, Primary, true}, {'t', Activate}});
+            tools.end_primary_fire();
+            expectTick({{'t', Update, Alt}, {'t', Fire, Alt}, {'t', Activate}});
+            tools.end_alt_fire();
+            expectTick({{'t', Update, None}, {'t', End, Primary}});
+            EXPECT_EQ(twoHanded->count(), 3u);
+
+            ASSERT_TRUE(tools.set_items(primary, alt));
+            tools.begin_primary_fire();
+            tools.begin_alt_fire();
+            alt->failOn = Update;
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary}}, true);
+            alt->failOn.reset();
+            primary->failOn = Fire;
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary}, {'p', Fire, Primary, true}},
+                       true);
+            primary->failOn.reset();
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary}, {'p', Fire, Primary},
+                        {'p', Activate}, {'a', Fire, Alt}, {'a', Activate}});
+            tools.end_alt_fire();
+            alt->failOn = End;
+            expectTick({{'p', Update, Primary}, {'a', Update, None}, {'a', End, Alt}}, true);
+            alt->failOn.reset();
+            expectTick({{'p', Update, Primary}, {'a', Update, None}, {'p', Fire, Primary},
+                        {'p', Activate}});
+            tools.begin_alt_fire();
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary}, {'p', Fire, Primary},
+                        {'p', Activate}, {'a', Fire, Alt, true}, {'a', Activate}});
+            tools.end_alt_fire();
+            expectTick({{'p', Update, Primary}, {'a', Update, None}, {'a', End, Alt},
+                        {'p', Fire, Primary}, {'p', Activate}});
+
+            // Replacement cancels held input, but activation still runs for the new item.
+            // The old item must survive both the replacement and the activation callbacks.
+            std::weak_ptr<ToolDispatchItem> oldPrimary = primary;
+            primary->onHook = [&tools, replacement, alt, oldPrimary](
+                                  DispatchHook hook) -> std::expected<void, StarException> {
+                if (hook != Fire)
+                    return {};
+                auto equipped = tools.set_items(replacement, alt);
+                EXPECT_FALSE(oldPrimary.expired());
+                return equipped;
+            };
+            replacement->onHook =
+                [oldPrimary](DispatchHook hook) -> std::expected<void, StarException> {
+                if (hook == Activate)
+                    EXPECT_FALSE(oldPrimary.expired());
+                return {};
+            };
+            primary.reset();
+            tools.begin_alt_fire();
+            expectTick({{'p', Update, Primary}, {'a', Update, Primary},
+                        {'p', Fire, Primary}, {'r', Activate}});
+            EXPECT_TRUE(oldPrimary.expired());
+        });
     });
 
 const GameTestRegistration COLLECTION_RESOLUTION(

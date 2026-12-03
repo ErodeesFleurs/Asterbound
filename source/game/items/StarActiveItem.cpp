@@ -463,22 +463,22 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
         else
             ++it;
     }
-    auto shields = shield_polys();
-    if (!shields)
-        return std::unexpected(std::move(shields.error()));
-    for (auto shieldPoly : *shields) {
-        auto itemOwner = owner();
-        if (!itemOwner)
-            return std::unexpected(std::move(itemOwner.error()));
-        shieldPoly.translate(itemOwner->get().position());
-        if (isClient)
-            root().spatial_logger().log_poly("world", shieldPoly, {255, 255, 0, 255});
-    }
     if (isClient && root().spatial_logger().observed()) {
+        auto& logger = root().spatial_logger();
+        auto shields = shield_polys();
+        if (!shields)
+            return std::unexpected(std::move(shields.error()));
+        for (auto& shieldPoly : *shields) {
+            auto itemOwner = owner();
+            if (!itemOwner)
+                return std::unexpected(std::move(itemOwner.error()));
+            shieldPoly.translate(itemOwner->get().position());
+            logger.log_poly("world", shieldPoly, {255, 255, 0, 255});
+        }
         auto forces = force_regions();
         if (!forces)
             return std::unexpected(std::move(forces.error()));
-        auto& logger = root().spatial_logger();
+
         for (auto const& force : *forces) {
             std::visit(
                 [&]<physics_force_region Region>(Region const& region) {

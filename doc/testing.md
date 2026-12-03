@@ -604,6 +604,21 @@ support chains. A trailing permanent refusal must not prevent an earlier tile
 from using support installed mid-pass. A change in the number actually placed
 is a correctness result, not an equal-work speedup.
 
+### Equipped tools
+
+`ToolUserTest.DamageAndShieldGeometryFollowEquippedHands` uses two scripted
+active items to check damage-source order and world-space shield hits across
+unequip and suppression. Beam radius requires a bound owner, including after
+`uninit()`. `ToolUserTest.HandEffectsKeepOrderAndDuplicates` checks that effects
+from both instruments survive aggregation without deduplication.
+
+For before/after comparisons, reuse the equipment fixtures in `game_tests`.
+Measure nonempty hand lists, hit/miss queries and equipped ticks separately;
+keep item creation and script initialization outside the timed calls. Distinguish
+client spatial-debug logging from gameplay shield queries: disabling debug
+geometry must not disable shield hits. `ItemTest.BeamTransitionsBelongToTicksNotDisplaySampling`
+checks that extra display calls do not advance the beam simulation.
+
 ### Periodic scheduling
 
 `PeriodicTest.*` checks tick cadence and phase preservation when the interval changes.
