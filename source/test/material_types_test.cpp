@@ -11,6 +11,7 @@ import star.image_metadata_database;
 import star.item_database;
 import star.json;
 import star.liquid_types;
+import star.list;
 import star.logging;
 import star.map;
 import star.material_database;
@@ -28,6 +29,16 @@ import star.vector;
 #include "gtest/gtest.h"
 
 using namespace Star;
+
+namespace Star {
+
+struct MaterialItemTestAccess {
+    static auto const& tile_area(MaterialItem const& item, float radius, Vec2F const& position) {
+        return item.tile_area_(radius, position);
+    }
+};
+
+}  // namespace Star
 
 namespace {
 
@@ -104,6 +115,35 @@ const GameTestRegistration MATERIAL_ITEM_WIDTH(
             if (!fixture.check(!item, "reject a value that would alias dirt when truncated"))
                 return;
         }
+    });
+
+const GameTestRegistration MATERIAL_BRUSH_CACHE(
+    "MaterialTypesTest", "BrushCacheReusesQuantizedOriginAndTracksRadius", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto items = root.item_database();
+        ASSERT_TRUE(items) << items.error().what();
+        auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        auto item = MaterialItem::create(root, dirt->config, dirt->directory, dirt->parameters);
+        ASSERT_TRUE(item) << item.error().what();
+
+        auto area = [&](float radius, Vec2F const& aim) -> auto const& {
+            return MaterialItemTestAccess::tile_area(**item, radius, aim);
+        };
+        List<Vec2I> const original{{-1, 1}, {-2, 1}, {-1, 2}, {-2, 2}};
+        auto const& first = area(2.0f, {-1.25f, 2.125f});
+        ASSERT_EQ(first, original);
+        auto const& same = area(2.0f, {-1.4375f, 2.375f});
+        EXPECT_EQ(same, original);
+
+        Vec2F const boundary{-1.5f, 2.375f};
+        List<Vec2I> const shifted{{-2, 1}, {-2, 2}, {-3, 1}, {-3, 2}};
+        EXPECT_EQ(area(2.0f, boundary), shifted);
+
+        // The wider brush starts at the same tile; the radius still invalidates the entry.
+        List<Vec2I> const enlarged{
+            {-1, 1}, {-2, 1}, {-1, 2}, {-2, 2}, {-3, 1}, {-1, 3}, {-3, 2}, {-2, 3}, {-3, 3}};
+        EXPECT_EQ(area(2.25f, boundary), enlarged);
     });
 
 const GameTestRegistration

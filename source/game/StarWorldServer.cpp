@@ -2393,27 +2393,21 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
 
             auto tileRes = TileDamageResult::None;
             if (layer == TileLayer::Foreground) {
-                Vec2I entityDamagePos = pos;
-                Set<Vec2I> damagePositionSet = Set<Vec2I>(positionSet);
-                if (tile->get().rootSource) {
-                    entityDamagePos = *tile->get().rootSource;
-                    damagePositionSet.add(entityDamagePos);
-                }
-
-                auto result237 = entityMap_->entities_at_tile(entityDamagePos);
-                if (!result237)
-                    return std::unexpected(std::move(result237.error()));
-                for (auto const& entity : *result237) {
+                auto const extraRoot = tile->get().rootSource;
+                auto entities = entityMap_->entities_at_tile(extraRoot.value_or(pos));
+                if (!entities)
+                    return std::unexpected(std::move(entities.error()));
+                for (auto const& entity : *entities) {
                     if (!damagedEntities.contains(entity)) {
                         Set<Vec2I> entitySpacesSet;
                         for (auto const& space : entity->spaces())
                             entitySpacesSet.add(geometry_.xwrap(entity->tile_position() + space));
 
                         List<Vec2I> entityDamagePositions;
-                        entityDamagePositions.reserve(
-                            std::min(entitySpacesSet.size(), damagePositionSet.size()));
+                        auto const maxHits = positionSet.size() + extraRoot.has_value();
+                        entityDamagePositions.reserve(std::min(entitySpacesSet.size(), maxHits));
                         for (auto const& space : entitySpacesSet) {
-                            if (damagePositionSet.contains(space))
+                            if (positionSet.contains(space) || extraRoot == space)
                                 entityDamagePositions.push_back(space);
                         }
                         auto result238 =
@@ -2476,73 +2470,33 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                 if (!damageParameters)
                     return std::unexpected(std::move(damageParameters.error()));
 
-                if (layer == TileLayer::Foreground && is_real_material(tile->get().foreground)) {
-                    if (!tile->get().rootSource || damagedEntities.empty()) {
-                        tile->get().foregroundDamage.damage(damageParameters->get(), sourcePosition,
-                                                            tileDamage);
+                bool const foreground = layer == TileLayer::Foreground;
+                auto const material = tile->get().material(layer);
+                if (is_real_material(material) &&
+                    (foreground ? !tile->get().rootSource || damagedEntities.empty()
+                                : layer == TileLayer::Background)) {
+                    auto& status = foreground ? tile->get().foregroundDamage
+                                              : tile->get().backgroundDamage;
+                    status.damage(damageParameters->get(), sourcePosition, tileDamage);
 
-                        // if the tile is broken, send a message back to the source entity with position, layer, dungeonId, and whether the tile was harvested
-                        if (sourceEntity.has_value() && tile->get().foregroundDamage.dead()) {
-                            auto result246 = enum_name<TILE_LAYER_NAMES>(TileLayer::Foreground);
-                            if (!result246)
-                                return std::unexpected(std::move(result246.error()));
-                            auto result247 =
-                                send_entity_message(*sourceEntity, "tileBroken",
-                                                    {
-                                                        json_from_vec2i(pos),
-                                                        String(*result246),
-                                                        tile->get().foreground,
-                                                        tile->get().dungeonId,
-                                                        tile->get().foregroundDamage.harvested(),
-                                                    });
-                            if (!result247)
-                                return std::unexpected(std::move(result247.error()));
-                        }
-
-                        auto result248 = queue_tile_damage_updates_(pos, TileLayer::Foreground);
-                        if (!result248)
-                            return std::unexpected(std::move(result248.error()));
-                        damagedBlocks_.add(pos);
-
-                        if (tileDamage.type == TileDamageType::Protected)
-                            tileRes = TileDamageResult::Protected;
-                        else {
-                            tileRes = TileDamageResult::Normal;
-                        }
-                    }
-                } else if (layer == TileLayer::Background &&
-                           is_real_material(tile->get().background)) {
-                    tile->get().backgroundDamage.damage(damageParameters->get(), sourcePosition,
-                                                        tileDamage);
-
-                    // if the tile is broken, send a message back to the source entity with position and whether the tile was harvested
-                    if (sourceEntity.has_value() && tile->get().backgroundDamage.dead()) {
-                        auto result250 = enum_name<TILE_LAYER_NAMES>(TileLayer::Background);
-                        if (!result250)
-                            return std::unexpected(std::move(result250.error()));
-                        auto result251 =
-                            send_entity_message(*sourceEntity, "tileBroken",
-                                                {
-                                                    json_from_vec2i(pos),
-                                                    String(*result250),
-                                                    tile->get().background,
-                                                    tile->get().dungeonId,
-                                                    tile->get().backgroundDamage.harvested(),
-                                                });
-                        if (!result251)
-                            return std::unexpected(std::move(result251.error()));
+                    if (sourceEntity && status.dead()) {
+                        auto name = enum_name<TILE_LAYER_NAMES>(layer);
+                        if (!name)
+                            return std::unexpected(std::move(name.error()));
+                        auto sent = send_entity_message(
+                            *sourceEntity, "tileBroken",
+                            {json_from_vec2i(pos), String(*name), material,
+                             tile->get().dungeonId, status.harvested()});
+                        if (!sent)
+                            return std::unexpected(std::move(sent.error()));
                     }
 
-                    auto result252 = queue_tile_damage_updates_(pos, TileLayer::Background);
-                    if (!result252)
-                        return std::unexpected(std::move(result252.error()));
+                    auto queued = queue_tile_damage_updates_(pos, layer);
+                    if (!queued)
+                        return std::unexpected(std::move(queued.error()));
                     damagedBlocks_.add(pos);
-
-                    if (tileDamage.type == TileDamageType::Protected)
-                        tileRes = TileDamageResult::Protected;
-                    else {
-                        tileRes = TileDamageResult::Normal;
-                    }
+                    tileRes = tileDamage.type == TileDamageType::Protected
+                                  ? TileDamageResult::Protected : TileDamageResult::Normal;
                 }
             }
 
@@ -4290,59 +4244,31 @@ std::expected<void, StarException> WorldServer::update_damaged_blocks_(float dt)
             continue;
         }
 
-        Vec2F dropPosition = center_of_tile(pos);
-        if (tile->get().foregroundDamage.dead()) {
-            bool harvested = tile->get().foregroundDamage.harvested();
-            auto result417 = destroy_block(TileLayer::Foreground, pos, harvested,
-                                           !tile_damage_is_penetrating(
-                                               tile->get().foregroundDamage.damage_type()),
-                                           true);
-            if (!result417)
-                return std::unexpected(std::move(result417.error()));
-            for (auto const& drop : std::move(*result417)) {
-                auto result418 = ItemDrop::create_randomized_drop(this->root(), drop, dropPosition);
-                if (!result418)
-                    return std::unexpected(std::move(result418.error()));
-                auto result419 = add_entity(std::move(*result418), NULL_ENTITY_ID);
-                if (!result419)
-                    return std::unexpected(std::move(result419.error()));
+        for (auto layer : {TileLayer::Foreground, TileLayer::Background}) {
+            auto& damage = layer == TileLayer::Foreground ? tile->get().foregroundDamage
+                                                          : tile->get().backgroundDamage;
+            if (damage.dead()) {
+                auto drops = destroy_block(layer, pos, damage.harvested(),
+                                           !tile_damage_is_penetrating(damage.damage_type()), true);
+                if (!drops)
+                    return std::unexpected(std::move(drops.error()));
+                auto const dropPosition = center_of_tile(pos);
+                for (auto const& drop : *drops) {
+                    auto item = ItemDrop::create_randomized_drop(root(), drop, dropPosition);
+                    if (!item)
+                        return std::unexpected(std::move(item.error()));
+                    auto added = add_entity(std::move(*item), NULL_ENTITY_ID);
+                    if (!added)
+                        return std::unexpected(std::move(added.error()));
+                }
+            } else if (damage.damaged()) {
+                auto recovered = recoverDamage(tile->get(), layer, damage);
+                if (!recovered)
+                    return std::unexpected(std::move(recovered.error()));
+                auto queued = queue_tile_damage_updates_(pos, layer);
+                if (!queued)
+                    return std::unexpected(std::move(queued.error()));
             }
-        } else if (tile->get().foregroundDamage.damaged()) {
-            auto recovered =
-                recoverDamage(tile->get(), TileLayer::Foreground, tile->get().foregroundDamage);
-            if (!recovered)
-                return std::unexpected(std::move(recovered.error()));
-
-            auto result426 = queue_tile_damage_updates_(pos, TileLayer::Foreground);
-            if (!result426)
-                return std::unexpected(std::move(result426.error()));
-        }
-
-        if (tile->get().backgroundDamage.dead()) {
-            bool harvested = tile->get().backgroundDamage.harvested();
-            auto result427 = destroy_block(TileLayer::Background, pos, harvested,
-                                           !tile_damage_is_penetrating(
-                                               tile->get().backgroundDamage.damage_type()),
-                                           true);
-            if (!result427)
-                return std::unexpected(std::move(result427.error()));
-            for (auto const& drop : std::move(*result427)) {
-                auto result428 = ItemDrop::create_randomized_drop(this->root(), drop, dropPosition);
-                if (!result428)
-                    return std::unexpected(std::move(result428.error()));
-                auto result429 = add_entity(std::move(*result428), NULL_ENTITY_ID);
-                if (!result429)
-                    return std::unexpected(std::move(result429.error()));
-            }
-        } else if (tile->get().backgroundDamage.damaged()) {
-            auto recovered =
-                recoverDamage(tile->get(), TileLayer::Background, tile->get().backgroundDamage);
-            if (!recovered)
-                return std::unexpected(std::move(recovered.error()));
-
-            auto result436 = queue_tile_damage_updates_(pos, TileLayer::Background);
-            if (!result436)
-                return std::unexpected(std::move(result436.error()));
         }
 
         if (tile->get().backgroundDamage.healthy() && tile->get().foregroundDamage.healthy())

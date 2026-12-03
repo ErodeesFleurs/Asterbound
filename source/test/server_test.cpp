@@ -249,6 +249,61 @@ public:
 
     unsigned checks = 0;
 };
+
+std::expected<std::unique_ptr<Root>, StarException>
+plant_test_root(GameTest& fixture, String const& directory, String const& overlay = {});
+
+std::expected<std::unique_ptr<Root>, StarException>
+plant_felling_test_root(GameTest& fixture, String const& directory) {
+    auto overlay = File::relative_to(directory, "assets");
+    if (auto result = File::create_directories(overlay); !result)
+        return std::unexpected(std::move(result.error()));
+    Buffer image;
+    if (auto result = Image::filled({TILE_PIXELS, TILE_PIXELS}, {255, 255, 255, 255})
+                          .write_png(fixture.root().logger(), image);
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = File::write_file(image.take_data(),
+                                       File::relative_to(overlay, "plant-felling-tile.png"));
+        !result)
+        return std::unexpected(std::move(result.error()));
+    return plant_test_root(fixture, directory, overlay);
+}
+
+Json plant_felling_piece(Vec2F const& offset, int segment, bool structural) {
+    return JsonObject{{"image", "/plant-felling-tile.png"},
+                      {"offset", json_from_vec2f(offset)},
+                      {"rotationType", "dontRotate"},
+                      {"rotationOffset", 0},
+                      {"structuralSegment", structural},
+                      {"segmentIdx", segment},
+                      {"kind", structural ? Plant::Stem : Plant::Foliage},
+                      {"flip", false}};
+}
+
+std::expected<std::shared_ptr<Plant>, StarException>
+create_felling_plant(Root& root, Vec2I const& origin, bool ceiling, JsonArray pieces) {
+    return Plant::create(root, JsonObject{{"tilePosition", json_from_vec2i(origin)},
+                                          {"ceiling", ceiling},
+                                          {"descriptions",
+                                           JsonObject{{"description", "Felling probe"}}},
+                                          {"ephemeral", false},
+                                          {"stemDropConfig", JsonObject{}},
+                                          {"foliageDropConfig", JsonObject{}},
+                                          {"saplingDropConfig", Json()},
+                                          {"tileDamageParameters",
+                                           JsonObject{{"damageFactors",
+                                                       JsonObject{{"plantish", 1}}},
+                                                      {"damageRecovery", 0}}},
+                                          {"fallsWhenDead", true},
+                                          {"pieces", std::move(pieces)}});
+}
+
+TileDamage blockish_hit(TileDamageParameters const& parameters, float fraction) {
+    return {TileDamageType::Blockish,
+            fraction / parameters.damage_fraction({TileDamageType::Blockish, 1.0f}),
+            parameters.required_harvest_level()};
+}
 }  // namespace
 
 const GameTestRegistration FIRST_REPLICA_RETRY(
@@ -368,28 +423,212 @@ const GameTestRegistration SERVER_BREAK_CLOCK(
         }
     });
 
+const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
+    "WorldServerTileDamage", "ForegroundBatchDeduplicatesWrappedBlocksAndReportsProtection",
+    [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({-3, 1023}, {6, 4})));
+        ASSERT_TRUE(world.entity_ids().empty());
+
+        auto materials = fixture.root().material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters) << parameters.error().what();
+        ASSERT_GT(parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f}), 0.0f);
+        auto const hit = blockish_hit(parameters->get(), 0.25f);
+
+        Vec2I const east{0, 1024}, west{2046, 1024}, protectedPos{2047, 1024};
+        constexpr DungeonId PROTECTED_ID = 77;
+        world.set_tile_protection_enabled(true);
+        ASSERT_TRUE(world.set_tile_protection(PROTECTED_ID, true));
+        for (auto const& pos : {east, west, protectedPos}) {
+            auto tile = world.modify_server_tile(pos);
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = (*tile)->get().background = *dirt;
+            (*tile)->get().update_collision(CollisionKind::Block);
+        }
+        world.modify_server_tile(protectedPos).value().value().get().dungeonId = PROTECTED_ID;
+
+        Vec2F const source{1.5f, 1024.5f};
+        EXPECT_EQ(world.damage_tiles({{1, 1024}, {2047, -1}}, TileLayer::Foreground, source, hit),
+                  TileDamageResult::None);
+        EXPECT_EQ(world.damage_tiles({{-1, 1024}}, TileLayer::Foreground, source, hit),
+                  TileDamageResult::Protected);
+        // The protected tile sorts after the normal ones, but must not mask a normal hit.
+        auto result =
+            world.damage_tiles({{2048, 1024}, {-2, 1024}, east, protectedPos, west, east},
+                               TileLayer::Foreground, source, hit);
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(*result, TileDamageResult::Normal);
+        for (auto const& pos : {east, west}) {
+            auto const& tile = world.get_server_tile(pos).value().get();
+            EXPECT_FLOAT_EQ(tile.foregroundDamage.damage_percentage(), 0.25f);
+            EXPECT_EQ(tile.foregroundDamage.source_position(), source);
+            EXPECT_TRUE(tile.backgroundDamage.healthy());
+        }
+        auto const& protectedTile = world.get_server_tile(protectedPos).value().get();
+        EXPECT_TRUE(protectedTile.foregroundDamage.damage_protected());
+        EXPECT_FALSE(protectedTile.foregroundDamage.dead());
+        EXPECT_TRUE(protectedTile.backgroundDamage.healthy());
+    });
+
+const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
+    "WorldServerTileDamage", "RootHitReachesUnlistedOriginAcrossWrappedDuplicates",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = plant_felling_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({-2, 1020}, {6, 8})));
+
+        Vec2I const origin{0, 1024}, support{0, 1023};
+        auto dirt = (*root)->material_database().value()->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        auto supportTile = world.modify_server_tile(support);
+        ASSERT_TRUE(supportTile && *supportTile);
+        (*supportTile)->get().foreground = *dirt;
+        (*supportTile)->get().update_collision(CollisionKind::Block);
+
+        auto plant = create_felling_plant(
+            **root, origin, false,
+            {plant_felling_piece({0, 0}, 0, true), plant_felling_piece({-1, 2}, 1, true)});
+        ASSERT_TRUE(plant) << plant.error().what();
+        ASSERT_TRUE(world.add_entity(*plant));
+        ASSERT_EQ((*supportTile)->get().rootSource, origin);
+        ASSERT_TRUE((*plant)->spaces().contains({-1, 2}));
+
+        Vec2F const source{2, 1024};
+        // Hitting only the support would send an empty hit list to Plant if its
+        // origin were not added by the server.
+        ASSERT_EQ(world.damage_tiles({{2048, 1023}, support}, TileLayer::Foreground, source,
+                                     {TileDamageType::Plantish, 0.25f}),
+                  TileDamageResult::Normal);
+        List<Vec2I> const hits{{-1, 1026}, {2047, 1026}, {-2048, 1023}, support};
+        // Both the support and the directly hit stem reach the same entity.
+        // Applying 0.5 twice would fell it before the final hit.
+        ASSERT_EQ(world.damage_tiles(hits, TileLayer::Foreground, source,
+                                     {TileDamageType::Plantish, 0.5f}),
+                  TileDamageResult::Normal);
+        EXPECT_EQ((*plant)->pieces().size(), 2u);
+        EXPECT_EQ((*plant)->should_destroy(), false);
+
+        ASSERT_EQ(world.damage_tiles(hits, TileLayer::Foreground, source,
+                                     {TileDamageType::Plantish, 0.25f}),
+                  TileDamageResult::Normal);
+        // An upper-only hit would leave the base intact. Routing via the support
+        // makes the origin the lowest hit, so both segments are felled.
+        EXPECT_TRUE((*plant)->pieces().empty());
+        EXPECT_EQ((*plant)->should_destroy(), true);
+        EXPECT_EQ((*supportTile)->get().foreground, *dirt);
+        EXPECT_TRUE((*supportTile)->get().foregroundDamage.healthy());
+        EXPECT_EQ(world.entity_ids().size(), 3u); // Plant and two native PlantDrops.
+    });
+
+const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
+    "WorldServerTileDamage", "RecoversBothLayersAndDestroysForegroundBeforeBackground",
+    [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        JsonObject timing{{"blockDamageUpdate", JsonArray{1, 0}}};
+        for (std::string_view name : {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate",
+                                      "worldStorageTick", "worldStorageGenerate", "environmentUpdate"})
+            timing[name] = JsonArray{64, 0};
+        WorldServerTestAccess::set_configuration(world, JsonObject{{"high", std::move(timing)}});
+        ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1022, 1022}, {6, 6})));
+        ASSERT_TRUE(world.entity_ids().empty());
+
+        auto materials = fixture.root().material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        ASSERT_TRUE(stone) << stone.error().what();
+        auto front = (*materials)->material_damage_parameters(*dirt);
+        auto back = (*materials)->material_damage_parameters(*stone);
+        ASSERT_TRUE(front) << front.error().what();
+        ASSERT_TRUE(back) << back.error().what();
+        for (auto const& parameters : {*front, *back}) {
+            ASSERT_GT(parameters.get().damage_fraction({TileDamageType::Blockish, 1.0f}), 0.0f);
+            ASSERT_GT(parameters.get().recovery_fraction(1.0f), 0.0f);
+        }
+
+        Vec2I const recovering{1024, 1024}, destroyed{1025, 1024};
+        for (auto const& pos : {recovering, destroyed}) {
+            auto tile = world.modify_server_tile(pos);
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = *dirt;
+            (*tile)->get().background = *stone;
+            (*tile)->get().update_collision(CollisionKind::Block);
+        }
+        Vec2F const source{1023.5f, 1024.5f};
+        ASSERT_EQ(world.damage_tiles({recovering}, TileLayer::Foreground, source,
+                                     blockish_hit(front->get(), 0.25f)),
+                  TileDamageResult::Normal);
+        ASSERT_EQ(world.damage_tiles({recovering}, TileLayer::Background, source,
+                                     blockish_hit(back->get(), 0.375f)),
+                  TileDamageResult::Normal);
+        // Submit background first; the recovery tick must still destroy foreground first.
+        ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Background, source,
+                                     blockish_hit(back->get(), 2.0f)),
+                  TileDamageResult::Normal);
+        ASSERT_EQ(world.damage_tiles({destroyed}, TileLayer::Foreground, source,
+                                     blockish_hit(front->get(), 2.0f)),
+                  TileDamageResult::Normal);
+        auto const& before = world.get_server_tile(destroyed).value().get();
+        EXPECT_TRUE(before.foregroundDamage.dead());
+        EXPECT_TRUE(before.backgroundDamage.dead());
+        EXPECT_EQ(before.foreground, *dirt);
+        EXPECT_EQ(before.background, *stone);
+
+        float const dt = std::min(1.0f / 60.0f,
+                                  0.125f / std::max(front->get().recovery_fraction(1.0f),
+                                                    back->get().recovery_fraction(1.0f)));
+        auto updated = world.update(dt);
+        ASSERT_TRUE(updated) << updated.error().what();
+        auto const& repaired = world.get_server_tile(recovering).value().get();
+        EXPECT_EQ(repaired.foreground, *dirt);
+        EXPECT_EQ(repaired.background, *stone);
+        EXPECT_FLOAT_EQ(repaired.foregroundDamage.damage_percentage(),
+                        0.25f - front->get().recovery_fraction(dt));
+        EXPECT_FLOAT_EQ(repaired.backgroundDamage.damage_percentage(),
+                        0.375f - back->get().recovery_fraction(dt));
+
+        auto const& after = world.get_server_tile(destroyed).value().get();
+        EXPECT_EQ(after.foreground, EMPTY_MATERIAL_ID);
+        EXPECT_EQ(after.background, EMPTY_MATERIAL_ID);
+        EXPECT_TRUE(after.foregroundDamage.healthy());
+        EXPECT_TRUE(after.backgroundDamage.healthy());
+        EXPECT_EQ(after.dungeonId, DESTROYED_BLOCK_DUNGEON_ID);
+        auto ids = world.entity_ids();
+        ASSERT_EQ(ids.size(), 2u);
+        std::sort(ids.begin(), ids.end()); // Drop IDs are assigned in publication order.
+        auto frontDrop = as<ItemDrop>(world.entity(ids[0]));
+        auto backDrop = as<ItemDrop>(world.entity(ids[1]));
+        ASSERT_TRUE(frontDrop && frontDrop->item() && backDrop && backDrop->item());
+        EXPECT_EQ(frontDrop->item()->name(), String("dirtmaterial"));
+        EXPECT_EQ(backDrop->item()->name(), String("cobblestonematerial"));
+    });
+
 const GameTestRegistration PLANT_FELLING(
     "PlantFelling", "WrappedTiesAndRetryAfterSecondPublicationFails", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(File::create_directories(overlay));
-        Buffer image;
-        ASSERT_TRUE(Image::filled({TILE_PIXELS, TILE_PIXELS}, {255, 255, 255, 255})
-                        .write_png(fixture.root().logger(), image));
-        ASSERT_TRUE(File::write_file(image.take_data(),
-                                     File::relative_to(overlay, "plant-felling-tile.png")));
-
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        settings.mixRandomEntropy = false;
-        auto root = Root::create(std::move(settings));
+        auto root = plant_felling_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
@@ -404,31 +643,9 @@ const GameTestRegistration PLANT_FELLING(
             for (auto id : world.entity_ids())
                 EXPECT_TRUE(world.remove_entity(id, false));
         });
-        auto piece = [](Vec2F const& offset, int segment, bool structural) {
-            return JsonObject{{"image", "/plant-felling-tile.png"},
-                              {"offset", json_from_vec2f(offset)},
-                              {"rotationType", "dontRotate"},
-                              {"rotationOffset", 0},
-                              {"structuralSegment", structural},
-                              {"segmentIdx", segment},
-                              {"kind", structural ? Plant::Stem : Plant::Foliage},
-                              {"flip", false}};
-        };
+        auto const piece = plant_felling_piece;
         auto makePlant = [&](Vec2I const& origin, bool ceiling, JsonArray pieces) {
-            return Plant::create(**root, JsonObject{{"tilePosition", json_from_vec2i(origin)},
-                                                    {"ceiling", ceiling},
-                                                    {"descriptions",
-                                                     JsonObject{{"description", "Felling probe"}}},
-                                                    {"ephemeral", false},
-                                                    {"stemDropConfig", JsonObject{}},
-                                                    {"foliageDropConfig", JsonObject{}},
-                                                    {"saplingDropConfig", Json()},
-                                                    {"tileDamageParameters",
-                                                     JsonObject{{"damageFactors",
-                                                                 JsonObject{{"plantish", 1}}},
-                                                                {"damageRecovery", 0}}},
-                                                    {"fallsWhenDead", true},
-                                                    {"pieces", std::move(pieces)}});
+            return create_felling_plant(**root, origin, ceiling, std::move(pieces));
         };
         auto standingOffsets = [](Plant const& plant) {
             List<Vec2F> offsets;
@@ -1588,7 +1805,7 @@ struct PlantEffectSink : NullRenderCallback {
 };
 
 std::expected<std::unique_ptr<Root>, StarException>
-plant_test_root(GameTest& fixture, String const& directory, String const& overlay = {}) {
+plant_test_root(GameTest& fixture, String const& directory, String const& overlay) {
     auto settings = fixture.root_settings();
     if (!overlay.empty())
         settings.assetSources.push_back(overlay);

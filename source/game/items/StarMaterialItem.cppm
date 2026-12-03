@@ -159,6 +159,10 @@ import star.ai_types;
 import star.radio_message_database;
 import star.player;
 
+namespace Star {
+struct MaterialItemTestAccess;
+}
+
 export module star.material_item;
 import star.material_database;
 import star.tile_drawer;
@@ -238,6 +242,8 @@ public:
     generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                       Vec2I position = {}) const;
 private:
+    friend struct ::Star::MaterialItemTestAccess;
+
     using PlacementHue = std::variant<MaterialHue, std::shared_ptr<WorldTemplate const>>;
 
     [[nodiscard]]
@@ -266,8 +272,8 @@ private:
     std::optional<Vec2F> lastAimPosition_;
     TileCollisionOverride collisionOverride_;
 
-    mutable Vec2F lastTileAreaOriginCache_;
-    mutable float lastTileAreaRadiusCache_;
+    mutable Vec2I lastTileAreaOriginCache_{};
+    mutable float lastTileAreaRadiusCache_ = 0.0f;
     mutable List<Vec2I> tileAreasCache_;
 
     mutable std::optional<List<Drawable>> generatedPreviewCache_;
@@ -403,7 +409,6 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
             item->placeSounds_.push_back((*database)->default_footstep_sound());
     }
     item->shifting_ = false;
-    item->lastTileAreaRadiusCache_ = 0.0f;
     return item;
 }
 
@@ -1076,10 +1081,11 @@ float MaterialItem::calc_radius_(bool shifting) const {
 }
 
 List<Vec2I> const& MaterialItem::tile_area_(float radius, Vec2F const& position) const {
-    if (lastTileAreaOriginCache_ != position || lastTileAreaRadiusCache_ != radius) {
-        lastTileAreaOriginCache_ = position;
+    auto origin = square_tile_area_brush_origin(radius, position);
+    if (lastTileAreaOriginCache_ != origin || lastTileAreaRadiusCache_ != radius) {
+        fill_square_tile_area_brush(tileAreasCache_, radius, origin);
+        lastTileAreaOriginCache_ = origin;
         lastTileAreaRadiusCache_ = radius;
-        tileAreasCache_ = tile_area_brush(radius, position, true);
     }
     return tileAreasCache_;
 }

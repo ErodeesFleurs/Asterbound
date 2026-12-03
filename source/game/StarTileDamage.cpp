@@ -20,7 +20,7 @@ import star.logging;
 import star.listener;
 import std;
 import star.string;
-import star.map;
+import star.small_vector;
 
 import star.asset_source;
 import star.assets;
@@ -30,30 +30,49 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareMode) {
-    if (range == 0)
-        return {};
+namespace {
 
-    List<Vec2I> result;
-    float workingRange = range * (squareMode ? 1 : 2) + (squareMode ? 0 : 1);
-    Vec2F offset = Vec2F::filled(-workingRange / 2.0f);
-    Vec2I intOffset = Vec2I::round(offset + centerOffset);
-    for (int x = 0; x < workingRange; ++x) {
-        for (int y = 0; y < workingRange; ++y) {
-            Vec2F fromCenter =
-                Vec2F(x, y) + Vec2F(0.5, 0.5) + offset;  // distance to the center of the tile
-            Vec2I intPos = Vec2I(x, y);
-            if (squareMode || fromCenter.magnitude() <= range) {
-                result.push_back(intPos + intOffset);
+void fill_tile_area_brush(List<Vec2I>& result, float range, float width, Vec2I const& origin,
+                          std::optional<Vec2F> circleOffset) {
+    result.clear();
+    for (int x = 0; x < width; ++x) {
+        for (int y = 0; y < width; ++y) {
+            if (!circleOffset ||
+                (Vec2F(x, y) + Vec2F(0.5f, 0.5f) + *circleOffset).magnitude() <= range) {
+                result.push_back(origin + Vec2I(x, y));
             }
         }
     }
-    std::sort(result.begin(), result.end(), [](Vec2I const& a, Vec2I const& b) {
-        auto ams = a.magnitude_squared();
-        auto bms = b.magnitude_squared();
+
+    auto distanceSquared = [](Vec2I const& position) {
+        auto x = std::int64_t(position[0]);
+        auto y = std::int64_t(position[1]);
+        // Each square fits in int64_t, but (INT_MIN, INT_MIN) needs an unsigned sum.
+        return std::uint64_t(x * x) + std::uint64_t(y * y);
+    };
+    std::sort(result.begin(), result.end(), [&](Vec2I const& a, Vec2I const& b) {
+        auto ams = distanceSquared(a);
+        auto bms = distanceSquared(b);
         return std::tie(ams, a) < std::tie(bms, b);
     });
+}
 
+}  // namespace
+
+void fill_square_tile_area_brush(List<Vec2I>& result, float range, Vec2I const& origin) {
+    fill_tile_area_brush(result, range, range, origin, std::nullopt);
+}
+
+List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareMode) {
+    List<Vec2I> result;
+    if (squareMode) {
+        fill_square_tile_area_brush(result, range,
+                                    square_tile_area_brush_origin(range, centerOffset));
+    } else if (range != 0) {
+        float width = range * 2 + 1;
+        Vec2F offset = Vec2F::filled(-width / 2.0f);
+        fill_tile_area_brush(result, range, width, Vec2I::round(offset + centerOffset), offset);
+    }
     return result;
 }
 
@@ -124,6 +143,19 @@ TileDamageParameters::create(Assets const& assets, Json const& config,
     return parsed;
 }
 
+std::pair<TileDamageParameters::Factors::iterator, bool>
+TileDamageParameters::Factors::insert(value_type entry) {
+    auto it = std::ranges::lower_bound(*this, entry.first, {}, &value_type::first);
+    if (it != end() && it->first == entry.first)
+        return {it, false};
+    return {SmallVector::insert(it, entry), true};
+}
+
+float TileDamageParameters::Factors::value(TileDamageType type) const {
+    auto it = std::ranges::find(*this, type, &value_type::first);
+    return it == end() ? 0.0f : it->second;
+}
+
 std::expected<TileDamageParameters, StarException>
 TileDamageParameters::parse_config_(Json const& config, std::optional<float> healthOverride,
                                     std::optional<unsigned> harvestLevelOverride) {
@@ -142,7 +174,7 @@ TileDamageParameters::parse_config_(Json const& config, std::optional<float> hea
         auto amount = pair.second.to_float();
         if (!amount)
             return std::unexpected(std::move(amount.error()));
-        result.damages_[type->get()] = *amount;
+        result.damages_.insert({type->get(), *amount}).first->second = *amount;
     }
     auto recovery = config.get_float("damageRecovery");
     if (!recovery)
@@ -216,7 +248,7 @@ TileDamageParameters::sum(this TileDamageParameters result, TileDamageParameters
     result.maximumEffectTime_ = std::max(result.maximumEffectTime_, other.maximumEffectTime_);
 
     for (auto const& [type, right] : other.damages_) {
-        auto [entry, inserted] = result.damages_.try_emplace(type, right);
+        auto [entry, inserted] = result.damages_.insert({type, right});
         if (inserted)
             continue;
         float& left = entry->second;

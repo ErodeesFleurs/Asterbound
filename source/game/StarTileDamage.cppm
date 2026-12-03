@@ -1,7 +1,7 @@
 module;
 import std;
 import star.list;
-import star.map;
+import star.small_vector;
 import star.data_stream;
 import star.format;
 import star.json;
@@ -24,6 +24,14 @@ struct TileDamageExceptionTag {
 };
 using TileDamageException = StarError<TileDamageExceptionTag, StarException>;
 
+inline Vec2I square_tile_area_brush_origin(float range, Vec2F const& centerOffset) {
+    if (range == 0)
+        return {};
+    return Vec2I::round(Vec2F::filled(-range / 2.0f) + centerOffset);
+}
+
+// Brush positions are ordered by squared distance to the world origin, then lexicographically.
+void fill_square_tile_area_brush(List<Vec2I>& result, float range, Vec2I const& origin);
 List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareMode);
 
 enum class TileDamageType : std::uint8_t {
@@ -94,7 +102,17 @@ private:
     parse_config_(Json const& config, std::optional<float> healthOverride,
                   std::optional<unsigned> harvestLevelOverride);
 
-    Map<TileDamageType, float> damages_;
+    // Known damage factors fit inline. Keep sparse, ordered keys: legacy streams
+    // can carry any byte, and an omitted factor is not an explicit immunity.
+    struct Factors : SmallVector<std::pair<TileDamageType, float>,
+                                 std::size_t(TileDamageType::Tilling) + 1> {
+        using key_type = TileDamageType;
+        using mapped_type = float;
+
+        std::pair<iterator, bool> insert(value_type entry);
+        float value(TileDamageType type) const;
+    };
+    Factors damages_;
     float damageRecoveryPerSecond_;
     float maximumEffectTime_;
     float totalHealth_;
@@ -191,6 +209,8 @@ using ::Star::TileDamageStatus;
 using ::Star::EntityTileDamageStatus;
 using ::Star::TileDamageExceptionTag;
 using ::Star::TileDamageException;
+using ::Star::square_tile_area_brush_origin;
+using ::Star::fill_square_tile_area_brush;
 using ::Star::tile_area_brush;
 using ::Star::TileDamageType;
 using ::Star::TILE_DAMAGE_TYPE_NAMES;

@@ -371,6 +371,18 @@ rejection of infinities and NaNs must leave both the exact bounds and the
 secondary index unchanged. For the game path, also run
 `PhysicsObject.LocalBoundsAndWorldForcesAtLargeCoordinates` with real assets.
 
+### Tile damage and brush order
+
+`TileAreaBrush.*` checks world-origin distance order, including large coordinates
+and lexicographic ties. Material placement can consume only a prefix of this
+list; compare ordered positions, not sets. `MaterialTypesTest.BrushCacheReusesQuantizedOriginAndTracksRadius`
+exercises the material item across sub-tile movement and radius changes.
+
+Run `TileDamageTest.*:TileDamageWire.*` for sparse factor merging, explicit
+immunity, zero health, and legacy stream compatibility. Binary keys are bytes:
+unnamed keys survive round trips, repeated keys keep the first value, and the
+writer emits ascending keys regardless of input order.
+
 ### Process signal handling
 
 `SignalHandler::create()` allows one successful registration per process.
