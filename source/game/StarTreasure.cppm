@@ -79,13 +79,10 @@ private:
     [[nodiscard]]
     std::expected<List<std::shared_ptr<Item>>, StarException>
     create_treasure_(String const& treasurePool, float level, std::uint64_t seed,
-                     StringSet visitedPools,
+                     StringSet& activePools,
                      std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
 
-    // Specifies either an item descriptor or the name of a valid treasurepool to
-    // be
-    // used when an entry is selected in a "fill" or "pool" list
-    using TreasureEntry = std::variant<std::monostate, String, ItemDescriptor>;
+    using TreasureEntry = std::variant<String, ItemDescriptor>;
 
     struct ItemPool {
         ItemPool();
@@ -104,11 +101,8 @@ private:
         // from this range added to their level.
         Vec2F levelVariance;
 
-        // When generating more than one item, should we allow each cycle to
-        // generate an item that is stackable with a previous item?  This is not to
-        // say a stack could actually be formed in an ItemBag, simply that the
-        // Item::stackableWith method returns true.
-        // Note that this flag does not apply to child pools
+        // Direct rolls deduplicate configured descriptors before building. Fill and
+        // child results deduplicate built descriptors here, independently of child policy.
         bool allowDuplication;
     };
     using TreasurePool = ParametricTable<float, ItemPool>;

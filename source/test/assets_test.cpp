@@ -51,6 +51,11 @@ import star.mixer;
 import star.dance_database;
 import star.object;
 import star.object_database;
+import star.container_object;
+import star.item;
+import star.item_bag;
+import star.item_descriptor;
+import star.item_drop;
 import star.tile_damage;
 import star.tile_entity;
 import star.plant;
@@ -1524,6 +1529,111 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
             return;
         fixture.check((*restored)->disk_store() == originalStore,
                       "restore the original object's complete state and parameters");
+    });
+
+const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
+    "ObjectTreasureConsumers", "ContainerFillAndDropPrecedence", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto isolated = effect_test_root(fixture, *directory,
+                                         {{"object-treasure-probe.treasurepools", R"({
+            "objectTreasureProbe": [[0, {"fill": [{"item": "bandage"}], "poolRounds": 0}]]
+        })"}},
+                                         true);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto objects = root.object_database();
+        ASSERT_TRUE(objects) << objects.error().what();
+
+        for (bool hasPool : {true, false}) {
+            auto object = (*objects)->create_object(
+                "woodenchest", JsonObject{{"scripts", JsonArray{}},
+                                          {"slotCount", 3},
+                                          {"initialItems", JsonArray{"plantfibre"}},
+                                          {"treasureSeed", 123},
+                                          {"treasurePools", hasPool ? JsonArray{"objectTreasureProbe"}
+                                                                    : JsonArray{}}});
+            ASSERT_TRUE(object) << object.error().what();
+            auto chest = as<ContainerObject>(*object);
+            ASSERT_TRUE(chest);
+            ASSERT_TRUE(chest->set_tile_position({32, 32}));
+            auto initialized = chest->init(**world, 1, EntityMode::Master);
+            auto uninit = make_scope_exit([&] {
+                if (chest->in_world())
+                    EXPECT_TRUE(chest->uninit());
+            });
+            if (hasPool) {
+                ASSERT_TRUE(initialized) << initialized.error().what();
+            } else {
+                ASSERT_FALSE(initialized);
+                EXPECT_TRUE(initialized.error().is<JsonException>());
+                EXPECT_FALSE(chest->in_world());
+            }
+            auto const& slots = chest->item_bag()->items();
+            ASSERT_EQ(slots.size(), 3u);
+            ASSERT_TRUE(slots[0]);
+            EXPECT_EQ(slots[0]->name(), String("plantfibre"));
+            if (hasPool) {
+                ASSERT_TRUE(slots[1]);
+                EXPECT_EQ(slots[1]->name(), String("bandage"));
+            } else {
+                EXPECT_FALSE(slots[1]);
+            }
+            EXPECT_FALSE(slots[2]);
+        }
+
+        auto chair = (*objects)->get_config("woodenchair");
+        auto breakItem = ItemDescriptor::create("dirtmaterial", 1);
+        auto smashItem = ItemDescriptor::create("copperore", 1);
+        ASSERT_TRUE(chair && breakItem && smashItem);
+        auto config = std::make_shared<ObjectConfig>(**chair);
+        ASSERT_TRUE(config->hasObjectItem);
+        config->breakDropOptions = {{*breakItem}};
+        config->smashDropOptions = {{*smashItem}};
+        auto checkDrops = [&](std::string_view test, bool smash, Json breakPool, Json smashPool,
+                              StringList const& expected) {
+            SCOPED_TRACE(test);
+            auto object = Object::create(root, config,
+                                         JsonObject{{"scripts", JsonArray{}},
+                                                    {"smashOnBreak", false},
+                                                    {"breakDropPool", std::move(breakPool)},
+                                                    {"smashDropPool", std::move(smashPool)}});
+            ASSERT_TRUE(object) << object.error().what();
+            ASSERT_TRUE((*object)->set_tile_position({32, 32}));
+            ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
+            auto uninit = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+            auto removeDrops = make_scope_exit([&] {
+                for (auto id : (*world)->entity_ids())
+                    EXPECT_TRUE((*world)->remove_entity(id, false));
+            });
+            ASSERT_TRUE((*object)->break_object(smash));
+            ASSERT_TRUE((*object)->destroy(std::nullopt));
+            StringList actual;
+            for (auto id : (*world)->entity_ids()) {
+                auto drop = as<ItemDrop>((*world)->entity(id));
+                ASSERT_TRUE(drop && drop->item());
+                actual.push_back(drop->item()->name());
+            }
+            EXPECT_EQ(actual, expected);
+        };
+        checkDrops("break options", false, "", 42, {"dirtmaterial"});
+        checkDrops("smash options", true, 42, "", {"copperore"});
+        checkDrops("break pool overrides options", false, "objectTreasureProbe", 42, {"bandage"});
+        checkDrops("smash pool overrides options", true, 42, "objectTreasureProbe", {"bandage"});
+        checkDrops("malformed selected pool does not fall through", false, 42, "", {});
+        checkDrops("missing selected pool does not fall through", true, "", "missingObjectProbe", {});
+        config->breakDropOptions = {List<ItemDescriptor>{}};
+        checkDrops("empty option group suppresses fallback", false, "", "", {});
+        config->breakDropOptions.clear();
+        config->smashDropOptions.clear();
+        checkDrops("break fallback", false, "", "", {"woodenchair"});
+        checkDrops("smash has no fallback", true, "", "", {});
     });
 
 const GameTestRegistration OBJECT_OPTIONAL_LISTS(

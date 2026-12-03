@@ -212,20 +212,14 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                 return std::unexpected(std::move(adjustmentResult.error()));
             auto adjustment = std::move(*adjustmentResult);
             level += adjustment;
-            auto initialItemsResult = config_value("initialItems");
-            if (!initialItemsResult)
-                return std::unexpected(std::move(initialItemsResult.error()));
-            auto initialItems = std::move(*initialItemsResult);
-            if (!initialItems.is_null()) {
-                auto itemsConfigResult = config_value("initialItems");
-                if (!itemsConfigResult)
-                    return std::unexpected(std::move(itemsConfigResult.error()));
-                auto itemsConfig = std::move(*itemsConfigResult);
-                auto itemsResult = itemsConfig.iterate_array();
-                if (!itemsResult)
-                    return std::unexpected(std::move(itemsResult.error()));
-                auto items = std::move(*itemsResult);
-                for (auto const& spec : items) {
+            auto initialItems = config_value("initialItems");
+            if (!initialItems)
+                return std::unexpected(std::move(initialItems.error()));
+            if (!initialItems->is_null()) {
+                auto items = initialItems->array_ref();
+                if (!items)
+                    return std::unexpected(std::move(items.error()));
+                for (auto const& spec : items->get()) {
                     auto itemDatabaseResult = root().item_database();
                     if (!itemDatabaseResult)
                         return std::unexpected(std::move(itemDatabaseResult.error()));
@@ -243,32 +237,24 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                         return std::unexpected(std::move(operation2.error()));
                 }
             }
-            auto poolConfigResult = config_value("treasurePools");
-            if (!poolConfigResult)
-                return std::unexpected(std::move(poolConfigResult.error()));
-            auto poolConfig = std::move(*poolConfigResult);
-            if (!poolConfig.is_null()) {
-                auto poolsConfigResult = config_value("treasurePools");
-                if (!poolsConfigResult)
-                    return std::unexpected(std::move(poolsConfigResult.error()));
-                auto poolsConfig = std::move(*poolsConfigResult);
-                auto poolsResult = poolsConfig.to_array();
-                if (!poolsResult)
-                    return std::unexpected(std::move(poolsResult.error()));
-                auto pools = std::move(*poolsResult);
-                auto poolValueResult = root().random().sample_value(pools);
-                if (!poolValueResult)
-                    return std::unexpected(std::move(poolValueResult.error()));
-                auto poolValue = std::move(*poolValueResult);
-                auto poolResult = poolValue.to_string();
-                if (!poolResult)
-                    return std::unexpected(std::move(poolResult.error()));
-                auto pool = std::move(*poolResult);
+            auto poolConfig = config_value("treasurePools");
+            if (!poolConfig)
+                return std::unexpected(std::move(poolConfig.error()));
+            if (!poolConfig->is_null()) {
+                auto pools = poolConfig->array_ref();
+                if (!pools)
+                    return std::unexpected(std::move(pools.error()));
+                auto poolValue = root().random().sample_value(pools->get());
+                if (!poolValue)
+                    return std::unexpected(std::move(poolValue.error()));
+                auto pool = poolValue->string_ref();
+                if (!pool)
+                    return std::unexpected(std::move(pool.error()));
                 auto treasureResult = root().treasure_database();
                 if (!treasureResult)
                     return std::unexpected(std::move(treasureResult.error()));
                 auto treasure = std::move(*treasureResult);
-                auto operation3 = treasure->fill_with_treasure(items_, pool, level, ++seed);
+                auto operation3 = treasure->fill_with_treasure(items_, pool->get(), level, ++seed);
                 if (!operation3)
                     return std::unexpected(std::move(operation3.error()));
             }

@@ -114,6 +114,8 @@ import star.tile_entity;
 import star.rpc_promise;
 import star.player_universe_map;
 import star.system_world;
+import star.treasure;
+import star.static_random;
 using namespace Star;
 
 namespace {
@@ -3514,6 +3516,290 @@ end
         ASSERT_TRUE(marker);
         EXPECT_EQ(marker->to_string(), "LeafOwner");
     });
+
+namespace {
+
+void with_treasure_assets(GameTest& fixture,
+                          std::initializer_list<std::pair<String, String>> files,
+                          auto const& run) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory) << directory.error().what();
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    for (auto const& [name, contents] : files)
+        ASSERT_TRUE(File::write_file(contents, File::relative_to(overlay, name))) << name.utf8();
+
+    auto settings = fixture.root_settings();
+    settings.assetSources.push_back(overlay);
+    settings.storageDirectory = File::relative_to(*directory, "storage");
+    settings.runtimeConfigFile.reset();
+    settings.logDirectory.reset();
+    settings.logFile.reset();
+    settings.includeUGC = false;
+    auto root = Root::create(std::move(settings));
+    ASSERT_TRUE(root) << root.error().what();
+    run(**root, overlay);
+}
+
+Json treasure_descriptor_json(String const& name, std::uint64_t count,
+                              Json parameters = JsonObject{}) {
+    return JsonObject{{"name", name}, {"count", count}, {"parameters", std::move(parameters)}};
+}
+
+Json treasure_descriptors(List<std::shared_ptr<Item>> const& items) {
+    JsonArray descriptors;
+    for (auto const& item : items)
+        descriptors.push_back(item ? item->descriptor().to_json() : Json());
+    return descriptors;
+}
+
+constexpr char TREASURE_PLAIN_ITEM[] = R"({
+  "itemName":"treasureplainprobe","rarity":"common","maxStack":20
+})";
+
+const GameTestRegistration TREASURE_PARSED_NAMES_AND_ROUNDS(
+    "TreasureDatabaseTest", "ParsedNamesAndPoolRoundsPreserveLegacyTypes", [](GameTest& fixture) {
+        with_treasure_assets(
+            fixture, {{"treasure-plain.item", TREASURE_PLAIN_ITEM},
+                      {"treasure-contract.treasurepools", R"({
+  "treasureDefault":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}]}]],
+  "treasureScalarFraction":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":2.75}]],
+  "treasureArrayFraction":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":[[1,2.75]]}]],
+  "treasureScalarRounding":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":1.99999999}]],
+  "treasureArrayTruncation":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":[[1,1.99999999]]}]],
+  "treasureScalarNegative":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":-2.75}]],
+  "treasureArrayNegative":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":[[1,-2.75]]}]],
+  "treasureScalarZero":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":0}]],
+  "treasureArrayZero":[[0,{"pool":[{"weight":1,"item":"treasureplainprobe"}],"poolRounds":[[1,0]]}]],
+  "treasureScalarBoundaries":[[0,{"poolRounds":2147483647}],[1,{"poolRounds":-2147483648.75}]],
+  "treasureArrayBoundaries":[[0,{"poolRounds":[[1,2147483647.75],[1,-2147483648.75]]}]],
+  "treasureZeroCount":[[0,{"fill":[{"item":["treasureplainprobe",0]}]}]]
+})"}},
+            [](Root& root, String const& overlay) {
+                auto database = TreasureDatabase::create(root);
+                ASSERT_TRUE(database) << database.error().what();
+                std::pair<String, std::size_t> const cases[] = {
+                    {"treasureDefault", 1},
+                    {"treasureScalarFraction", 2}, {"treasureArrayFraction", 2},
+                    {"treasureScalarRounding", 2}, {"treasureArrayTruncation", 1},
+                    {"treasureScalarNegative", 0}, {"treasureArrayNegative", 0},
+                    {"treasureScalarZero", 0}, {"treasureArrayZero", 0}};
+                for (auto const& [name, expectedRounds] : cases) {
+                    SCOPED_TRACE(name.utf8());
+                    auto generated = (*database)->create_treasure(name, 1, 123);
+                    ASSERT_TRUE(generated) << generated.error().what();
+                    EXPECT_EQ(generated->size(), expectedRounds);
+                }
+                auto zeroCount = (*database)->create_treasure("treasureZeroCount", 1, 123);
+                ASSERT_TRUE(zeroCount) << zeroCount.error().what();
+                EXPECT_EQ(treasure_descriptors(*zeroCount),
+                          Json(JsonArray{treasure_descriptor_json("treasureplainprobe", 0)}));
+
+                // Rewrite the same indexed asset between cases so each malformed entry is read
+                // by the real parser and diagnosed independently.
+                auto assets = root.assets();
+                ASSERT_TRUE(assets) << assets.error().what();
+                auto path = File::relative_to(overlay, "treasure-contract.treasurepools");
+                for (String const& entries : StringList{
+                         R"("fill":[{"item":null}])", R"("fill":[{"item":{"name":""}}])",
+                         R"("pool":[{"weight":1,"item":null}])",
+                         R"("pool":[{"weight":1,"item":""}])"}) {
+                    SCOPED_TRACE(entries.utf8());
+                    String text = R"({"treasureInvalidName":[[0,{)" + entries + "}]]}";
+                    ASSERT_TRUE(File::write_file(text, path));
+                    (*assets)->hot_reload();
+                    auto invalid = TreasureDatabase::create(root);
+                    ASSERT_FALSE(invalid);
+                    std::string_view const error = invalid.error().what();
+                    EXPECT_TRUE(error.contains("treasureInvalidName")) << error;
+                    EXPECT_TRUE(error.contains("/treasure-contract.treasurepools")) << error;
+                }
+                for (String const& rounds :
+                     StringList{"null", "true", R"("2")", "2147483648", "-2147483649", "1e39",
+                                "[[1,2147483648]]", "[[1,-2147483649]]", "[[1,1e20]]",
+                                R"([[1,"2"]])", "[[1]]"}) {
+                    SCOPED_TRACE(rounds.utf8());
+                    String text = R"({"treasureInvalidRounds":[[0,{"poolRounds":)" + rounds + "}]]}";
+                    ASSERT_TRUE(File::write_file(text, path));
+                    (*assets)->hot_reload();
+                    EXPECT_FALSE(TreasureDatabase::create(root));
+                }
+            });
+    });
+
+const GameTestRegistration TREASURE_FIXED_SEED(
+    "TreasureDatabaseTest", "FixedSeedGenerationPreservesLevelOrderAndDedupStages",
+    [](GameTest& fixture) {
+        with_treasure_assets(
+            fixture, {{"treasure-plain.item", TREASURE_PLAIN_ITEM},
+                      {"treasure-contract.item", R"({
+  "itemName":"treasurebuilderprobe","rarity":"common","maxStack":20,
+  "builder":"/treasure-contract.lua"
+})"},
+                      {"treasure-contract.lua", R"(
+function build(directory, config, parameters, level, seed)
+  local calls = root.getConfiguration("treasureBuilderCalls")
+  calls[#calls + 1] = {tag = parameters.tag or "unmarked", seed = seed % 65536, level = level}
+  root.setConfiguration("treasureBuilderCalls", calls)
+  return config, {kind = parameters.kind}
+end
+)"},
+                      {"treasure-contract.treasurepools", R"({
+  "treasureOrdered":[
+    [0,{
+      "allowDuplication":false,
+      "levelVariance":[0.25,0.75],
+      "fill":[
+        {"item":["treasurebuilderprobe",2,{"kind":"same","tag":"fill-first"}]},
+        {"item":["treasurebuilderprobe",7,{"kind":"same","tag":"fill-duplicate"}]},
+        {"pool":"treasureFillChild"}
+      ],
+      "pool":[
+        {"weight":2,"item":["treasurebuilderprobe",11,{"kind":"same"}]},
+        {"weight":3,"item":["treasurebuilderprobe",9,{"kind":"tail","tag":"tail"}]},
+        {"weight":4,"item":["treasurebuilderprobe",5,{"kind":"same","tag":"weighted"}]},
+        {"weight":1,"pool":"treasureWeightedChild"}
+      ],
+      "poolRounds":7
+    }],
+    [2,{"fill":[{"item":["treasureplainprobe",4]}]}]
+  ],
+  "treasureFillChild":[[0,{"fill":[
+    {"item":["treasurebuilderprobe",6,{"kind":"same","tag":"fill-child-duplicate"}]},
+    {"item":["treasurebuilderprobe",3,{"kind":"fill-child","tag":"fill-child"}]}
+  ]}]],
+  "treasureWeightedChild":[[0,{"fill":[
+    {"item":["treasurebuilderprobe",8,{"kind":"same","tag":"weighted-child-duplicate"}]},
+    {"item":["treasurebuilderprobe",4,{"kind":"weighted-child","tag":"weighted-child"}]}
+  ]}]]
+})"}},
+            [](Root& root, String const&) {
+                constexpr std::uint64_t SEED = 123;
+                constexpr float LEVEL = 2;
+                auto configuration = root.configuration();
+                ASSERT_TRUE(configuration) << configuration.error().what();
+                ASSERT_TRUE((*configuration)->set("treasureBuilderCalls", JsonArray{}));
+                auto database = root.treasure_database();
+                ASSERT_TRUE(database) << database.error().what();
+
+                // At exactly the second entry's start level the preceding entry still wins.
+                auto generated = (*database)->create_treasure("treasureOrdered", LEVEL, SEED);
+                ASSERT_TRUE(generated) << generated.error().what();
+                auto built = [](String const& kind, std::uint64_t count) {
+                    return treasure_descriptor_json("treasurebuilderprobe", count,
+                                                    JsonObject{{"kind", kind}});
+                };
+                EXPECT_EQ(treasure_descriptors(*generated),
+                          Json(JsonArray{built("same", 2), built("fill-child", 3),
+                                         built("same", 5), built("weighted-child", 4),
+                                         built("tail", 9)}));
+
+                auto above = (*database)
+                                 ->create_treasure("treasureOrdered", std::nextafter(LEVEL, 3.0f),
+                                                   SEED);
+                ASSERT_TRUE(above) << above.error().what();
+                EXPECT_EQ(treasure_descriptors(*above),
+                          Json(JsonArray{treasure_descriptor_json("treasureplainprobe", 4)}));
+
+                // Fill and child results dedup after builders run. Direct weighted entries
+                // dedup before build: round 0's configured form matches the first fill result,
+                // and rounds 2, 4, 5 also skip without consuming an item seed.
+                auto fillLevel = [&](int mix) {
+                    return LEVEL + 0.25f +
+                           static_random_float(SEED, mix, "FillLevelVariance") * 0.5f;
+                };
+                auto poolLevel = [&](int round) {
+                    return LEVEL + 0.25f +
+                           static_random_float(static_random_u64(SEED, round,
+                                                                 "TreasureLevelSeedMixer"),
+                                               "PoolLevelVariance") * 0.5f;
+                };
+                auto weightedChildSeed = static_random_u64(SEED, 3, "TreasureSeedRecursion");
+                struct Call {
+                    String tag;
+                    std::uint64_t seed;
+                    float level;
+                };
+                Call const expected[] = {
+                    {"fill-first", SEED + 2, fillLevel(1)},
+                    {"fill-duplicate", SEED + 4, fillLevel(3)},
+                    {"fill-child-duplicate", SEED + 7, LEVEL},
+                    {"fill-child", SEED + 9, LEVEL},
+                    {"weighted", SEED + 6, poolLevel(1)},
+                    {"weighted-child-duplicate", weightedChildSeed + 2, LEVEL},
+                    {"weighted-child", weightedChildSeed + 4, LEVEL},
+                    {"tail", SEED + 7, poolLevel(6)}};
+                auto calls = (*configuration)->get("treasureBuilderCalls").and_then(
+                    [](Json const& value) { return value.to_array(); });
+                ASSERT_TRUE(calls) << calls.error().what();
+                ASSERT_EQ(calls->size(), std::size(expected));
+                for (std::size_t i = 0; i < calls->size(); ++i) {
+                    SCOPED_TRACE(i);
+                    auto const& call = (*calls)[i];
+                    EXPECT_EQ(call.get_string("tag"), expected[i].tag);
+                    EXPECT_EQ(call.get_uint("seed"), expected[i].seed % 65536);
+                    auto level = call.get_float("level");
+                    ASSERT_TRUE(level) << level.error().what();
+                    EXPECT_NEAR(*level, expected[i].level, 1e-6f);
+                }
+            });
+    });
+
+const GameTestRegistration TREASURE_BAG_AND_CYCLES(
+    "TreasureDatabaseTest", "PoolReuseCyclesAndBagOverflowPreserveSideEffects",
+    [](GameTest& fixture) {
+        with_treasure_assets(
+            fixture, {{"treasure-bag.item", R"({
+  "itemName":"treasurebagstack","rarity":"common","maxStack":5
+})"},
+                      {"treasure-contract.treasurepools", R"({
+  "treasureSiblings":[[0,{"fill":[{"pool":"treasureBagChild"},{"pool":"treasureBagChild"}]}]],
+  "treasureBagChild":[[0,{"fill":[
+    {"item":["treasurebagstack",3]},
+    {"item":["treasurebagstack",2,{"mark":"other"}]}
+  ]}]],
+  "treasureCycleStart":[[0,{"fill":[{"item":["treasurebagstack",3]},{"pool":"treasureCycleNext"}]}]],
+  "treasureCycleNext":[[0,{"pool":[{"weight":1,"pool":"treasureCycleStart"}]}]]
+})"}},
+            [](Root& root, String const&) {
+                constexpr std::uint64_t SEED = 123;
+                auto treasure = root.treasure_database();
+                ASSERT_TRUE(treasure) << treasure.error().what();
+                auto plain = [](std::uint64_t count) {
+                    return treasure_descriptor_json("treasurebagstack", count);
+                };
+                auto other = treasure_descriptor_json("treasurebagstack", 2,
+                                                      JsonObject{{"mark", "other"}});
+                auto siblings = (*treasure)->create_treasure("treasureSiblings", 1, SEED);
+                ASSERT_TRUE(siblings) << siblings.error().what();
+                EXPECT_EQ(treasure_descriptors(*siblings),
+                          Json(JsonArray{plain(3), other, plain(3), other}));
+
+                auto catalog = root.item_database();
+                ASSERT_TRUE(catalog) << catalog.error().what();
+                auto existing = inventory_test_item(**catalog, "treasurebagstack", 4);
+                ASSERT_TRUE(existing && *existing);
+                auto bag = std::make_shared<ItemBag>(root, 1);
+                ASSERT_TRUE(bag->set_item(0, *existing));
+                auto failure = (*treasure)->fill_with_treasure(bag, "treasureCycleStart", 1, SEED);
+                ASSERT_FALSE(failure);
+                EXPECT_TRUE(failure.error().is<TreasureException>());
+                std::string_view const error = failure.error().what();
+                EXPECT_TRUE(error.contains("Loop detected")) << error;
+                EXPECT_TRUE(error.contains("already contains 'treasureCycleStart'")) << error;
+                EXPECT_EQ(bag->item_slots().front(), *existing);
+                EXPECT_EQ((*existing)->descriptor().to_json(), plain(4));
+
+                auto overflow = (*treasure)->fill_with_treasure(bag, "treasureBagChild", 1, SEED);
+                ASSERT_TRUE(overflow) << overflow.error().what();
+                EXPECT_EQ(bag->item_slots().front(), *existing);
+                EXPECT_EQ((*existing)->descriptor().to_json(), plain(5));
+                EXPECT_EQ(treasure_descriptors(*overflow), Json(JsonArray{plain(2), other}));
+            });
+    });
+
+}  // namespace
 
 const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
     "ItemTest", "BeamTransitionsBelongToTicksNotDisplaySampling", [](GameTest& fixture) {

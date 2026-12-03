@@ -8,6 +8,7 @@ import star.game_types;
 import star.strong_typedef;
 import star.bi_map;
 import star.list;
+import star.small_vector;
 import star.rpc_promise;
 import star.set;
 import star.string;
@@ -88,6 +89,23 @@ import star.item_bag;
 import star.static_random;
 import star.algorithm;
 namespace Star {
+namespace {
+
+// Keep the legacy intermediate float rounding even in fast-math builds.
+#pragma float_control(precise, on, push)
+std::optional<int> scalar_pool_rounds(double input) {
+    auto whole = std::trunc(input);
+    constexpr double MIN = std::numeric_limits<int>::min();
+    constexpr double MAX = std::numeric_limits<int>::max();
+    if (!(whole >= MIN && whole <= MAX))
+        return {};
+    double rounded = static_cast<float>(input);
+    // INT_MAX can round up to the first unrepresentable int.
+    return static_cast<int>(rounded > MAX ? whole : rounded);
+}
+#pragma float_control(pop)
+
+}  // namespace
 
 std::expected<std::shared_ptr<TreasureDatabase>, StarException>
 TreasureDatabase::create(Root& root) {
@@ -105,7 +123,8 @@ TreasureDatabase::create(Root& root) {
         return std::unexpected(std::move(queued.error()));
     if (auto queued = (*assets)->queue_jsons(treasureChests->get()); !queued)
         return std::unexpected(std::move(queued.error()));
-    auto parseEntry = [](Json const& entry) -> std::expected<TreasureEntry, StarException> {
+    auto parse_entry = [](Json const& entry, String const& poolName, String const& file)
+        -> std::expected<TreasureEntry, StarException> {
         auto hasPool = entry.contains("pool");
         if (!hasPool)
             return std::unexpected(std::move(hasPool.error()));
@@ -125,6 +144,9 @@ TreasureDatabase::create(Root& root) {
             auto descriptor = ItemDescriptor::create(*spec);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
+            if (descriptor->is_null())
+                return std::unexpected(TreasureException::format(
+                    "Null item descriptor in treasure pool '{}' from file '{}'", poolName, file));
             return TreasureEntry(std::move(*descriptor));
         }
         auto text = entry.repr();
@@ -167,7 +189,7 @@ TreasureDatabase::create(Root& root) {
                 if (!fill)
                     return std::unexpected(std::move(fill.error()));
                 for (auto const& fillEntry : *fill) {
-                    auto parsed = parseEntry(fillEntry);
+                    auto parsed = parse_entry(fillEntry, pair.first, file);
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     itemPool.fill.push_back(std::move(*parsed));
@@ -190,7 +212,7 @@ TreasureDatabase::create(Root& root) {
                     auto weight = poolEntry.get_float("weight");
                     if (!weight)
                         return std::unexpected(std::move(weight.error()));
-                    auto parsed = parseEntry(poolEntry);
+                    auto parsed = parse_entry(poolEntry, pair.first, file);
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     auto inserted = itemPool.pool.insert(*weight, std::move(*parsed));
@@ -201,10 +223,14 @@ TreasureDatabase::create(Root& root) {
                 if (!poolRounds)
                     return std::unexpected(std::move(poolRounds.error()));
                 if (poolRounds->can_convert(Json::Type::Float)) {
-                    auto rounds = poolRounds->to_float();
+                    auto rounds = poolRounds->to_double();
                     if (!rounds)
                         return std::unexpected(std::move(rounds.error()));
-                    auto inserted = itemPool.poolRounds.insert(1.0, static_cast<int>(*rounds));
+                    auto count = scalar_pool_rounds(*rounds);
+                    if (!count)
+                        return std::unexpected(TreasureException::format(
+                            "poolRounds outside int range in '{}' from file '{}'", pair.first, file));
+                    auto inserted = itemPool.poolRounds.insert(1.0, *count);
                     if (!inserted)
                         return std::unexpected(std::move(inserted.error()));
                 } else {
@@ -218,7 +244,11 @@ TreasureDatabase::create(Root& root) {
                         auto count = round.get_int(1);
                         if (!count)
                             return std::unexpected(std::move(count.error()));
-                        auto inserted = itemPool.poolRounds.insert(*weight, *count);
+                        if (!std::in_range<int>(*count))
+                            return std::unexpected(TreasureException::format(
+                                "poolRounds outside int range in '{}' from file '{}'", pair.first,
+                                file));
+                        auto inserted = itemPool.poolRounds.insert(*weight, static_cast<int>(*count));
                         if (!inserted)
                             return std::unexpected(std::move(inserted.error()));
                     }
@@ -316,21 +346,23 @@ TreasureDatabase::create_treasure(String const& treasurePool, float level,
 std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure(
     String const& treasurePool, float level, std::uint64_t seed,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
-    return create_treasure_(treasurePool, level, seed, StringSet(), itemCatalog);
+    StringSet activePools;
+    return create_treasure_(treasurePool, level, seed, activePools, itemCatalog);
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure_(
-    String const& treasurePool, float level, std::uint64_t seed, StringSet visitedPools,
+    String const& treasurePool, float level, std::uint64_t seed, StringSet& activePools,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
     auto pool = treasurePools_.find_ref(treasurePool);
     if (!pool)
         return std::unexpected(
             TreasureException::format("Unknown treasure pool '{}'", treasurePool));
-    if (!visitedPools.add(treasurePool))
+    if (!activePools.add(treasurePool))
         return std::unexpected(
             TreasureException::
                 format("Loop detected in treasure pool generation - set '{}' already contains '{}'",
-                       visitedPools, treasurePool));
+                       activePools, treasurePool));
+    auto leavePool = make_scope_exit([&] { activePools.erase(treasurePool); });
     std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!itemCatalog) {
         auto catalog = root_.item_database();
@@ -345,19 +377,27 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     auto const& itemPool = selected->get();
-
-    int mix = 0;
-    for (auto const& fillEntry : itemPool.fill) {
-        if (std::holds_alternative<String>(fillEntry)) {
-            auto poolContents = create_treasure_(std::get<String>(fillEntry), level, seed + ++mix,
-                                                 visitedPools, itemCatalog);
-            if (!poolContents)
-                return std::unexpected(std::move(poolContents.error()));
-            for (auto const& item : *poolContents) {
+    auto append_pool = [&](String const& name, std::uint64_t childSeed)
+        -> std::expected<void, StarException> {
+        auto contents = create_treasure_(name, level, childSeed, activePools, itemCatalog);
+        if (!contents)
+            return std::unexpected(std::move(contents.error()));
+        if (itemPool.allowDuplication && treasureItems.empty()) {
+            treasureItems = std::move(*contents);
+        } else {
+            for (auto& item : *contents)
                 if (itemPool.allowDuplication ||
                     previousDescriptors.add(item->descriptor().singular()))
-                    treasureItems.push_back(item);
-            }
+                    treasureItems.push_back(std::move(item));
+        }
+        return {};
+    };
+
+    unsigned int mix = 0;
+    for (auto const& fillEntry : itemPool.fill) {
+        if (std::holds_alternative<String>(fillEntry)) {
+            if (auto added = append_pool(std::get<String>(fillEntry), seed + ++mix); !added)
+                return std::unexpected(std::move(added.error()));
         } else {
             float itemLevel = level + itemPool.levelVariance[0] +
                               static_random_float(seed, ++mix, "FillLevelVariance") *
@@ -376,33 +416,27 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
         int poolRounds = itemPool.poolRounds.select(static_random_u64(seed, "TreasurePoolRounds"));
 
         for (int i = 0; i < poolRounds; ++i) {
-            auto poolEntry = itemPool.pool.select(static_random_u64(seed, i, "TreasureItem"));
+            auto index = itemPool.pool.select_index(static_random_u64(seed, i, "TreasureItem"));
+            auto const& poolEntry = itemPool.pool.items()[index].second;
 
             if (std::holds_alternative<String>(poolEntry)) {
-                auto poolContents =
-                    create_treasure_(std::get<String>(poolEntry), level,
-                                     static_random_u64(seed, i, "TreasureSeedRecursion"),
-                                     visitedPools, itemCatalog);
-                if (!poolContents)
-                    return std::unexpected(std::move(poolContents.error()));
-                for (auto const& item : *poolContents) {
-                    if (itemPool.allowDuplication ||
-                        previousDescriptors.add(item->descriptor().singular()))
-                        treasureItems.push_back(item);
-                }
+                auto added = append_pool(std::get<String>(poolEntry),
+                                         static_random_u64(seed, i, "TreasureSeedRecursion"));
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
             } else {
+                auto const& roundItem = std::get<ItemDescriptor>(poolEntry);
+                if (!itemPool.allowDuplication && !previousDescriptors.add(roundItem.singular()))
+                    continue;
                 float itemLevel =
                     level + itemPool.levelVariance[0] +
                     static_random_float(static_random_u64(seed, i, "TreasureLevelSeedMixer"),
                                         "PoolLevelVariance") *
                         (itemPool.levelVariance[1] - itemPool.levelVariance[0]);
-                auto roundItem = std::get<ItemDescriptor>(poolEntry);
-                if (itemPool.allowDuplication || previousDescriptors.add(roundItem.singular())) {
-                    auto item = itemCatalog->get().item(roundItem, itemLevel, seed + ++mix);
-                    if (!item)
-                        return std::unexpected(std::move(item.error()));
-                    treasureItems.push_back(std::move(*item));
-                }
+                auto item = itemCatalog->get().item(roundItem, itemLevel, seed + ++mix);
+                if (!item)
+                    return std::unexpected(std::move(item.error()));
+                treasureItems.push_back(std::move(*item));
             }
         }
     }
@@ -424,8 +458,8 @@ TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
     if (!treasure)
         return std::unexpected(std::move(treasure.error()));
     List<std::shared_ptr<Item>> overflowItems;
-    for (auto const& item : *treasure) {
-        auto overflow = itemBag->add_items(item);
+    for (auto& item : *treasure) {
+        auto overflow = itemBag->add_items(std::move(item));
         if (!overflow)
             return std::unexpected(std::move(overflow.error()));
         if (*overflow)
@@ -455,11 +489,13 @@ TreasureDatabase::create_treasure_chest(World& world, String const& treasureChes
     auto level = world.threat_level();
     if (!level)
         return std::unexpected(std::move(level.error()));
-    auto boxSet = set->get();
-    Star::erase_if(boxSet, [&](TreasureChest const& chest) { return *level < chest.minimumLevel; });
-    if (boxSet.empty())
+    SmallVector<std::reference_wrapper<TreasureChest const>, 8> eligible;
+    for (auto const& chest : set->get())
+        if (!(*level < chest.minimumLevel))
+            eligible.emplace_back(std::cref(chest));
+    if (eligible.empty())
         return std::shared_ptr<ContainerObject>();
-    auto chest = static_random_from(boxSet, seed, "TreasureChest");
+    auto chest = static_random_value_from(eligible, seed, "TreasureChest");
     if (!chest)
         return std::unexpected(std::move(chest.error()));
     auto containerName = static_random_from(chest->get().containers, seed, "ContainerName");

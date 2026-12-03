@@ -1174,112 +1174,66 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                     return std::unexpected(std::move(operation2.error()));
                 return {};
             };
-            if (doSmash) {
-                auto poolConfigResult = config_value("smashDropPool", "");
-                if (!poolConfigResult)
-                    return std::unexpected(std::move(poolConfigResult.error()));
-                auto poolConfig = std::move(*poolConfigResult);
-                auto poolResult = poolConfig.to_string();
-                if (!poolResult)
-                    return std::unexpected(std::move(poolResult.error()));
-                auto pool = std::move(*poolResult);
-                if (!pool.empty()) {
-                    auto treasureResult = root().treasure_database();
-                    if (!treasureResult)
-                        return std::unexpected(std::move(treasureResult.error()));
-                    auto treasure = std::move(*treasureResult);
-                    auto levelResult = currentWorld.threat_level();
-                    if (!levelResult)
-                        return std::unexpected(std::move(levelResult.error()));
-                    auto level = std::move(*levelResult);
-                    auto itemsResult = treasure->create_treasure(pool, level);
-                    if (!itemsResult)
-                        return std::unexpected(std::move(itemsResult.error()));
-                    auto items = std::move(*itemsResult);
-                    for (auto const& item : items) {
-                        auto operation3 = dropItem(item);
-                        if (!operation3)
-                            return std::unexpected(std::move(operation3.error()));
-                    }
-                } else if (!config_->smashDropOptions.empty()) {
-                    auto optionsResult = root().random().sample_ref(config_->smashDropOptions);
-                    if (!optionsResult)
-                        return std::unexpected(std::move(optionsResult.error()));
-                    auto const& options = optionsResult->get();
-                    for (auto const& item : options) {
-                        auto operation4 = dropItem(item);
-                        if (!operation4)
-                            return std::unexpected(std::move(operation4.error()));
-                    }
+            auto dropItems = [&](auto const& items) -> std::expected<void, StarException> {
+                for (auto const& item : items) {
+                    if (auto result = dropItem(item); !result)
+                        return result;
                 }
-            } else {
-                auto poolConfigResult = config_value("breakDropPool", "");
-                if (!poolConfigResult)
-                    return std::unexpected(std::move(poolConfigResult.error()));
-                auto poolConfig = std::move(*poolConfigResult);
-                auto poolResult = poolConfig.to_string();
-                if (!poolResult)
-                    return std::unexpected(std::move(poolResult.error()));
-                auto pool = std::move(*poolResult);
-                if (!pool.empty()) {
-                    auto treasureResult = root().treasure_database();
-                    if (!treasureResult)
-                        return std::unexpected(std::move(treasureResult.error()));
-                    auto treasure = std::move(*treasureResult);
-                    auto levelResult = currentWorld.threat_level();
-                    if (!levelResult)
-                        return std::unexpected(std::move(levelResult.error()));
-                    auto level = std::move(*levelResult);
-                    auto itemsResult = treasure->create_treasure(pool, level);
-                    if (!itemsResult)
-                        return std::unexpected(std::move(itemsResult.error()));
-                    auto items = std::move(*itemsResult);
-                    for (auto const& item : items) {
-                        auto operation5 = dropItem(item);
-                        if (!operation5)
-                            return std::unexpected(std::move(operation5.error()));
-                    }
-                } else if (!config_->breakDropOptions.empty()) {
-                    auto optionsResult = root().random().sample_ref(config_->breakDropOptions);
-                    if (!optionsResult)
-                        return std::unexpected(std::move(optionsResult.error()));
-                    auto const& options = optionsResult->get();
-                    for (auto const& item : options) {
-                        auto operation6 = dropItem(item);
-                        if (!operation6)
-                            return std::unexpected(std::move(operation6.error()));
-                    }
-                } else if (config_->hasObjectItem) {
-                    auto itemResult = ItemDescriptor::create(config_->name, 1);
-                    if (!itemResult)
-                        return std::unexpected(std::move(itemResult.error()));
-                    auto item = std::move(*itemResult);
-                    auto retainConfigResult = config_value("retainObjectParametersInItem",
-                                                           config_->retainObjectParametersInItem);
-                    if (!retainConfigResult)
-                        return std::unexpected(std::move(retainConfigResult.error()));
-                    auto retainConfig = std::move(*retainConfigResult);
-                    auto retainResult = retainConfig.opt_bool();
-                    if (!retainResult)
-                        return std::unexpected(std::move(retainResult.error()));
-                    auto retain = std::move(*retainResult);
-                    if (retain.value_or(false)) {
-                        auto parameters = parameters_.base_map();
-                        parameters.remove("owner");
-                        auto storageResult = scriptComponent.get_script_storage();
-                        if (!storageResult)
-                            return std::unexpected(std::move(storageResult.error()));
-                        auto storage = std::move(*storageResult);
-                        parameters["scriptStorage"] = std::move(storage);
-                        auto retained = item.apply_parameters(parameters);
-                        if (!retained)
-                            return std::unexpected(std::move(retained.error()));
-                        item = std::move(*retained);
-                    }
-                    auto operation7 = dropItem(item);
-                    if (!operation7)
-                        return std::unexpected(std::move(operation7.error()));
+                return {};
+            };
+            auto poolConfig = config_value(doSmash ? "smashDropPool" : "breakDropPool", "");
+            if (!poolConfig)
+                return std::unexpected(std::move(poolConfig.error()));
+            auto pool = poolConfig->string_ref();
+            if (!pool)
+                return std::unexpected(std::move(pool.error()));
+            if (!pool->get().empty()) {
+                auto treasure = root().treasure_database();
+                if (!treasure)
+                    return std::unexpected(std::move(treasure.error()));
+                auto level = currentWorld.threat_level();
+                if (!level)
+                    return std::unexpected(std::move(level.error()));
+                auto items = (*treasure)->create_treasure(pool->get(), *level);
+                if (!items)
+                    return std::unexpected(std::move(items.error()));
+                return dropItems(*items);
+            }
+            auto const& dropOptions = doSmash ? config_->smashDropOptions : config_->breakDropOptions;
+            if (!dropOptions.empty()) {
+                auto options = root().random().sample_ref(dropOptions);
+                if (!options)
+                    return std::unexpected(std::move(options.error()));
+                return dropItems(options->get());
+            }
+            if (!doSmash && config_->hasObjectItem) {
+                auto itemResult = ItemDescriptor::create(config_->name, 1);
+                if (!itemResult)
+                    return std::unexpected(std::move(itemResult.error()));
+                auto item = std::move(*itemResult);
+                auto retainConfigResult = config_value("retainObjectParametersInItem",
+                                                       config_->retainObjectParametersInItem);
+                if (!retainConfigResult)
+                    return std::unexpected(std::move(retainConfigResult.error()));
+                auto retainConfig = std::move(*retainConfigResult);
+                auto retainResult = retainConfig.opt_bool();
+                if (!retainResult)
+                    return std::unexpected(std::move(retainResult.error()));
+                auto retain = std::move(*retainResult);
+                if (retain.value_or(false)) {
+                    auto parameters = parameters_.base_map();
+                    parameters.remove("owner");
+                    auto storageResult = scriptComponent.get_script_storage();
+                    if (!storageResult)
+                        return std::unexpected(std::move(storageResult.error()));
+                    auto storage = std::move(*storageResult);
+                    parameters["scriptStorage"] = std::move(storage);
+                    auto retained = item.apply_parameters(parameters);
+                    if (!retained)
+                        return std::unexpected(std::move(retained.error()));
+                    item = std::move(*retained);
                 }
+                return dropItem(item);
             }
             return {};
         }();

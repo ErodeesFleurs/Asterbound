@@ -631,6 +631,22 @@ by zero or a replacement draw.
 Use `AssetsTest.ObjectCursorPreviewColdAndWarmCachesPreserveGameplayRandom` for
 the installed-asset path and its gameplay/presentation random stream separation.
 
+### Treasure generation
+
+Compare ordered, complete item descriptors for a fixed pool, level and seed,
+not just counts or the distribution of drops. Fill and child-pool results
+deduplicate *built* items; direct weighted rolls deduplicate the *configured*
+descriptor before calling a builder. A child may appear in two sibling
+branches; only revisiting a pool on the active path is a cycle. Generation
+must succeed before a bag is modified, and overflow preserves generation order.
+
+For performance comparisons, use the same loaded item catalog and asset-backed
+`game_tests` consumer. Measure repeated weighted rolls, shallow/deep nested
+pools, and chest selection separately. Keep asset loading and world setup
+outside timed calls. Use the same seeds, original chest ordering and placement
+conditions: a failed placement and a successfully constructed container are
+not equal work.
+
 ### Random stream compatibility
 
 `RandomSource` and synchronized `RandomService` use snake_case C++ APIs; Lua's
