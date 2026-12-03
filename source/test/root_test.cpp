@@ -3185,6 +3185,150 @@ write_isolation_modules(String const& overlay,
     return {};
 }
 
+std::expected<std::unique_ptr<Root>, StarException> make_tenant_test_root(
+    GameTest& fixture, String const& directory,
+    std::initializer_list<std::pair<String, String>> definitions) {
+    auto settings = isolation_settings(fixture.root_settings(), directory, "tenant-catalog");
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
+    auto overlay = File::relative_to(directory, "assets");
+    settings->assetDirectories.clear();
+    settings->assetSources = {overlay};
+    if (auto written = write_isolation_modules(overlay, {{"preload.config", "[]"}}); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = write_isolation_modules(overlay, definitions); !written)
+        return std::unexpected(std::move(written.error()));
+    return Root::create(std::move(*settings));
+}
+
+const GameTestRegistration TENANT_LUA_CONFIGS(
+    "TenantDatabaseTest", "LuaReturnsOriginalConfigsInTenantNameOrder", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        String const original(R"JSON({
+          "name": "z-furnished",
+          "priority": 2,
+          "colonyTagCriteria": {"furniture": 2, "optional": 0},
+          "tenants": [
+            {"spawn": "npc", "type": "villager", "species": "human", "level": 1.5,
+             "overrides": {"customName": "Luna"}, "customSpawnField": true},
+            {"spawn": "npc", "type": "villager", "species": ["avian", "floran"]},
+            {"spawn": "monster", "type": "poptop", "level": 2, "overrides": null}
+          ],
+          "rent": null,
+          "custom": {"flags": [true, null, false], "labels": [], "options": {}}
+        })JSON");
+        auto root = make_tenant_test_root(
+            fixture, *directory,
+            {
+                {"a-furnished.tenant", original},
+                {"z-zero.tenant", R"JSON({
+                  "name": "a-zero", "priority": 1, "colonyTagCriteria": {"optional": 0},
+                  "tenants": [], "rent": {"periodRange": [10, 20], "pool": "fixture"}
+                })JSON"},
+                {"duplicate-a.tenant", R"JSON({
+                  "name": "m-duplicate", "priority": 3, "colonyTagCriteria": {"furniture": 2},
+                  "tenants": [], "provider": "a"
+                })JSON"},
+                {"duplicate-b.tenant", R"JSON({
+                  "name": "m-duplicate", "priority": 3, "colonyTagCriteria": {"furniture": 2},
+                  "tenants": [], "provider": "b"
+                })JSON"},
+            });
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto files = (*assets)->scan_extension("tenant");
+        ASSERT_TRUE(files) << files.error().what();
+        ASSERT_EQ(files->get().size(), 4u);
+        // Duplicate precedence follows the extension index, not alphabetical filenames.
+        auto firstDuplicate = std::ranges::find_if(files->get(), [](auto const& file) {
+            return file.string() == "/duplicate-a.tenant" || file.string() == "/duplicate-b.tenant";
+        });
+        ASSERT_TRUE(firstDuplicate != files->get().end());
+        String const provider = firstDuplicate->string() == "/duplicate-a.tenant" ? String("a")
+                                                                               : String("b");
+        auto lua = isolation_lua(**root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto configs = context->eval<Json>(R"LUA(
+    local function expectNames(tags, ...)
+      local names = {...}
+      local matches = root.getMatchingTenants(tags)
+      assert(#matches == #names, "unexpected tenant count")
+      for index, name in ipairs(names) do
+        assert(matches[index].name == name, "unexpected tenant at index " .. index)
+      end
+      return matches
+    end
+    expectNames({}, "a-zero")
+    expectNames({optional = 0, furniture = 0}, "a-zero")
+    expectNames({furniture = 1}, "a-zero")
+    expectNames({furniture = 2}, "a-zero", "m-duplicate", "z-furnished")
+    local matches = expectNames({furniture = 5, optional = 0, unrelated = 99},
+      "a-zero", "m-duplicate", "z-furnished")
+    assert(matches[1].rent.pool == "fixture" and matches[1].rent.periodRange[2] == 20)
+    local ok, message = pcall(root.tenantConfig, "not-a-tenant")
+    assert(not ok and message:find("No such tenant named 'not-a-tenant'", 1, true), message)
+    return {
+      direct = root.tenantConfig("z-furnished"), matched = matches[3],
+      directProvider = root.tenantConfig("m-duplicate").provider,
+      matchedProvider = matches[2].provider
+    }
+  )LUA");
+        ASSERT_TRUE(configs) << configs.error().what();
+        auto expected = Json::parse(original);
+        ASSERT_TRUE(expected) << expected.error().what();
+        EXPECT_EQ(configs->get("direct"), *expected);
+        EXPECT_EQ(configs->get("matched"), *expected);
+        EXPECT_EQ(configs->get_string("directProvider"), provider);
+        EXPECT_EQ(configs->get_string("matchedProvider"), provider);
+    });
+
+const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
+    "TenantDatabaseTest", "LuaValidatesNonmatchingConfigsOnDemand", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_tenant_test_root(
+            fixture, *directory,
+            {
+                {"valid.tenant", R"JSON({
+                  "name": "a-valid", "priority": 1, "colonyTagCriteria": {}, "tenants": []
+                })JSON"},
+                {"a-invalid.tenant", R"JSON({
+                  "name": "z-bad-priority", "colonyTagCriteria": [], "tenants": null
+                })JSON"},
+                {"z-invalid.tenant", R"JSON({
+                  "name": "m-bad-spawn", "priority": 1, "colonyTagCriteria": {"missing": 1},
+                  "tenants": [{"spawn": "unknown"}], "rent": {}
+                })JSON"},
+            });
+        ASSERT_TRUE(root) << root.error().what();
+        auto lua = isolation_lua(**root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto checked = context->eval<bool>(R"LUA(
+    local function expectError(callback, argument, path, missingField)
+      local ok, message = pcall(callback, argument)
+      assert(not ok, "expected a tenant error for " .. path)
+      assert(message:find(path, 1, true), message)
+      assert(message:find('Json::get("' .. missingField .. '")', 1, true), message)
+    end
+    assert(root.tenantConfig("a-valid").name == "a-valid")
+    expectError(root.tenantConfig, "z-bad-priority", "/a-invalid.tenant", "priority")
+    expectError(root.getMatchingTenants, {}, "/z-invalid.tenant", "type")
+    expectError(root.tenantConfig, "m-bad-spawn", "/z-invalid.tenant", "type")
+    assert(root.tenantConfig("a-valid").name == "a-valid")
+    return true
+  )LUA");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_TRUE(*checked);
+    });
+
 struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     std::expected<void, StarException> mark_region(RectI const&) override {
         return {};

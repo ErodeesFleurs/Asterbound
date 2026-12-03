@@ -1653,10 +1653,7 @@ lua_bindings::root_callbacks::tenant_config(Root& root, String const& tenantName
     auto database = root.tenant_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto tenant = (*database)->get_tenant(tenantName);
-    if (!tenant)
-        return std::unexpected(std::move(tenant.error()));
-    return (*tenant)->config;
+    return (*database)->tenant_config(tenantName);
 }
 
 std::expected<JsonArray, StarException>
@@ -1665,11 +1662,7 @@ lua_bindings::root_callbacks::get_matching_tenants(Root& root,
     auto database = root.tenant_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto tenants = (*database)->get_matching_tenants(colonyTags);
-    if (!tenants)
-        return std::unexpected(std::move(tenants.error()));
-    return tenants->transformed(
-        [](std::shared_ptr<Tenant> const& tenant) { return tenant->config; });
+    return (*database)->get_matching_tenants(colonyTags);
 }
 
 std::expected<Json, StarException>

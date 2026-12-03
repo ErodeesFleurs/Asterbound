@@ -636,6 +636,14 @@ second `Root::tech_database()` call only measures reuse of the published catalog
 `InventoryPane.TechIconsRebindAndTooltipsFollowEquipment` exercises the native
 tooltip after a reload, including a changed description at the same icon path.
 
+### Tenant catalog
+
+Test `root.tenantConfig` and `root.getMatchingTenants` against the original
+JSON, including mod fields. Indexing reads names only; a full match must still
+validate a malformed nonmatching tenant. Compare index creation, the first
+match on an empty tenant cache, and a repeated match separately. Keep asset
+JSON cache state, tags, and the ordered result configs identical across builds.
+
 ### Game timers
 
 `GameTimers.GlobalBreakRequestsFollowElapsedSteps` counts actual tile-entity
