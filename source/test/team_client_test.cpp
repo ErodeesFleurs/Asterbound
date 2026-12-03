@@ -35,30 +35,137 @@ std::expected<Json, StarException> invoke_team(JsonRpcHandlers const& handlers,
     return handler->get()(args);
 }
 
+std::expected<List<Json>, StarException> take_requests(ClientContext& context) {
+    auto packet = context.write_update();
+    if (!packet)
+        return std::unexpected(std::move(packet.error()));
+    List<Json> messages;
+    if (!packet->empty()) {
+        DataStreamExternalBuffer stream(packet->span());
+        if (auto read = stream.read_container(messages); !read)
+            return std::unexpected(std::move(read.error()));
+    }
+    return messages;
+}
+
+std::expected<void, StarException> reply_to(JsonRpc& rpc, Json const& request, Json result) {
+    auto id = request.get("id");
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    auto packet = DataStreamBuffer::serialize_container(List<Json>{
+        JsonObject{{"command", "response"}, {"id", std::move(*id)}, {"result", std::move(result)}}});
+    if (!packet)
+        return std::unexpected(std::move(packet.error()));
+    return rpc.receive(packet->span());
+}
+
+std::expected<std::unique_ptr<Root>, StarException>
+team_root(GameTest& fixture, String const& directory, String const& intervalPatch) {
+    auto overlay = File::relative_to(directory, "assets");
+    if (auto made = File::create_directories(overlay); !made)
+        return std::unexpected(std::move(made.error()));
+    auto path = File::relative_to(overlay, "interface.config.patch");
+    if (auto written = File::write_file(intervalPatch, path); !written)
+        return std::unexpected(std::move(written.error()));
+    auto settings = fixture.root_settings();
+    settings.assetSources.push_back(overlay);
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile = {};
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    return Root::create(std::move(settings));
+}
+
+const GameTestRegistration TEAM_POLL_CADENCE(
+    "TeamClientTest", "SoloRepliesAndDelayedInvitationsRespectPollingGates",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        // Expired from the initial zero timestamp, but not during these immediate exchanges.
+        auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+        auto interval = std::chrono::duration<double>(elapsed).count() / 2;
+        auto patch = Star::format(R"([
+          {{"op":"replace","path":"/invitationPollInterval","value":{0}}},
+          {{"op":"replace","path":"/fullUpdateInterval","value":{0}}}
+        ])", interval);
+        auto root = team_root(fixture, *directory, patch);
+        ASSERT_TRUE(root);
+        Uuid player((*root)->random());
+        auto context =
+            ClientContext::create((*root)->logger(), Uuid((*root)->random()), player, 1, {});
+        ASSERT_TRUE(context);
+        auto rpc = std::static_pointer_cast<JsonRpc>((*context)->rpc_interface());
+        auto manager = TeamManager::create(**root);
+        ASSERT_TRUE(manager);
+        auto handlers = (*manager)->authenticated_rpc_handlers(player);
+        TeamClient team(**root, {}, *context);
+        unsigned fetches = 0;
+        unsigned polls = 0;
+        for (unsigned i = 0; i != 12; ++i) {
+            ASSERT_TRUE(team.update());
+            auto requests = take_requests(**context);
+            ASSERT_TRUE(requests);
+            for (auto const& request : *requests) {
+                auto method = request.get_string("handler");
+                auto args = request.get("arguments");
+                ASSERT_TRUE(method && args);
+                if (*method == "team.fetchTeamStatus")
+                    ++fetches;
+                else if (*method == "team.pollInvitation")
+                    ++polls;
+                else
+                    FAIL() << "Unexpected solo RPC";
+                auto result = invoke_team(handlers, *method, *args);
+                ASSERT_TRUE(result);
+                ASSERT_TRUE(reply_to(*rpc, request, std::move(*result)));
+            }
+        }
+        EXPECT_EQ(fetches, 1u);
+        EXPECT_EQ(polls, 1u);
+
+        // A force can make the interval due but must not duplicate a destructive poll.
+        List<Json> delayed;
+        for (unsigned i = 0; i != 12; ++i) {
+            team.force_update();
+            ASSERT_TRUE(team.update());
+            auto requests = take_requests(**context);
+            ASSERT_TRUE(requests);
+            for (auto const& request : *requests) {
+                if (request.get_string("handler") == "team.pollInvitation")
+                    delayed.push_back(request);
+            }
+        }
+        ASSERT_EQ(delayed.size(), 1u);
+        Uuid inviter((*root)->random());
+        ASSERT_TRUE(reply_to(*rpc, delayed.front(),
+                             JsonObject{{"inviterUuid", inviter.hex()}, {"inviterName", "peer"}}));
+        ASSERT_TRUE(team.update());
+        ASSERT_TRUE(team.has_invitation_pending());
+        EXPECT_EQ(team.pull_invitation().first, inviter);
+        team.force_update();
+        ASSERT_TRUE(team.update());
+        auto next = take_requests(**context);
+        ASSERT_TRUE(next);
+        ASSERT_EQ(next->size(), 1u);
+        EXPECT_EQ(next->front().get_string("handler"), "team.pollInvitation");
+    });
+
 const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
     "TeamClientTest", "AppearanceSyncRetainsDynamicStatusAndPendingForceAcrossReplies",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(File::create_directories(overlay));
         // Drive each RPC explicitly; ordinary polling must not add unrelated requests.
         String intervalPatch = R"([
       {"op":"replace","path":"/invitationPollInterval","value":1000000000000},
       {"op":"replace","path":"/fullUpdateInterval","value":1000000000000},
       {"op":"replace","path":"/statusUpdateInterval","value":1000000000000}
     ])";
-        auto intervalPath = File::relative_to(overlay, "interface.config.patch");
-        ASSERT_TRUE(File::write_file(intervalPatch, intervalPath));
-        auto settings = fixture.root_settings();
-        settings.assetSources.push_back(overlay);
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logDirectory = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        auto root = Root::create(std::move(settings));
+        auto intervalPath = File::relative_to(*directory, "assets/interface.config.patch");
+        auto root = team_root(fixture, *directory, intervalPatch);
         ASSERT_TRUE(root);
         auto factory = (*root)->player_factory();
         ASSERT_TRUE(factory);
@@ -218,6 +325,35 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         ASSERT_TRUE(changedTeam);
         checkPacket(*changedTeam, true, "changed team");
         ASSERT_TRUE(exchange(*changedTeam));
+
+        // A malformed second member must not publish the first or retire an unrelated RPC.
+        auto before = team.member_status();
+        ASSERT_EQ(before.size(), 2u);
+        auto priorTeam = team.current_team();
+        ASSERT_TRUE(team.pull_full_update());
+        ASSERT_TRUE(team.invite_player("late peer"));
+        auto pending = take_requests(**context);
+        ASSERT_TRUE(pending);
+        ASSERT_EQ(pending->size(), 2u);
+        auto roster = invoke_team(ownHandlers, "team.fetchTeamStatus",
+                                  JsonObject{{"playerUuid", uuid->hex()}});
+        ASSERT_TRUE(roster);
+        auto entries = roster->get_array("members");
+        ASSERT_TRUE(entries);
+        ASSERT_EQ(entries->size(), 2u);
+        entries->back() = JsonObject{};
+        ASSERT_TRUE(reply_to(*clientRpc, pending->front(),
+                             JsonObject{{"teamUuid", Uuid((*root)->random()).hex()},
+                                        {"leader", peer.hex()}, {"members", std::move(*entries)}}));
+        EXPECT_FALSE(team.update());
+        EXPECT_EQ(team.current_team(), priorTeam);
+        EXPECT_EQ(team.member_status(), before);
+        ASSERT_TRUE(reply_to(*clientRpc, pending->back(), Json("inviteeNotFound")));
+        ASSERT_TRUE(team.update());
+        auto results = team.pull_invite_results();
+        ASSERT_EQ(results.size(), 1u);
+        EXPECT_EQ(std::get<0>(results.front()), std::make_pair(String("late peer"), false));
+        ASSERT_TRUE(fetchTeam());
 
         ASSERT_TRUE(
             File::write_file(String(R"([{"op":"remove","path":"/invitationPollInterval"}])"),

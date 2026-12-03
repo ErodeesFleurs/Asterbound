@@ -79,18 +79,26 @@ public:
     [[nodiscard]] std::expected<std::optional<Json>, StarException>
     member_portrait(Uuid const& uuid, std::optional<std::uint64_t> knownRevision) const;
 private:
-    using RpcResponseHandler =
-        std::pair<RpcPromise<Json>, std::function<std::expected<void, StarException>(Json const&)>>;
+    enum class RpcPoll { None, Invitation, FullUpdate, StatusUpdate };
 
-    [[nodiscard]] std::expected<void, StarException> invoke_remote_(
-        String const& method, Json args,
-        std::function<std::expected<void, StarException>(Json const&)> responseFunction = {});
+    using RpcResponseFunction = std::function<std::expected<void, StarException>(Json const&)>;
+    struct RpcResponseHandler {
+        RpcPromise<Json> promise;
+        RpcResponseFunction callback;
+        RpcPoll poll;
+    };
+
+    [[nodiscard]] std::expected<void, StarException>
+    invoke_remote_(String const& method, Json args, RpcResponseFunction responseFunction = {},
+                   RpcPoll poll = RpcPoll::None);
     [[nodiscard]] std::expected<void, StarException> handle_rpc_responses_();
+    void set_rpc_poll_running_(RpcPoll poll, bool running);
 
     [[nodiscard]] std::expected<void, StarException>
     write_player_data_(JsonObject& request, std::shared_ptr<Player> player,
                        bool fullWrite = false) const;
 
+    [[nodiscard]] std::expected<void, StarException> apply_full_update_(Json const& response);
     void clear_team_();
 
     Root& root_;
@@ -104,6 +112,7 @@ private:
     std::uint64_t nextPortraitRevision_ = 0;
 
     bool hasPendingInvitation_;
+    bool invitationPollRunning_ = false;
     std::pair<Uuid, String> pendingInvitation_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>
         pollInvitationsTimer_;
@@ -120,7 +129,8 @@ private:
         lastFullStatusUpdate_;
     bool fullStatusRequired_ = true;
 
-    List<RpcResponseHandler> pendingResponses_;
+    std::deque<RpcResponseHandler> pendingResponses_;
+    bool dispatchForward_ = false;
 
     int teamManagerVersion_ = 0;
 };

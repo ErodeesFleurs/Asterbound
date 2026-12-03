@@ -316,7 +316,7 @@ std::expected<void, StarException> TeamClient::update() {
         }
         return value->to_float();
     };
-    if (!hasPendingInvitation_) {
+    if (!hasPendingInvitation_ && !invitationPollRunning_) {
         auto interval = readInterval("invitationPollInterval");
         if (!interval)
             return std::unexpected(std::move(interval.error()));
@@ -328,25 +328,25 @@ std::expected<void, StarException> TeamClient::update() {
                 std::chrono::steady_clock::now());
             JsonObject request;
             request["playerUuid"] = clientContext_->player_uuid().hex();
-            auto invoked =
-                invoke_remote_("team.pollInvitation", std::move(request),
-                               [&self =
-                                    *this](Json response) -> std::expected<void, StarException> {
-                                   if (response.is_null() || self.hasPendingInvitation_)
-                                       return {};
-                                   auto uuidText = response.get_string("inviterUuid");
-                                   if (!uuidText)
-                                       return std::unexpected(std::move(uuidText.error()));
-                                   auto uuid = Uuid::from_hex((*uuidText).utf8());
-                                   if (!uuid)
-                                       return std::unexpected(std::move(uuid.error()));
-                                   auto name = response.get_string("inviterName");
-                                   if (!name)
-                                       return std::unexpected(std::move(name.error()));
-                                   self.pendingInvitation_ = {*uuid, std::move(*name)};
-                                   self.hasPendingInvitation_ = true;
-                                   return {};
-                               });
+            auto invoked = invoke_remote_(
+                "team.pollInvitation", std::move(request),
+                [&self = *this](Json const& response) -> std::expected<void, StarException> {
+                    if (response.is_null() || self.hasPendingInvitation_)
+                        return {};
+                    auto uuidText = response.get_string("inviterUuid");
+                    if (!uuidText)
+                        return std::unexpected(std::move(uuidText.error()));
+                    auto uuid = Uuid::from_hex((*uuidText).utf8());
+                    if (!uuid)
+                        return std::unexpected(std::move(uuid.error()));
+                    auto name = response.get_string("inviterName");
+                    if (!name)
+                        return std::unexpected(std::move(name.error()));
+                    self.pendingInvitation_ = {*uuid, std::move(*name)};
+                    self.hasPendingInvitation_ = true;
+                    return {};
+                },
+                RpcPoll::Invitation);
             if (!invoked)
                 return std::unexpected(std::move(invoked.error()));
         }
@@ -384,125 +384,147 @@ std::expected<void, StarException> TeamClient::update() {
     return {};
 }
 
+namespace {
+
+std::expected<TeamClient::Member, StarException>
+parse_team_member(Json const& entry, Root& root,
+                  std::shared_ptr<ImageMetadataDatabase const>& metadata) {
+    auto name = entry.get_string("name");
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    auto uuidText = json_detail::string_field(entry, "uuid");
+    if (!uuidText)
+        return std::unexpected(std::move(uuidText.error()));
+    auto uuid = Uuid::from_hex(uuidText->get().utf8());
+    if (!uuid)
+        return std::unexpected(std::move(uuid.error()));
+    auto entity = entry.get_int("entity");
+    if (!entity)
+        return std::unexpected(std::move(entity.error()));
+    auto health = entry.get_float("health");
+    if (!health)
+        return std::unexpected(std::move(health.error()));
+    auto energy = entry.get_float("energy");
+    if (!energy)
+        return std::unexpected(std::move(energy.error()));
+    auto worldText = json_detail::string_field(entry, "world");
+    if (!worldText)
+        return std::unexpected(std::move(worldText.error()));
+    auto world = parse_world_id(worldText->get());
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    auto x = entry.get_float("x");
+    if (!x)
+        return std::unexpected(std::move(x.error()));
+    auto y = entry.get_float("y");
+    if (!y)
+        return std::unexpected(std::move(y.error()));
+    auto warpText = json_detail::string_field(entry, "warpMode");
+    if (!warpText)
+        return std::unexpected(std::move(warpText.error()));
+    if (!WARP_MODE_NAMES)
+        return std::unexpected(WARP_MODE_NAMES.error());
+    auto warp = WARP_MODE_NAMES->get_left(warpText->get());
+    if (!warp)
+        return std::unexpected(std::move(warp.error()));
+    auto portraitJson = json_detail::require_field(entry, "portrait");
+    if (!portraitJson)
+        return std::unexpected(std::move(portraitJson.error()));
+    auto portraitEntries = portraitJson->get().array_ref();
+    if (!portraitEntries)
+        return std::unexpected(std::move(portraitEntries.error()));
+    if (!metadata) {
+        auto loaded = root.image_metadata_database();
+        if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+        metadata = std::move(*loaded);
+    }
+    List<Drawable> portrait;
+    portrait.reserve(portraitEntries->get().size());
+    for (auto const& value : portraitEntries->get()) {
+        auto drawable = Drawable::create(*metadata, value);
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        portrait.push_back(std::move(*drawable));
+    }
+    return TeamClient::Member{std::move(*name), *uuid, static_cast<EntityId>(*entity),
+                              *health, *energy, std::move(*world), Vec2F(*x, *y),
+                              warp->get(), std::move(portrait)};
+}
+
+}  // namespace
+
 std::expected<void, StarException> TeamClient::pull_full_update() {
     if (fullUpdateRunning_)
         return {};
-    fullUpdateRunning_ = true;
     JsonObject request;
     request["playerUuid"] = clientContext_->player_uuid().hex();
     return invoke_remote_("team.fetchTeamStatus", std::move(request),
-                          [&self = *this](Json response) -> std::expected<void, StarException> {
-                              self.fullUpdateRunning_ = false;
-                              auto version = response.opt_int("version");
-                              if (!version)
-                                  return std::unexpected(std::move(version.error()));
-                              self.teamManagerVersion_ = version->value_or(0);
-                              auto teamText = response.opt_string("teamUuid");
-                              if (!teamText)
-                                  return std::unexpected(std::move(teamText.error()));
-                              auto previousTeam = self.teamUuid_;
-                              self.teamUuid_.reset();
-                              if (*teamText) {
-                                  auto team = Uuid::from_hex((**teamText).utf8());
-                                  if (!team)
-                                      return std::unexpected(std::move(team.error()));
-                                  self.teamUuid_ = *team;
-                              }
-                              if (self.teamUuid_ != previousTeam)
-                                  self.fullStatusRequired_ = true;
-                              if (self.teamUuid_) {
-                                  auto leaderText = response.get_string("leader");
-                                  if (!leaderText)
-                                      return std::unexpected(std::move(leaderText.error()));
-                                  auto leader = Uuid::from_hex((*leaderText).utf8());
-                                  if (!leader)
-                                      return std::unexpected(std::move(leader.error()));
-                                  self.teamLeader_ = *leader;
-                                  auto previousMembers = std::exchange(self.members_, {});
-                                  auto entries = response.get_array("members");
-                                  if (!entries)
-                                      return std::unexpected(std::move(entries.error()));
-                                  for (auto const& m : *entries) {
-                                      auto name = m.get_string("name");
-                                      if (!name)
-                                          return std::unexpected(std::move(name.error()));
-                                      auto uuidText = m.get_string("uuid");
-                                      if (!uuidText)
-                                          return std::unexpected(std::move(uuidText.error()));
-                                      auto uuid = Uuid::from_hex((*uuidText).utf8());
-                                      if (!uuid)
-                                          return std::unexpected(std::move(uuid.error()));
-                                      auto entity = m.get_int("entity");
-                                      if (!entity)
-                                          return std::unexpected(std::move(entity.error()));
-                                      auto health = m.get_float("health");
-                                      if (!health)
-                                          return std::unexpected(std::move(health.error()));
-                                      auto energy = m.get_float("energy");
-                                      if (!energy)
-                                          return std::unexpected(std::move(energy.error()));
-                                      auto worldText = m.get_string("world");
-                                      if (!worldText)
-                                          return std::unexpected(std::move(worldText.error()));
-                                      auto world = parse_world_id(*worldText);
-                                      if (!world)
-                                          return std::unexpected(std::move(world.error()));
-                                      auto x = m.get_float("x");
-                                      if (!x)
-                                          return std::unexpected(std::move(x.error()));
-                                      auto y = m.get_float("y");
-                                      if (!y)
-                                          return std::unexpected(std::move(y.error()));
-                                      auto warpText = m.get_string("warpMode");
-                                      if (!warpText)
-                                          return std::unexpected(std::move(warpText.error()));
-                                      if (!WARP_MODE_NAMES)
-                                          return std::unexpected(WARP_MODE_NAMES.error());
-                                      auto warp = WARP_MODE_NAMES->get_left(*warpText);
-                                      if (!warp)
-                                          return std::unexpected(std::move(warp.error()));
-                                      auto portraitJson = m.get("portrait");
-                                      if (!portraitJson)
-                                          return std::unexpected(std::move(portraitJson.error()));
-                                      auto portraitEntries = portraitJson->to_array();
-                                      if (!portraitEntries)
-                                          return std::unexpected(
-                                              std::move(portraitEntries.error()));
-                                      auto metadata = self.root_.image_metadata_database();
-                                      if (!metadata)
-                                          return std::unexpected(std::move(metadata.error()));
-                                      List<Drawable> portrait;
-                                      for (auto const& value : *portraitEntries) {
-                                          auto drawable = Drawable::create(**metadata, value);
-                                          if (!drawable)
-                                              return std::unexpected(std::move(drawable.error()));
-                                          portrait.push_back(std::move(*drawable));
-                                      }
-                                      std::uint64_t portraitRevision = 0;
-                                      for (auto const& previous : previousMembers) {
-                                          if (previous.uuid == *uuid &&
-                                              previous.portrait == portrait) {
-                                              portraitRevision = previous.portraitRevision;
-                                              break;
-                                          }
-                                      }
-                                      if (!portraitRevision)
-                                          portraitRevision = ++self.nextPortraitRevision_;
-                                      self.members_.push_back(
-                                          Member{std::move(*name), *uuid,
-                                                 static_cast<EntityId>(*entity), *health, *energy,
-                                                 std::move(*world), Vec2F(*x, *y), warp->get(),
-                                                 std::move(portrait), portraitRevision});
-                                  }
-                                  std::sort(self.members_.begin(), self.members_.end(),
-                                            [](Member const& a, Member const& b) {
-                                                return a.name < b.name;
-                                            });
-                              } else {
-                                  self.clear_team_();
-                              }
-                              return {};
-                          });
+                          [this](Json const& response) { return apply_full_update_(response); },
+                          RpcPoll::FullUpdate);
+}
+
+std::expected<void, StarException> TeamClient::apply_full_update_(Json const& response) {
+    auto version = response.opt_int("version");
+    if (!version)
+        return std::unexpected(std::move(version.error()));
+    auto teamField = response.find("teamUuid");
+    if (!teamField)
+        return std::unexpected(std::move(teamField.error()));
+    if (!*teamField || (**teamField).get().is_null()) {
+        teamManagerVersion_ = version->value_or(0);
+        clear_team_();
+        return {};
+    }
+
+    auto teamText = (**teamField).get().string_ref();
+    if (!teamText)
+        return std::unexpected(std::move(teamText.error()));
+    auto team = Uuid::from_hex(teamText->get().utf8());
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    auto leaderText = json_detail::string_field(response, "leader");
+    if (!leaderText)
+        return std::unexpected(std::move(leaderText.error()));
+    auto leader = Uuid::from_hex(leaderText->get().utf8());
+    if (!leader)
+        return std::unexpected(std::move(leader.error()));
+    auto membersJson = json_detail::require_field(response, "members");
+    if (!membersJson)
+        return std::unexpected(std::move(membersJson.error()));
+    auto entries = membersJson->get().array_ref();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+
+    List<Member> nextMembers;
+    nextMembers.reserve(entries->get().size());
+    auto nextRevision = nextPortraitRevision_;
+    std::shared_ptr<ImageMetadataDatabase const> metadata;
+    for (auto const& entry : entries->get()) {
+        auto member = parse_team_member(entry, root_, metadata);
+        if (!member)
+            return std::unexpected(std::move(member.error()));
+        for (auto const& previous : members_) {
+            if (previous.uuid == member->uuid && previous.portrait == member->portrait) {
+                member->portraitRevision = previous.portraitRevision;
+                break;
+            }
+        }
+        if (!member->portraitRevision)
+            member->portraitRevision = ++nextRevision;
+        nextMembers.push_back(std::move(*member));
+    }
+    std::sort(nextMembers.begin(), nextMembers.end(),
+              [](Member const& a, Member const& b) { return a.name < b.name; });
+
+    if (teamUuid_ != *team)
+        fullStatusRequired_ = true;
+    teamManagerVersion_ = version->value_or(0);
+    teamUuid_ = *team;
+    teamLeader_ = *leader;
+    members_ = std::move(nextMembers);
+    nextPortraitRevision_ = nextRevision;
+    return {};
 }
 
 std::expected<void, StarException> TeamClient::status_update() {
@@ -518,15 +540,9 @@ std::expected<void, StarException> TeamClient::status_update() {
     auto written = write_player_data_(request, mainPlayer_, fullWrite);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    auto invoked =
-        invoke_remote_("team.updateStatus", std::move(request),
-                       [&self = *this](Json const&) -> std::expected<void, StarException> {
-                           self.statusUpdateRunning_ = false;
-                           return {};
-                       });
+    auto invoked = invoke_remote_("team.updateStatus", std::move(request), {}, RpcPoll::StatusUpdate);
     if (!invoked)
         return std::unexpected(std::move(invoked.error()));
-    statusUpdateRunning_ = true;
     if (fullWrite) {
         // Legacy RPC maps remote failures to null too; only local submission is
         // distinguishable. Do not advance this state on encoding/enqueue failure.
@@ -543,6 +559,10 @@ List<TeamClient::Member> const& TeamClient::members() const {
 
 JsonArray TeamClient::member_status() const {
     JsonArray result;
+    if (members_.empty())
+        return result;
+    auto const localWorld = clientContext_->player_world_id();
+    auto const localUuid = clientContext_->player_uuid();
     result.reserve(members_.size());
     for (auto const& member : members_) {
         result.push_back(JsonObject{{"uuid", member.uuid.hex()},
@@ -551,10 +571,10 @@ JsonArray TeamClient::member_status() const {
                                     {"healthPercentage", member.healthPercentage},
                                     {"energyPercentage", member.energyPercentage},
                                     {"position", JsonArray{member.position[0], member.position[1]}},
-                                    {"onWorld", member.world == clientContext_->player_world_id()},
+                                    {"onWorld", member.world == localWorld},
                                     {"canTravel", member.warpMode != WarpMode::None},
                                     {"leader", member.uuid == teamLeader_},
-                                    {"self", member.uuid == clientContext_->player_uuid()},
+                                    {"self", member.uuid == localUuid},
                                     {"portraitRevision", member.portraitRevision}});
     }
     return result;
@@ -592,41 +612,92 @@ void TeamClient::set_main_player(std::shared_ptr<Player> player) {
     force_update();
 }
 
-std::expected<void, StarException> TeamClient::invoke_remote_(
-    String const& method, Json args,
-    std::function<std::expected<void, StarException>(Json const&)> responseFunction) {
+std::expected<void, StarException> TeamClient::invoke_remote_(String const& method, Json args,
+                                                              RpcResponseFunction responseFunction,
+                                                              RpcPoll poll) {
     auto promise = clientContext_->rpc_interface()->invoke_remote(method, std::move(args));
     if (!promise)
         return std::unexpected(std::move(promise.error()));
-    pendingResponses_.push_back({std::move(*promise), std::move(responseFunction)});
+    if (dispatchForward_)
+        pendingResponses_.emplace_front(std::move(*promise), std::move(responseFunction), poll);
+    else
+        pendingResponses_.emplace_back(std::move(*promise), std::move(responseFunction), poll);
+    set_rpc_poll_running_(poll, true);
     return {};
 }
 
 std::expected<void, StarException> TeamClient::handle_rpc_responses_() {
-    List<RpcResponseHandler> stillPendingResponses;
-    while (pendingResponses_.size() > 0) {
-        auto taken = pendingResponses_.take_back();
-        if (!taken)
-            return std::unexpected(std::move(taken.error()));
-        auto handler = std::move(*taken);
-        auto finished = handler.first.finished();
-        if (!finished)
-            return std::unexpected(std::move(finished.error()));
-        if (*finished) {
-            auto res = handler.first.result();
-            if (!res)
-                return std::unexpected(std::move(res.error()));
-            if (*res && handler.second) {
-                auto handled = handler.second(**res);
+    if (pendingResponses_.empty())
+        return {};
+
+    auto dispatch = [&](auto current, auto end) -> std::expected<void, StarException> {
+        auto kept = current;
+        auto retain = [&] {
+            if (kept != current)
+                *kept = std::move(*current);
+            ++kept;
+            ++current;
+        };
+        // Compact only after a terminal reply. On error, keep both the pending
+        // entries already seen and the entries we did not dispatch.
+        auto compact = make_scope_exit([&] {
+            if (kept == current)
+                return;
+            while (current != end)
+                retain();
+            if constexpr (std::same_as<decltype(kept), decltype(pendingResponses_)::iterator>)
+                pendingResponses_.erase(kept, end);
+            else
+                pendingResponses_.erase(end.base(), kept.base());
+        });
+
+        while (current != end) {
+            auto& handler = *current;
+            auto reply = handler.promise.poll_result();
+            if (!reply)
+                return std::unexpected(std::move(reply.error()));
+            if (!*reply) {
+                retain();
+                continue;
+            }
+
+            // Retire before invoking the callback, including when it reports
+            // an error after doing work. A failed or cancelled promise has no
+            // payload; a legacy RPC failure arrives as a successful Json null.
+            ++current;
+            set_rpc_poll_running_(handler.poll, false);
+            if (**reply && handler.callback) {
+                auto handled = handler.callback(***reply);
                 if (!handled)
                     return std::unexpected(std::move(handled.error()));
             }
-        } else {
-            stillPendingResponses.push_back(std::move(handler));
         }
+        return {};
+    };
+
+    auto result = dispatchForward_ ? dispatch(pendingResponses_.begin(), pendingResponses_.end())
+                                   : dispatch(pendingResponses_.rbegin(), pendingResponses_.rend());
+    // The old queue appended survivors in dispatch order and popped from the
+    // back on its next pass, so survivors are visited in the opposite direction.
+    if (result)
+        dispatchForward_ = !dispatchForward_;
+    return result;
+}
+
+void TeamClient::set_rpc_poll_running_(RpcPoll poll, bool running) {
+    switch (poll) {
+    case RpcPoll::None:
+        break;
+    case RpcPoll::Invitation:
+        invitationPollRunning_ = running;
+        break;
+    case RpcPoll::FullUpdate:
+        fullUpdateRunning_ = running;
+        break;
+    case RpcPoll::StatusUpdate:
+        statusUpdateRunning_ = running;
+        break;
     }
-    pendingResponses_ = std::move(stillPendingResponses);
-    return {};
 }
 
 std::expected<void, StarException> TeamClient::write_player_data_(JsonObject& request,
@@ -688,6 +759,8 @@ std::expected<void, StarException> TeamClient::write_player_data_(JsonObject& re
 }
 
 void TeamClient::clear_team_() {
+    if (!teamUuid_)
+        return;
     teamLeader_ = Uuid(root_.random());
     teamUuid_ = {};
     members_.clear();

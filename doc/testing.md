@@ -806,6 +806,11 @@ the keeper for a subsequent valid response. A truncated binary batch must not
 dispatch even its complete prefix. Local cancellation and transform diagnostics
 are separate from these wire outcomes.
 
+`TeamClientTest.*` counts real outgoing roster and invitation RPCs across
+immediate solo replies and a delayed invitation. The roster test also feeds a
+malformed second member while an unrelated invite is in flight: the previous
+HUD snapshot must survive, and the late invite result must still be delivered.
+
 Run the asset-backed `game_tests --gtest_filter=LuaComponentLifecycle.ClientEntityMessagesPreserveOrigin`
 to check entity-message origin at the Lua handler. A direct call on the owner
 is local; a server request and a request relayed from another client are not.
