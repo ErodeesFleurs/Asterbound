@@ -39,8 +39,9 @@ usage errors; when both are present, version information is printed first.
 The pixel-art originals are `scripts/branding/icon.png` and
 `assets/asterbound/interface/title/starbound.png`. The title is loaded directly.
 After editing the icon, run `python3 scripts/generate-branding.py` with Pillow
-installed to regenerate the application PNG, Windows icons, mod icon and
-installer bitmap. macOS ICNS derives from the application PNG.
+installed to regenerate the application PNG, Windows icons and installer bitmap.
+macOS ICNS derives from the application PNG. The mod icon is maintained
+separately at `assets/asterbound/asterbound/modicon.png`.
 
 ## Threading and cancellation
 
