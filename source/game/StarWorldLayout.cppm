@@ -184,7 +184,7 @@ private:
 
     BiomeIndex register_biome_(std::shared_ptr<Biome const> biome);
     TerrainSelectorIndex
-    register_terrain_selector_(std::shared_ptr<TerrainSelector const> terrainSelector);
+    append_fresh_terrain_selector_(std::shared_ptr<TerrainSelector const>&& terrainSelector);
 
     [[nodiscard]] std::expected<WorldRegion, StarException>
     build_region_(std::uint64_t seed, RegionParams const& regionParams);

@@ -1,26 +1,10 @@
-import star.json;
-import star.json_extra;
-import star.thread;
-import star.ordered_map;
-import star.bi_map;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
-import star.string;
-import star.format;
-import star.random;
-
-import star.asset_source;
+import star.asset_path;
 import star.assets;
+import star.format;
+import star.json;
+import star.random;
+import star.string;
 
 import star.terrain_database;
 import star.terrain_basic;
@@ -90,47 +74,45 @@ TerrainSelector::TerrainSelector(String type, Json config, TerrainSelectorParame
 
 TerrainSelector::~TerrainSelector() = default;
 
-TerrainDatabase::TerrainDatabase(ConstructionKey, RandomService& random) : random_(random) {}
-
 std::expected<std::shared_ptr<TerrainDatabase>, StarException>
-TerrainDatabase::create(std::shared_ptr<Assets const> const& assets, RandomService& random) {
-    auto result = std::make_shared<TerrainDatabase>(ConstructionKey{}, random);
+TerrainDatabase::create(Assets const& assets) {
+    auto result = std::make_shared<TerrainDatabase>(ConstructionKey{});
+    auto indexFile = [&](String const& path, String const& type,
+                         bool composed) -> std::expected<void, StarException> {
+        auto config = assets.json(path);
+        if (!config)
+            return std::unexpected(std::move(config.error()));
+        auto name = config->get_string("name");
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto selectorType = std::cref(type);
+        if (composed) {
+            auto configuredType = json_detail::string_field(*config, "type");
+            if (!configuredType)
+                return std::unexpected(std::move(configuredType.error()));
+            selectorType = *configuredType;
+        }
+        auto [entry, inserted] = result->terrainSelectors_.try_emplace(
+            std::move(*name), selectorType.get(), std::move(*config));
+        if (!inserted)
+            return std::unexpected(TerrainException::format(
+                "Duplicate {}terrain generator name '{}'", composed ? "composed " : "", entry->first));
+        return {};
+    };
 
     // The extension determines the selector type; retain scan and seed order.
     auto scanFiles = [&](String const& type, bool composed) -> std::expected<void, StarException> {
-        auto files = assets->scan_extension(type);
+        auto files = assets.scan_extension(type);
         if (!files)
             return std::unexpected(std::move(files.error()));
-        auto queued = assets->queue_jsons(files->get());
+        auto queued = assets.queue_jsons(files->get());
         if (!queued)
             return std::unexpected(std::move(queued.error()));
         for (auto const& path : files->get()) {
-            auto loaded = [&]() -> std::expected<void, StarException> {
-                auto parameters = assets->json(path.string());
-                if (!parameters)
-                    return std::unexpected(std::move(parameters.error()));
-                auto name = parameters->get_string("name");
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                auto selectorType = type;
-                if (composed) {
-                    auto configuredType = parameters->get_string("type");
-                    if (!configuredType)
-                        return std::unexpected(std::move(configuredType.error()));
-                    selectorType = std::move(*configuredType);
-                }
-                if (result->terrainSelectors_.contains(*name))
-                    return std::unexpected(
-                        TerrainException(Star::format("Duplicate {}terrain generator name '{}'",
-                                                      composed ? "composed " : "", *name)));
-                result->terrainSelectors_[*name] = {std::move(selectorType),
-                                                    std::move(*parameters)};
-                return {};
-            }();
-            if (!loaded)
-                return std::unexpected(assets->with_asset_context(std::move(loaded.error()),
-                                                                  path.string(),
-                                                                  "Loading terrain configuration"));
+            if (auto indexed = indexFile(path.string(), type, composed); !indexed)
+                return std::unexpected(assets.with_asset_context(std::move(indexed.error()),
+                                                                 path.string(),
+                                                                 "Loading terrain configuration"));
         }
         return {};
     };
@@ -154,12 +136,6 @@ TerrainDatabase::create_named_selector(String const& name,
     return std::unexpected(TerrainException(Star::format("No such terrain selector '{}'", name)));
 }
 
-std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-TerrainDatabase::constant_selector(float value) {
-    return create_selector_type(ConstantSelector::NAME, JsonObject{{"value", value}},
-                                TerrainSelectorParameters(random_));
-}
-
 Json TerrainDatabase::store_selector(std::shared_ptr<TerrainSelector const> const& selector) const {
     if (!selector)
         return {};
@@ -173,19 +149,19 @@ std::expected<std::shared_ptr<TerrainSelector const>, StarException>
 TerrainDatabase::load_selector(Json const& store) const {
     if (store.is_null())
         return std::shared_ptr<TerrainSelector const>{};
-    auto type = store.get_string("type");
+    auto type = json_detail::string_field(store, "type");
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto config = store.get("config");
+    auto config = json_detail::require_field(store, "config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto storedParameters = store.get("parameters");
+    auto storedParameters = json_detail::require_field(store, "parameters");
     if (!storedParameters)
         return std::unexpected(std::move(storedParameters.error()));
-    auto parameters = TerrainSelectorParameters::create(*storedParameters);
+    auto parameters = TerrainSelectorParameters::create(storedParameters->get());
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return create_selector_type(*type, *config, *parameters);
+    return create_selector_type(type->get(), config->get(), *parameters);
 }
 
 std::expected<std::shared_ptr<TerrainSelector const>, StarException>

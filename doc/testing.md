@@ -878,9 +878,12 @@ parameters there. The reader restores the canonical empty object without
 changing validation for active noise. `BiomePlacement.EmptyRandomPoolDoesNotPlaceDefaultGrass`
 exercises this through a stored biome item distribution.
 
-For the asset-facing path run
-`game_tests --gtest_filter='TerrainDatabaseTest.UnknownNamesAndSeededNamedSelectorsPreserveSampling'`
-with the normal game-test assets. Named-versus-direct agreement alone does not
+For the asset-facing path run `game_tests --gtest_filter='TerrainDatabaseTest.*'`.
+Use a biased Perlin child as the reference for a cache wrapper, including
+eviction and restoration from its stored config. Measure catalog construction,
+layout/selector construction and fixed-coordinate sampling separately; compare
+stored selector order and one-based region indices across builds.
+Named-versus-direct agreement alone does not
 prove seed compatibility: compare fixed-seed 1D/2D/3D sample bits for all three
 modes against a pre-change build on the same target with the same FP flags.
 

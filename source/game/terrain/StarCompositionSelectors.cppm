@@ -76,29 +76,42 @@ public:
 
 namespace Star {
 
+namespace {
+
+std::expected<void, StarException> build_sources(
+    List<std::shared_ptr<TerrainSelector const>>& output, Json const& config,
+    TerrainSelectorParameters const& parameters, TerrainDatabase const& database) {
+    auto sources = json_detail::require_field(config, "sources").and_then(
+        [](auto field) { return field.get().array_ref(); });
+    if (!sources)
+        return std::unexpected(std::move(sources.error()));
+    output.reserve(sources->get().size());
+    for (auto const& sourceConfig : sources->get()) {
+        auto sourceType = json_detail::string_field(sourceConfig, "type");
+        if (!sourceType)
+            return std::unexpected(std::move(sourceType.error()));
+        auto seedBias = sourceConfig.get_uint("seedBias", 0);
+        if (!seedBias)
+            return std::unexpected(std::move(seedBias.error()));
+        auto source = database.create_selector_type(
+            sourceType->get(), sourceConfig, parameters.with_seed(parameters.seed + *seedBias));
+        if (!source)
+            return std::unexpected(std::move(source.error()));
+        output.push_back(std::move(*source));
+    }
+    return {};
+}
+
+}  // namespace
+
 std::string_view const MaxSelector::NAME = "max";
 
 std::expected<std::shared_ptr<MaxSelector>, StarException>
 MaxSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
                     TerrainDatabase const& database) {
     auto result = std::make_shared<MaxSelector>(ConstructionKey{}, config, parameters);
-    auto sources = config.get_array("sources");
-    if (!sources)
-        return std::unexpected(std::move(sources.error()));
-    for (auto const& sourceConfig : *sources) {
-        auto sourceType = sourceConfig.get_string("type");
-        if (!sourceType)
-            return std::unexpected(std::move(sourceType.error()));
-        auto seedBias = sourceConfig.get_uint("seedBias", 0);
-        if (!seedBias)
-            return std::unexpected(std::move(seedBias.error()));
-        TerrainSelectorParameters sourceParameters = parameters;
-        sourceParameters.seed += *seedBias;
-        auto source = database.create_selector_type(*sourceType, sourceConfig, sourceParameters);
-        if (!source)
-            return std::unexpected(std::move(source.error()));
-        result->sources.push_back(std::move(*source));
-    }
+    if (auto built = build_sources(result->sources, config, parameters, database); !built)
+        return std::unexpected(std::move(built.error()));
     return result;
 }
 
@@ -119,23 +132,8 @@ std::expected<std::shared_ptr<MinMaxSelector>, StarException>
 MinMaxSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
                        TerrainDatabase const& database) {
     auto result = std::make_shared<MinMaxSelector>(ConstructionKey{}, config, parameters);
-    auto sources = config.get_array("sources");
-    if (!sources)
-        return std::unexpected(std::move(sources.error()));
-    for (auto const& sourceConfig : *sources) {
-        auto sourceType = sourceConfig.get_string("type");
-        if (!sourceType)
-            return std::unexpected(std::move(sourceType.error()));
-        auto seedBias = sourceConfig.get_uint("seedBias", 0);
-        if (!seedBias)
-            return std::unexpected(std::move(seedBias.error()));
-        TerrainSelectorParameters sourceParameters = parameters;
-        sourceParameters.seed += *seedBias;
-        auto source = database.create_selector_type(*sourceType, sourceConfig, sourceParameters);
-        if (!source)
-            return std::unexpected(std::move(source.error()));
-        result->sources.push_back(std::move(*source));
-    }
+    if (auto built = build_sources(result->sources, config, parameters, database); !built)
+        return std::unexpected(std::move(built.error()));
     return result;
 }
 

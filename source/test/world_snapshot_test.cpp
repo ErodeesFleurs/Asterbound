@@ -128,6 +128,7 @@ import star.material_database;
 import star.world_structure;
 import star.world_template;
 import star.terrain_database;
+import star.terrain_cache;
 import star.entity_factory;
 import star.player;
 import star.test_universe;
@@ -707,7 +708,7 @@ const GameTestRegistration TERRAIN_NAMED_SELECTOR(
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
-        auto database = TerrainDatabase::create(*assets, fixture.root().random());
+        auto database = TerrainDatabase::create(**assets);
         ASSERT_TRUE(database) << database.error().what();
         TerrainSelectorParameters parameters(fixture.root().random());
         parameters.seed = 0x123456789abcdef0ull;
@@ -739,6 +740,167 @@ const GameTestRegistration TERRAIN_NAMED_SELECTOR(
                 ASSERT_TRUE(c);
                 EXPECT_EQ(*a, *b);
                 EXPECT_EQ(*a, *c);
+            }
+        }
+    });
+
+const GameTestRegistration TERRAIN_CACHE_SELECTOR(
+    "TerrainDatabaseTest", "CachePreservesBiasedPerlinAcrossHitsEvictionAndRestore",
+    [](GameTest& fixture) {
+        auto database = fixture.root().terrain_database();
+        ASSERT_TRUE(database) << database.error().what();
+        TerrainSelectorParameters parameters(fixture.root().random());
+        parameters.seed = 0x123456789abcdef0ull;
+        parameters.worldWidth = 2048;
+        parameters.baseHeight = 128;
+        Json const source = JsonObject{{"type", "perlin"}, {"seedBias", 29},
+                                       {"function", "perlin"}, {"octaves", 3},
+                                       {"freq", 0.03}, {"amp", 5}};
+        Json const config = JsonObject{{"source", source}, {"lruCacheSize", 2}};
+        auto cached = CacheSelector::create(config, parameters, **database);
+        ASSERT_TRUE(cached) << cached.error().what();
+        auto direct = (*database)->create_selector_type(
+            "perlin", source, parameters.with_seed(parameters.seed + 29));
+        ASSERT_TRUE(direct) << direct.error().what();
+
+        auto expectSample = [&](TerrainSelector const& selector, Vec2I point) {
+            auto sample = selector.get(point[0], point[1]);
+            ASSERT_TRUE(sample) << sample.error().what();
+            auto expected = (*direct)->get(point[0], point[1]);
+            ASSERT_TRUE(expected) << expected.error().what();
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(*sample),
+                      std::bit_cast<std::uint32_t>(*expected));
+        };
+        Vec2I const a{-128, -64};
+        Vec2I const b{37, 128};
+        Vec2I const c{512, 999};
+        for (auto const& point : {a, b, a, c})
+            ASSERT_NO_FATAL_FAILURE(expectSample(**cached, point));
+
+        auto const& entries = std::as_const((*cached)->cache);
+        EXPECT_EQ(entries.size(), 2u);
+        EXPECT_TRUE(entries.find_ref(a));
+        EXPECT_FALSE(entries.find_ref(b));
+        EXPECT_TRUE(entries.find_ref(c));
+        ASSERT_NO_FATAL_FAILURE(expectSample(**cached, b));
+
+        auto const stored = (*database)->store_selector(*cached);
+        auto restored = (*database)->load_selector(stored);
+        ASSERT_TRUE(restored) << restored.error().what();
+        EXPECT_EQ((*restored)->config, config);
+        EXPECT_EQ((*database)->store_selector(*restored), stored);
+        for (auto const& point : {a, b, a, c, b})
+            ASSERT_NO_FATAL_FAILURE(expectSample(**restored, point));
+    });
+
+const GameTestRegistration TERRAIN_CACHE_VALIDATION_ORDER(
+    "TerrainDatabaseTest", "CacheValidatesTypeAndBiasBeforeChildAndCapacity",
+    [](GameTest& fixture) {
+        auto database = fixture.root().terrain_database();
+        ASSERT_TRUE(database) << database.error().what();
+        TerrainSelectorParameters const parameters(fixture.root().random());
+        auto expectError = [&](Json child, std::string_view reason) {
+            Json const config = JsonObject{{"source", std::move(child)}, {"lruCacheSize", "bad"}};
+            auto selector = (*database)->create_selector_type("cache", config, parameters);
+            ASSERT_FALSE(selector);
+            EXPECT_EQ(selector.error().diagnostic_summary()->reason, reason);
+        };
+        ASSERT_NO_FATAL_FAILURE(expectError(JsonObject{{"type", 7}, {"seedBias", true}},
+                                            "Cannot convert from int to string"));
+        ASSERT_NO_FATAL_FAILURE(
+            expectError(JsonObject{{"type", "invalid-child"}, {"seedBias", true}},
+                        "Improper conversion to unsigned int from bool"));
+        ASSERT_NO_FATAL_FAILURE(expectError(JsonObject{{"type", "invalid-child"}, {"seedBias", 1}},
+                                            "Unknown terrain selector type 'invalid-child'"));
+        ASSERT_NO_FATAL_FAILURE(expectError(JsonObject{{"type", "constant"}, {"value", 1}},
+                                            "Improper conversion to unsigned int from string"));
+    });
+
+const GameTestRegistration TERRAIN_COMPOSITION_EXTREMA(
+    "TerrainDatabaseTest", "ExtremaPreserveEmptyAndBiasedNegativeSources",
+    [](GameTest& fixture) {
+        auto database = fixture.root().terrain_database();
+        ASSERT_TRUE(database) << database.error().what();
+        TerrainSelectorParameters parameters(fixture.root().random());
+        parameters.seed = 0x123456789abcdef0ull;
+        auto create = [&](String const& type, JsonArray sources) {
+            return (*database)->create_selector_type(
+                type, JsonObject{{"sources", std::move(sources)}}, parameters);
+        };
+        auto emptyMax = create("max", {});
+        ASSERT_TRUE(emptyMax) << emptyMax.error().what();
+        EXPECT_EQ((*emptyMax)->get(0, 0), std::numeric_limits<float>::lowest());
+        auto emptyMinMax = create("minmax", {});
+        ASSERT_TRUE(emptyMinMax) << emptyMinMax.error().what();
+        EXPECT_EQ((*emptyMinMax)->get(0, 0), 0.0f);
+
+        auto source = [](int seedBias) {
+            return JsonObject{{"type", "perlin"}, {"seedBias", seedBias}, {"function", "perlin"},
+                              {"octaves", 3}, {"freq", 0.03}, {"amp", 2}, {"bias", -8}};
+        };
+        Json const a = source(29);
+        Json const b = source(-13);
+        auto directA = (*database)->create_selector_type(
+            "perlin", a, parameters.with_seed(parameters.seed + 29));
+        ASSERT_TRUE(directA) << directA.error().what();
+        auto directB = (*database)->create_selector_type(
+            "perlin", b, parameters.with_seed(parameters.seed - 13));
+        ASSERT_TRUE(directB) << directB.error().what();
+        auto max = create("max", {a, b});
+        ASSERT_TRUE(max) << max.error().what();
+        auto minmax = create("minmax", {a, b});
+        ASSERT_TRUE(minmax) << minmax.error().what();
+        auto mixed = create("minmax", {a, JsonObject{{"type", "constant"}, {"value", 1}}, b});
+        ASSERT_TRUE(mixed) << mixed.error().what();
+        for (int x : {-128, 37, 512}) {
+            for (int y : {-64, 128, 999}) {
+                auto first = (*directA)->get(x, y);
+                auto second = (*directB)->get(x, y);
+                ASSERT_TRUE(first) << first.error().what();
+                ASSERT_TRUE(second) << second.error().what();
+                ASSERT_LT(*first, 0.0f);
+                ASSERT_LT(*second, 0.0f);
+                EXPECT_EQ((*max)->get(x, y), std::max(*first, *second));
+                EXPECT_EQ((*minmax)->get(x, y), std::min(*first, *second));
+                EXPECT_EQ((*mixed)->get(x, y), 1.0f);
+            }
+        }
+    });
+
+const GameTestRegistration TERRAIN_CATALOG_TYPE_PRECEDENCE(
+    "TerrainDatabaseTest", "CatalogReportsMalformedComposedTypeBeforeDuplicateWithFileContext",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(String(R"({"name":"collision","type":false})"),
+                                     File::relative_to(*directory, "builtin.ridgeblocks")));
+        Assets::Settings settings{};
+        settings.workerPoolSize = 1;
+        settings.assetTimeToLive = 10;
+        Logger logger;
+        for (bool malformed : {false, true}) {
+            String const body{malformed ? std::string_view(R"({"name":"collision","type":7})")
+                                        : std::string_view(R"({"name":"collision","type":"unknown-type"})")};
+            ASSERT_TRUE(File::write_file(body, File::relative_to(*directory, "bad.terrain")));
+            auto assets = Assets::create(logger, root.random(), root.log_map(), settings,
+                                         {*directory});
+            ASSERT_TRUE(assets) << assets.error().what();
+            auto database = TerrainDatabase::create(**assets);
+            ASSERT_FALSE(database);
+            auto const& summary = *database.error().diagnostic_summary();
+            EXPECT_EQ(summary.asset, "/bad.terrain");
+            EXPECT_EQ(summary.operation, "Loading terrain configuration");
+            EXPECT_NE(summary.assetProvider.find(directory->utf8()), std::string::npos);
+            if (malformed) {
+                EXPECT_TRUE(database.error().is<JsonException>());
+                EXPECT_EQ(summary.reason, "Cannot convert from int to string");
+            } else {
+                EXPECT_TRUE(database.error().is<TerrainException>());
+                EXPECT_EQ(summary.reason, "Duplicate composed terrain generator name 'collision'");
             }
         }
     });

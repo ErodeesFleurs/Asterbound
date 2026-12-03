@@ -48,24 +48,20 @@ struct TerrainSelector {
 };
 
 class TerrainDatabase {
-public:
-    [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    create_selector_type(String const& type, Json const& config,
-                         TerrainSelectorParameters const& parameters) const;
-
-    [[nodiscard]] static std::expected<std::shared_ptr<TerrainDatabase>, StarException>
-    create(std::shared_ptr<Assets const> const& assets, RandomService& random);
-private:
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
 public:
-    TerrainDatabase(ConstructionKey, RandomService& random);
+    explicit TerrainDatabase(ConstructionKey) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<TerrainDatabase>, StarException>
+    create(Assets const& assets);
+
+    [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
+    create_selector_type(String const& type, Json const& config,
+                         TerrainSelectorParameters const& parameters) const;
 
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
     create_named_selector(String const& name, TerrainSelectorParameters const& parameters) const;
-    [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    constant_selector(float value);
 
     Json store_selector(std::shared_ptr<TerrainSelector const> const& selector) const;
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
@@ -76,7 +72,6 @@ private:
         Json parameters;
     };
 
-    RandomService& random_;
     StringMap<Config> terrainSelectors_;
 };
 

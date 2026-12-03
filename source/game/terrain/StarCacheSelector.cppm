@@ -43,18 +43,19 @@ std::expected<std::shared_ptr<CacheSelector>, StarException>
 CacheSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
                       TerrainDatabase const& database) {
     auto result = std::make_shared<CacheSelector>(ConstructionKey{}, config, parameters);
-    auto sourceConfig = config.get("source");
+    auto sourceConfig = json_detail::require_field(config, "source");
     if (!sourceConfig)
         return std::unexpected(std::move(sourceConfig.error()));
-    auto sourceType = sourceConfig->get_string("type");
+    auto sourceType = json_detail::string_field(sourceConfig->get(), "type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
-    auto seedBias = sourceConfig->get_uint("seedBias", 0);
+    auto seedBias = sourceConfig->get().get_uint("seedBias", 0);
     if (!seedBias)
         return std::unexpected(std::move(seedBias.error()));
     TerrainSelectorParameters sourceParameters = parameters;
     sourceParameters.seed += *seedBias;
-    auto source = database.create_selector_type(result->type, *sourceConfig, sourceParameters);
+    auto source =
+        database.create_selector_type(sourceType->get(), sourceConfig->get(), sourceParameters);
     if (!source)
         return std::unexpected(std::move(source.error()));
     result->source = std::move(*source);

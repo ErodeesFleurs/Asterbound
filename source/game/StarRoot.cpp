@@ -719,8 +719,8 @@ std::expected<std::shared_ptr<MaterialDatabase const>, StarException> Root::mate
 
 std::expected<std::shared_ptr<TerrainDatabase const>, StarException> Root::terrain_database() {
     return load_resource_(terrainDatabase_, "TerrainDatabase", [this] {
-        return assets().and_then([this](std::shared_ptr<Assets const> const& source) {
-            return TerrainDatabase::create(source, random());
+        return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+            return TerrainDatabase::create(*source);
         });
     });
 }

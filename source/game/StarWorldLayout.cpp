@@ -690,11 +690,12 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
             return std::unexpected(std::move(parsed.error()));
         result->biomes_.push_back(std::make_shared<Biome>(std::move(*parsed)));
     }
-    auto autoterrainSelectorsResult1 = store.get_array("terrainSelectors");
-    if (!autoterrainSelectorsResult1)
-        return std::unexpected(std::move(autoterrainSelectorsResult1.error()));
-    auto terrainSelectors = std::move((*autoterrainSelectorsResult1));
-    for (auto const& value : terrainSelectors) {
+    auto terrainSelectors = json_detail::require_field(store, "terrainSelectors").and_then(
+        [](auto field) { return field.get().array_ref(); });
+    if (!terrainSelectors)
+        return std::unexpected(std::move(terrainSelectors.error()));
+    result->terrainSelectors_.reserve(terrainSelectors->get().size());
+    for (auto const& value : terrainSelectors->get()) {
         auto parsed = terrainDatabase->load_selector(value);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
@@ -1072,8 +1073,8 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
                                                        static_random_u64(seed, i, "subBlocks")));
         if (!selectorConfiguration)
             return std::unexpected(std::move(selectorConfiguration.error()));
-        auto selector = std::move((*selectorConfiguration));
-        newRegion.subBlockSelectorIndexes.push_back(register_terrain_selector_(selector));
+        newRegion.subBlockSelectorIndexes.push_back(
+            append_fresh_terrain_selector_(std::move(*selectorConfiguration)));
     }
 
     newRegion.environmentBiomeIndex = targetRegion->environmentBiomeIndex;
@@ -1335,11 +1336,8 @@ BiomeIndex WorldLayout::register_biome_(std::shared_ptr<Biome const> biome) {
 }
 
 TerrainSelectorIndex
-WorldLayout::register_terrain_selector_(std::shared_ptr<TerrainSelector const> terrainSelector) {
-    std::size_t foundIndex = terrainSelectors_.index_of(terrainSelector);
-    if (foundIndex != npos)
-        return foundIndex + 1;
-
+WorldLayout::append_fresh_terrain_selector_(
+    std::shared_ptr<TerrainSelector const>&& terrainSelector) {
     terrainSelectors_.push_back(std::move(terrainSelector));
     return terrainSelectors_.size();
 }
@@ -1375,7 +1373,7 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
         if (!regionterrainSelectorIndexResult1)
             return std::unexpected(std::move(regionterrainSelectorIndexResult1.error()));
         region.terrainSelectorIndex =
-            std::move(register_terrain_selector_((*regionterrainSelectorIndexResult1)));
+            append_fresh_terrain_selector_(std::move(*regionterrainSelectorIndexResult1));
     }
     if (regionParams.fgCaveSelector) {
         auto regionforegroundCaveSelectorIndexResult1 =
@@ -1384,7 +1382,7 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
         if (!regionforegroundCaveSelectorIndexResult1)
             return std::unexpected(std::move(regionforegroundCaveSelectorIndexResult1.error()));
         region.foregroundCaveSelectorIndex =
-            std::move(register_terrain_selector_((*regionforegroundCaveSelectorIndexResult1)));
+            append_fresh_terrain_selector_(std::move(*regionforegroundCaveSelectorIndexResult1));
     }
     if (regionParams.bgCaveSelector) {
         auto regionbackgroundCaveSelectorIndexResult1 =
@@ -1393,7 +1391,7 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
         if (!regionbackgroundCaveSelectorIndexResult1)
             return std::unexpected(std::move(regionbackgroundCaveSelectorIndexResult1.error()));
         region.backgroundCaveSelectorIndex =
-            std::move(register_terrain_selector_((*regionbackgroundCaveSelectorIndexResult1)));
+            append_fresh_terrain_selector_(std::move(*regionbackgroundCaveSelectorIndexResult1));
     }
     if (regionParams.biomeName) {
         auto biomeConfiguration =
@@ -1413,8 +1411,8 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
                                                                                  "subBlocks")));
                 if (!selectorConfiguration)
                     return std::unexpected(std::move(selectorConfiguration.error()));
-                auto selector = std::move((*selectorConfiguration));
-                region.subBlockSelectorIndexes.push_back(register_terrain_selector_(selector));
+                region.subBlockSelectorIndexes.push_back(
+                    append_fresh_terrain_selector_(std::move(*selectorConfiguration)));
             }
         }
 
@@ -1433,9 +1431,8 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
                                                                       "FGOreSelector")));
                 if (!foregroundSelector)
                     return std::unexpected(std::move(foregroundSelector.error()));
-                auto fgSelector = std::move((*foregroundSelector));
                 region.foregroundOreSelectorIndexes.push_back(
-                    register_terrain_selector_(fgSelector));
+                    append_fresh_terrain_selector_(std::move(*foregroundSelector)));
             }
 
             if (regionParams.bgOreSelector) {
@@ -1449,9 +1446,8 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
                                                                       "BGOreSelector")));
                 if (!backgroundSelector)
                     return std::unexpected(std::move(backgroundSelector.error()));
-                auto bgSelector = std::move((*backgroundSelector));
                 region.backgroundOreSelectorIndexes.push_back(
-                    register_terrain_selector_(bgSelector));
+                    append_fresh_terrain_selector_(std::move(*backgroundSelector)));
             }
         }
 
