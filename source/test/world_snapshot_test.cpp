@@ -133,6 +133,7 @@ import star.entity_factory;
 import star.player;
 import star.test_universe;
 import star.universe_client;
+import star.universe_settings;
 import star.world_client;
 
 #include "gtest/gtest.h"
@@ -1433,6 +1434,92 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
         ASSERT_TRUE(fromFile) << fromFile.error().what();
         EXPECT_EQ((*fromFile)->get_property("stopSaveRegression", Json()), Json(42));
         EXPECT_TRUE((*fromFile)->close());
+    });
+
+const GameTestRegistration FACTORY_ISOLATES_FLAGS_USING_UNIVERSE_CATALOG(
+    "WorldSnapshot", "FactoryIsolatesFlagsUsingUniverseCatalog", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto flagsPath = File::relative_to(overlay, "universeflags.config");
+        ASSERT_TRUE(File::write_file(
+            String(R"({"factoryFlag":{"actions":[{"type":"placeDungeon",)"
+                   R"("dungeonId":"factoryDungeon","targetInstance":"factoryInstance",)"
+                   R"("targetPosition":[4,8]}]}})"),
+            flagsPath));
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto createdRoot = Root::create(std::move(settings));
+        ASSERT_TRUE(createdRoot) << createdRoot.error().what();
+        auto& root = **createdRoot;
+        auto live = UniverseSettings::create(root);
+        ASSERT_TRUE(live) << live.error().what();
+        ASSERT_TRUE((*live)->set_flag("factoryFlag"));
+        ASSERT_EQ((*live)->pull_pending_flag_actions().size(), 1u);
+
+        // Reloading Root does not change the catalog already bound to the universe.
+        ASSERT_TRUE(File::write_file(String("[]"), flagsPath));
+        ASSERT_TRUE(root.reload());
+        auto standaloneStorage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(standaloneStorage) << standaloneStorage.error().what();
+        auto standalone = WorldServer::create(root, Vec2U(128, 128), *standaloneStorage);
+        ASSERT_FALSE(standalone);
+        EXPECT_TRUE(standalone.error().what().contains("/universeflags.config"));
+
+        auto storage = File::temporary_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto path = (*storage)->file_name();
+        auto removeStorage = make_scope_exit([&] {
+            EXPECT_TRUE((*storage)->close());
+            EXPECT_TRUE(File::remove(path));
+        });
+        auto catalog = std::cref(**live);
+        auto world = WorldServer::create(root, Vec2U(128, 128), *storage, catalog);
+        ASSERT_TRUE(world) << world.error().what();
+        auto verifyIsolated = [&](WorldServer& server) {
+            auto isolated = server.universe_settings();
+            ASSERT_TRUE(isolated);
+            EXPECT_NE(isolated->uuid(), (*live)->uuid());
+            EXPECT_TRUE(isolated->flags().empty());
+            EXPECT_TRUE(isolated->pull_pending_flag_actions().empty());
+            ASSERT_TRUE(isolated->set_flag("factoryFlag"));
+            auto actions = isolated->pull_pending_flag_actions();
+            ASSERT_EQ(actions.size(), 1u);
+            EXPECT_EQ(actions.front().dungeonId, "factoryDungeon");
+            EXPECT_EQ(actions.front().targetInstance, "factoryInstance");
+            EXPECT_EQ(actions.front().targetPosition, Vec2I(4, 8));
+            EXPECT_TRUE((*live)->pull_pending_flag_actions().empty());
+        };
+        ASSERT_NO_FATAL_FAILURE(verifyIsolated(**world));
+        auto initialUuid = (*world)->universe_settings()->uuid();
+        auto chunks = (*world)->read_chunks();
+        ASSERT_TRUE(chunks) << chunks.error().what();
+        ASSERT_TRUE((*world)->close());
+
+        auto fromChunks = WorldServer::create(root, *chunks, catalog);
+        ASSERT_TRUE(fromChunks) << fromChunks.error().what();
+        ASSERT_NO_FATAL_FAILURE(verifyIsolated(**fromChunks));
+        EXPECT_NE((*fromChunks)->universe_settings()->uuid(), initialUuid);
+        ASSERT_TRUE((*fromChunks)->close());
+
+        auto reopened = File::open(path, IOMode::ReadWrite);
+        ASSERT_TRUE(reopened) << reopened.error().what();
+        auto fromFile = WorldServer::create(root, *reopened, catalog);
+        ASSERT_TRUE(fromFile) << fromFile.error().what();
+        ASSERT_NO_FATAL_FAILURE(verifyIsolated(**fromFile));
+        EXPECT_NE((*fromFile)->universe_settings()->uuid(), initialUuid);
+        (*fromFile)->set_universe_settings(*live);
+        EXPECT_EQ((*fromFile)->universe_settings(), *live);
+        EXPECT_TRUE((*fromFile)->universe_settings()->has_flag("factoryFlag"));
+        ASSERT_TRUE((*fromFile)->close());
     });
 
 const GameTestRegistration DELAYED_EXPLOSION_OUTLIVES_PROJECTILE(

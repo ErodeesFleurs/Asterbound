@@ -1673,8 +1673,7 @@ entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F co
                                                       [serverWorld](String const& flagName) {
                                                           return serverWorld->get()
                                                               .universe_settings()
-                                                              ->flags()
-                                                              .contains(flagName);
+                                                              ->has_flag(flagName);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));

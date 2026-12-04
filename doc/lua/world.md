@@ -939,7 +939,9 @@ Returns the current warp phase of a ship world.
 
 #### `void` world.setUniverseFlag(`String` flagName)
 
-Sets the specified universe flag on the current universe.
+Sets the flag on the current universe. Setting an already active flag does not
+queue its actions again. Resetting universe flags does not undo placed dungeons
+or cancel actions already queued for delivery.
 
 ---
 

@@ -2,6 +2,7 @@
 #include "gtest/gtest-spi.h"
 
 import std;
+import star.algorithm;
 import star.byte_array;
 import star.casting;
 import star.client_context;
@@ -16,6 +17,9 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.map;
+import star.logging;
+import star.lua;
+import star.lua_root;
 import star.net_compatibility;
 import star.net_packet_socket;
 import star.net_packets;
@@ -34,6 +38,7 @@ import star.universe_settings;
 import star.uuid;
 import star.vector;
 import star.warping;
+import star.world_lua_bindings;
 import star.world_server;
 import star.world_server_thread;
 import star.world_storage;
@@ -637,6 +642,198 @@ const GameTestRegistration WORLD_MEMBERSHIP(
         EXPECT_FALSE((*settings)->flags().contains("departed"));
         (*server)->clear_player_world();
         EXPECT_TRUE((*worker)->close());
+    });
+
+std::expected<std::unique_ptr<Root>, StarException>
+make_flag_root(GameTest const& fixture, String const& directory) {
+    auto overlay = File::relative_to(directory, "assets");
+    if (auto created = File::create_directory(overlay); !created)
+        return std::unexpected(std::move(created.error()));
+    auto written = File::write_file(String(R"([
+        {"op":"add","path":"/transportFlagBranch","value":{"actions":[
+            {"type":"placeDungeon","dungeonId":"transportFirst",
+             "targetInstance":"transportTarget","targetPosition":[3,5]},
+            {"type":"placeDungeon","dungeonId":"transportOther",
+             "targetInstance":"transportOtherTarget","targetPosition":[7,11]},
+            {"type":"placeDungeon","dungeonId":"transportLast",
+             "targetInstance":"transportTarget","targetPosition":[13,17]}
+        ]}},
+        {"op":"add","path":"/transportFlagInactive","value":{"actions":[
+            {"type":"placeDungeon","dungeonId":"transportInactive",
+             "targetInstance":"transportTarget","targetPosition":[19,23]}
+        ]}}
+    ])"),
+                                    File::relative_to(overlay, "universeflags.config.patch"));
+    if (!written)
+        return std::unexpected(std::move(written.error()));
+
+    auto settings = fixture.root_settings();
+    settings.assetSources.push_back(std::move(overlay));
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile.reset();
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    return Root::create(std::move(settings));
+}
+
+const PlaceDungeonFlagAction FIRST_FLAG_ACTION{"transportFirst", "transportTarget", {3, 5}};
+const PlaceDungeonFlagAction OTHER_FLAG_ACTION{"transportOther", "transportOtherTarget", {7, 11}};
+const PlaceDungeonFlagAction LAST_FLAG_ACTION{"transportLast", "transportTarget", {13, 17}};
+
+void expect_flag_actions(List<PlaceDungeonFlagAction> const& actions,
+                         std::initializer_list<PlaceDungeonFlagAction> expected) {
+    ASSERT_EQ(actions.size(), expected.size());
+    for (std::size_t i = 0; auto const& action : expected) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(actions[i].dungeonId, action.dungeonId);
+        EXPECT_EQ(actions[i].targetInstance, action.targetInstance);
+        EXPECT_EQ(actions[i].targetPosition, action.targetPosition);
+        ++i;
+    }
+}
+
+const GameTestRegistration LUA_FLAG_REPLAY(
+    "ContextTransport", "LuaFlagSnapshotsAndActionReplay", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_flag_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto settings = UniverseSettings::create(**root);
+        ASSERT_TRUE(settings) << settings.error().what();
+        auto storage = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*world)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        (*world)->set_universe_settings(*settings);
+        auto lua = LuaRoot::create(**root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto callbacks = lua_bindings::make_world_callbacks(**root, **world);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(context->set_callbacks("world", *callbacks));
+
+        auto activated = context->eval<void>(R"LUA(
+            local before = world.universeFlags()
+            assert(next(before) == nil and world.universeFlagSet("transportFlagBranch") == false)
+            world.setUniverseFlag("transportFlagBranch")
+            world.setUniverseFlag("transportFlagBranch")
+            world.setUniverseFlag("transportFlagUnconfigured")
+
+            assert(next(before) == nil)
+            flagSnapshot = world.universeFlags()
+            local listed = {}
+            for _, flag in ipairs(flagSnapshot) do listed[flag] = true end
+            assert(#flagSnapshot == 2 and listed.transportFlagBranch and listed.transportFlagUnconfigured)
+            assert(world.universeFlagSet("transportFlagBranch") == true)
+            assert(world.universeFlagSet("transportFlagUnconfigured") == true)
+            assert(world.universeFlagSet("transportFlagInactive") == false)
+        )LUA");
+        ASSERT_TRUE(activated) << activated.error().what();
+
+        expect_flag_actions((*settings)->current_flag_actions_for_instance_world("transportTarget"),
+                            {FIRST_FLAG_ACTION, LAST_FLAG_ACTION});
+        expect_flag_actions(
+            (*settings)->current_flag_actions_for_instance_world("transportOtherTarget"),
+            {OTHER_FLAG_ACTION});
+        EXPECT_TRUE((*settings)->current_flag_actions_for_instance_world("missingTarget").empty());
+
+        (*settings)->reset_flags();
+        auto reset = context->eval<void>(R"LUA(
+            assert(next(world.universeFlags()) == nil and #flagSnapshot == 2)
+            assert(world.universeFlagSet("transportFlagBranch") == false)
+            assert(world.universeFlagSet("transportFlagUnconfigured") == false)
+        )LUA");
+        ASSERT_TRUE(reset) << reset.error().what();
+        EXPECT_TRUE((*settings)->current_flag_actions_for_instance_world("transportTarget").empty());
+        EXPECT_TRUE(
+            (*settings)->current_flag_actions_for_instance_world("transportOtherTarget").empty());
+        expect_flag_actions((*settings)->pull_pending_flag_actions(),
+                            {FIRST_FLAG_ACTION, OTHER_FLAG_ACTION, LAST_FLAG_ACTION});
+        EXPECT_TRUE((*settings)->pull_pending_flag_actions().empty());
+    });
+
+const GameTestRegistration FLAG_LOG_REENTRY(
+    "ContextTransport", "FlagLogFailureKeepsCommittedActionsAndAllowsReentry", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_flag_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto settings = UniverseSettings::create(**root);
+        ASSERT_TRUE(settings) << settings.error().what();
+
+        class FailingFlagSink final : public LogSink {
+        public:
+            explicit FailingFlagSink(std::function<void()> entered) : entered_(std::move(entered)) {
+                set_level(LogLevel::Info);
+            }
+
+            std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+                if (level != LogLevel::Info || message != "Universe flag set: transportFlagBranch")
+                    return {};
+                if (++calls == 1)
+                    entered_();
+                return std::unexpected(StarException("injected flag log failure"));
+            }
+
+            unsigned calls = 0;
+
+        private:
+            std::function<void()> entered_;
+        };
+        struct Observation {
+            StringSet flags;
+            bool contains;
+            List<PlaceDungeonFlagAction> pending;
+        };
+
+        std::promise<void> entered;
+        auto duringLog = entered.get_future();
+        auto reader = std::async(std::launch::async, [&]() -> std::optional<Observation> {
+            if (duringLog.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+                return {};
+            return Observation{(*settings)->flags(), (*settings)->has_flag("transportFlagBranch"),
+                               (*settings)->pull_pending_flag_actions()};
+        });
+        bool completedDuringLog = false;
+        bool reentered = false;
+        auto sink = std::make_shared<FailingFlagSink>([&] {
+            entered.set_value();
+            // First prove another thread can acquire the state lock. If that
+            // regresses, release the sink on timeout rather than deadlocking
+            // the test by attempting same-thread reentry.
+            completedDuringLog =
+                reader.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+            if (completedDuringLog)
+                reentered = (*settings)->has_flag("transportFlagBranch") &&
+                            (*settings)->set_flag("transportFlagBranch").has_value();
+        });
+        (*root)->logger().add_sink(sink);
+        auto removeSink = make_scope_exit([&] { (*root)->logger().remove_sink(sink); });
+
+        auto failed = (*settings)->set_flag("transportFlagBranch");
+        auto observed = reader.get();
+        EXPECT_TRUE(completedDuringLog);
+        EXPECT_TRUE(reentered);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("injected flag log failure"));
+        ASSERT_TRUE(observed);
+        EXPECT_EQ(observed->flags, (StringSet{"transportFlagBranch"}));
+        EXPECT_TRUE(observed->contains);
+        expect_flag_actions(observed->pending,
+                            {FIRST_FLAG_ACTION, OTHER_FLAG_ACTION, LAST_FLAG_ACTION});
+
+        EXPECT_TRUE((*settings)->has_flag("transportFlagBranch"));
+        EXPECT_TRUE((*settings)->set_flag("transportFlagBranch"));
+        EXPECT_EQ(sink->calls, 1u);
+        EXPECT_TRUE((*settings)->pull_pending_flag_actions().empty());
     });
 
 const GameTestRegistration HANDLER_LOCK_ORDER(

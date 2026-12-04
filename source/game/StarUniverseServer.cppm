@@ -567,7 +567,9 @@ private:
     HashMap<ConnectionId, CelestialCoordinate> pendingArrivals_;
     HashMap<ConnectionId, String> pendingDisconnections_;
     HashMap<ConnectionId, List<WorkerPoolPromise<CelestialResponse>>> pendingCelestialRequests_;
-    List<std::pair<WorldId, UniverseFlagAction>> pendingFlagActions_;
+    // Admitted actions form a prefix; never discard an unexamined suffix on lookup failure.
+    List<PlaceDungeonFlagAction> pendingFlagActions_;
+    std::size_t admittedFlagActions_ = 0;
     struct PendingChat {
         std::weak_ptr<ServerClientContext> origin;
         String message;

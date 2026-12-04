@@ -27,10 +27,10 @@ import star.root;
 
 import star.universe_settings;
 
-import star.algorithm;
 namespace Star {
 
-std::expected<UniverseFlagAction, StarException> parse_universe_flag_action(Json const& json) {
+namespace {
+std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json const& json) {
     auto actionType = json.get_string("type");
     if (!actionType)
         return std::unexpected(std::move(actionType.error()));
@@ -52,20 +52,49 @@ std::expected<UniverseFlagAction, StarException> parse_universe_flag_action(Json
     return PlaceDungeonFlagAction{std::move(*dungeon), std::move(*instance), *position};
 }
 
-UniverseSettings::UniverseSettings(Root& root) : root_(root), uuid_(root.random()) {}
+constexpr char FLAG_CATALOG_PATH[] = "/universeflags.config";
+
+std::expected<StringMap<List<PlaceDungeonFlagAction>>, StarException>
+load_flag_actions(Assets const& assets) {
+    auto config = assets.json(FLAG_CATALOG_PATH);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto entries = config->object_ref();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    StringMap<List<PlaceDungeonFlagAction>> catalog;
+    for (auto const& [flag, entry] : entries->get()) {
+        auto data = entry.get("actions");
+        if (!data)
+            return std::unexpected(std::move(data.error()));
+        auto array = data->array_ref();
+        if (!array)
+            return std::unexpected(std::move(array.error()));
+        auto& actions = catalog[flag];
+        actions.reserve(array->get().size());
+        for (auto const& actionConfig : array->get()) {
+            auto action = parse_flag_action(actionConfig);
+            if (!action)
+                return std::unexpected(std::move(action.error()).with_context(
+                    Star::format("Parsing action for universe flag '{}'", flag)));
+            actions.push_back(std::move(*action));
+        }
+    }
+    return catalog;
+}
+}  // namespace
+
+UniverseSettings::UniverseSettings(ConstructionKey, Root& root, Stored stored,
+                                   std::shared_ptr<ActionCatalog const> catalog)
+    : root_(root), uuid_(std::move(stored.uuid)), flags_(std::move(stored.flags)),
+      catalog_(std::move(catalog)) {}
 
 std::expected<std::shared_ptr<UniverseSettings>, StarException>
 UniverseSettings::create(Root& root) {
-    auto settings = std::shared_ptr<UniverseSettings>(new UniverseSettings(root));
-    auto loaded = settings->load_flag_actions_();
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
-    return settings;
+    return create(root, Stored{Uuid(root.random()), {}});
 }
 
-std::expected<std::shared_ptr<UniverseSettings>, StarException>
-UniverseSettings::create(Root& root, Json const& json) {
-    auto settings = std::shared_ptr<UniverseSettings>(new UniverseSettings(root));
+std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(Json const& json) {
     auto uuidText = json.get_string("uuid");
     if (!uuidText)
         return std::unexpected(std::move(uuidText.error()));
@@ -78,12 +107,27 @@ UniverseSettings::create(Root& root, Json const& json) {
     auto flags = json_to_string_set(*flagData);
     if (!flags)
         return std::unexpected(std::move(flags.error()));
-    settings->uuid_ = std::move(*uuid);
-    settings->flags_ = std::move(*flags);
-    auto loaded = settings->load_flag_actions_();
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
-    return settings;
+    return Stored{std::move(*uuid), std::move(*flags)};
+}
+
+std::expected<std::shared_ptr<UniverseSettings>, StarException>
+UniverseSettings::create(Root& root, Stored stored) {
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto catalog = load_flag_actions(**assets);
+    if (!catalog)
+        return std::unexpected((*assets)->with_asset_context(std::move(catalog.error()),
+                                                             FLAG_CATALOG_PATH,
+                                                             "Loading universe flag actions"));
+    return std::make_shared<UniverseSettings>(
+        ConstructionKey{}, root, std::move(stored),
+        std::make_shared<ActionCatalog const>(std::move(*catalog)));
+}
+
+std::shared_ptr<UniverseSettings> UniverseSettings::create_isolated() const {
+    return std::make_shared<UniverseSettings>(ConstructionKey{}, root_,
+                                              Stored{Uuid(root_.random()), {}}, catalog_);
 }
 
 Json UniverseSettings::to_json() const {
@@ -102,85 +146,53 @@ StringSet UniverseSettings::flags() const {
     return flags_;
 }
 
-std::expected<void, StarException> UniverseSettings::set_flag(String const& flag) {
+bool UniverseSettings::has_flag(String const& flag) const {
     std::lock_guard locker(lock_);
+    return flags_.contains(flag);
+}
 
-    if (flags_.add(flag)) {
-        auto logged = root_.logger().info("Universe flags set to {}", flags_);
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
-        if (auto flagActions = flagActions_.maybe(flag)) {
-            pendingFlagActions_.append_range(*flagActions);
-        } else {
-            auto logged = root_.logger().info("No actions configured for universe flag {}", flag);
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+std::expected<void, StarException> UniverseSettings::set_flag(String const& flag) {
+    bool configured = false;
+    {
+        std::lock_guard locker(lock_);
+        if (!flags_.add(flag))
+            return {};
+        if (auto actions = catalog_->find_ref(flag)) {
+            pendingFlagActions_.append_range(actions->get());
+            configured = true;
         }
     }
+    // Log sinks can fail or re-enter. Both the flag and its actions are already visible.
+    if (auto logged = root_.logger().info("Universe flag set: {}", flag); !logged)
+        return logged;
+    if (!configured)
+        return root_.logger().info("No actions configured for universe flag {}", flag);
     return {};
 }
 
-std::optional<List<UniverseFlagAction>> UniverseSettings::pull_pending_flag_actions() {
-    if (!pendingFlagActions_.empty())
-        return std::exchange(pendingFlagActions_, {});
-    return {};
+List<PlaceDungeonFlagAction> UniverseSettings::pull_pending_flag_actions() {
+    std::lock_guard locker(lock_);
+    return std::exchange(pendingFlagActions_, {});
 }
 
-List<UniverseFlagAction> UniverseSettings::current_flag_actions() const {
-    List<UniverseFlagAction> res;
-    for (String const& flag : flags_) {
-        if (auto flagActions = flagActions_.maybe(flag))
-            res.append_range(*flagActions);
-    }
-    return res;
-}
-
-List<UniverseFlagAction>
+List<PlaceDungeonFlagAction>
 UniverseSettings::current_flag_actions_for_instance_world(String const& instanceName) const {
-    List<UniverseFlagAction> res;
+    std::lock_guard locker(lock_);
+    List<PlaceDungeonFlagAction> res;
     for (String const& flag : flags_) {
-        for (auto flagAction : flagActions_.maybe(flag).value_or(List<UniverseFlagAction>{})) {
-            if (std::holds_alternative<PlaceDungeonFlagAction>(flagAction) &&
-                std::get<PlaceDungeonFlagAction>(flagAction).targetInstance == instanceName)
-                res.push_back(flagAction);
+        if (auto actions = catalog_->find_ref(flag)) {
+            for (auto const& action : actions->get()) {
+                if (action.targetInstance == instanceName)
+                    res.push_back(action);
+            }
         }
     }
     return res;
 }
 
 void UniverseSettings::reset_flags() {
+    std::lock_guard locker(lock_);
     flags_.clear();
-}
-
-std::expected<void, StarException> UniverseSettings::load_flag_actions_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/universeflags.config");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto entries = config->iterate_object();
-    if (!entries)
-        return std::unexpected(std::move(entries.error()));
-    StringMap<List<UniverseFlagAction>> actionsByFlag;
-    for (auto const& entry : *entries) {
-        auto actionsData = entry.second.get("actions");
-        if (!actionsData)
-            return std::unexpected(std::move(actionsData.error()));
-        auto actionArray = actionsData->iterate_array();
-        if (!actionArray)
-            return std::unexpected(std::move(actionArray.error()));
-        List<UniverseFlagAction> actions;
-        for (auto const& actionConfig : *actionArray) {
-            auto action = parse_universe_flag_action(actionConfig);
-            if (!action)
-                return std::unexpected(std::move(action.error()));
-            actions.push_back(std::move(*action));
-        }
-        actionsByFlag[entry.first] = std::move(actions);
-    }
-    flagActions_ = std::move(actionsByFlag);
-    return {};
 }
 
 }  // namespace Star

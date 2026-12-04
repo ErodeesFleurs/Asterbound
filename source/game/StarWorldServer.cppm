@@ -152,20 +152,32 @@ public:
     using ScriptComponent = LuaEntityScript;
     using WorldPropertyListener = std::function<std::expected<void, StarException>(Json const&)>;
 
+    // For all factories, a catalog source borrows this Root's live universe
+    // snapshot. Without one, construction reads this Root's current assets.
+    // Both paths start with fresh flag state; attaching live settings is separate.
+    //
     // Create a new world with the given template, writing new storage file.
     // Failure discards uncommitted storage; only fully initialized worlds escape.
     [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException>
     create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate,
-           std::shared_ptr<IODevice> storage);
+           std::shared_ptr<IODevice> storage,
+           std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource =
+               std::nullopt);
     // Creates the default world template for the given size.
     [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException>
-    create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage);
+    create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage,
+           std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource =
+               std::nullopt);
     // Load an existing world from the given storage files
     [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException>
-    create(Root& root, std::shared_ptr<IODevice> const& storage);
+    create(Root& root, std::shared_ptr<IODevice> const& storage,
+           std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource =
+               std::nullopt);
     // Load an existing world from the given in-memory chunks
     [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException>
-    create(Root& root, WorldChunks const& chunks);
+    create(Root& root, WorldChunks const& chunks,
+           std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource =
+               std::nullopt);
     ~WorldServer() override;
     // Final save and teardown; idempotent, including after a reported failure.
     [[nodiscard]] std::expected<void, StarException> close();
@@ -578,6 +590,8 @@ private:
         std::function<std::expected<std::reference_wrapper<ServerTile const>, StarException>(
             Vec2I)>;
 
+    [[nodiscard]] std::expected<void, StarException> init_universe_settings_(
+        std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource);
     [[nodiscard]] std::expected<void, StarException> init_(bool firstTime);
 
     // Parse each field on first actual use, retaining the configured interval as

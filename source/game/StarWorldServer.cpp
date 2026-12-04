@@ -214,9 +214,23 @@ extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
 
 WorldServer::WorldServer(Root& root) : World(root) {}
 
+std::expected<void, StarException> WorldServer::init_universe_settings_(
+    std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
+    if (catalogSource) {
+        universeSettings_ = catalogSource->get().create_isolated();
+    } else {
+        auto settings = UniverseSettings::create(root());
+        if (!settings)
+            return std::unexpected(std::move(settings.error()));
+        universeSettings_ = std::move(*settings);
+    }
+    return {};
+}
+
 std::expected<std::shared_ptr<WorldServer>, StarException>
 WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate,
-                    std::shared_ptr<IODevice> storage) {
+                    std::shared_ptr<IODevice> storage,
+                    std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -229,10 +243,8 @@ WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTempl
         return std::unexpected(std::move(worldStorage.error()));
     world->worldStorage_ = std::move(*worldStorage);
     world->adjustPlayerStart_ = true;
-    auto settings = UniverseSettings::create(root);
-    if (!settings)
+    if (auto settings = world->init_universe_settings_(catalogSource); !settings)
         return std::unexpected(std::move(settings.error()));
-    world->universeSettings_ = std::move(*settings);
     world->worldId_ = worldTemplate->world_name();
     world->expiryTimer_ = GameTimer(0.0f);
     if (auto result = world->init_(true); !result)
@@ -244,15 +256,17 @@ WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTempl
 }
 
 std::expected<std::shared_ptr<WorldServer>, StarException>
-WorldServer::create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage) {
+WorldServer::create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage,
+                    std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
     auto worldTemplate = WorldTemplate::create(root, size);
     if (!worldTemplate)
         return std::unexpected(std::move(worldTemplate.error()));
-    return create(root, *worldTemplate, std::move(storage));
+    return create(root, *worldTemplate, std::move(storage), catalogSource);
 }
 
 std::expected<std::shared_ptr<WorldServer>, StarException>
-WorldServer::create(Root& root, std::shared_ptr<IODevice> const& storage) {
+WorldServer::create(Root& root, std::shared_ptr<IODevice> const& storage,
+                    std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -263,10 +277,8 @@ WorldServer::create(Root& root, std::shared_ptr<IODevice> const& storage) {
     if (!worldStorage)
         return std::unexpected(std::move(worldStorage.error()));
     world->worldStorage_ = std::move(*worldStorage);
-    auto settings = UniverseSettings::create(root);
-    if (!settings)
+    if (auto settings = world->init_universe_settings_(catalogSource); !settings)
         return std::unexpected(std::move(settings.error()));
-    world->universeSettings_ = std::move(*settings);
     world->worldId_ = "Nowhere";
     if (auto result = world->read_metadata_(); !result)
         return std::unexpected(std::move(result.error()));
@@ -277,7 +289,8 @@ WorldServer::create(Root& root, std::shared_ptr<IODevice> const& storage) {
 }
 
 std::expected<std::shared_ptr<WorldServer>, StarException>
-WorldServer::create(Root& root, WorldChunks const& chunks) {
+WorldServer::create(Root& root, WorldChunks const& chunks,
+                    std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -288,10 +301,8 @@ WorldServer::create(Root& root, WorldChunks const& chunks) {
     if (!worldStorage)
         return std::unexpected(std::move(worldStorage.error()));
     world->worldStorage_ = std::move(*worldStorage);
-    auto settings = UniverseSettings::create(root);
-    if (!settings)
+    if (auto settings = world->init_universe_settings_(catalogSource); !settings)
         return std::unexpected(std::move(settings.error()));
-    world->universeSettings_ = std::move(*settings);
     world->worldId_ = "Nowhere";
     if (auto result = world->read_metadata_(); !result)
         return std::unexpected(std::move(result.error()));

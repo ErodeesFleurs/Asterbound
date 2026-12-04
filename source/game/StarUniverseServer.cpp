@@ -1415,53 +1415,69 @@ std::expected<void, StarException> UniverseServer::process_universe_flags_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
     std::shared_lock clientsLocker(clientsLock_);
-    if (auto actions = universeSettings_->pull_pending_flag_actions()) {
-        for (auto const& action : *actions) {
-            if (std::holds_alternative<PlaceDungeonFlagAction>(action)) {
-                auto const& dungeon = std::get<PlaceDungeonFlagAction>(action);
-                auto active = instance_world_stored_or_active_(dungeon.targetInstance);
-                if (!active)
-                    return std::unexpected(std::move(active.error()));
-                if (*active)
-                    pendingFlagActions_.push_back(
-                        {InstanceWorldId(dungeon.targetInstance), action});
-            }
+    auto& actions = pendingFlagActions_;
+    if (auto incoming = universeSettings_->pull_pending_flag_actions(); !incoming.empty()) {
+        if (actions.empty())
+            actions = std::move(incoming);
+        else
+            actions.append_range(std::move(incoming));
+    }
+
+    // Keep admission separate from delivery. A failed lookup leaves that action
+    // and all unexamined actions ahead of any arrivals on the next pass.
+    auto const recheckCount = admittedFlagActions_;
+    for (auto i = recheckCount; i < actions.size(); ++i) {
+        auto active = instance_world_stored_or_active_(InstanceWorldId(actions[i].targetInstance));
+        if (!active) {
+            actions.erase_at(admittedFlagActions_, i);
+            return std::unexpected(std::move(active.error()));
+        }
+        if (*active) {
+            if (i != admittedFlagActions_)
+                actions[admittedFlagActions_] = std::move(actions[i]);
+            ++admittedFlagActions_;
         }
     }
-    for (auto it = pendingFlagActions_.begin(); it != pendingFlagActions_.end();) {
-        bool active = false;
-        if (std::holds_alternative<InstanceWorldId>(it->first)) {
-            auto result = instance_world_stored_or_active_(std::get<InstanceWorldId>(it->first));
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-            active = *result;
+    actions.erase_at(admittedFlagActions_, actions.size());
+
+    std::size_t kept = 0;
+    std::size_t next = 0;
+    auto retireCompleted = make_scope_exit([&] {
+        actions.erase_at(kept, next);
+        admittedFlagActions_ = actions.size();
+    });
+    for (; next < actions.size(); ++next) {
+        auto& action = actions[next];
+        WorldId const id(std::in_place_type<InstanceWorldId>, action.targetInstance);
+        if (next < recheckCount) {
+            auto active = instance_world_stored_or_active_(std::get<InstanceWorldId>(id));
+            if (!active)
+                return std::unexpected(std::move(active.error()));
+            if (!*active)
+                continue;
         }
-        if (!active) {
-            it = pendingFlagActions_.erase(it);
-            continue;
-        }
-        auto created = trigger_world_creation_(it->first);
+
+        auto created = trigger_world_creation_(id);
         if (!created)
             return std::unexpected(std::move(created.error()));
         if (!*created || !**created) {
-            ++it;
+            if (kept != next)
+                actions[kept] = std::move(action);
+            ++kept;
             continue;
         }
-        if (std::holds_alternative<PlaceDungeonFlagAction>(it->second)) {
-            auto const& dungeon = std::get<PlaceDungeonFlagAction>(it->second);
-            locker.unlock();
-            auto placed = (**created)->execute_action(
-                [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
-                    auto result = world.place_dungeon(dungeon.dungeonId, dungeon.targetPosition, 0);
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                    return {};
-                });
-            lock_with_diagnostics(locker);
-            if (!placed)
-                return std::unexpected(std::move(placed.error()));
-        }
-        it = pendingFlagActions_.erase(it);
+
+        locker.unlock();
+        auto placed = (**created)->execute_action(
+            [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+                auto result = world.place_dungeon(action.dungeonId, action.targetPosition, 0);
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                return {};
+            });
+        lock_with_diagnostics(locker);
+        if (!placed)
+            return std::unexpected(std::move(placed.error()));
     }
     return {};
 }
@@ -3175,14 +3191,6 @@ std::expected<void, StarException> UniverseServer::save_settings_() {
 std::expected<void, StarException> UniverseServer::load_settings_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto defaults = [&universe = *this]() -> std::expected<void, StarException> {
-        auto settings = UniverseSettings::create(universe.root_);
-        if (!settings)
-            return std::unexpected(std::move(settings.error()));
-        universe.universeClock_ = std::make_shared<Clock>();
-        universe.universeSettings_ = std::move(*settings);
-        return {};
-    };
     auto database = root_.versioning_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -3190,26 +3198,30 @@ std::expected<void, StarException> UniverseServer::load_settings_() {
     auto exists = File::is_regular_file(file);
     if (!exists)
         return std::unexpected(std::move(exists.error()));
+    struct SavedState {
+        UniverseSettings::Stored settings;
+        double time;
+    };
+    std::optional<SavedState> restored;
     if (*exists) {
-        auto loaded = [&]() -> std::expected<void, StarException> {
+        auto loaded = [&]() -> std::expected<SavedState, StarException> {
             auto versioned = VersionedJson::read_file(file);
             if (!versioned)
                 return std::unexpected(std::move(versioned.error()));
             auto json = (*database)->load_versioned_json(*versioned, "UniverseSettings");
             if (!json)
                 return std::unexpected(std::move(json.error()));
-            auto settings = UniverseSettings::create(root_, *json);
+            auto settings = UniverseSettings::decode(*json);
             if (!settings)
                 return std::unexpected(std::move(settings.error()));
             auto time = json->get_double("time");
             if (!time)
                 return std::unexpected(std::move(time.error()));
-            universeSettings_ = std::move(*settings);
-            universeClock_ = std::make_shared<Clock>();
-            universeClock_->set_time(*time);
-            return {};
+            return SavedState{std::move(*settings), *time};
         }();
-        if (!loaded) {
+        if (loaded) {
+            restored.emplace(std::move(*loaded));
+        } else {
             if (auto logged =
                     root_.logger().error_exception("UniverseServer: Could not load universe "
                                                    "settings file, loading defaults",
@@ -3220,13 +3232,20 @@ std::expected<void, StarException> UniverseServer::load_settings_() {
                                                                time::milliseconds_since_epoch()));
                 !renamed)
                 return std::unexpected(std::move(renamed.error()));
-            if (auto result = defaults(); !result)
-                return std::unexpected(std::move(result.error()));
         }
-    } else if (auto result = defaults(); !result) {
-        return std::unexpected(std::move(result.error()));
     }
-    universeClock_->start();
+
+    // A broken action catalog is an asset error, not a reason to quarantine a saved universe.
+    auto settings = restored ? UniverseSettings::create(root_, std::move(restored->settings))
+                             : UniverseSettings::create(root_);
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
+    auto clock = std::make_shared<Clock>(false);
+    if (restored)
+        clock->set_time(restored->time);
+    clock->start();
+    universeSettings_ = std::move(*settings);
+    universeClock_ = std::move(clock);
     return {};
 }
 
@@ -5080,7 +5099,7 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                             mRoot.logger().info("UniverseServer: Loading client ship world {}", id);
                         !logged)
                         return std::unexpected(std::move(logged.error()));
-                    return WorldServer::create(mRoot, chunks);
+                    return WorldServer::create(mRoot, chunks, std::cref(*mUniverseSettings));
                 }();
                 if (loaded)
                     ship = std::move(*loaded);
@@ -5126,7 +5145,8 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                 auto storage = File::ephemeral_file(mRoot.random());
                 if (!storage)
                     return std::unexpected(std::move(storage.error()));
-                auto created = WorldServer::create(mRoot, size, *storage);
+                auto created =
+                    WorldServer::create(mRoot, size, *storage, std::cref(*mUniverseSettings));
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 ship = std::move(*created);
@@ -5228,7 +5248,7 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
                     auto file = File::open(path, IOMode::ReadWrite);
                     if (!file)
                         return std::unexpected(std::move(file.error()));
-                    return WorldServer::create(mRoot, *file);
+                    return WorldServer::create(mRoot, *file, std::cref(*mUniverseSettings));
                 }();
                 if (loaded)
                     world = std::move(*loaded);
@@ -5259,7 +5279,8 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
                 auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                auto created = WorldServer::create(mRoot, *worldTemplate, *file);
+                auto created = WorldServer::create(mRoot, *worldTemplate, *file,
+                                                   std::cref(*mUniverseSettings));
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 world = std::move(*created);
@@ -5418,7 +5439,7 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                     auto file = File::open(path, IOMode::ReadWrite);
                     if (!file)
                         return std::unexpected(std::move(file.error()));
-                    return WorldServer::create(mRoot, *file);
+                    return WorldServer::create(mRoot, *file, std::cref(*mUniverseSettings));
                 }();
                 if (loaded) {
                     world = std::move(*loaded);
@@ -5450,7 +5471,8 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                 auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                auto created = WorldServer::create(mRoot, *worldTemplate, *file);
+                auto created = WorldServer::create(mRoot, *worldTemplate, *file,
+                                                   std::cref(*mUniverseSettings));
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 world = std::move(*created);
@@ -5486,7 +5508,8 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                                                               *worldName);
                             !logged)
                             return std::unexpected(std::move(logged.error()));
-                        auto loaded = WorldServer::create(mRoot, *file);
+                        auto loaded =
+                            WorldServer::create(mRoot, *file, std::cref(*mUniverseSettings));
                         if (loaded) {
                             world = std::move(*loaded);
                             existed = true;
@@ -5515,7 +5538,8 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
                 auto file = File::open(path, IOMode::ReadWrite);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                auto created = WorldServer::create(mRoot, *worldTemplate, *file);
+                auto created = WorldServer::create(mRoot, *worldTemplate, *file,
+                                                   std::cref(*mUniverseSettings));
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 world = std::move(*created);
@@ -5536,13 +5560,9 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         if (!existed) {
             for (auto const& action :
                  mUniverseSettings->current_flag_actions_for_instance_world(id.instance)) {
-                if (std::holds_alternative<PlaceDungeonFlagAction>(action)) {
-                    auto const& dungeon = std::get<PlaceDungeonFlagAction>(action);
-                    if (auto placed =
-                            world->place_dungeon(dungeon.dungeonId, dungeon.targetPosition, 0);
-                        !placed)
-                        return std::unexpected(std::move(placed.error()));
-                }
+                if (auto placed = world->place_dungeon(action.dungeonId, action.targetPosition, 0);
+                    !placed)
+                    return std::unexpected(std::move(placed.error()));
             }
         }
         if (auto lua = world->init_lua(universe); !lua)
@@ -5590,7 +5610,7 @@ UniverseServer::custom_world_promise_(CustomWorldId const& id,
                 auto file = File::open(path, IOMode::ReadWrite);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                auto loaded = WorldServer::create(mRoot, *file);
+                auto loaded = WorldServer::create(mRoot, *file, std::cref(*mUniverseSettings));
                 if (!loaded)
                     return std::unexpected(std::move(loaded.error()));
                 world = std::move(*loaded);
@@ -5602,7 +5622,8 @@ UniverseServer::custom_world_promise_(CustomWorldId const& id,
                 auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                auto created = WorldServer::create(mRoot, *worldTemplate, *file);
+                auto created = WorldServer::create(mRoot, *worldTemplate, *file,
+                                                   std::cref(*mUniverseSettings));
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 world = std::move(*created);
@@ -5662,7 +5683,7 @@ UniverseServer::client_custom_world_promise_(
                                       id.name, id.uuid.hex());
                         !logged)
                         return std::unexpected(std::move(logged.error()));
-                    auto loaded = WorldServer::create(root, *snapshot);
+                    auto loaded = WorldServer::create(root, *snapshot, std::cref(*settings));
                     if (!loaded)
                         return std::unexpected(std::move(loaded.error()));
                     world = std::move(*loaded);
@@ -5676,7 +5697,8 @@ UniverseServer::client_custom_world_promise_(
                     auto file = File::ephemeral_file(root.random());
                     if (!file)
                         return std::unexpected(std::move(file.error()));
-                    auto created = WorldServer::create(root, *worldTemplate, *file);
+                    auto created =
+                        WorldServer::create(root, *worldTemplate, *file, std::cref(*settings));
                     if (!created)
                         return std::unexpected(std::move(created.error()));
                     world = std::move(*created);

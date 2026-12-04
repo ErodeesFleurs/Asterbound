@@ -17,7 +17,9 @@ import star.game_types;
 import star.game_test;
 import star.json;
 import star.list;
+import star.logging;
 import star.map;
+import star.material_database;
 import star.net_packet_socket;
 import star.net_packets;
 import star.player_universe_map;
@@ -33,10 +35,12 @@ import star.system_world_server_thread;
 import star.time;
 import star.universe_server;
 import star.universe_connection;
+import star.universe_settings;
 import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.warping;
+import star.world_server;
 import star.world_server_thread;
 
 #include "gtest/gtest.h"
@@ -67,6 +71,14 @@ struct UniverseServerTempWorldTestAccess {
 
     static auto sweep(UniverseServer& server) {
         return server.shutdown_inactive_worlds_();
+    }
+
+    static auto process_flags(UniverseServer& server) {
+        return server.process_universe_flags_();
+    }
+    static bool has_world_request(UniverseServer& server, InstanceWorldId const& id) {
+        std::lock_guard lock(server.mainLock_);
+        return server.worlds_.contains(id);
     }
 
     static std::expected<VersionedJson, StarException>
@@ -311,6 +323,175 @@ const GameTestRegistration TEMP_WORLD_EXPIRY_FAILURE(
         ASSERT_TRUE(published) << published.error().what();
         Json const remaining = JsonObject{{*blockedKey, expiry}, {*lastKey, expiry}};
         EXPECT_EQ(published->content, remaining);
+    });
+
+const GameTestRegistration FLAG_ACTION_DELIVERY(
+    "UniverseServerFlags", "RetriesLookupAndPlacementWithoutReorderingOrReplaying",
+    [](GameTest& fixture) {
+        using Access = UniverseServerTempWorldTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        auto storage = File::relative_to(*directory, "universe");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::create_directory(storage));
+        auto write = [&](String const& name, String const& content) {
+            return File::write_file(content, File::relative_to(overlay, name));
+        };
+        ASSERT_TRUE(write("dungeon_worlds.config.patch", R"([
+            {"op":"add","path":"/asterboundFlagProbe","value":{
+                "worldSize":[128,128],"gravity":80,"ambientLightLevel":[64,64,64],
+                "dungeonBaseHeight":20,"primaryDungeon":"asterboundFlagProbe"
+            }}
+        ])"));
+        ASSERT_TRUE(write("instance_worlds.config.patch", R"([
+            {"op":"add","path":"/flag-active","value":{
+                "type":"FloatingDungeon","dungeonWorld":"asterboundFlagProbe","persistent":true,
+                "seed":17,"spawningEnabled":false
+            }},
+            {"op":"copy","from":"/flag-active","path":"/flag-fresh"}
+        ])"));
+        ASSERT_TRUE(write("flag-probe.dungeon", R"({
+            "metadata":{"name":"asterboundFlagProbe","species":"generic","anchor":["anchor"]},
+            "parts":[{"name":"anchor","rules":[],"overrideAllowAlways":true,
+                      "def":["tmx","flag-probe.json"]}]
+        })"));
+        ASSERT_TRUE(write("flag-probe.json", R"({
+            "width":1,"height":1,"tilewidth":8,"tileheight":8,
+            "tilesets":[{"source":"/flag-probe-tiles.json","firstgid":1}],
+            "layers":[{"type":"tilelayer","name":"front","width":1,"height":1,"data":[1]}]
+        })"));
+        ASSERT_TRUE(write("flag-probe-tiles.json",
+                          R"({"tilecount":1,"tileproperties":{"0":{"material":"dirt"}}})"));
+        ASSERT_TRUE(write("universeflags.config.patch", R"([
+            {"op":"add","path":"/asterboundFlagFirst","value":{"actions":[
+                {"type":"placeDungeon","dungeonId":"asterboundFlagProbe",
+                 "targetInstance":"flag-active","targetPosition":[20,48]},
+                {"type":"placeDungeon","dungeonId":"asterboundFlagProbe",
+                 "targetInstance":"flag-blocked","targetPosition":[44,48]},
+                {"type":"placeDungeon","dungeonId":"asterboundFlagProbe",
+                 "targetInstance":"flag-active","targetPosition":[44,48]}
+            ]}},
+            {"op":"add","path":"/asterboundFlagLater","value":{"actions":[
+                {"type":"placeDungeon","dungeonId":"asterboundFlagProbe",
+                 "targetInstance":"flag-active","targetPosition":[76,48]},
+                {"type":"placeDungeon","dungeonId":"asterboundFlagProbe",
+                 "targetInstance":"flag-fresh","targetPosition":[100,48]}
+            ]}}
+        ])"));
+        auto const blockedPath = File::relative_to(storage, "unique-flag-blocked.world");
+        auto const freshPath = File::relative_to(storage, "unique-flag-fresh.world");
+        std::error_code linkError;
+        std::filesystem::create_symlink("unique-flag-blocked.world", blockedPath.utf8(), linkError);
+        if (linkError)
+            GTEST_SKIP() << "cannot create the world lookup loop: " << linkError.message();
+        if (File::is_regular_file(blockedPath))
+            GTEST_SKIP() << "the native file lookup does not follow the world lookup loop";
+
+        auto root = temp_index_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, storage, true);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] {
+            auto closed = server.close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        ASSERT_TRUE(server.set_pause(true));
+        auto active = Access::create_world(server, InstanceWorldId{"flag-active"});
+        ASSERT_TRUE(active && *active)
+            << (active ? "fixture instance did not start" : active.error().what());
+        auto materials = (*root)->material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+
+        class PlacementLog final : public LogSink {
+        public:
+            PlacementLog() {
+                set_level(LogLevel::Info);
+                for (auto x : {20, 44, 76, 100})
+                    messages_.push_back(
+                        Star::format("Placing dungeon asterboundFlagProbe at {}", Vec2I{x, 48}));
+            }
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                for (std::size_t i = 0; i < messages_.size(); ++i) {
+                    if (message != messages_[i].utf8())
+                        continue;
+                    attempts.push_back(i);
+                    if (i == 1 && std::exchange(failOnce_, false))
+                        return std::unexpected(StarException("flag dungeon placement interrupted"));
+                    break;
+                }
+                return {};
+            }
+            List<std::size_t> attempts;
+        private:
+            List<String> messages_;
+            bool failOnce_ = true;
+        };
+        auto sink = std::make_shared<PlacementLog>();
+        auto& logger = (*root)->logger();
+        logger.add_sink(sink);
+        auto removeSink = make_scope_exit([&] { logger.remove_sink(sink); });
+
+        auto expectMarker = [&](WorldServerThread& thread, int x, bool painted) {
+            auto checked = thread.execute_action(
+                [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+                    Vec2I const marker{x, 47};  // The one-tile TMX anchor paints one tile below.
+                    auto loaded = world.generate_region(RectI::with_size(marker, {1, 1}));
+                    if (!loaded)
+                        return std::unexpected(std::move(loaded.error()));
+                    EXPECT_EQ(world.material(marker, TileLayer::Foreground) == *dirt, painted);
+                    return {};
+                });
+            ASSERT_TRUE(checked) << checked.error().what();
+        };
+        auto settings = server.universe_settings();
+        ASSERT_TRUE(settings->set_flag("asterboundFlagFirst"));
+        auto lookupFailure = Access::process_flags(server);
+        ASSERT_FALSE(lookupFailure);
+        EXPECT_TRUE(lookupFailure.error().what().contains("unique-flag-blocked.world"));
+        EXPECT_TRUE(sink->attempts.empty());
+
+        // Retrying admission must reach the old suffix before this newer flag.
+        ASSERT_TRUE(settings->set_flag("asterboundFlagLater"));
+        ASSERT_TRUE(File::remove(blockedPath));
+        auto placementFailure = Access::process_flags(server);
+        ASSERT_FALSE(placementFailure);
+        EXPECT_TRUE(placementFailure.error().what().contains("flag dungeon placement interrupted"));
+        EXPECT_EQ(sink->attempts, (List<std::size_t>{0, 1}));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**active, 20, true));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**active, 44, false));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**active, 76, false));
+
+        auto retried = Access::process_flags(server);
+        ASSERT_TRUE(retried) << retried.error().what();
+        EXPECT_EQ(sink->attempts, (List<std::size_t>{0, 1, 1, 2}));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**active, 44, true));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**active, 76, true));
+        EXPECT_EQ(File::is_regular_file(freshPath), false);
+
+        // An absent target was not queued for eager creation. When explicitly
+        // requested, a new instance replays current flags, but stored worlds do not.
+        InstanceWorldId const freshId{"flag-fresh"};
+        EXPECT_FALSE(Access::has_world_request(server, freshId));
+        auto fresh = Access::create_world(server, freshId);
+        ASSERT_TRUE(fresh && *fresh)
+            << (fresh ? "new flag instance did not start" : fresh.error().what());
+        EXPECT_EQ(sink->attempts, (List<std::size_t>{0, 1, 1, 2, 3}));
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**fresh, 100, true));
+        ASSERT_TRUE((*fresh)->stop());
+        auto retired = Access::sweep(server);
+        ASSERT_TRUE(retired) << retired.error().what();
+        auto reloaded = Access::create_world(server, freshId);
+        ASSERT_TRUE(reloaded && *reloaded)
+            << (reloaded ? "stored flag instance did not start" : reloaded.error().what());
+        ASSERT_NE(*reloaded, *fresh);
+        ASSERT_NO_FATAL_FAILURE(expectMarker(**reloaded, 100, true));
+        ASSERT_TRUE(Access::process_flags(server));
+        EXPECT_EQ(sink->attempts, (List<std::size_t>{0, 1, 1, 2, 3}));
     });
 
 const GameTestRegistration DOCK_EXPIRY(

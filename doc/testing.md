@@ -1114,6 +1114,20 @@ With private assets and storage, run `game_tests --gtest_filter=ServerTest.Direc
 The Lua counter distinguishes a rejected contender from a server that ran scripts
 before discovering the lock, and checks reacquisition after failed initialization.
 
+### Universe flags and save recovery
+
+Use private assets and storage with `clearUniverseFiles` disabled. A malformed
+`/universeflags.config` must fail startup without moving a valid `universe.dat`;
+test malformed saved settings separately, with a valid action catalog.
+On restoration the saved flags affect newly created instances, but are not
+new flag transitions and must not enqueue actions against existing worlds.
+
+For performance comparisons, time the `world.universeFlagSet` Lua call
+separately from `world.universeFlags` (which returns a snapshot), and test
+instance replay with matching and nonmatching actions. Separate catalog
+construction from total world creation or loading; keep standalone worlds
+and worlds initialized under a running universe distinct.
+
 ## Benchmarks
 
 ### Build and run

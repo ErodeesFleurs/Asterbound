@@ -164,6 +164,7 @@ import star.object;
 import star.object_database;
 import star.format;
 import star.game_timers;
+import star.time;
 
 #include "gtest/gtest.h"
 
@@ -2423,6 +2424,190 @@ const GameTestRegistration
         auto successor = UniverseServer::create(**root, universe);
         ASSERT_TRUE(successor) << successor.error().what();
         EXPECT_EQ((*config)->get("lockProbeCount"), Json(3));
+    });
+
+constexpr char SAVED_UNIVERSE_UUID[] = "0123456789abcdef0123456789abcdef";
+constexpr double SAVED_UNIVERSE_TIME = 30000;
+
+std::expected<std::unique_ptr<Root>, StarException>
+universe_settings_test_root(GameTest& fixture, String const& directory, String const& overlay = {}) {
+    auto settings = fixture.root_settings();
+    if (!overlay.empty())
+        settings.assetSources.push_back(overlay);
+    settings.storageDirectory = directory;
+    settings.runtimeConfigFile = {};
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    settings.mixRandomEntropy = false;
+    auto root = Root::create(std::move(settings));
+    if (!root)
+        return std::unexpected(std::move(root.error()));
+    auto config = (*root)->configuration();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    if (auto result = (*config)->set("clearUniverseFiles", false); !result)
+        return std::unexpected(std::move(result.error()));
+    return root;
+}
+
+std::expected<void, StarException>
+write_universe_settings_test_save(Root& root, String const& path, Json savedTime) {
+    auto database = root.versioning_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto settings = (*database)->make_current_versioned_json(
+        "UniverseSettings",
+        JsonObject{{"uuid", SAVED_UNIVERSE_UUID}, {"flags", JsonArray{"settingsProbe"}},
+                   {"time", std::move(savedTime)}});
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
+    return VersionedJson::write_file(*settings, path);
+}
+
+List<String> universe_settings_backups(List<std::pair<String, bool>> const& entries) {
+    List<String> backups;
+    for (auto const& [name, isDirectory] : entries) {
+        if (!isDirectory && name.utf8().starts_with("universe.dat.") &&
+            name.utf8().ends_with(".fail"))
+            backups.push_back(name);
+    }
+    return backups;
+}
+
+const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
+    "ServerTest", "FlagCatalogFailurePreservesSavedSettings", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto validOverlay = File::relative_to(*directory, "valid-assets");
+        ASSERT_TRUE(File::create_directory(validOverlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([
+                {"op":"add","path":"/settingsProbe","value":{"actions":[
+                    {"type":"placeDungeon","targetInstance":"settingsProbeWorld",
+                     "dungeonId":"settingsProbeDungeon","targetPosition":[7,11]}
+                ]}}
+            ])"),
+            File::relative_to(validOverlay, "universeflags.config.patch")));
+        auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"),
+                                               validOverlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = File::relative_to(*directory, "universe");
+        ASSERT_TRUE(File::create_directory(universe));
+        auto path = File::relative_to(universe, "universe.dat");
+        auto written = write_universe_settings_test_save(**root, path, SAVED_UNIVERSE_TIME);
+        ASSERT_TRUE(written) << written.error().what();
+        auto original = File::read_file(path);
+        ASSERT_TRUE(original) << original.error().what();
+
+        auto invalidOverlay = File::relative_to(*directory, "invalid-assets");
+        ASSERT_TRUE(File::create_directory(invalidOverlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([
+                {"op":"add","path":"/invalidSettingsProbe","value":{"actions":[
+                    {"type":"invalidSettingsAction"}
+                ]}}
+            ])"),
+            File::relative_to(invalidOverlay, "universeflags.config.patch")));
+        auto badRoot = universe_settings_test_root(fixture, File::relative_to(*directory, "bad"),
+                                                  invalidOverlay);
+        ASSERT_TRUE(badRoot) << badRoot.error().what();
+        auto failed = UniverseServer::create(**badRoot, universe);
+        ASSERT_FALSE(failed);
+        auto const& failure = failed.error().diagnostic_summary();
+        EXPECT_EQ(failure->asset, "/universeflags.config");
+        EXPECT_NE(failure->reason.find("invalidSettingsAction"), std::string::npos);
+        auto retained = File::read_file(path);
+        ASSERT_TRUE(retained) << retained.error().what();
+        EXPECT_EQ(*retained, *original);
+        auto entries = File::directory_entries(universe);
+        ASSERT_TRUE(entries) << entries.error().what();
+        EXPECT_TRUE(universe_settings_backups(*entries).empty());
+
+        auto restored = UniverseServer::create(**root, universe);
+        ASSERT_TRUE(restored) << restored.error().what();
+        auto settings = (*restored)->universe_settings();
+        EXPECT_EQ(settings->uuid().hex(), SAVED_UNIVERSE_UUID);
+        EXPECT_EQ(settings->flags(), StringSet{"settingsProbe"});
+        EXPECT_TRUE(settings->has_flag("settingsProbe"));
+        EXPECT_TRUE(settings->pull_pending_flag_actions().empty());
+        auto actions = settings->current_flag_actions_for_instance_world("settingsProbeWorld");
+        ASSERT_EQ(actions.size(), 1u);
+        EXPECT_EQ(actions.front().dungeonId, "settingsProbeDungeon");
+        auto clock = (*restored)->universe_clock();
+        EXPECT_TRUE(clock->running());
+        EXPECT_GE(clock->time(), SAVED_UNIVERSE_TIME);
+        EXPECT_LT(clock->time(), SAVED_UNIVERSE_TIME + 60);
+        auto closed = (*restored)->close();
+        EXPECT_TRUE(closed) << (closed ? "" : closed.error().what());
+    });
+
+const GameTestRegistration MALFORMED_UNIVERSE_SETTINGS_RECOVER(
+    "ServerTest", "MalformedSavedSettingsRecoverToDefaults", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = File::relative_to(*directory, "universe");
+        ASSERT_TRUE(File::create_directory(universe));
+        auto path = File::relative_to(universe, "universe.dat");
+        auto written = write_universe_settings_test_save(**root, path, "invalid time");
+        ASSERT_TRUE(written) << written.error().what();
+        auto malformed = File::read_file(path);
+        ASSERT_TRUE(malformed) << malformed.error().what();
+
+        auto server = UniverseServer::create(**root, universe);
+        ASSERT_TRUE(server) << server.error().what();
+        auto settings = (*server)->universe_settings();
+        EXPECT_NE(settings->uuid().hex(), SAVED_UNIVERSE_UUID);
+        EXPECT_TRUE(settings->flags().empty());
+        auto clock = (*server)->universe_clock();
+        EXPECT_TRUE(clock->running());
+        EXPECT_GE(clock->time(), 0.0);
+        EXPECT_LT(clock->time(), 60.0);
+        auto exists = File::exists(path);
+        ASSERT_TRUE(exists) << exists.error().what();
+        EXPECT_FALSE(*exists);
+        auto entries = File::directory_entries(universe);
+        ASSERT_TRUE(entries) << entries.error().what();
+        auto backups = universe_settings_backups(*entries);
+        ASSERT_EQ(backups.size(), 1u);
+        auto backup = File::read_file(File::relative_to(universe, backups.front()));
+        ASSERT_TRUE(backup) << backup.error().what();
+        EXPECT_EQ(*backup, *malformed);
+
+        auto closed = (*server)->close();
+        ASSERT_TRUE(closed) << closed.error().what();
+        auto saved = VersionedJson::read_file(path);
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->content.get_string("uuid"), settings->uuid().hex());
+        EXPECT_EQ(saved->content.get_array("flags"), JsonArray{});
+        auto savedTime = saved->content.get_double("time");
+        ASSERT_TRUE(savedTime) << savedTime.error().what();
+        EXPECT_GE(*savedTime, 0.0);
+        EXPECT_LT(*savedTime, 60.0);
+    });
+
+const GameTestRegistration RESTORED_UNIVERSE_SETTINGS_PRESERVE_RNG(
+    "ServerTest", "RestoredSettingsDoNotGenerateUuid", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = universe_settings_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto uuid = Uuid::from_hex(SAVED_UNIVERSE_UUID);
+        ASSERT_TRUE(uuid) << uuid.error().what();
+        constexpr std::uint64_t SEED = 0x48e2af0b;
+        (*root)->random().seed(SEED);
+        RandomSource control(SEED);
+        auto restored =
+            UniverseSettings::create(**root, UniverseSettings::Stored{*uuid, {"settingsProbe"}});
+        ASSERT_TRUE(restored) << restored.error().what();
+        EXPECT_EQ((*restored)->uuid(), *uuid);
+        EXPECT_EQ((*restored)->flags(), StringSet{"settingsProbe"});
+        EXPECT_EQ((*root)->random().next_u64(), control.next_u64());
     });
 
 const GameTestRegistration FIDELITY_SCHEDULE_INTERVALS_AND_OFFSETS(
