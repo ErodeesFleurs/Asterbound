@@ -23,6 +23,7 @@ import star.interactive_entity;
 import star.json;
 import star.line;
 import star.list;
+import star.material_types;
 import star.movement_controller;
 import star.collision_block;
 import star.physics_entity;
@@ -36,7 +37,9 @@ import star.root;
 import star.tile_entity;
 import star.string;
 import star.vector;
+import star.vehicle;
 import star.world_server;
+import star.world_tiles;
 
 using namespace Star;
 
@@ -817,6 +820,149 @@ const GameTestRegistration ENTITY_QUERY_GEOMETRY(
         ASSERT_EQ(ordered->size(), 2u);
         EXPECT_EQ((*ordered)[0]->entity_id(), 1);
         EXPECT_EQ((*ordered)[1]->entity_id(), 2);
+    });
+
+void set_interaction_collision(WorldServer& world, Vec2I const& position, CollisionKind kind) {
+    auto tile = world.modify_server_tile(position);
+    ASSERT_TRUE(tile) << tile.error().what();
+    ASSERT_TRUE(*tile) << "tile (" << position[0] << ", " << position[1] << ')';
+    (*tile)->get().update_collision(kind);
+}
+
+const GameTestRegistration WRAPPED_VEHICLE_REACH(
+    "WorldInteraction", "WrappedVehicleReachesVisibleEdgeMidpoint", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, {128, 128}, *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI(-9, 56, 8, 73)));
+
+        auto config = Json::parse(R"({
+    "name":"wrapped-reach-vehicle", "script":"/scripts/util.lua", "boundBox":[-3,-6,3,6],
+    "slaveControlTimeout":1, "slaveControlHeartbeat":1,
+    "movementSettings":{"collisionPoly":[[-3,-6],[3,-6],[3,6],[-3,6]]},
+    "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+  })");
+        ASSERT_TRUE(config) << config.error().what();
+        auto vehicle = Vehicle::create(root, *config, "/", JsonObject());
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        (*vehicle)->set_position({123.5f, 64.5f});
+        ASSERT_TRUE(world.add_entity(*vehicle));
+        auto id = (*vehicle)->entity_id();
+        auto remove = make_scope_exit([&] { EXPECT_TRUE(world.remove_entity(id, false)); });
+
+        Vec2F const source(4.5f, 64.5f);
+        Vec2F const nearMidpoint(126.5f, 64.5f);
+        auto expectReach = [&](float range, bool expected, bool preferInteractive = true) {
+            auto reachable = world.can_reach_entity(source, range, id, preferInteractive);
+            ASSERT_TRUE(reachable) << reachable.error().what();
+            EXPECT_EQ(*reachable, expected)
+                << "range " << range << ", preferInteractive " << preferInteractive;
+        };
+        expectReach(6.f, true);
+
+        // Seen from the source, the box spans x = [-7.5, -1.5]. Its far side is
+        // the planar projection; the near side is exactly six tiles away.
+        for (Vec2I wall : {Vec2I(124, 64), Vec2I(0, 60), Vec2I(0, 62), Vec2I(0, 66),
+                           Vec2I(0, 68)})
+            ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, wall, CollisionKind::Block));
+        for (Vec2F endpoint : {Vec2F(120.5f, 64.5f), Vec2F(120.5f, 58.5f),
+                               Vec2F(120.5f, 70.5f), Vec2F(126.5f, 70.5f),
+                               Vec2F(126.5f, 58.5f)}) {
+            auto blocked = world.line_tile_collision(source, endpoint);
+            ASSERT_TRUE(blocked) << blocked.error().what();
+            ASSERT_TRUE(*blocked) << "endpoint (" << endpoint[0] << ", " << endpoint[1] << ')';
+        }
+        auto clearMidpoint = world.line_tile_collision(source, nearMidpoint);
+        ASSERT_TRUE(clearMidpoint) << clearMidpoint.error().what();
+        ASSERT_FALSE(*clearMidpoint);
+        expectReach(5.75f, false);
+        expectReach(6.f, true);
+        expectReach(10.f, false, false);  // The ray to the vehicle origin hits the far wall.
+
+        // Non-tile reach includes the final tile. The last corner can still
+        // make the vehicle reachable when the midpoint and other corners fail.
+        ASSERT_NO_FATAL_FAILURE(
+            set_interaction_collision(world, {126, 64}, CollisionKind::Block));
+        expectReach(6.f, false);
+        ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, {0, 60}, CollisionKind::None));
+        expectReach(6.f, true);
+    });
+
+const GameTestRegistration WRAPPED_DOOR_REACH(
+    "WorldInteraction", "WrappedTileTargetKeepsSelectionAndReachRules", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, {128, 128}, *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_tile_protection_enabled(false);
+        ASSERT_TRUE(world.generate_region(RectI(-4, 62, 5, 68)));
+
+        auto config = unanchored_physics_config();
+        auto& orientation = *config->orientations.front();
+        orientation.boundBox = RectI(0, 0, 0, 1);
+        orientation.metaBoundBox = RectF(-1, -1, 2, 3);
+        orientation.spaces = {{0, 0}, {0, 1}};
+        orientation.interactiveSpaces = List<Vec2I>{{0, 1}};
+        orientation.materialSpaces = {{{0, 0}, OBJECT_SOLID_MATERIAL_ID},
+                                      {{0, 1}, OBJECT_SOLID_MATERIAL_ID}};
+        JsonObject const interaction{{"interactAction", "ShowPopup"}};
+        auto door = Object::create(root, config, interaction);
+        ASSERT_TRUE(door) << door.error().what();
+        ASSERT_TRUE((*door)->set_tile_position({127, 64}));
+        ASSERT_TRUE(world.add_entity(*door));
+        auto doorId = (*door)->entity_id();
+        auto removeDoor = make_scope_exit([&] { EXPECT_TRUE(world.remove_entity(doorId, false)); });
+
+        auto rivalConfig = unanchored_physics_config();
+        rivalConfig->orientations.front()->spaces = {{0, 0}};
+        auto rival = Object::create(root, rivalConfig, interaction);
+        ASSERT_TRUE(rival) << rival.error().what();
+        ASSERT_TRUE((*rival)->set_tile_position({0, 65}));
+        ASSERT_TRUE(world.add_entity(*rival));
+        auto rivalId = (*rival)->entity_id();
+        auto removeRival =
+            make_scope_exit([&] { EXPECT_TRUE(world.remove_entity(rivalId, false)); });
+
+        Vec2F const source(1.5f, 64.5f);
+        Vec2F const doorAim(127.5f, 65.5f);
+        auto expectReach = [&](float range, bool preferInteractive, bool expected) {
+            auto reachable = world.can_reach_entity(source, range, doorId, preferInteractive);
+            ASSERT_TRUE(reachable) << reachable.error().what();
+            EXPECT_EQ(*reachable, expected)
+                << "range " << range << ", preferInteractive " << preferInteractive;
+        };
+        auto blocked = world.line_tile_collision(source, doorAim);
+        ASSERT_TRUE(blocked) << blocked.error().what();
+        ASSERT_TRUE(*blocked);  // The door installed real collision on its endpoint.
+        expectReach(2.25f, true, true);
+        expectReach(2.f, true, false);
+        expectReach(2.f, false, true);
+        expectReach(1.75f, false, false);
+
+        auto expectTarget = [&](Vec2F aim, Vec2F from, float range, EntityId wanted) {
+            auto selected = world.get_interactive_in_range(aim, from, range);
+            ASSERT_TRUE(selected) << selected.error().what();
+            EXPECT_EQ(*selected ? (*selected)->entity_id() : NULL_ENTITY_ID, wanted);
+        };
+        // The cursor aims at the upper, interactive space, but source range
+        // is satisfied by the lower, occupied space at exactly two tiles.
+        expectTarget(doorAim, source, 2.f, doorId);
+        Vec2F const fartherSource(2.25f, 64.5f);
+        expectTarget({0.5f, 65.5f}, fartherSource, 2.5f, rivalId);
+        // A source-range failure does not retarget to the runner-up.
+        expectTarget(doorAim, fartherSource, 2.5f, NULL_ENTITY_ID);
+
+        ASSERT_NO_FATAL_FAILURE(set_interaction_collision(world, {0, 65}, CollisionKind::Block));
+        expectReach(2.25f, true, false);  // Only the final tile is excluded, not this wall.
+        expectReach(2.25f, false, true);
+        expectTarget(doorAim, source, 2.25f, doorId);  // Selection does not test line of sight.
     });
 
 const GameTestRegistration MOVING_COLLISION_FILTER(

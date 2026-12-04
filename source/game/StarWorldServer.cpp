@@ -2099,7 +2099,7 @@ std::expected<bool, StarException> WorldServer::tile_is_occupied(Vec2I const& po
 
 std::expected<CollisionKind, StarException>
 WorldServer::tile_collision_kind(Vec2I const& pos) const {
-    return world_impl::tile_collision_kind(tileArray_, entityMap_, pos);
+    return tileArray_->tile(pos).get_collision();
 }
 
 std::expected<bool, StarException> WorldServer::collision_blocks_satisfy(
@@ -4417,11 +4417,8 @@ std::expected<float, StarException> WorldServer::wind_level(Vec2F const& pos) co
 }
 
 std::expected<float, StarException> WorldServer::light_level(Vec2F const& pos) const {
-    auto result445 = world_impl::light_level(this->root(), tileArray_, entityMap_, geometry_,
-                                             worldTemplate_, sky_, lightIntensityCalculator_, pos);
-    if (!result445)
-        return std::unexpected(std::move(result445.error()));
-    return std::move(*result445);
+    return world_impl::light_level(this->root(), tileArray_, entityMap_, geometry_, worldTemplate_,
+                                   sky_, lightIntensityCalculator_, pos);
 }
 
 std::expected<void, StarException>
@@ -4442,11 +4439,7 @@ WorldServer::set_dungeon_breathable(DungeonId dungeonId, std::optional<bool> bre
 }
 
 std::expected<bool, StarException> WorldServer::breathable(Vec2F const& pos) const {
-    auto result446 = world_impl::breathable(this->root(), *this, tileArray_, dungeonIdBreathable_,
-                                            worldTemplate_, pos);
-    if (!result446)
-        return std::unexpected(std::move(result446.error()));
-    return std::move(*result446);
+    return world_impl::breathable(*this, tileArray_, dungeonIdBreathable_, worldTemplate_, pos);
 }
 
 std::expected<float, StarException> WorldServer::threat_level() const {
@@ -5026,11 +5019,8 @@ bool WorldServer::ClientInfo::needs_damage_notification(RemoteDamageNotification
 std::expected<std::shared_ptr<InteractiveEntity>, StarException>
 WorldServer::get_interactive_in_range(Vec2F const& targetPosition, Vec2F const& sourcePosition,
                                       float maxRange) const {
-    auto result512 = world_impl::get_interactive_in_range(geometry_, entityMap_, targetPosition,
-                                                          sourcePosition, maxRange);
-    if (!result512)
-        return std::unexpected(std::move(result512.error()));
-    return std::move(*result512);
+    return world_impl::get_interactive_in_range(geometry_, entityMap_, targetPosition,
+                                                sourcePosition, maxRange);
 }
 
 std::expected<bool, StarException> WorldServer::can_reach_entity(Vec2F const& position,

@@ -6,7 +6,9 @@ import star.assets;
 import star.cellular_light_array;
 import star.cellular_lighting;
 import star.client_context;
+import star.color;
 import star.configuration;
+import star.entity_map;
 import star.entity_rendering_types;
 import star.file;
 import star.format;
@@ -35,6 +37,9 @@ import star.uuid;
 import star.vector;
 import star.worker_pool;
 import star.world_client;
+import star.world_geometry;
+import star.world_impl;
+import star.world_parameters;
 import star.world_render_data;
 import star.world_template;
 import star.world_tiles;
@@ -291,6 +296,18 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
         }
     }
     ASSERT_TRUE(caller.finish());
+}
+
+Json scalar_tile_seed_config() {
+    // Keep the six-cell border, but don't let propagation hide which tiles emit light.
+    return JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
+                      {"pointMaxAir", 6},   {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0}};
+}
+
+std::expected<std::shared_ptr<Sky>, StarException> scalar_test_sky(Root& root) {
+    SkyParameters parameters;
+    parameters.skyColoring.set_right(Color::PALETTE_WHITE);
+    return Sky::create(root, parameters, false);
 }
 
 }  // namespace
@@ -804,6 +821,119 @@ const GameTestRegistration CLIENT_LIGHTING_WIDE_NEGATIVE_ORIGIN(
 const GameTestRegistration CLIENT_LIGHTING_WIDE_POSITIVE_ORIGIN(
     "ClientLightingWideSnapshot", "SeveralWrapsPositiveOrigin",
     [](GameTest& fixture) { check_wide_lighting_snapshot(fixture, RectI(139, 31, 299, 91)); });
+
+const GameTestRegistration WORLD_SCALAR_SKY_LIGHT(
+    "WorldScalarLighting", "SkyUsesEachLoadedRowAboveUnderground", [](GameTest& fixture) {
+        constexpr int SECTOR_SIZE = WORLD_SECTOR_SIZE;
+        constexpr int HEIGHT = 2 * SECTOR_SIZE - 3;
+        constexpr int UNDERGROUND = 16;
+        Vec2U const size{3 * SECTOR_SIZE, HEIGHT};
+        auto& root = fixture.root();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
+        parameters->worldSize = size;
+        parameters->dungeonUndergroundLevel = UNDERGROUND;
+        ASSERT_TRUE((*world)->set_world_parameters(std::move(parameters)));
+        auto sky = scalar_test_sky(root);
+        ASSERT_TRUE(sky) << sky.error().what();
+
+        ServerTile air;
+        air.foreground = air.background = EMPTY_MATERIAL_ID;
+        auto tiles = std::make_shared<ServerTileSectorArray>(size, air);
+        tiles->load_default_sector({1, 0});
+        tiles->load_default_sector({1, 1});
+        auto entities = std::make_shared<EntityMap>(size, 1, 100);
+        WorldGeometry const geometry(size);
+        CellularLightIntensityCalculator lighting;
+        ASSERT_TRUE(lighting.set_parameters(scalar_tile_seed_config()));
+
+        constexpr float X = SECTOR_SIZE + 16.5f;
+        constexpr float INTERIOR_Y = UNDERGROUND + 8.5f;
+        auto check = [&](Vec2F position, float expected) {
+            SCOPED_TRACE(std::format("x={} y={}", position[0], position[1]));
+            auto actual =
+                world_impl::light_level(root, tiles, entities, geometry, *world, *sky, lighting,
+                                        position);
+            ASSERT_TRUE(actual) << actual.error().what();
+            EXPECT_EQ(*actual, expected);
+        };
+        check({X, UNDERGROUND - 0.5f}, 0.0f);  // Center of the row below the threshold.
+        check({X, UNDERGROUND + 0.5f}, 0.0f);  // The tile row equal to the threshold is dark.
+        check({X, UNDERGROUND + 1.0f}, 0.5f);
+        check({X, UNDERGROUND + 1.5f}, 1.0f);
+        check({X, INTERIOR_Y}, 1.0f);  // The whole calculation window is loaded and above it.
+        check({2 * SECTOR_SIZE, INTERIOR_Y}, 0.5f);  // Between a loaded and an unloaded column.
+        check({2 * SECTOR_SIZE + 0.5f, INTERIOR_Y}, 0.0f);
+        check({X, HEIGHT - 0.25f}, 0.75f);  // The partially loaded top sector ends at HEIGHT.
+        check({X, HEIGHT}, 0.0f);
+        check({X, -0.25f}, 0.0f);
+    });
+
+const GameTestRegistration WORLD_SCALAR_REPEATED_TILES(
+    "WorldScalarLighting", "SeveralWrapsMatchUnrolledTiles", [](GameTest& fixture) {
+        constexpr int NARROW_WIDTH = 5;
+        constexpr int UNROLLED_OFFSET = 6 * NARROW_WIDTH;
+        Vec2U const narrowSize{NARROW_WIDTH, WORLD_SECTOR_SIZE};
+        Vec2U const unrolledSize{2 * WORLD_SECTOR_SIZE, WORLD_SECTOR_SIZE};
+        auto& root = fixture.root();
+        auto narrow = WorldTemplate::create(root, narrowSize);
+        ASSERT_TRUE(narrow) << narrow.error().what();
+        auto unrolled = WorldTemplate::create(root, unrolledSize);
+        ASSERT_TRUE(unrolled) << unrolled.error().what();
+        auto sky = scalar_test_sky(root);
+        ASSERT_TRUE(sky) << sky.error().what();
+
+        auto narrowTiles = std::make_shared<ClientTileSectorArray>(narrowSize);
+        narrowTiles->load_default_sector({0, 0});
+        auto unrolledTiles = std::make_shared<ClientTileSectorArray>(unrolledSize);
+        unrolledTiles->load_default_sector({0, 0});
+        unrolledTiles->load_default_sector({1, 0});
+        for (auto const& tiles : {narrowTiles, unrolledTiles}) {
+            ASSERT_TRUE(tiles->tile_eval(
+                RectI::with_size({}, Vec2I(tiles->size())),
+                [](Vec2I const& pos, ClientTile& tile) -> std::expected<void, StarException> {
+                    tile.foreground = EMPTY_MATERIAL_ID;
+                    tile.background =
+                        pos[0] % NARROW_WIDTH == 0 ? EMPTY_MATERIAL_ID : STRUCTURE_MATERIAL_ID;
+                    return {};
+                }));
+        }
+        auto narrowEntities = std::make_shared<EntityMap>(narrowSize, 1, 100);
+        auto unrolledEntities = std::make_shared<EntityMap>(unrolledSize, 1, 100);
+        WorldGeometry const narrowGeometry(narrowSize);
+        WorldGeometry const unrolledGeometry(unrolledSize);
+        CellularLightIntensityCalculator lighting;
+        ASSERT_TRUE(lighting.set_parameters(scalar_tile_seed_config()));
+
+        for (auto [x, expected] : {std::pair{0.25f, 0.75f}, std::pair{4.75f, 0.25f}}) {
+            Vec2F const position{x, 12.5f};
+            ASSERT_TRUE(lighting.begin(position));
+            auto region = lighting.calculation_region();
+            ASSERT_GT(region.width(), 2 * NARROW_WIDTH);
+            // The old canonical path writes [0, width), so keep it in bounds even
+            // though it omits the repeated columns used by these seam samples.
+            ASSERT_LT(region.x_min(), 0);
+            ASSERT_GE(region.x_max(), NARROW_WIDTH);
+
+            auto reference =
+                world_impl::light_level(root, unrolledTiles, unrolledEntities, unrolledGeometry,
+                                        *unrolled, *sky, lighting,
+                                        position + Vec2F{UNROLLED_OFFSET, 0});
+            ASSERT_TRUE(reference) << reference.error().what();
+            ASSERT_EQ(*reference, expected);
+            for (int wrap : {-1, 0, 1}) {
+                SCOPED_TRACE(std::format("x={} wrap={}", x, wrap));
+                auto actual =
+                    world_impl::light_level(root, narrowTiles, narrowEntities, narrowGeometry,
+                                            *narrow, *sky, lighting,
+                                            position + Vec2F{static_cast<float>(wrap * NARROW_WIDTH),
+                                                             0});
+                ASSERT_TRUE(actual) << actual.error().what();
+                EXPECT_EQ(*actual, *reference);
+            }
+        }
+    });
 
 TEST(ClientLightingColumns, RepeatKeepsSparseColumnsAtEveryQueryCoordinate) {
     constexpr int WORLD_WIDTH = 5;

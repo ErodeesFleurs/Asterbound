@@ -1003,7 +1003,7 @@ WorldClient::tile_collision_kind(Vec2I const& pos) const {
     if (!in_world()) {
         return CollisionKind::Null;
     }
-    return world_impl::tile_collision_kind(tileArray_, entityMap_, pos);
+    return tileArray_->tile(pos).get_collision();
 }
 
 CollisionKind WorldClient::effective_collision_(Vec2I const& pos, ClientTile const& tile) const {
@@ -4621,8 +4621,7 @@ std::expected<bool, StarException> WorldClient::breathable(Vec2F const& pos) con
         return true;
     }
 
-    return world_impl::breathable(this->root(), *this, tileArray_, dungeonIdBreathable_,
-                                  worldTemplate_, pos);
+    return world_impl::breathable(*this, tileArray_, dungeonIdBreathable_, worldTemplate_, pos);
 }
 
 std::expected<float, StarException> WorldClient::threat_level() const {

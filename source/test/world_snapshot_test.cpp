@@ -559,6 +559,46 @@ const GameTestRegistration REGIONAL_LIQUID_SAMPLING_ACROSS_SEAM(
         }
     });
 
+const GameTestRegistration REGIONAL_LIQUID_SAMPLING_REPEATS_FULL_TURNS(
+    "WorldSnapshot", "RegionalLiquidSamplingRepeatsFullTurns", [](GameTest&) {
+        TileSectorArray<ClientTile, 4> tiles(Vec2U(8, 1));
+        tiles.load_default_sector({0, 0});
+        // The right sector is missing; its default tiles are part of the sampled area.
+        auto high = tiles.modify_tile({0, 0});
+        auto lowHalf = tiles.modify_tile({2, 0});
+        auto lowThreeQuarters = tiles.modify_tile({3, 0});
+        ASSERT_TRUE(high && lowHalf && lowThreeQuarters);
+        high->get().liquid = {9, 1.5f};
+        lowHalf->get().liquid = {2, 0.5f};
+        lowThreeQuarters->get().liquid = {2, 0.75f};
+
+        struct Sample {
+            float xMin;
+            float xMax;
+            LiquidLevel expected;
+        };
+        std::array const samples{
+            Sample{0.0f, 8.0f, {2, 2.25f / 12.0f}},
+            // A second visit to tile 0 makes liquid 9 dominant.
+            Sample{0.0f, 9.5f, {9, 3.25f / 14.25f}},
+            // This 7.5-wide region has an 8-wide integer bounding box.
+            // It includes 3/4 of tile 0 at the right, not at the left.
+            Sample{1.25f, 8.75f, {2, 2.0f / 11.25f}},
+        };
+        for (auto const& [xMin, xMax, expected] : samples) {
+            for (float shift : {0.0f, -8.0f, 8.0f}) {
+                SCOPED_TRACE(::testing::Message() << "x=[" << xMin + shift << ", "
+                                                  << xMax + shift << ")");
+                // Both out-of-world rows contribute to the denominator.
+                auto level = world_impl::liquid_level(
+                    tiles, RectF(xMin + shift, -0.25f, xMax + shift, 1.25f));
+                ASSERT_TRUE(level) << level.error().what();
+                EXPECT_EQ(level->liquid, expected.liquid);
+                EXPECT_EQ(level->level, expected.level);
+            }
+        }
+    });
+
 const GameTestRegistration REGIONAL_LIQUID_SAMPLING_RETAINS_ORDERED_SUMS(
     "WorldSnapshot", "RegionalLiquidSamplingRetainsOrderedSums", [](GameTest& fixture) {
         TileSectorArray<ClientTile, 4> tiles(Vec2U(12, 4));

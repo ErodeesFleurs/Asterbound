@@ -229,10 +229,13 @@ public:
     }
 
     // Missing tiles and out-of-world rows are read as the default tile.
+    // Repeat keeps every query coordinate; Canonical visits the world once
+    // for full-width queries.
     template <typename Function>
     requires tile_array_callback<Function, Tile const&>
-    [[nodiscard]] std::expected<void, StarException> tile_each(RectI const& region,
-                                                               Function&& function) const {
+    [[nodiscard]] std::expected<void, StarException>
+    tile_each(RectI const& region, Function&& function,
+              WrapMode mode = WrapMode::Canonical) const {
         auto r =
             tile_each_abortable_(region,
                                  [&](Vec2I const& pos,
@@ -240,7 +243,8 @@ public:
                                      if (auto result = std::invoke(function, pos, tile); !result)
                                          return std::unexpected(std::move(result.error()));
                                      return true;
-                                 });
+                                 },
+                                 mode);
         if (!r)
             return std::unexpected(std::move(r.error()));
         return {};
@@ -444,7 +448,8 @@ public:
                                      if (!r)
                                          return std::unexpected(std::move(r.error()));
                                      return !*r;
-                                 });
+                                 },
+                                 WrapMode::Canonical);
         if (!result)
             return std::unexpected(std::move(result.error()));
         return !*result;
@@ -540,9 +545,9 @@ private:
 
     template <typename Function>
     requires tile_array_callback<Function, Tile const&, bool>
-    std::expected<bool, StarException> tile_each_abortable_(RectI const& region,
-                                                            Function&& function) const {
-        for (auto const split : split_rects_(region)) {
+    std::expected<bool, StarException>
+    tile_each_abortable_(RectI const& region, Function&& function, WrapMode mode) const {
+        for (auto const split : split_rects_(region, mode)) {
             auto rect = y_clamp_rect_(split.rect);
             if (!rect.is_empty()) {
                 auto visited = tileSectors_.eval(

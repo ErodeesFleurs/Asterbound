@@ -518,6 +518,13 @@ renderer owns its image copy before returning. Buffer reuse does not change the
 spread/point algorithms, liquid correction, or independent CPU `world.lightLevel`
 queries used by gameplay and headless servers.
 
+Gameplay light queries apply skylight separately to each transparent tile above the
+underground boundary, including repeated terrain when the light window spans a small
+world. Regional liquid samples weight each covered tile by its area in the original
+query, even when the rectangle covers a full horizontal period or more. Interaction
+rays to a non-tile entity's bounds try the nearest point across the world seam
+before the corners.
+
 ### NPC variants and contact damage
 
 NPC type inheritance applies instance overrides to the child first, then merges

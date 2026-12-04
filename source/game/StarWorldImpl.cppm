@@ -98,10 +98,6 @@ tile_is_occupied(std::shared_ptr<TileSectorArray> const& tileSectorArray,
                  bool includeEphemeral, bool checkCollision = false);
 
 template <typename TileSectorArray>
-CollisionKind tile_collision_kind(std::shared_ptr<TileSectorArray> const& tileSectorArray,
-                                  std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos);
-
-template <typename TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
 rect_tile_collision(std::shared_ptr<TileSectorArray> const& tileSectorArray, RectI const& region,
@@ -275,7 +271,7 @@ float wind_level(std::shared_ptr<TileSectorArray> const& tileSectorArray, Vec2F 
 template <typename TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
-breathable(Root& root, World const& world, std::shared_ptr<TileSectorArray> const& tileSectorArray,
+breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSectorArray,
            HashMap<DungeonId, bool> const& breathableMap,
            std::shared_ptr<WorldTemplate const> const& worldTemplate, Vec2F const& pos);
 
@@ -290,10 +286,6 @@ std::expected<float, StarException> light_level(
 std::expected<std::shared_ptr<InteractiveEntity>, StarException>
 get_interactive_in_range(WorldGeometry const& geometry, std::shared_ptr<EntityMap> const& entityMap,
                          Vec2F const& targetPosition, Vec2F const& sourcePosition, float maxRange);
-[[nodiscard]]
-std::expected<bool, StarException>
-is_tile_entity_in_range(WorldGeometry const& geometry, std::shared_ptr<EntityMap> const& entityMap,
-                        EntityId targetEntity, Vec2F const& sourcePosition, float maxRange);
 
 template <typename TileSectorArray>
 [[nodiscard]]
@@ -309,12 +301,6 @@ tile_is_occupied(std::shared_ptr<TileSectorArray> const& tileSectorArray,
         return entityMap->tile_is_occupied(pos, includeEphemeral);
     }
     return tile.background != EMPTY_MATERIAL_ID;
-}
-
-template <typename TileSectorArray>
-CollisionKind tile_collision_kind(std::shared_ptr<TileSectorArray> const& tileSectorArray,
-                                  std::shared_ptr<EntityMap> const&, Vec2I const& pos) {
-    return tileSectorArray->tile(pos).get_collision();
 }
 
 template <typename TileSectorArray>
@@ -429,36 +415,36 @@ std::expected<LiquidLevel, StarException> liquid_level(Tiles const& tiles, RectF
     unsigned maxId = 0;
     // The usual empty and single-liquid samples do not initialize the table.
     std::optional<std::array<float, std::numeric_limits<LiquidId>::max() + 1>> mixedTotals;
-    auto sampled =
-        tiles.tile_each(RectI::integral(region),
-                        [&](Vec2I const& pos, typename Tiles::Tile const& tile)
-                            -> std::expected<void, StarException> {
-                            float incidence = RectF(pos[0], pos[1], pos[0] + 1, pos[1] + 1)
-                                                  .overlap(region)
-                                                  .volume();
-                            totalSpace += incidence;
-                            LiquidLevel const& liquid = tile.liquid;
-                            if (liquid.liquid == EMPTY_LIQUID_ID)
-                                return {};
+    auto sampled = tiles.tile_each(
+        RectI::integral(region),
+        [&](Vec2I const& pos,
+            typename Tiles::Tile const& tile) -> std::expected<void, StarException> {
+            float incidence =
+                RectF(pos[0], pos[1], pos[0] + 1, pos[1] + 1).overlap(region).volume();
+            totalSpace += incidence;
+            LiquidLevel const& liquid = tile.liquid;
+            if (liquid.liquid == EMPTY_LIQUID_ID)
+                return {};
 
-                            if (!mixedTotals) {
-                                if (firstId == EMPTY_LIQUID_ID)
-                                    firstId = liquid.liquid;
-                                if (liquid.liquid == firstId) {
-                                    firstTotal += std::min(1.0f, liquid.level) * incidence;
-                                    return {};
-                                }
+            if (!mixedTotals) {
+                if (firstId == EMPTY_LIQUID_ID)
+                    firstId = liquid.liquid;
+                if (liquid.liquid == firstId) {
+                    firstTotal += std::min(1.0f, liquid.level) * incidence;
+                    return {};
+                }
 
-                                mixedTotals.emplace();
-                                (*mixedTotals)[firstId] = firstTotal;
-                                minId = maxId = firstId;
-                            }
-                            unsigned id = liquid.liquid;
-                            (*mixedTotals)[id] += std::min(1.0f, liquid.level) * incidence;
-                            minId = std::min(minId, id);
-                            maxId = std::max(maxId, id);
-                            return {};
-                        });
+                mixedTotals.emplace();
+                (*mixedTotals)[firstId] = firstTotal;
+                minId = maxId = firstId;
+            }
+            unsigned id = liquid.liquid;
+            (*mixedTotals)[id] += std::min(1.0f, liquid.level) * incidence;
+            minId = std::min(minId, id);
+            maxId = std::max(maxId, id);
+            return {};
+        },
+        Tiles::WrapMode::Repeat);
     if (!sampled)
         return std::unexpected(std::move(sampled.error()));
     if (totalSpace == 0.0f || firstId == EMPTY_LIQUID_ID)
@@ -776,7 +762,7 @@ float wind_level(std::shared_ptr<TileSectorArray> const& tileSectorArray, Vec2F 
 template <typename TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
-breathable(Root&, World const& world, std::shared_ptr<TileSectorArray> const& tileSectorArray,
+breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSectorArray,
            HashMap<DungeonId, bool> const& breathableMap,
            std::shared_ptr<WorldTemplate const> const& worldTemplate, Vec2F const& pos) {
     Vec2I ipos = Vec2I::floor(pos);
@@ -807,8 +793,8 @@ std::expected<float, StarException> light_level(
     // Normalize the floating-point input before constructing integer lighting bounds.
     pos = worldGeometry.xwrap(pos);
 
-    Vec3F environmentLight = sky->environment_light().to_rgb_f();
-    float undergroundLevel = worldTemplate->underground_level();
+    float const environmentIntensity = sky->environment_light().to_rgb_f().sum() / 3.0f;
+    float const undergroundLevel = worldTemplate->underground_level();
     auto materials = root.material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -820,60 +806,43 @@ std::expected<float, StarException> light_level(
     if (!begun)
         return std::unexpected(std::move(begun.error()));
 
-    // Each column in tile_eval_columns is guaranteed to be no larger than the
-    // sector size.
+    auto const region = lighting.calculation_region();
     std::array<CellularLightIntensityCalculator::Cell, Tiles::SECTOR_SIZE> lightingColumn;
-    auto evaluated =
-        tiles->tile_eval_columns(lighting.calculation_region(),
-                                 [&](Vec2I const& pos, std::span<typename Tiles::Tile> column)
-                                     -> std::expected<void, StarException> {
-                                     for (std::size_t y = 0; y < column.size(); ++y) {
-                                         auto& tile = column[y];
-                                         auto& cell = lightingColumn[y];
+    auto gatherColumn =
+        [&](Vec2I const& origin,
+            std::span<typename Tiles::Tile const> column) -> std::expected<void, StarException> {
+        for (std::size_t y = 0; y < column.size(); ++y) {
+            auto const& tile = column[y];
+            auto backgroundTransparent =
+                (*materials)->background_light_transparent(tile.background);
+            if (!backgroundTransparent)
+                return std::unexpected(std::move(backgroundTransparent.error()));
+            auto foregroundTransparent =
+                (*materials)->foreground_light_transparent(tile.foreground);
+            if (!foregroundTransparent)
+                return std::unexpected(std::move(foregroundTransparent.error()));
+            bool const obstacle =
+                !*foregroundTransparent || tile.get_collision() == CollisionKind::Dynamic;
 
-                                         auto backgroundTransparent =
-                                             (*materials)
-                                                 ->background_light_transparent(tile.background);
-                                         if (!backgroundTransparent)
-                                             return std::unexpected(
-                                                 std::move(backgroundTransparent.error()));
-                                         auto foregroundTransparency =
-                                             (*materials)
-                                                 ->foreground_light_transparent(tile.foreground);
-                                         if (!foregroundTransparency)
-                                             return std::unexpected(
-                                                 std::move(foregroundTransparency.error()));
-                                         bool foregroundTransparent =
-                                             *foregroundTransparency &&
-                                             tile.get_collision() != CollisionKind::Dynamic;
-
-                                         cell = {(*materials)
-                                                         ->radiant_light(tile.foreground,
-                                                                         tile.foregroundMod)
-                                                         .sum() /
-                                                     3.0f,
-                                                 !foregroundTransparent};
-                                         cell.light +=
-                                             (*liquids)->radiant_light(tile.liquid).sum() / 3.0f;
-                                         if (foregroundTransparent) {
-                                             cell.light += (*materials)
-                                                               ->radiant_light(tile.background,
-                                                                               tile.backgroundMod)
-                                                               .sum() /
-                                                           3.0f;
-                                             if (*backgroundTransparent &&
-                                                 pos[1] > undergroundLevel)
-                                                 cell.light += environmentLight.sum() / 3.0f;
-                                         }
-                                     }
-                                     lighting.set_cell_column(pos, std::span(lightingColumn)
-                                                                       .first(column.size()));
-                                     return {};
-                                 });
+            float light =
+                (*materials)->radiant_light(tile.foreground, tile.foregroundMod).sum() / 3.0f;
+            light += (*liquids)->radiant_light(tile.liquid).sum() / 3.0f;
+            if (!obstacle) {
+                light +=
+                    (*materials)->radiant_light(tile.background, tile.backgroundMod).sum() / 3.0f;
+                if (*backgroundTransparent && origin[1] + static_cast<int>(y) > undergroundLevel)
+                    light += environmentIntensity;
+            }
+            lightingColumn[y] = {light, obstacle};
+        }
+        lighting.set_cell_column(origin, std::span(lightingColumn).first(column.size()));
+        return {};
+    };
+    auto evaluated = tiles->tile_each_columns(region, gatherColumn, Tiles::WrapMode::Repeat);
 
     if (!evaluated)
         return std::unexpected(std::move(evaluated.error()));
-    auto entities = entityMap->entity_query(RectF(lighting.calculation_region()));
+    auto entities = entityMap->entity_query(RectF(region));
     if (!entities)
         return std::unexpected(std::move(entities.error()));
     for (auto const& entity : *entities) {
@@ -881,8 +850,7 @@ std::expected<float, StarException> light_level(
         if (!lights)
             return std::unexpected(std::move(lights.error()));
         for (auto const& light : *lights) {
-            Vec2F position = worldGeometry.nearest_to(Vec2F(lighting.calculation_region().min()),
-                                                      light.position);
+            Vec2F position = worldGeometry.nearest_to(Vec2F(region.min()), light.position);
             if (light.type == LightType::Spread)
                 lighting.add_spread_light(position, light.color.sum() / 3.0f);
             else
@@ -900,39 +868,21 @@ get_interactive_in_range(WorldGeometry const& geometry, std::shared_ptr<EntityMa
     auto entity = entityMap->interactive_entity_near(targetPosition, maxRange);
     if (!entity)
         return std::unexpected(std::move(entity.error()));
-    if (*entity) {
-        if (auto tileEntity = as<TileEntity>(*entity)) {
-            auto inRange = is_tile_entity_in_range(geometry, entityMap, tileEntity->entity_id(),
-                                                   sourcePosition, maxRange);
-            if (!inRange)
-                return std::unexpected(std::move(inRange.error()));
-            if (*inRange)
+    if (!*entity)
+        return {};
+    if (auto tile = as_ref<TileEntity>(**entity)) {
+        auto const origin = tile->get().position();
+        for (auto const& space : tile->get().spaces()) {
+            if (geometry.diff(origin + center_of_tile(space), sourcePosition).magnitude() <=
+                maxRange)
                 return std::move(*entity);
-        } else if (geometry
-                       .diff_to_nearest_coord_in_box((*entity)->interactive_bound_box().translated(
-                                                         (*entity)->position()),
-                                                     sourcePosition)
-                       .magnitude() <= maxRange) {
+        }
+    } else {
+        auto const bounds = (*entity)->interactive_bound_box().translated((*entity)->position());
+        if (geometry.diff_to_nearest_coord_in_box(bounds, sourcePosition).magnitude() <= maxRange)
             return std::move(*entity);
-        }
     }
-    return std::shared_ptr<InteractiveEntity>{};
-}
-
-inline std::expected<bool, StarException>
-is_tile_entity_in_range(WorldGeometry const& geometry, std::shared_ptr<EntityMap> const& entityMap,
-                        EntityId targetEntity, Vec2F const& sourcePosition, float maxRange) {
-    if (auto entity = entityMap->get<TileEntity>(targetEntity)) {
-        // If any of the entity spaces is within interaction range, then assume the
-        // whole entity is in interaction range
-        for (auto space : entity->spaces()) {
-            if (geometry.diff(entity->position() + center_of_tile(space), sourcePosition)
-                    .magnitude() <= maxRange)
-                return true;
-        }
-    }
-
-    return false;
+    return {};
 }
 
 template <collision_tile_source Tiles>
@@ -987,40 +937,18 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
         if (!*intersects)
             return false;
 
-        auto collision = line_tile_collision(geometry, tiles, sourcePosition,
-                                             entityBounds.nearest_coord_to(sourcePosition),
-                                             DEFAULT_COLLISION_SET);
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        if (!*collision)
-            return true;
-        collision = line_tile_collision(geometry, tiles, sourcePosition,
-                                        Vec2F(entityBounds.x_min(), entityBounds.y_min()),
-                                        DEFAULT_COLLISION_SET);
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        if (!*collision)
-            return true;
-        collision = line_tile_collision(geometry, tiles, sourcePosition,
-                                        Vec2F(entityBounds.x_min(), entityBounds.y_max()),
-                                        DEFAULT_COLLISION_SET);
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        if (!*collision)
-            return true;
-        collision = line_tile_collision(geometry, tiles, sourcePosition,
-                                        Vec2F(entityBounds.x_max(), entityBounds.y_max()),
-                                        DEFAULT_COLLISION_SET);
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        if (!*collision)
-            return true;
-        collision = line_tile_collision(geometry, tiles, sourcePosition,
-                                        Vec2F(entityBounds.x_max(), entityBounds.y_min()),
-                                        DEFAULT_COLLISION_SET);
-        if (!collision)
-            return std::unexpected(std::move(collision.error()));
-        return !*collision;
+        for (auto const& target :
+             {geometry.nearest_coord_in_box(entityBounds, sourcePosition), entityBounds.min(),
+              Vec2F(entityBounds.x_min(), entityBounds.y_max()), entityBounds.max(),
+              Vec2F(entityBounds.x_max(), entityBounds.y_min())}) {
+            auto collision =
+                line_tile_collision(geometry, tiles, sourcePosition, target, DEFAULT_COLLISION_SET);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (!*collision)
+                return true;
+        }
+        return false;
     } else {
         auto delta = geometry.diff(entity->position(), sourcePosition);
         if (delta.magnitude() <= maxRange) {
@@ -1043,7 +971,6 @@ using ::Star::world_impl::invalidate_collision_cache;
 using ::Star::world_impl::refresh_collision_cache;
 using ::Star::world_impl::collision_blocks_satisfy;
 using ::Star::world_impl::tile_is_occupied;
-using ::Star::world_impl::tile_collision_kind;
 using ::Star::world_impl::rect_tile_collision;
 using ::Star::world_impl::collision_tile_source;
 using ::Star::world_impl::line_tile_collision;
@@ -1062,7 +989,6 @@ using ::Star::world_impl::wind_level;
 using ::Star::world_impl::breathable;
 using ::Star::world_impl::light_level;
 using ::Star::world_impl::get_interactive_in_range;
-using ::Star::world_impl::is_tile_entity_in_range;
 using ::Star::world_impl::can_reach_entity;
 using ::Star::world_impl::liquid_level;
 }  // namespace Star::world_impl
