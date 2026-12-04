@@ -889,7 +889,7 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
         for (std::size_t index = 0; index < INITIAL_CLIENTS; ++index)
             ASSERT_NO_FATAL_FAILURE(join(index));
 
-        auto expect_start = [&](Packet const& packet, std::size_t index) {
+        auto expectStart = [&](Packet const& packet, std::size_t index) {
             auto start = as_ref<SystemWorldStartPacket>(packet);
             ASSERT_TRUE(start);
             EXPECT_EQ(start->get().location, world->location());
@@ -898,12 +898,12 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
             EXPECT_TRUE(std::ranges::is_permutation(
                 start->get().shipStores, std::views::take(shipStores, index)));
         };
-        auto expect_create = [&](Packet const& packet, std::size_t index) {
+        auto expectCreate = [&](Packet const& packet, std::size_t index) {
             auto create = as_ref<SystemShipCreatePacket>(packet);
             ASSERT_TRUE(create);
             EXPECT_EQ(create->get().shipStore, shipStores[index]);
         };
-        auto expect_full_update = [&](SystemWorldUpdatePacket const& update, std::size_t count) {
+        auto expectFullUpdate = [&](SystemWorldUpdatePacket const& update, std::size_t count) {
             ASSERT_EQ(update.objectUpdates.size(), objectStores.size());
             for (auto const& uuid : world->object_keys()) {
                 auto state = update.objectUpdates.find_ref(uuid);
@@ -923,12 +923,12 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
             SCOPED_TRACE(index);
             auto packets = world->pull_outgoing_packets(connection(index));
             ASSERT_EQ(packets.size(), INITIAL_CLIENTS - index + 1);
-            ASSERT_NO_FATAL_FAILURE(expect_start(*packets.front(), index));
+            ASSERT_NO_FATAL_FAILURE(expectStart(*packets.front(), index));
             for (std::size_t other = index + 1; other < INITIAL_CLIENTS; ++other)
-                ASSERT_NO_FATAL_FAILURE(expect_create(*packets[other - index], other));
+                ASSERT_NO_FATAL_FAILURE(expectCreate(*packets[other - index], other));
             auto update = as<SystemWorldUpdatePacket>(packets.back());
             ASSERT_TRUE(update);
-            ASSERT_NO_FATAL_FAILURE(expect_full_update(*update, INITIAL_CLIENTS));
+            ASSERT_NO_FATAL_FAILURE(expectFullUpdate(*update, INITIAL_CLIENTS));
             auto wire = packet_bytes(*update);
             ASSERT_TRUE(wire) << wire.error().what();
             if (!firstUpdateBytes)
@@ -959,10 +959,10 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
             auto update = as<SystemWorldUpdatePacket>(packets.back());
             ASSERT_TRUE(update);
             if (index == INITIAL_CLIENTS) {
-                ASSERT_NO_FATAL_FAILURE(expect_start(*packets.front(), index));
-                ASSERT_NO_FATAL_FAILURE(expect_full_update(*update, TOTAL_CLIENTS));
+                ASSERT_NO_FATAL_FAILURE(expectStart(*packets.front(), index));
+                ASSERT_NO_FATAL_FAILURE(expectFullUpdate(*update, TOTAL_CLIENTS));
             } else {
-                ASSERT_NO_FATAL_FAILURE(expect_create(*packets.front(), INITIAL_CLIENTS));
+                ASSERT_NO_FATAL_FAILURE(expectCreate(*packets.front(), INITIAL_CLIENTS));
                 ASSERT_TRUE(update->objectUpdates.empty());
                 ASSERT_EQ(update->shipUpdates.size(), 2u);
                 auto changed = update->shipUpdates.find_ref(ships.front().first);
