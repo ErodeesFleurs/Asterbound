@@ -1101,7 +1101,7 @@ CommandProcessor::spawn_vehicle_(ConnectionId connectionId, String const& argume
         auto parameters = object_argument(arguments, 1);
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
-        auto created = vehicleDatabase->create(arguments[0], *parameters);
+        auto created = vehicleDatabase->create(arguments[0], std::move(*parameters));
         if (!created)
             return std::unexpected(std::move(created.error()));
         return place_at_aim<&Vehicle::set_position>(universe_, connectionId, std::move(*created));

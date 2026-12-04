@@ -26,10 +26,8 @@ public:
     create(Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
-    create(String const& vehicleName, Json const& extraConfig = Json()) const;
+    create(String const& vehicleName, Json extraConfig = {}) const;
 
-    [[nodiscard]] std::expected<ByteArray, StarException>
-    net_store(Vehicle const& vehicle, NetCompatibilityRules rules) const;
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
     net_load(ByteArray const& netStore, NetCompatibilityRules rules) const;
 
@@ -38,6 +36,9 @@ public:
     disk_load(Json const& diskStore) const;
 private:
     explicit VehicleDatabase(Root& root) : root_(root) {}
+    [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
+    load_disk_candidate_(Json const& store) const;
+
     Root& root_;
 
     StringMap<std::pair<String, Json>> vehicles_;

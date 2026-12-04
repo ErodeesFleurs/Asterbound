@@ -28,6 +28,7 @@ import star.bi_map;
 import star.color;
 import star.string;
 import star.data_stream;
+import star.data_stream_devices;
 import star.poly;
 import star.image_processing;
 import star.hash;
@@ -136,7 +137,6 @@ Vehicle::create(Root& rootContext, Json baseConfig, String path, Json dynamicCon
 std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json baseConfig,
                                                        String path, Json dynamicConfig) {
     baseConfig_ = std::move(baseConfig);
-    path_ = std::move(path);
     dynamicConfig_ = std::move(dynamicConfig);
 
     auto movementController = MovementController::create(rootContext);
@@ -168,7 +168,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     auto script = config_value_("script").and_then(&Json::to_string);
     if (!script)
         return std::unexpected(std::move(script.error()));
-    if (auto loaded = scriptComponent_.set_script(AssetPath::relative_to(path_, *script)); !loaded)
+    if (auto loaded = scriptComponent_.set_script(AssetPath::relative_to(path, *script)); !loaded)
         return std::unexpected(std::move(loaded.error()));
 
     auto scriptDelta = config_value_("scriptDelta", 1).and_then(&Json::to_uint);
@@ -258,7 +258,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     auto animation = config_value_("animation");
     if (!animation)
         return std::unexpected(std::move(animation.error()));
-    auto animationConfig = (*assets)->fetch_json(*animation, path_);
+    auto animationConfig = (*assets)->fetch_json(*animation, path);
     if (!animationConfig)
         return std::unexpected(std::move(animationConfig.error()));
     auto customAnimation = config_value_("animationCustom");
@@ -267,7 +267,8 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (*customAnimation)
         *animationConfig = json_merge(*animationConfig, *customAnimation);
 
-    auto animator = NetworkedAnimator::create(this->root(), *animationConfig, path_);
+    auto animator = NetworkedAnimator::create(this->root(), std::move(*animationConfig),
+                                             std::move(path));
     if (!animator)
         return std::unexpected(std::move(animator.error()));
     networkedAnimator_ = std::move(*animator);
@@ -516,6 +517,16 @@ Json const& Vehicle::base_config() const& {
 
 Json const& Vehicle::dynamic_config() const& {
     return dynamicConfig_;
+}
+
+std::expected<ByteArray, StarException> Vehicle::net_store(NetCompatibilityRules rules) const {
+    DataStreamBuffer stream;
+    stream.set_stream_compatibility_version(rules);
+    if (auto name = stream.write(typeName_); !name)
+        return std::unexpected(std::move(name.error()));
+    if (auto config = stream.write(dynamicConfig_); !config)
+        return std::unexpected(std::move(config.error()));
+    return stream.take_data();
 }
 
 std::expected<Json, StarException> Vehicle::disk_store() const {

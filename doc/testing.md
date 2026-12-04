@@ -767,6 +767,13 @@ before comparing time. Measure observed and unobserved spatial logging
 separately: disabling debug geometry does not remove the physics sampler's
 own collision-body calculation.
 
+For the vehicle database, measure a fresh catalog separately from repeated
+spawns against a loaded one. Use a vehicle in a subdirectory with relative
+script and animation paths. Check the creation record and the versioned disk
+record with a dynamic `name` override: the outer name is always the base
+vehicle type, while the override remains in `dynamicConfig`. A repair script
+can replace both, so each retry must construct and restore a fresh vehicle.
+
 ### Entity rendering
 
 Verify world-space particle birth on the logic tick separately from drawable,

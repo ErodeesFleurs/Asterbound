@@ -137,12 +137,7 @@ EntityFactory::net_store_entity(std::shared_ptr<Entity> const& entity,
         case EntityType::Stagehand:
             return store.template operator()<Stagehand>();
         case EntityType::Vehicle:
-            {
-                auto vehicle = convert_ref<Vehicle>(*entity);
-                if (!vehicle)
-                    return std::unexpected(std::move(vehicle.error()));
-                return vehicleDatabase_->net_store(vehicle->get(), rules);
-            }
+            return store.template operator()<Vehicle>();
         default:
             return unsupported_entity_type(type,
                                            "Don't know how to make net store for entity type '{}'");

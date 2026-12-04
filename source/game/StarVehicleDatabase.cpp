@@ -32,55 +32,38 @@ std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::
         return std::unexpected(std::move(files.error()));
     if (auto queued = (*assets)->queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
+    database->vehicles_.reserve(files->get().size());
     for (auto const& scannedFile : files->get()) {
-        String file = scannedFile.string();
-        auto load = [&]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
-            if (!config)
-                return std::unexpected(std::move(config.error()));
-            auto name = config->get_string("name");
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            if (database->vehicles_.contains(*name))
-                return std::unexpected(
-                    VehicleDatabaseException::format("Repeat vehicle name '{}'", *name));
-            auto added =
-                database->vehicles_.add(std::move(*name), std::make_pair(file, std::move(*config)));
-            if (!added)
-                return std::unexpected(std::move(added.error()));
-            return {};
-        }();
-        if (!load)
+        auto const& file = scannedFile.string();
+        auto registered = (*assets)->json(file).and_then(
+            [&](Json&& config) -> std::expected<void, StarException> {
+                auto name = json_detail::string_field(config, "name");
+                if (!name)
+                    return std::unexpected(std::move(name.error()));
+                auto [entry, inserted] =
+                    database->vehicles_.try_emplace(name->get(), file, std::move(config));
+                if (!inserted)
+                    return std::unexpected(
+                        VehicleDatabaseException::format("Repeat vehicle name '{}'", entry->first));
+                return {};
+            });
+        if (!registered)
             return std::unexpected(
                 VehicleDatabaseException(Star::format("Error loading vehicle '{}'", file),
-                                         (*assets)->with_asset_context(std::move(load.error()),
+                                         (*assets)->with_asset_context(std::move(registered.error()),
                                                                        file, "Loading vehicle")));
     }
     return database;
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
-VehicleDatabase::create(String const& vehicleName, Json const& extraConfig) const {
+VehicleDatabase::create(String const& vehicleName, Json extraConfig) const {
     auto configPair = vehicles_.find_ref(vehicleName);
     if (!configPair)
         return std::unexpected(
             VehicleDatabaseException::format("No such vehicle named '{}'", vehicleName));
     auto const& [path, config] = configPair->get();
-    return Vehicle::create(root_, config, path, extraConfig);
-}
-
-std::expected<ByteArray, StarException>
-VehicleDatabase::net_store(Vehicle const& vehicle, NetCompatibilityRules rules) const {
-    DataStreamBuffer ds;
-    ds.set_stream_compatibility_version(rules);
-    auto name = json_detail::string_field(vehicle.base_config(), "name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    if (auto result = ds.write(name->get()); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(vehicle.dynamic_config()); !result)
-        return std::unexpected(std::move(result.error()));
-    return ds.take_data();
+    return Vehicle::create(root_, config, path, std::move(extraConfig));
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
@@ -93,11 +76,11 @@ VehicleDatabase::net_load(ByteArray const& netStore, NetCompatibilityRules rules
     auto dynamicConfig = ds.read<Json>();
     if (!dynamicConfig)
         return std::unexpected(std::move(dynamicConfig.error()));
-    return create(*name, *dynamicConfig);
+    return create(*name, std::move(*dynamicConfig));
 }
 
 std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& vehicle) const {
-    auto name = json_detail::string_field(vehicle.base_config(), "name");
+    auto name = json_detail::require_field(vehicle.base_config(), "name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto state = vehicle.disk_store();
@@ -110,26 +93,27 @@ std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& ve
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
 VehicleDatabase::disk_load(Json const& diskStore) const {
-    return rebuilder_
-        ->load_with_repair(diskStore,
-                           [&database = *this](Json const& store)
-                               -> std::expected<std::shared_ptr<Vehicle>, StarException> {
-                               auto name = json_detail::string_field(store, "name");
-                               if (!name)
-                                   return std::unexpected(std::move(name.error()));
-                               auto config = json_detail::require_field(store, "dynamicConfig");
-                               if (!config)
-                                   return std::unexpected(std::move(config.error()));
-                               auto candidate = database.create(name->get(), config->get());
-                               if (!candidate)
-                                   return std::unexpected(std::move(candidate.error()));
-                               auto state = json_detail::require_field(store, "state");
-                               if (!state)
-                                   return std::unexpected(std::move(state.error()));
-                               if (auto loaded = (*candidate)->disk_load(state->get()); !loaded)
-                                   return std::unexpected(std::move(loaded.error()));
-                               return candidate;
-                           });
+    return rebuilder_->load_with_repair(
+        diskStore, [this](Json const& store) { return load_disk_candidate_(store); });
+}
+
+std::expected<std::shared_ptr<Vehicle>, StarException>
+VehicleDatabase::load_disk_candidate_(Json const& store) const {
+    auto name = json_detail::string_field(store, "name");
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    auto config = json_detail::require_field(store, "dynamicConfig");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto candidate = create(name->get(), config->get());
+    if (!candidate)
+        return std::unexpected(std::move(candidate.error()));
+    auto state = json_detail::require_field(store, "state");
+    if (!state)
+        return std::unexpected(std::move(state.error()));
+    if (auto loaded = (*candidate)->disk_load(state->get()); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+    return candidate;
 }
 
 }  // namespace Star

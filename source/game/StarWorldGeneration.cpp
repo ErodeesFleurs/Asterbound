@@ -703,7 +703,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F co
     auto vehicleParameters = parameters.opt().value_or(JsonObject{}).set("persistent", true);
     if (!vehicleParameters)
         return std::unexpected(std::move(vehicleParameters.error()));
-    auto created = vehicleDatabase->create(vehicleName, *vehicleParameters);
+    auto created = vehicleDatabase->create(vehicleName, std::move(*vehicleParameters));
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto vehicle = std::move(*created);
