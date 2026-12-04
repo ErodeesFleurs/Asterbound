@@ -5,6 +5,7 @@ permissions:
 
 env:
   ASTERBOUND_UPDATE_PUBLIC_KEY: ${{ vars.ASTERBOUND_UPDATE_PUBLIC_KEY }}
+  DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}

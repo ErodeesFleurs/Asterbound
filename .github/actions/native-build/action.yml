@@ -137,7 +137,11 @@ runs:
       run: |
         SECONDS=0
         status=0
-        cmake --preset "$PRESET" -DSTAR_LINK_JOBS=1 "-DSTAR_THINLTO_CACHE_DIR=$GITHUB_WORKSPACE/.cache/thinlto" "-DSTAR_THINLTO_CACHE_SIZE=$LINK_CACHE_SIZE" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache || status=$?
+        discord=()
+        if [[ -n "$DISCORD_APPLICATION_ID" && "$PRESET" != linux-arm-release ]]; then
+          discord=(-DSTAR_ENABLE_DISCORD_INTEGRATION=ON "-DSTAR_DISCORD_APPLICATION_ID=$DISCORD_APPLICATION_ID")
+        fi
+        cmake --preset "$PRESET" "${discord[@]}" -DSTAR_LINK_JOBS=1 "-DSTAR_THINLTO_CACHE_DIR=$GITHUB_WORKSPACE/.cache/thinlto" "-DSTAR_THINLTO_CACHE_SIZE=$LINK_CACHE_SIZE" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache || status=$?
         echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
         exit "$status"
 

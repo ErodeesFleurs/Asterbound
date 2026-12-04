@@ -557,6 +557,8 @@ Keep Steam running and use an account owning Starbound. The Nix client launcher 
 
 ### Enabling Discord
 
+Official CI clients enable Discord on Windows x64, Linux x86_64 and macOS ARM64 using the repository Actions **variable** `DISCORD_APPLICATION_ID`. Forks can set this public application ID to their own registration or leave it unset to build without Discord. Linux ARM64 has no matching Game SDK and remains disabled. Local preset and Nix defaults are unchanged.
+
 Append both options to the native `cmake --preset` configure command, replacing
 the ID with your registered application ID:
 
