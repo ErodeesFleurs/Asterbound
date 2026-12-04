@@ -455,10 +455,117 @@ const GameTestRegistration
                       "non-bool pointLight is rejected");
     });
 
+TEST(WarpTextTest, TextTargetGrammar) {
+    WorldId const world = CustomWorldId("area:gate");
+    auto check = [&](String const& text, SpawnTarget const& target) {
+        SCOPED_TRACE(text.utf8());
+        auto parsed = parse_warp_action(text);
+        ASSERT_TRUE(parsed) << parsed.error().what();
+        EXPECT_EQ(*parsed, WarpAction(WarpToWorld(world, target)));
+    };
+    check("CustomWorld:area:gate", {});
+    check("CustomWorld:area:gate=0", SpawnTargetX{0.f});
+    check("CustomWorld:area:gate=12", SpawnTargetX{12.f});
+    check("CustomWorld:area:gate=00123", SpawnTargetX{123.f});
+    check("CustomWorld:area:gate=2147483647", SpawnTargetX{2147483647.f});
+    check("CustomWorld:area:gate=1.5", SpawnTargetPosition(1, 5));
+    check("CustomWorld:area:gate=012.034", SpawnTargetPosition(12, 34));
+    for (auto name : {"", "Return", "12x34", "12=34", "1e2", "-1", "+1", "1.", ".2", "1.-2",
+                      "1.2.3", " 12", "12 ", "１２.３４", "2147483648gate", "1.2147483648gate",
+                      "2147483648.1gate"}) {
+        auto text = Star::format("CustomWorld:area:gate={}", name);
+        check(String(std::move(text)), SpawnTargetUniqueEntity(std::string_view(name)));
+    }
+    for (auto text : {"CustomWorld:area:gate=2147483648", "CustomWorld:area:gate=2147483648.1",
+                      "CustomWorld:area:gate=1.2147483648"}) {
+        EXPECT_FALSE(parse_warp_action(String(std::string_view(text)))) << text;
+    }
+}
+
+TEST(WarpTextTest, LegacyWorldAndActionText) {
+    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
+    ASSERT_TRUE(uuid);
+    auto checkWorld = [](String const& input, WorldId const& world, String const& canonical) {
+        SCOPED_TRACE(input.utf8());
+        EXPECT_EQ(parse_world_id(input), world);
+        EXPECT_EQ(print_world_id(world), canonical);
+    };
+    checkWorld("", {}, "Nowhere");
+    checkWorld("nOwHeRe:ignored:body", {}, "Nowhere");
+    checkWorld("cUsToMwOrLd:区:gate", CustomWorldId("区:gate"), "CustomWorld:区:gate");
+    checkWorld("CustomWorld:", CustomWorldId(""), "CustomWorld:");
+    checkWorld("InstanceWorld:", InstanceWorldId(""), "InstanceWorld::-:-");
+    checkWorld("InstanceWorld:outpost", InstanceWorldId("outpost"), "InstanceWorld:outpost:-:-");
+    checkWorld("InstanceWorld:outpost::", InstanceWorldId("outpost"), "InstanceWorld:outpost:-:-");
+    checkWorld("InstanceWorld:outpost:-:2.5", InstanceWorldId("outpost", {}, 2.5f),
+               "InstanceWorld:outpost:-:2.5");
+    checkWorld("InstanceWorld:outpost:00112233445566778899AABBCCDDEEFF:-",
+               InstanceWorldId("outpost", *uuid),
+               "InstanceWorld:outpost:00112233445566778899aabbccddeeff:-");
+    checkWorld("ClientShipWorld:00112233445566778899AABBCCDDEEFF", ClientShipWorldId(*uuid),
+               "ClientShipWorld:00112233445566778899aabbccddeeff");
+    checkWorld("ClientCustomWorld:00112233445566778899AABBCCDDEEFF:dock:west",
+               ClientCustomWorldId(*uuid, "dock:west"),
+               "ClientCustomWorld:00112233445566778899aabbccddeeff:dock:west");
+    checkWorld("ClientCustomWorld:00112233445566778899aabbccddeeff:",
+               ClientCustomWorldId(*uuid, ""),
+               "ClientCustomWorld:00112233445566778899aabbccddeeff:");
+    checkWorld("CelestialWorld:1 -2_3:4:5", CelestialWorldId(Vec3I(1, -2, 3), 4, 5),
+               "CelestialWorld:1:-2:3:4:5");
+    checkWorld("CelestialWorld:", CelestialWorldId{}, "CelestialWorld:null");
+    for (auto text : {"Unknown:body", "CustomWorld", "InstanceWorld", "InstanceWorld:outpost:-:-1",
+                      "InstanceWorld:outpost:-:1:2", "InstanceWorld:outpost:short:1",
+                      "ClientCustomWorld:00112233445566778899aabbccddeeff", "ClientShipWorld:"}) {
+        EXPECT_FALSE(parse_world_id(String(std::string_view(text)))) << text;
+    }
+
+    auto checkAlias = [](String const& text, WarpAlias alias, String const& name) {
+        SCOPED_TRACE(text.utf8());
+        EXPECT_EQ(parse_warp_action(text), WarpAction(alias));
+        EXPECT_EQ(print_warp_action(alias), name);
+        EXPECT_EQ(warp_action_to_json(alias), (JsonObject{{"actionKind", "Alias"},
+                                                        {"actionAlias", name}}));
+    };
+    checkAlias("rEtUrN", WarpAlias::Return, "Return");
+    checkAlias("oRbItEdWoRlD", WarpAlias::OrbitedWorld, "OrbitedWorld");
+    checkAlias("oWnShIp", WarpAlias::OwnShip, "OwnShip");
+    EXPECT_FALSE(parse_warp_action("OwnShip=12"));
+    EXPECT_FALSE(parse_warp_action("Player:short"));
+    EXPECT_EQ(parse_warp_action("pLaYeR:00112233445566778899AABBCCDDEEFF"),
+              WarpAction(WarpToPlayer(*uuid)));
+    EXPECT_EQ(print_warp_action(WarpToPlayer(*uuid)),
+              String("Player:00112233445566778899aabbccddeeff"));
+    EXPECT_EQ(warp_action_to_json(WarpToPlayer(*uuid)),
+              (JsonObject{{"actionKind", "Player"}, {"uuid", "00112233445566778899aabbccddeeff"}}));
+    EXPECT_EQ(parse_warp_action(""), WarpAction(WarpToWorld{}));
+    EXPECT_EQ(parse_warp_action("=gate"),
+              WarpAction(WarpToWorld({}, SpawnTargetUniqueEntity("gate"))));
+}
+
+TEST(WarpTextTest, LegacyPublicPrint) {
+    WorldId const world = CustomWorldId("area:gate");
+    EXPECT_EQ(print_spawn_target({}), String(""));
+    EXPECT_EQ(print_spawn_target(SpawnTargetUniqueEntity("door=west")), String("door=west"));
+    EXPECT_EQ(print_spawn_target(SpawnTargetX{1.2345678f}), String("1.2345678"));
+    EXPECT_EQ(print_spawn_target(SpawnTargetPosition(1.2345678f, -2.5f)), String("1.2345678.-2.5"));
+    EXPECT_EQ(print_warp_action(WarpToWorld(world)), String("CustomWorld:area:gate"));
+    EXPECT_EQ(print_warp_action(WarpToWorld(world, SpawnTargetUniqueEntity(""))),
+              String("CustomWorld:area:gate="));
+    EXPECT_EQ(print_warp_action(WarpToWorld(world, SpawnTargetX{1.2345678f})),
+              String("CustomWorld:area:gate=1.2345678"));
+    EXPECT_EQ(print_warp_action(WarpToWorld(world, SpawnTargetPosition(1.2345678f, -2.5f))),
+              String("CustomWorld:area:gate=1.2345678.-2.5"));
+    EXPECT_EQ(print_warp_action(WarpToWorld{}), String("Nowhere"));
+    EXPECT_EQ(print_warp_action(WarpAction{}), String("UnknownWarpAction"));
+    auto negativeLevel = InstanceWorldId("outpost", {}, -1.f);
+    EXPECT_FALSE(print_world_id(negativeLevel));
+    EXPECT_FALSE(print_warp_action(WarpToWorld(negativeLevel, SpawnTargetX{1.f})));
+}
+
 const GameTestRegistration WARP_TARGET_WIRE("WarpTargetTest", "LegacyWireAndJson", [](GameTest&) {
-    // WorldId monostate, SpawnTarget alternative byte, then big-endian payload.
-    auto check = [](SpawnTarget const& target, std::string_view hex) {
-        WarpToWorld warp({}, target);
+    auto check = [](WarpToWorld const& warp, std::string_view hex, String const& printedWorld,
+                    Json const& encodedTarget) {
+        SCOPED_TRACE(hex);
         auto bytes = DataStreamBuffer::serialize(warp);
         ASSERT_TRUE(bytes);
         auto expected = hex_decode(hex);
@@ -466,19 +573,60 @@ const GameTestRegistration WARP_TARGET_WIRE("WarpTargetTest", "LegacyWireAndJson
         auto decoded = DataStreamBuffer::deserialize<WarpToWorld>(expected.span());
         ASSERT_TRUE(decoded);
         EXPECT_EQ(*decoded, warp);
-        auto jsonTarget = spawn_target_from_json(spawn_target_to_json(target));
-        ASSERT_TRUE(jsonTarget);
-        EXPECT_EQ(*jsonTarget, target);
-    };
-    check({}, "0000");
-    check(SpawnTargetUniqueEntity(String("abc")), "000103616263");
-    check(SpawnTargetPosition(Vec2F(1, -2)), "00023f800000c0000000");
-    check(SpawnTargetX{1.5f}, "00033fc00000");
+        auto actualTarget = spawn_target_to_json(warp.target);
+        EXPECT_TRUE(actualTarget.is_type(encodedTarget.type()));
+        EXPECT_EQ(actualTarget, encodedTarget);
+        EXPECT_EQ(spawn_target_from_json(encodedTarget), warp.target);
 
-    WarpToWorld retained({}, SpawnTargetX{-2.f});
+        Json legacy = JsonObject{{"world", printedWorld}, {"target", encodedTarget}};
+        EXPECT_EQ(warp.to_json(), legacy);
+        EXPECT_EQ(WarpToWorld::create(legacy), warp);
+        JsonObject action{{"actionKind", "World"}, {"worldId", printedWorld}};
+        if (!encodedTarget.is_null())
+            action.set("spawnTarget", encodedTarget);
+        EXPECT_EQ(warp_action_to_json(warp), action);
+    };
+    // WorldId and SpawnTarget tags each occupy one byte, followed by their payloads.
+    check(WarpToWorld{}, "0000", "Nowhere", Json{});
+    check(WarpToWorld({}, SpawnTargetUniqueEntity("abc")), "000103616263", "Nowhere", "abc");
+    check(WarpToWorld({}, SpawnTargetUniqueEntity("")), "000100", "Nowhere", "");
+    check(WarpToWorld({}, SpawnTargetPosition(1, -2)), "00023f800000c0000000", "Nowhere",
+          JsonArray{1.f, -2.f});
+    check(WarpToWorld({}, SpawnTargetX{1.5f}), "00033fc00000", "Nowhere", Json(1.5f));
+    EXPECT_TRUE(spawn_target_to_json(SpawnTargetX{123.f}).is_type(Json::Type::Float));
+    EXPECT_FALSE(spawn_target_from_json(Json(123)));
+    EXPECT_EQ(spawn_target_from_json(Json("123")), SpawnTarget(SpawnTargetUniqueEntity("123")));
+
+    auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
+    ASSERT_TRUE(uuid);
+    auto custom = ClientCustomWorldId(*uuid, "dock:west");
+    constexpr std::string_view CUSTOM_WIRE = "0500112233445566778899aabbccddeeff09646f636b3a7765737400";
+    check(WarpToWorld(custom), CUSTOM_WIRE,
+          "ClientCustomWorld:00112233445566778899aabbccddeeff:dock:west", Json{});
+    WarpToWorld const original(CustomWorldId("retained"), SpawnTargetX{-2.f});
+    auto retained = original;
     auto truncated = hex_decode("00033fc0");
     EXPECT_FALSE(DataStreamBuffer::deserialize(retained, truncated.span()));
-    EXPECT_EQ(retained.target, SpawnTarget(SpawnTargetX{-2.f}));
+    EXPECT_EQ(retained, original);
+
+    auto customWire = hex_decode(CUSTOM_WIRE);
+    auto customPayload = customWire.span().subspan(1, customWire.size() - 2);
+    ClientCustomWorldId const originalCustom(Uuid::nil(), "retained");
+    auto retainedCustom = originalCustom;
+    ASSERT_TRUE(DataStreamBuffer::deserialize(retainedCustom, customPayload));
+    EXPECT_EQ(retainedCustom, custom);
+    for (std::size_t size = 0; size < customPayload.size(); ++size) {
+        SCOPED_TRACE(size);
+        retainedCustom = originalCustom;
+        EXPECT_FALSE(DataStreamBuffer::deserialize(retainedCustom, customPayload.first(size)));
+        EXPECT_EQ(retainedCustom, originalCustom);
+    }
+    for (std::size_t size = 0; size < customWire.size(); ++size) {
+        SCOPED_TRACE(size);
+        retained = original;
+        EXPECT_FALSE(DataStreamBuffer::deserialize(retained, customWire.span().first(size)));
+        EXPECT_EQ(retained, original);
+    }
 
     auto swap = DataStreamBuffer::serialize(InventorySlot(SwapSlot{}));
     auto trash = DataStreamBuffer::serialize(InventorySlot(TrashSlot{}));

@@ -1,5 +1,6 @@
 import std;
 import star.string;
+import star.string_view;
 import star.format;
 import star.text_formatter;
 import star.hash;
@@ -61,16 +62,37 @@ InstanceWorldId::InstanceWorldId(String instance, std::optional<Uuid> uuid,
       uuid(std::move(uuid)),
       level(std::move(level)) {}
 
+namespace {
+// Public fields and the binary stream admit any float bit pattern. Sort absence
+// first and NaNs last, keep numeric order (including infinities), and give both
+// zeros and all NaNs a single key each. Use the same key for equality and hashing
+// without floating comparisons, which fast-math can miscompile for these values.
+std::uint32_t instance_level_key(std::optional<float> const& level) {
+    static_assert(std::numeric_limits<float>::is_iec559);
+    constexpr std::uint32_t SIGN_BIT = 0x80000000u;
+    constexpr std::uint32_t INFINITY_MAGNITUDE = 0x7f800000u;
+    if (!level)
+        return 0;
+    auto bits = std::bit_cast<std::uint32_t>(*level);
+    if ((bits & ~SIGN_BIT) > INFINITY_MAGNITUDE)
+        return std::numeric_limits<std::uint32_t>::max();
+    return bits > SIGN_BIT ? ~bits : bits | SIGN_BIT;
+}
+}  // namespace
+
 bool InstanceWorldId::operator==(InstanceWorldId const& rhs) const {
-    return std::tie(instance, uuid, level) == std::tie(rhs.instance, rhs.uuid, rhs.level);
+    return std::tie(instance, uuid) == std::tie(rhs.instance, rhs.uuid) &&
+           instance_level_key(level) == instance_level_key(rhs.level);
 }
 
 bool InstanceWorldId::operator<(InstanceWorldId const& rhs) const {
-    return std::tie(instance, uuid, rhs.level) < std::tie(rhs.instance, rhs.uuid, rhs.level);
+    if (auto order = std::tie(instance, uuid) <=> std::tie(rhs.instance, rhs.uuid); order != 0)
+        return order < 0;
+    return instance_level_key(level) < instance_level_key(rhs.level);
 }
 
 std::size_t ValueHash<InstanceWorldId>::operator()(InstanceWorldId const& id) const {
-    return hash_of(id.instance, id.uuid, id.level);
+    return hash_of(id.instance, id.uuid, instance_level_key(id.level));
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -106,13 +128,10 @@ std::size_t ValueHash<ClientCustomWorldId>::operator()(ClientCustomWorldId const
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, ClientCustomWorldId& clientWorldId) {
-    auto uuid = ds.read<Uuid>();
-    if (!uuid)
-        return std::unexpected(std::move(uuid.error()));
-    auto name = ds.read<String>();
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    clientWorldId = ClientCustomWorldId(std::move(*uuid), std::move(*name));
+    auto decoded = ds.read<ClientCustomWorldId>();
+    if (!decoded)
+        return std::unexpected(std::move(decoded.error()));
+    clientWorldId = std::move(*decoded);
     return std::ref(ds);
 }
 
@@ -168,13 +187,21 @@ std::expected<String, StarException> print_world_id(WorldId const& worldId) {
     return String(std::move(output).str());
 }
 
-std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
+namespace {
+
+// An absent separator is distinct from a present but empty suffix ("world=").
+std::pair<std::string_view, std::optional<std::string_view>>
+split_once(std::string_view text, char separator) {
+    auto pos = text.find(separator);
+    if (pos == text.npos)
+        return {text, std::nullopt};
+    return {text.substr(0, pos), text.substr(pos + 1)};
+}
+
+std::expected<WorldId, StarException> parse_world_text(std::string_view printedId) {
     if (printedId.empty())
         return WorldId();
-    auto parts = printedId.split(':', 1);
-    if (!parts)
-        return std::unexpected(std::move(parts.error()));
-    auto const& type = (*parts)[0];
+    auto [type, body] = split_once(printedId, ':');
     enum class Kind { Instance, Celestial, Ship, Custom, ClientCustom, Nowhere };
     auto kind = [&]() -> std::expected<Kind, StarException> {
         constexpr std::pair<std::string_view, Kind> NAMES[] =
@@ -182,7 +209,7 @@ std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
              {"ClientShipWorld", Kind::Ship},           {"CustomWorld", Kind::Custom},
              {"ClientCustomWorld", Kind::ClientCustom}, {"Nowhere", Kind::Nowhere}};
         for (auto const& [name, value] : NAMES) {
-            auto matches = type.equals_ignore_case(name);
+            auto matches = StringView(type).equals_ignore_case(name);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
             if (*matches)
@@ -194,25 +221,20 @@ std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
         return std::unexpected(std::move(kind.error()));
     if (*kind == Kind::Nowhere)
         return WorldId();
-    if (parts->size() < 2)
+    if (!body)
         return std::unexpected(StarException::format("Missing WorldId body for '{}'", type));
-    auto const& body = (*parts)[1];
     if (*kind == Kind::Instance) {
-        auto rest = body.split(":", 2);
-        if (!rest)
-            return std::unexpected(std::move(rest.error()));
-        if (rest->empty() || rest->size() > 3)
-            return std::unexpected(
-                StarException::format("Wrong number of parts in InstanceWorldId"));
-        InstanceWorldId result{(*rest)[0], {}, {}};
-        if (rest->size() > 1 && !(*rest)[1].empty() && (*rest)[1] != "-") {
-            auto uuid = Uuid::from_hex(((*rest)[1]).utf8());
+        auto [instance, rest] = split_once(*body, ':');
+        auto [uuidText, levelText] = split_once(rest.value_or(std::string_view{}), ':');
+        InstanceWorldId result{String(instance), {}, {}};
+        if (!uuidText.empty() && uuidText != "-") {
+            auto uuid = Uuid::from_hex(uuidText);
             if (!uuid)
                 return std::unexpected(std::move(uuid.error()));
             result.uuid = std::move(*uuid);
         }
-        if (rest->size() > 2 && !(*rest)[2].empty() && (*rest)[2] != "-") {
-            auto level = lexical_cast<float>((*rest)[2]);
+        if (levelText && !levelText->empty() && *levelText != "-") {
+            auto level = lexical_cast<float>(*levelText);
             if (!level)
                 return std::unexpected(std::move(level.error()));
             if (*level < 0)
@@ -222,29 +244,33 @@ std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
         }
         return result;
     } else if (*kind == Kind::Celestial) {
-        auto coordinate = CelestialCoordinate::create(body);
+        auto coordinate = CelestialCoordinate::create(String(*body));
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
         return CelestialWorldId(std::move(*coordinate));
     } else if (*kind == Kind::Ship) {
-        auto uuid = Uuid::from_hex((body).utf8());
+        auto uuid = Uuid::from_hex(*body);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
         return ClientShipWorldId(std::move(*uuid));
     } else if (*kind == Kind::Custom) {
-        return CustomWorldId(body);
+        return CustomWorldId(*body);
     } else {
-        auto rest = body.split(":", 1);
-        if (!rest)
-            return std::unexpected(std::move(rest.error()));
-        if (rest->size() != 2)
+        auto [uuidText, name] = split_once(*body, ':');
+        if (!name)
             return std::unexpected(
                 StarException::format("Wrong number of parts in ClientCustomWorldId"));
-        auto uuid = Uuid::from_hex(((*rest)[0]).utf8());
+        auto uuid = Uuid::from_hex(uuidText);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        return ClientCustomWorldId(std::move(*uuid), (*rest)[1]);
+        return ClientCustomWorldId(std::move(*uuid), String(*name));
     }
+}
+
+}  // namespace
+
+std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
+    return parse_world_text(printedId.utf8());
 }
 
 void write_text(TextBuffer& output, CelestialWorldId const& worldId) {
@@ -298,16 +324,23 @@ std::expected<SpawnTarget, StarException> spawn_target_from_json(Json const& v) 
     }
 }
 
+namespace {
+
+void append_spawn_target(TextBuffer& output, SpawnTarget const& target) {
+    if (auto entity = std::get_if<SpawnTargetUniqueEntity>(&target))
+        output.append(entity->utf8());
+    else if (auto pos = std::get_if<SpawnTargetPosition>(&target))
+        std::format_to(std::back_inserter(output), "{}.{}", (*pos)[0], (*pos)[1]);
+    else if (auto x = std::get_if<SpawnTargetX>(&target))
+        std::format_to(std::back_inserter(output), "{}", x->value);
+}
+
+}  // namespace
+
 String print_spawn_target(SpawnTarget const& spawnTarget) {
-    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget))
-        return std::get<SpawnTargetUniqueEntity>(spawnTarget);
-    else if (std::holds_alternative<SpawnTargetPosition>(spawnTarget)) {
-        auto const& pos = std::get<SpawnTargetPosition>(spawnTarget);
-        return Star::format("{}.{}", pos[0], pos[1]);
-    } else if (std::holds_alternative<SpawnTargetX>(spawnTarget))
-        return Star::to_string(std::get<SpawnTargetX>(spawnTarget).value);
-    else
-        return "";
+    TextBuffer output;
+    append_spawn_target(output, spawnTarget);
+    return String(std::move(output).str());
 }
 
 WarpToWorld::WarpToWorld() = default;
@@ -352,112 +385,102 @@ std::expected<Json, StarException> WarpToWorld::to_json() const {
     return JsonObject{{"world", std::move(*printed)}, {"target", spawn_target_to_json(target)}};
 }
 
+namespace {
+
+constexpr std::pair<std::string_view, WarpAlias> WARP_ALIASES[] = {
+    {"Return", WarpAlias::Return}, {"OrbitedWorld", WarpAlias::OrbitedWorld},
+    {"OwnShip", WarpAlias::OwnShip}};
+
+std::string_view alias_name(WarpAlias alias) {
+    for (auto [name, value] : WARP_ALIASES) {
+        if (value == alias)
+            return name;
+    }
+    return {};
+}
+
+std::expected<SpawnTarget, StarException> parse_spawn_target(std::string_view text) {
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (!text.empty() && digit(text.front())) {
+        auto end = text.data() + text.size();
+        int x{};
+        auto first = std::from_chars(text.data(), end, x);
+        if (first.ptr == end) {
+            if (first.ec != std::errc{})
+                return std::unexpected(StarException::format("Warp X coordinate out of range: {}", text));
+            return SpawnTargetX(x);
+        }
+        if (*first.ptr == '.' && first.ptr + 1 != end && digit(first.ptr[1])) {
+            int y{};
+            auto second = std::from_chars(first.ptr + 1, end, y);
+            if (second.ptr == end) {
+                if (first.ec != std::errc{} || second.ec != std::errc{})
+                    return std::unexpected(StarException::format("Warp position out of range: {}", text));
+                return SpawnTargetPosition(Vec2F(x, y));
+            }
+        }
+    }
+    return SpawnTargetUniqueEntity(text);
+}
+
+}  // namespace
+
 std::expected<WarpAction, StarException> parse_warp_action(String const& warpString) {
-    auto isReturn = warpString.equals_ignore_case("Return");
-    if (!isReturn)
-        return std::unexpected(std::move(isReturn.error()));
-    if (*isReturn)
-        return WarpAlias::Return;
-    auto isOrbited = warpString.equals_ignore_case("OrbitedWorld");
-    if (!isOrbited)
-        return std::unexpected(std::move(isOrbited.error()));
-    if (*isOrbited)
-        return WarpAlias::OrbitedWorld;
-    auto isShip = warpString.equals_ignore_case("OwnShip");
-    if (!isShip)
-        return std::unexpected(std::move(isShip.error()));
-    if (*isShip)
-        return WarpAlias::OwnShip;
-    auto isPlayer = warpString.starts_with("Player:", String::CaseSensitivity::CaseInsensitive);
+    StringView text(warpString);
+    for (auto [name, alias] : WARP_ALIASES) {
+        auto matches = text.equals_ignore_case(name);
+        if (!matches)
+            return std::unexpected(std::move(matches.error()));
+        if (*matches)
+            return alias;
+    }
+    auto isPlayer = text.starts_with("Player:", String::CaseInsensitive);
     if (!isPlayer)
         return std::unexpected(std::move(isPlayer.error()));
     if (*isPlayer) {
-        auto parts = warpString.split(':', 1);
-        if (!parts)
-            return std::unexpected(std::move(parts.error()));
-        if (parts->size() != 2)
-            return std::unexpected(StarException("Missing player warp UUID"));
-        auto uuid = Uuid::from_hex(((*parts)[1]).utf8());
+        auto uuid = Uuid::from_hex(*split_once(text.utf8(), ':').second);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
         return WarpToPlayer(std::move(*uuid));
     }
-    auto parts = warpString.split('=', 1);
-    if (!parts)
-        return std::unexpected(std::move(parts.error()));
-    auto world = parse_world_id((*parts)[0]);
+    auto [worldText, targetText] = split_once(text.utf8(), '=');
+    auto world = parse_world_text(worldText);
     if (!world)
         return std::unexpected(std::move(world.error()));
-    SpawnTarget target;
-    if (parts->size() == 2) {
-        auto const& targetPart = (*parts)[1];
-        auto positionMatch = targetPart.regex_match("\\d+.\\d+");
-        if (!positionMatch)
-            return std::unexpected(std::move(positionMatch.error()));
-        if (*positionMatch) {
-            auto pos = targetPart.split(".", 1);
-            if (!pos)
-                return std::unexpected(std::move(pos.error()));
-            if (pos->size() != 2)
-                return std::unexpected(StarException("Malformed positional warp target"));
-            auto x = lexical_cast<int>((*pos)[0]);
-            if (!x)
-                return std::unexpected(std::move(x.error()));
-            auto y = lexical_cast<int>((*pos)[1]);
-            if (!y)
-                return std::unexpected(std::move(y.error()));
-            target = SpawnTargetPosition(Vec2F(*x, *y));
-        } else {
-            auto xMatch = targetPart.regex_match("\\d+");
-            if (!xMatch)
-                return std::unexpected(std::move(xMatch.error()));
-            if (*xMatch) {
-                auto x = lexical_cast<int>(targetPart);
-                if (!x)
-                    return std::unexpected(std::move(x.error()));
-                target = SpawnTargetX(*x);
-            } else {
-                target = SpawnTargetUniqueEntity(targetPart);
-            }
-        }
-    }
-    return WarpToWorld(std::move(*world), std::move(target));
+    if (!targetText)
+        return WarpToWorld(std::move(*world), {});
+    auto target = parse_spawn_target(*targetText);
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    return WarpToWorld(std::move(*world), std::move(*target));
 }
 
 std::expected<String, StarException> print_warp_action(WarpAction const& warpAction) {
-    if (std::holds_alternative<WarpAlias>(warpAction)) {
-        auto warpAlias = std::get<WarpAlias>(warpAction);
-        if (warpAlias == WarpAlias::Return)
-            return "Return";
-        else if (warpAlias == WarpAlias::OrbitedWorld)
-            return "OrbitedWorld";
-        else if (warpAlias == WarpAlias::OwnShip)
-            return "OwnShip";
+    if (auto alias = std::get_if<WarpAlias>(&warpAction)) {
+        if (auto name = alias_name(*alias); !name.empty())
+            return String(name);
     } else if (std::holds_alternative<WarpToPlayer>(warpAction)) {
         return Star::format("Player:{}", std::get<WarpToPlayer>(warpAction).hex());
     } else if (std::holds_alternative<WarpToWorld>(warpAction)) {
         auto const& warpToWorld = std::get<WarpToWorld>(warpAction);
-        auto toWorldString = print_world_id(warpToWorld.world);
-        if (!toWorldString)
-            return std::unexpected(std::move(toWorldString.error()));
-        if (!std::holds_alternative<std::monostate>(warpToWorld.target))
-            return Star::format("{}={}", *toWorldString, print_spawn_target(warpToWorld.target));
-        return std::move(*toWorldString);
+        TextBuffer output;
+        if (auto written = write_text(output, warpToWorld.world); !written)
+            return std::unexpected(std::move(written.error()));
+        if (!std::holds_alternative<std::monostate>(warpToWorld.target)) {
+            output.push_back('=');
+            append_spawn_target(output, warpToWorld.target);
+        }
+        return String(std::move(output).str());
     }
 
     return "UnknownWarpAction";
 }
 
 std::expected<JsonObject, StarException> warp_action_to_json(WarpAction const& warpAction) {
-    if (std::holds_alternative<WarpAlias>(warpAction)) {
-        auto warpAlias = std::get<WarpAlias>(warpAction);
+    if (auto alias = std::get_if<WarpAlias>(&warpAction)) {
         auto out = JsonObject{{"actionKind", "Alias"}};
-        if (warpAlias == WarpAlias::Return)
-            out.set("actionAlias", "Return");
-        else if (warpAlias == WarpAlias::OrbitedWorld)
-            out.set("actionAlias", "OrbitedWorld");
-        else if (warpAlias == WarpAlias::OwnShip)
-            out.set("actionAlias", "OwnShip");
+        if (auto name = alias_name(*alias); !name.empty())
+            out.set("actionAlias", String(name));
         return out;
     } else if (std::holds_alternative<WarpToPlayer>(warpAction)) {
         return JsonObject{{"actionKind", "Player"},

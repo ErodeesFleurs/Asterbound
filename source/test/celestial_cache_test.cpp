@@ -15,6 +15,7 @@ import star.file;
 import star.format;
 import star.game_types;
 import star.game_test;
+import star.hash;
 import star.json;
 import star.list;
 import star.logging;
@@ -170,6 +171,127 @@ auto temp_index_root(GameTest& fixture, String const& directory,
     settings.includeUGC = false;
     return Root::create(std::move(settings));
 }
+
+const GameTestRegistration INSTANCE_WORLD_LEVEL_KEYS(
+    "Warping", "InstanceWorldLevelsHaveConsistentKeyOrder",
+    [](GameTest&) {
+        struct LevelCase {
+            std::optional<std::uint32_t> bits;
+            int rank;
+        };
+        constexpr auto LEVELS = std::to_array<LevelCase>({
+            {{}, 0},
+            {0xff800000u, 1},  // Negative infinity
+            {0xbf800000u, 2},  // -1
+            {0x80000001u, 3},  // Negative subnormal
+            {0x80000000u, 4},  // -0
+            {0x00000000u, 4},  // +0
+            {0x00000001u, 5},  // Positive subnormal
+            {0x3f800000u, 6},  // 1
+            {0x40000000u, 7},  // 2
+            {0x7f800000u, 8},  // Positive infinity
+            {0x7fc00000u, 9},  // Quiet NaN
+            {0xff800001u, 9},  // Negative signaling NaN
+        });
+        auto setLevel = [](InstanceWorldId& id, LevelCase const& level) {
+            if (level.bits)
+                std::memcpy(&id.level.emplace(), &*level.bits, sizeof(float));
+            else
+                id.level.reset();
+        };
+        InstanceWorldId lhs{"key-order"};
+        InstanceWorldId rhs{"key-order"};
+        ValueHash<InstanceWorldId> const hash;
+        for (auto const& left : LEVELS) {
+            setLevel(lhs, left);
+            for (auto const& right : LEVELS) {
+                SCOPED_TRACE(testing::Message() << "level bits " << left.bits.value_or(0)
+                                                << " vs " << right.bits.value_or(0));
+                setLevel(rhs, right);
+                EXPECT_EQ(lhs < rhs, left.rank < right.rank);
+                EXPECT_EQ(lhs == rhs, left.rank == right.rank);
+                if (left.rank == right.rank)
+                    EXPECT_EQ(hash(lhs), hash(rhs));
+            }
+        }
+    });
+
+const GameTestRegistration TEMP_WORLD_LEVEL_IDENTITY(
+    "UniverseServerTempWorlds", "RetainsDistinctLevelsAcrossIndexReopenAndExpiry",
+    [](GameTest& fixture) {
+        using Access = UniverseServerTempWorldTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto const overlay = File::relative_to(*directory, "assets");
+        auto const storage = File::relative_to(*directory, "universe");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::create_directory(storage));
+        ASSERT_TRUE(File::write_file(
+            String(R"([
+                {"op":"add","path":"/outpost/persistent","value":false},
+                {"op":"add","path":"/outpost/tempWorldDeleteTime","value":1000}
+            ])"), File::relative_to(overlay, "instance_worlds.config.patch")));
+        auto root = temp_index_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+
+        Uuid const uuid{(*root)->random()};
+        auto const prefix = Star::format("outpost-{}", uuid.hex());
+        auto const indexFile = File::relative_to(storage, "tempworlds.index");
+        std::array<String, 3> const files{
+            File::relative_to(storage, prefix + ".tempworld"),
+            File::relative_to(storage, prefix + "-1.tempworld"),
+            File::relative_to(storage, prefix + "-2.tempworld"),
+        };
+        std::array<std::optional<float>, 3> const levels{std::nullopt, 1.0f, 2.0f};
+        std::array<std::int64_t, 3> const timestamps{200, 100, 300};
+        std::array<String, 3> keys;
+        JsonObject allEntries;
+        {
+            auto universe = UniverseServer::create(**root, storage, true);
+            ASSERT_TRUE(universe) << universe.error().what();
+            for (std::size_t i = 0; i < levels.size(); ++i) {
+                InstanceWorldId const id{"outpost", uuid, levels[i]};
+                auto key = print_world_id(id);
+                ASSERT_TRUE(key) << key.error().what();
+                keys[i] = std::move(*key);
+                allEntries.set(keys[i], JsonArray{timestamps[i], 1000});
+
+                Access::set_clock(**universe, timestamps[i]);
+                auto world = Access::create_world(**universe, id);
+                ASSERT_TRUE(world && *world)
+                    << (world ? "instance producer did not start a world" : world.error().what());
+                EXPECT_EQ((*world)->world_id(), WorldId(id));
+                EXPECT_EQ(File::is_regular_file(files[i]), true);
+            }
+            auto closed = (*universe)->close();
+            ASSERT_TRUE(closed) << closed.error().what();
+        }
+        auto saved = VersionedJson::read_file(indexFile);
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->content, Json(allEntries));
+        {
+            auto universe = UniverseServer::create(**root, storage, true);
+            ASSERT_TRUE(universe) << universe.error().what();
+            for (auto const& path : files)
+                EXPECT_EQ(File::is_regular_file(path), true);
+
+            Access::set_clock(**universe, 1101);
+            auto expired = Access::expire(**universe);
+            ASSERT_TRUE(expired) << expired.error().what();
+            EXPECT_EQ(File::is_regular_file(files[0]), true);
+            EXPECT_EQ(File::is_regular_file(files[1]), false);
+            EXPECT_EQ(File::is_regular_file(files[2]), true);
+
+            auto closed = (*universe)->close();
+            ASSERT_TRUE(closed) << closed.error().what();
+        }
+        auto remaining = VersionedJson::read_file(indexFile);
+        ASSERT_TRUE(remaining) << remaining.error().what();
+        Json const expected = JsonObject{{keys[0], JsonArray{timestamps[0], 1000}},
+                                         {keys[2], JsonArray{timestamps[2], 1000}}};
+        EXPECT_EQ(remaining->content, expected);
+    });
 
 const GameTestRegistration TEMP_WORLD_LIFECYCLE(
     "UniverseServerTempWorlds", "PublishesAndExpiresOnlyInactiveUndockedWorlds",

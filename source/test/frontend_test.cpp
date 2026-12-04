@@ -1387,15 +1387,18 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     auto& manager = (*interface)->pane_manager();
     auto previous = as<TeleportDialog>(manager.top_pane({PaneLayer::ModalWindow}));
     ASSERT_TRUE(previous);
-    auto expectDestination = [](TeleportDialog& dialog, String const& name) {
+    auto expectDestinations = [](TeleportDialog& dialog, std::initializer_list<String> names) {
         auto list = dialog.require_child<ListWidget>("bookmarkList.bookmarkItemList");
         ASSERT_TRUE(list) << list.error().what();
-        ASSERT_EQ((*list)->list_size(), 1u);
-        auto label = (*list)->item_at(0)->require_child<LabelWidget>("name");
-        ASSERT_TRUE(label) << label.error().what();
-        EXPECT_EQ((*label)->text(), name);
+        ASSERT_EQ((*list)->list_size(), names.size());
+        std::size_t index{};
+        for (auto const& name : names) {
+            auto label = (*list)->item_at(index++)->require_child<LabelWidget>("name");
+            ASSERT_TRUE(label) << label.error().what();
+            EXPECT_EQ((*label)->text(), name);
+        }
     };
-    expectDestination(*previous, "Ship");
+    expectDestinations(*previous, {"Ship"});
     auto saved = player->universe_map()->to_json();
     ASSERT_TRUE(saved);
     auto world = client->player_world();
@@ -1408,7 +1411,9 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
                                                              {"name", JsonArray{}}}}}};
     ASSERT_TRUE(player->interact(open(std::move(bad))));
     Json replacement = JsonObject{
-        {"destinations", JsonArray{JsonObject{{"warpAction", "Return"}, {"name", "Return trip"}}}}};
+        {"destinations",
+         JsonArray{JsonObject{{"warpAction", "Return"}, {"name", "Return trip"}},
+                   JsonObject{{"warpAction", "InstanceWorld:outpost=123"}, {"name", "Outpost"}}}}};
     ASSERT_TRUE(player->interact(open(std::move(replacement))));
     auto actions = player->pull_interact_actions();
     ASSERT_TRUE(actions);
@@ -1416,14 +1421,14 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     ASSERT_TRUE((*interface)->handle_interact_action(std::move((*actions)[0])));
     EXPECT_EQ(manager.top_pane({PaneLayer::ModalWindow}), previous);
     EXPECT_FALSE(previous->is_dismissed());
-    expectDestination(*previous, "Ship");
+    expectDestinations(*previous, {"Ship"});
     ASSERT_TRUE((*interface)->handle_interact_action(std::move((*actions)[1])));
     auto next = as<TeleportDialog>(manager.top_pane({PaneLayer::ModalWindow}));
     ASSERT_TRUE(next);
     EXPECT_NE(previous, next);
     EXPECT_TRUE(previous->is_dismissed());
     EXPECT_FALSE(next->is_dismissed());
-    expectDestination(*next, "Return trip");
+    expectDestinations(*next, {"Return trip", "Outpost"});
     auto after = player->universe_map()->to_json();
     ASSERT_TRUE(after);
     EXPECT_EQ(*after, *saved);
