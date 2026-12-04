@@ -45,10 +45,7 @@ using namespace Star;
 namespace {
 
 static Json weather_config() {
-    return JsonObject{{"name", "testWeather"},
-                      {"particles", JsonArray()},
-                      {"projectiles", JsonArray()},
-                      {"duration", JsonArray{40, 100}}};
+    return JsonObject{{"name", "testWeather"}, {"duration", JsonArray{40, 100}}};
 }
 
 std::expected<std::unique_ptr<Root>, StarException>
@@ -123,6 +120,136 @@ const GameTestRegistration
         EXPECT_EQ(*weather->parallax, "/custom/weather/storm.parallax");
     });
 
+const GameTestRegistration WEATHER_CONFIG_SEMANTICS(
+    "WeatherTest", "ConfigPreservesListAndParameterSemantics", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto base = weather_config();
+        auto nullLists = base.set_all(JsonObject{{"particles", Json()}, {"projectiles", Json()}});
+        ASSERT_TRUE(nullLists);
+        Json sparse = JsonObject{{"name", "sparse"}, {"duration", JsonArray{40, 100}}};
+        for (auto const& config : {sparse, base, *nullLists}) {
+            auto weather = WeatherType::create(root, config);
+            ASSERT_TRUE(weather) << weather.error().what();
+            EXPECT_TRUE(weather->particles.empty());
+            EXPECT_TRUE(weather->projectiles.empty());
+            EXPECT_TRUE(weather->weatherNoises.empty());
+            EXPECT_TRUE(weather->statusEffects.empty());
+        }
+        for (std::string_view key :
+             {"particles", "projectiles", "weatherNoises", "statusEffects"}) {
+            SCOPED_TRACE(key);
+            auto wrongType = base.set(key, JsonObject());
+            ASSERT_TRUE(wrongType);
+            EXPECT_FALSE(WeatherType::create(root, *wrongType));
+        }
+        for (std::string_view key : {"weatherNoises", "statusEffects"}) {
+            SCOPED_TRACE(key);
+            auto explicitNull = base.set(key, Json());
+            ASSERT_TRUE(explicitNull);
+            EXPECT_FALSE(WeatherType::create(root, *explicitNull));
+        }
+
+        auto complete = base.set_all(
+            JsonObject{{"particles",
+                        JsonArray{JsonObject{{"particle", JsonObject()}, {"density", 1}}}},
+                       {"projectiles", JsonArray{JsonObject{{"projectile", "grenade"},
+                                                            {"velocity", JsonArray{2, -3}},
+                                                            {"ratePerX", 1.25},
+                                                            {"spawnAboveRegion", 7},
+                                                            {"spawnHorizontalPad", 2}}}}});
+        ASSERT_TRUE(complete);
+        for (auto const& parameters :
+             std::initializer_list<Json>{Json(), JsonArray{1}, "invalid", 7, false,
+                                         JsonObject{{"power", 9}}}) {
+            auto config = complete->set_path("projectiles[0].parameters", parameters);
+            ASSERT_TRUE(config) << config.error().what();
+            auto weather = WeatherType::create(root, *config);
+            ASSERT_TRUE(weather) << weather.error().what();
+            ASSERT_EQ(weather->projectiles.size(), 1u);
+            EXPECT_EQ(weather->projectiles.front().parameters, parameters);
+        }
+        for (std::string_view path :
+             {"name", "duration", "particles[0].particle", "particles[0].density",
+              "projectiles[0].projectile", "projectiles[0].velocity", "projectiles[0].ratePerX",
+              "projectiles[0].spawnAboveRegion", "projectiles[0].spawnHorizontalPad"}) {
+            SCOPED_TRACE(path);
+            auto missing = complete->erase_path(path);
+            ASSERT_TRUE(missing) << missing.error().what();
+            auto missingWeather = WeatherType::create(root, *missing);
+            ASSERT_FALSE(missingWeather);
+            auto explicitNull = complete->set_path(path, Json());
+            ASSERT_TRUE(explicitNull) << explicitNull.error().what();
+            EXPECT_FALSE(WeatherType::create(root, *explicitNull));
+        }
+    });
+
+const GameTestRegistration WEATHER_TYPE_LEGACY_WIRE(
+    "WeatherTest", "LegacyTypeWireIsAtomicAndKeepsLocalParallax", [](GameTest&) {
+        WeatherType source;
+        source.name = "transmitted";
+        Particle particle;
+        particle.type = Particle::Type::Text;
+        particle.string = "sleet";
+        particle.size = particle.baseSize = 3;
+        source.particles = {{particle, 0.625f, true}};
+        source.projectiles = {{"grenade", JsonObject{{"power", 9}}, {2, -3}, 1.25f, 7, 2, 0.5f}};
+        source.maximumWind = 4.25f;
+        source.duration = {12, 19};
+        source.weatherNoises = {"thunder"};
+        source.statusEffects = {"shock", "wet"};
+        source.parallax = "/transmitted.parallax";
+
+        // Assemble the legacy record independently of WeatherType's stream operators.
+        DataStreamBuffer wire;
+        ASSERT_TRUE(wire << String("transmitted"));
+        ASSERT_TRUE(wire.write_vlq_u(1));
+        ASSERT_TRUE(wire << particle << 0.625f << true);
+        ASSERT_TRUE(wire.write_vlq_u(1));
+        ASSERT_TRUE(wire << String("grenade") << Json(JsonObject{{"power", 9}}) << 2.0f << -3.0f
+                         << 1.25f << 7 << 2 << 0.5f);
+        ASSERT_TRUE(wire << 4.25f << 12.0f << 19.0f);
+        ASSERT_TRUE(wire.write_vlq_u(1));
+        ASSERT_TRUE(wire << String("thunder"));
+        ASSERT_TRUE(wire.write_vlq_u(2));
+        ASSERT_TRUE(wire << String("shock") << String("wet"));
+        auto bytes = wire.take_data();
+        auto encoded = DataStreamBuffer::serialize(source);
+        ASSERT_TRUE(encoded) << encoded.error().what();
+        EXPECT_EQ(*encoded, bytes);
+
+        WeatherType destination = source;
+        destination.name = "retained";
+        destination.particles.front().particle.string = "rain";
+        destination.particles.front().particle.baseSize = 9;
+        destination.particles.front().density = 2;
+        destination.particles.front().autoRotate = false;
+        destination.projectiles = {{"old", Json(), {-4, 5}, 0.25f, 3, 1, -0.5f}};
+        destination.maximumWind = 1;
+        destination.duration = {3, 5};
+        destination.weatherNoises = {"rain"};
+        destination.statusEffects = {"oldEffect"};
+        destination.parallax = "/local.parallax";
+        auto retained = destination.to_json();
+        ASSERT_TRUE(retained);
+        for (std::size_t n = 0; n < bytes.size(); ++n) {
+            SCOPED_TRACE(n);
+            ASSERT_FALSE(DataStreamBuffer::deserialize(destination, bytes.span().first(n)));
+            auto afterFailure = destination.to_json();
+            ASSERT_TRUE(afterFailure) << afterFailure.error().what();
+            ASSERT_EQ(*afterFailure, *retained);
+            EXPECT_EQ(destination.particles.front().particle.baseSize, 9);
+        }
+
+        ASSERT_TRUE(DataStreamBuffer::deserialize(destination, bytes.span()));
+        source.parallax = "/local.parallax";
+        auto restored = destination.to_json();
+        auto expected = source.to_json();
+        ASSERT_TRUE(restored) << restored.error().what();
+        ASSERT_TRUE(expected) << expected.error().what();
+        ASSERT_EQ(*restored, *expected);
+        EXPECT_EQ(destination.particles.front().particle.baseSize, particle.size);
+    });
+
 const GameTestRegistration WEATHER_CLIENT_RESOLUTION(
     "WeatherTest", "ClientResolutionFollowsPoolAndBiomeCatalog", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -168,8 +295,8 @@ const GameTestRegistration WEATHER_CLIENT_RESOLUTION(
         ASSERT_TRUE((*client)->update(0));
         EXPECT_EQ((*client)->status_effects(), StringList{"second-effect"});
 
-        ASSERT_TRUE(File::write_file(String(R"({"name":"second","duration":"invalid"})"),
-                                     secondPath));
+        ASSERT_TRUE(
+            File::write_file(String(R"({"name":"second","duration":"invalid"})"), secondPath));
         auto assets = root.assets();
         ASSERT_TRUE(assets);
         (*assets)->hot_reload();
@@ -195,17 +322,17 @@ const GameTestRegistration WEATHER_ANIMATED_RESOLUTION(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directories(overlay));
-        ASSERT_TRUE(File::write_file(
-            String(R"({"name":"animated","duration":[10,10],
+        ASSERT_TRUE(File::write_file(String(R"({"name":"animated","duration":[10,10],
               "particles":[{"density":1,"particle":{"type":"animated","animation":"rain.animation"}}]})"),
-            File::relative_to(overlay, "animated.weather")));
+                                     File::relative_to(overlay, "animated.weather")));
         auto writeAnimation = [&](String const& frames, int variants) {
             auto config = Json(JsonObject{{"frames", frames},
                                           {"frameNumber", 4},
                                           {"variants", variants},
                                           {"centered", false}})
                               .repr();
-            return config && File::write_file(*config, File::relative_to(overlay, "rain.animation"));
+            return config &&
+                   File::write_file(*config, File::relative_to(overlay, "rain.animation"));
         };
         ASSERT_TRUE(writeAnimation("/original.png", 8));
         auto isolated = isolated_asset_root(fixture, *directory, overlay);
@@ -288,7 +415,8 @@ const GameTestRegistration WEATHER_SERVER_TIMING(
             auto config = Json(JsonObject{{"weatherWarmupTime", std::move(warmup)},
                                           {"weatherCooldownTime", cooldown}})
                               .repr();
-            return config && File::write_file(*config, File::relative_to(overlay, "weather.config"));
+            return config &&
+                   File::write_file(*config, File::relative_to(overlay, "weather.config"));
         };
         ASSERT_TRUE(writeTiming(8, 10));
         auto isolated = isolated_asset_root(fixture, *directory, overlay);
@@ -371,52 +499,53 @@ const GameTestRegistration WEATHER_COMPLETE_STATE_RESTORES_AFTER_LOCAL_CLEAR(
         EXPECT_FALSE((*client)->status_effects().empty());
     });
 
-const GameTestRegistration WEATHER_PEER_VERSIONS(
-    "WeatherTest", "PoolReplacementAndLaggingPeersKeepIndependentVersions", [](GameTest& fixture) {
-        auto server = ServerWeather::create(fixture.root());
-        auto fast = ClientWeather::create(fixture.root());
-        auto slow = ClientWeather::create(fixture.root());
-        ASSERT_TRUE(server && fast && slow);
-        WorldGeometry geometry(Vec2U(1000, 1000));
-        WeatherPool original;
-        ASSERT_TRUE(original.insert(1.0, String("rain")));
-        (*server)->setup(std::move(original), 0, geometry, {});
-        ASSERT_TRUE((*server)->set_weather("rain", true));
+const GameTestRegistration
+    WEATHER_PEER_VERSIONS("WeatherTest", "PoolReplacementAndLaggingPeersKeepIndependentVersions",
+                          [](GameTest& fixture) {
+                              auto server = ServerWeather::create(fixture.root());
+                              auto fast = ClientWeather::create(fixture.root());
+                              auto slow = ClientWeather::create(fixture.root());
+                              ASSERT_TRUE(server && fast && slow);
+                              WorldGeometry geometry(Vec2U(1000, 1000));
+                              WeatherPool original;
+                              ASSERT_TRUE(original.insert(1.0, String("rain")));
+                              (*server)->setup(std::move(original), 0, geometry, {});
+                              ASSERT_TRUE((*server)->set_weather("rain", true));
 
-        std::uint64_t fastVersion = 0, slowVersion = 0;
-        auto receive = [&](ClientWeather& client, std::uint64_t& version,
-                           std::optional<String> const& expectedName) {
-            auto packet = (*server)->write_update(version);
-            ASSERT_TRUE(packet) << packet.error().what();
-            ASSERT_FALSE(packet->first.empty());
-            ASSERT_TRUE(client.read_update(packet->first, {}));
-            version = packet->second;
-            auto name = client.active_weather();
-            ASSERT_TRUE(name) << name.error().what();
-            EXPECT_EQ(*name, expectedName);
-        };
-        receive(**fast, fastVersion, String("rain"));
-        receive(**slow, slowVersion, String("rain"));
-        ASSERT_TRUE((*server)->set_weather_index(10, true));
-        receive(**fast, fastVersion, {});
+                              std::uint64_t fastVersion = 0, slowVersion = 0;
+                              auto receive = [&](ClientWeather& client, std::uint64_t& version,
+                                                 std::optional<String> const& expectedName) {
+                                  auto packet = (*server)->write_update(version);
+                                  ASSERT_TRUE(packet) << packet.error().what();
+                                  ASSERT_FALSE(packet->first.empty());
+                                  ASSERT_TRUE(client.read_update(packet->first, {}));
+                                  version = packet->second;
+                                  auto name = client.active_weather();
+                                  ASSERT_TRUE(name) << name.error().what();
+                                  EXPECT_EQ(*name, expectedName);
+                              };
+                              receive(**fast, fastVersion, String("rain"));
+                              receive(**slow, slowVersion, String("rain"));
+                              ASSERT_TRUE((*server)->set_weather_index(10, true));
+                              receive(**fast, fastVersion, {});
 
-        WeatherPool replacement;
-        ASSERT_TRUE(replacement.insert(1.0, String("unused")));
-        ASSERT_TRUE(replacement.insert(1.0, String("rain")));
-        (*server)->setup(std::move(replacement), 50, geometry, {});
-        ASSERT_TRUE((*server)->set_weather("rain", true));
-        receive(**fast, fastVersion, String("rain"));
-        auto unchanged = (*server)->write_update(fastVersion);
-        ASSERT_TRUE(unchanged);
-        EXPECT_TRUE(unchanged->first.empty());
-        receive(**slow, slowVersion, String("rain"));
-        EXPECT_FLOAT_EQ((*slow)->wind(), (*server)->wind());
+                              WeatherPool replacement;
+                              ASSERT_TRUE(replacement.insert(1.0, String("unused")));
+                              ASSERT_TRUE(replacement.insert(1.0, String("rain")));
+                              (*server)->setup(std::move(replacement), 50, geometry, {});
+                              ASSERT_TRUE((*server)->set_weather("rain", true));
+                              receive(**fast, fastVersion, String("rain"));
+                              auto unchanged = (*server)->write_update(fastVersion);
+                              ASSERT_TRUE(unchanged);
+                              EXPECT_TRUE(unchanged->first.empty());
+                              receive(**slow, slowVersion, String("rain"));
+                              EXPECT_FLOAT_EQ((*slow)->wind(), (*server)->wind());
 
-        // Switching domains requests a full packet, even if the peer was up to date.
-        ASSERT_TRUE((*fast)->clear());
-        fastVersion = 0;
-        receive(**fast, fastVersion, String("rain"));
-    });
+                              // Switching domains requests a full packet, even if the peer was up to date.
+                              ASSERT_TRUE((*fast)->clear());
+                              fastVersion = 0;
+                              receive(**fast, fastVersion, String("rain"));
+                          });
 
 const GameTestRegistration
     PARALLAX_WIND_SETTINGS_DEFAULT_OFF("ParallaxTest", "WindSettingsDefaultOff", [](GameTest&) {
@@ -696,7 +825,7 @@ weather_spawn_fixture_root(GameTest& fixture, String const& directory) {
     if (!created)
         return std::unexpected(std::move(created.error()));
 
-    auto written = File::write_file(String(R"({
+    String contents(R"({
           "name":"weatherSpawnFixture", "duration":[10,10], "maximumWind":2,
           "projectiles":[
             {"projectile":"grenade", "parameters":{}, "velocity":[2,-3], "ratePerX":2.25,
@@ -714,9 +843,28 @@ weather_spawn_fixture_root(GameTest& fixture, String const& directory) {
                          "position":[-0.75,4.25],"velocity":[-2,-2],"rotation":30},
              "density":0.625,"autoRotate":false}
           ]
-        })"), File::relative_to(overlay, "spawn-fixture.weather"));
+        })");
+    auto written = File::write_file(contents, File::relative_to(overlay, "spawn-fixture.weather"));
     if (!written)
         return std::unexpected(std::move(written.error()));
+
+    auto config = Json::parse(contents);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto omitted = config->erase_path("projectiles[0].parameters");
+    if (!omitted)
+        return std::unexpected(std::move(omitted.error()));
+    auto named = omitted->set("name", "weatherSpawnFixtureOmitted");
+    if (!named)
+        return std::unexpected(std::move(named.error()));
+    auto omittedContents = named->repr();
+    if (!omittedContents)
+        return std::unexpected(std::move(omittedContents.error()));
+    auto omittedWritten =
+        File::write_file(*omittedContents,
+                         File::relative_to(overlay, "spawn-fixture-omitted.weather"));
+    if (!omittedWritten)
+        return std::unexpected(std::move(omittedWritten.error()));
 
     auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
@@ -754,47 +902,53 @@ const GameTestRegistration WEATHER_PROJECTILE_OVERLAP_AND_SEAM(
         auto server = ServerWeather::create(**root);
         ASSERT_TRUE(server) << server.error().what();
         WeatherPool pool;
-        ASSERT_TRUE(pool.insert(1.0, String("weatherSpawnFixture")));
+        constexpr std::array<std::string_view, 2> NAMES{"weatherSpawnFixture",
+                                                        "weatherSpawnFixtureOmitted"};
+        for (auto name : NAMES)
+            ASSERT_TRUE(pool.insert(1.0, String(name)));
         List<Vec2I> queries;
         (*server)->setup(std::move(pool), 22, WorldGeometry(32, 64),
                          [&](Vec2I const& tile) -> std::expected<bool, StarException> {
                              queries.push_back(tile);
                              return spawn_effects_active(tile);
                          });
-        ASSERT_TRUE((*server)->set_weather("weatherSpawnFixture", true));
-        auto wind = (*server)->wind();
 
         struct Section {
             int left;
             int right;
             int top;
         };
-        constexpr Section BARE[] = {{0, 2, 20},   {2, 4, 27},   {4, 6, 27},   {6, 8, 27},
-                                    {8, 9, 27},   {9, 11, 23},  {11, 13, 23}, {23, 26, 24},
+        constexpr Section BARE[] = {{0, 2, 20},   {2, 4, 27},  {4, 6, 27},   {6, 8, 27},
+                                    {8, 9, 27},   {9, 11, 23}, {11, 13, 23}, {23, 26, 24},
                                     {26, 28, 24}, {28, 32, 20}};
         constexpr Section PADDED[] = {{0, 1, 20},   {1, 5, 27},   {5, 7, 27},
                                       {7, 10, 27},  {10, 12, 23}, {12, 14, 23},
                                       {22, 25, 24}, {25, 29, 24}, {29, 32, 20}};
         // The higher point at x=6 displaces [6,8], x=18 contributes a
         // zero-width rounding draw in a gap, and x=30 splits a higher region.
-        constexpr Section BARE_WITH_POINTS[] = {
-            {0, 2, 20},   {2, 4, 27},   {4, 6, 27},   {6, 6, 36},   {8, 9, 27},   {9, 11, 23},
-            {11, 13, 23}, {18, 18, 32}, {23, 26, 24}, {26, 28, 24}, {28, 30, 20}, {30, 32, 20}};
-        constexpr Section PADDED_WITH_POINTS[] = {
-            {0, 1, 20},   {1, 5, 27},   {5, 7, 36},   {7, 10, 27},  {10, 12, 23}, {12, 14, 23},
-            {17, 19, 32}, {22, 25, 24}, {25, 29, 24}, {29, 31, 20}, {31, 32, 20}};
+        constexpr Section BARE_WITH_POINTS[] = {{0, 2, 20},   {2, 4, 27},   {4, 6, 27},
+                                                {6, 6, 36},   {8, 9, 27},   {9, 11, 23},
+                                                {11, 13, 23}, {18, 18, 32}, {23, 26, 24},
+                                                {26, 28, 24}, {28, 30, 20}, {30, 32, 20}};
+        constexpr Section PADDED_WITH_POINTS[] = {{0, 1, 20},   {1, 5, 27},   {5, 7, 36},
+                                                  {7, 10, 27},  {10, 12, 23}, {12, 14, 23},
+                                                  {17, 19, 32}, {22, 25, 24}, {25, 29, 24},
+                                                  {29, 31, 20}, {31, 32, 20}};
 
-        List<RectI> regions{{26, 8, 36, 20}, {2, 4, 9, 27},  {6, 6, 13, 23},
-                            {8, 10, 11, 16}, {23, 9, 28, 24}};
+        List<RectI> regions{{26, 8, 36, 20},
+                            {2, 4, 9, 27},
+                            {6, 6, 13, 23},
+                            {8, 10, 11, 16},
+                            {23, 9, 28, 24}};
         constexpr std::uint64_t SEED = 0x83d38f91;
         constexpr float DT = 0.5f;
+        const float wind = RandomSource(SEED).next_bool() ? 2.0f : -2.0f;
         for (bool points : {false, true}) {
             SCOPED_TRACE(points);
             if (points)
                 regions.append_range(
                     std::array{RectI(6, 8, 6, 36), RectI(18, 8, 18, 32), RectI(30, 8, 30, 16)});
             (*server)->set_client_visible_regions(regions);
-            (*root)->random().seed(SEED);
             RandomSource expectedRandom(SEED);
             List<Vec2I> expectedQueries;
             List<std::pair<Vec2F, Vec2F>> expected;
@@ -836,19 +990,27 @@ const GameTestRegistration WEATHER_PROJECTILE_OVERLAP_AND_SEAM(
             EXPECT_GT(effectRejects, 0u);
             EXPECT_GT(visibleRejects, 0u);
 
-            queries.clear();
-            auto spawned = (*server)->update(DT);
-            ASSERT_TRUE(spawned) << spawned.error().what();
-            auto actual = (*server)->pull_new_projectiles();
-            EXPECT_EQ(queries, expectedQueries);
-            ASSERT_EQ(actual.size(), expected.size());
-            for (std::size_t i = 0; i < actual.size(); ++i) {
-                EXPECT_FLOAT_EQ(actual[i]->position()[0], expected[i].first[0]) << i;
-                EXPECT_FLOAT_EQ(actual[i]->position()[1], expected[i].first[1]) << i;
-                EXPECT_EQ(actual[i]->velocity(), expected[i].second) << i;
-                EXPECT_EQ(actual[i]->get_team(), EntityDamageTeam(TeamType::Environment)) << i;
+            auto nextRandom = expectedRandom.next_u64();
+            for (auto name : NAMES) {
+                SCOPED_TRACE(name);
+                (*root)->random().seed(SEED);
+                ASSERT_TRUE((*server)->set_weather(name, true));
+                ASSERT_EQ((*server)->wind(), wind);
+                (*root)->random().seed(SEED);
+                queries.clear();
+                auto spawned = (*server)->update(DT);
+                ASSERT_TRUE(spawned) << spawned.error().what();
+                auto actual = (*server)->pull_new_projectiles();
+                EXPECT_EQ(queries, expectedQueries);
+                ASSERT_EQ(actual.size(), expected.size());
+                for (std::size_t i = 0; i < actual.size(); ++i) {
+                    EXPECT_FLOAT_EQ(actual[i]->position()[0], expected[i].first[0]) << i;
+                    EXPECT_FLOAT_EQ(actual[i]->position()[1], expected[i].first[1]) << i;
+                    EXPECT_EQ(actual[i]->velocity(), expected[i].second) << i;
+                    EXPECT_EQ(actual[i]->get_team(), EntityDamageTeam(TeamType::Environment)) << i;
+                }
+                EXPECT_EQ((*root)->random().next_u64(), nextRandom);
             }
-            EXPECT_EQ((*root)->random().next_u64(), expectedRandom.next_u64());
         }
     });
 
@@ -930,8 +1092,8 @@ const GameTestRegistration WEATHER_PARTICLE_WRAPPED_SWEEP(
                         "a rotating weather particle");
             };
             auto fixedZones = [&](std::initializer_list<RectF> zones) {
-                collect(zones, 0.625f, {-0.75f, 4.25f}, {-2, -2}, std::numbers::pi_v<float> / 6, false,
-                        "a stationary rotation particle");
+                collect(zones, 0.625f, {-0.75f, 4.25f}, {-2, -2}, std::numbers::pi_v<float> / 6,
+                        false, "a stationary rotation particle");
             };
             if (moved) {
                 // After aligning across the seam the prior frame was [-6,2]×[18,26].
