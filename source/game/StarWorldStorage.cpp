@@ -479,8 +479,9 @@ WorldStorage::enqueue_placement(List<BiomeItemDistribution> distributions,
     return generatorFacade_->enqueue_placement(std::move(distributions), id);
 }
 
-std::optional<float> WorldStorage::sector_time_to_live(Sector sector) const {
-    if (auto p = sectorMetadata_.find_ref(sector))
+std::optional<float> WorldStorage::sector_time_to_live(Sector sector,
+                                                       SectorLoadLevel minimum) const {
+    if (auto p = sectorMetadata_.find_ref(sector); p && p->get().loadLevel >= minimum)
         return p->get().timeToLive;
     return {};
 }

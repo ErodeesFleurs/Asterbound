@@ -1,3 +1,4 @@
+import star.algorithm;
 import star.format;
 import star.xx_hash;
 import star.json;
@@ -78,49 +79,75 @@ import star.entity_map;
 
 namespace Star {
 
-WireProcessor::WireProcessor(std::shared_ptr<WorldStorage> worldStorage) {
-    worldStorage_ = std::move(worldStorage);
-}
+WireProcessor::WireProcessor(std::shared_ptr<WorldStorage> worldStorage)
+    : worldStorage_(std::move(worldStorage)) {}
+
+// All traversal scratch is local to one wiring step. Node references in the
+// stable map survive insertions while loading sectors; its iterators do not.
+struct WireProcessor::Scan {
+    using Entry = decltype(workingWireEntities_)::value_type;
+    struct Frame {
+        WireEntity& entity;
+        WireDirection direction;
+        std::size_t nodeCount;
+        std::size_t nextNode{};
+        List<WireConnection> connections{};
+        std::size_t nextConnection{};
+    };
+
+    WorldStorage& storage;
+    decltype(workingWireEntities_)& working;
+    std::vector<std::reference_wrapper<Entry const>> discovered{};
+    std::vector<Frame> stack{};
+
+    std::expected<void, StarException> collect(Entity& entity, bool fromColdSector) {
+        if (auto wire = as_ref<WireEntity>(entity))
+            return snapshot(wire->get(), fromColdSector);
+        return {};
+    }
+    std::expected<void, StarException> snapshot(WireEntity& entity, bool fromColdSector);
+    std::expected<void, StarException> load_network(Vec2I position);
+};
 
 std::expected<void, StarException> WireProcessor::process() {
-    // First, populate all the working entities that are already live
+    auto clearWorking = make_scope_exit([&] { workingWireEntities_.clear(); });
+    Scan scan{*worldStorage_, workingWireEntities_};
     auto populated = worldStorage_->entity_map()->for_all_entities(
-        [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            if (auto wireEntity = as_ref<WireEntity>(*entity))
-                return populate_working_(wireEntity->get());
-            return {};
-        });
+        [&](auto const& entity) { return scan.collect(*entity, false); });
     if (!populated)
-        return std::unexpected(std::move(populated.error()));
+        return populated;
 
-    // Then, scan the network of each entity in the working set.  This may, as a
-    // side effect, load further unconnected wire entities. Because our policy is
-    // to try as hard as possible to make sure that the entire wire entity
-    // network to be loaded at once or not at all, we need to make sure that each
-    // new disconnected entity also has its network loaded and so on.  Thus, if
-    // the working entities size changes during scanning, simply scan the whole
-    // thing again until the size stops changing.
-    while (true) {
-        std::size_t oldWorkingSize = workingWireEntities_.size();
-        for (auto const& p : workingWireEntities_.keys()) {
-            auto state = workingWireEntities_.get(p);
-            if (!state)
-                return std::unexpected(std::move(state.error()));
-            if (!state->get().networkLoaded) {
-                if (auto r = load_network_(p); !r)
-                    return std::unexpected(std::move(r.error()));
+    std::vector<std::reference_wrapper<Scan::Entry const>> roots;
+    roots.reserve(workingWireEntities_.size());
+    for (auto const& entry : workingWireEntities_)
+        roots.emplace_back(entry);
+
+    while (!roots.empty()) {
+        for (auto entry : roots) {
+            if (!entry.get().second.networkLoaded) {
+                if (auto loaded = scan.load_network(entry.get().first); !loaded)
+                    return loaded;
             }
         }
-        if (workingWireEntities_.size() == oldWorkingSize)
-            break;
+        roots.clear();
+        std::erase_if(scan.discovered, [](auto entry) { return entry.get().second.networkLoaded; });
+        if (scan.discovered.size() > 1) {
+            // Independent networks can share a sector. Preserve the original
+            // map order for their TTL writes and Lua disconnect notifications.
+            for (auto const& entry : workingWireEntities_) {
+                if (!entry.second.networkLoaded)
+                    roots.emplace_back(entry);
+            }
+            scan.discovered.clear();
+        } else {
+            roots.swap(scan.discovered);
+        }
     }
 
-    for (auto const& p : workingWireEntities_) {
-        if (auto r = p.second.wireEntity.get().evaluate(*this); !r)
-            return std::unexpected(std::move(r.error()));
+    for (auto const& [position, state] : workingWireEntities_) {
+        if (auto result = state.wireEntity.get().evaluate(*this); !result)
+            return result;
     }
-
-    workingWireEntities_.clear();
     return {};
 }
 
@@ -132,11 +159,10 @@ WireProcessor::read_input_connection(WireConnection const& connection) {
     return false;
 }
 
-std::expected<void, StarException> WireProcessor::populate_working_(WireEntity& wireEntity) {
-    auto p = workingWireEntities_.insert(wireEntity.tile_position(),
-                                         WireEntityState{.wireEntity = std::ref(wireEntity),
-                                                         .outputStates = {},
-                                                         .networkLoaded = false});
+std::expected<void, StarException> WireProcessor::Scan::snapshot(WireEntity& wireEntity,
+                                                                 bool fromColdSector) {
+    auto p = working.insert(wireEntity.tile_position(),
+                            WireEntityState{std::ref(wireEntity), {}, false});
     if (!p.second) {
         if (p.first->second.wireEntity.get().entity_id() != wireEntity.entity_id()) {
             if (auto r = wireEntity.root()
@@ -149,11 +175,12 @@ std::expected<void, StarException> WireProcessor::populate_working_(WireEntity& 
         return {};
     }
     auto& wes = p.first->second;
-    std::size_t outputNodeCount = wes.wireEntity.get().node_count(WireDirection::Output);
+    if (fromColdSector)
+        discovered.emplace_back(*p.first);
+    auto outputNodeCount = wireEntity.node_count(WireDirection::Output);
     wes.outputStates.resize(outputNodeCount);
     for (std::size_t i = 0; i < outputNodeCount; ++i) {
-        auto state =
-            wes.wireEntity.get().node_state({.direction = WireDirection::Output, .nodeIndex = i});
+        auto state = wireEntity.node_state({WireDirection::Output, i});
         if (!state)
             return std::unexpected(std::move(state.error()));
         wes.outputStates[i] = *state;
@@ -161,46 +188,34 @@ std::expected<void, StarException> WireProcessor::populate_working_(WireEntity& 
     return {};
 }
 
-std::expected<void, StarException> WireProcessor::load_network_(Vec2I tilePosition) {
+std::expected<void, StarException> WireProcessor::Scan::load_network(Vec2I position) {
     HashSet<WorldStorage::Sector> networkSectors;
     std::optional<float> highestTtl;
 
-    // Recursively load a given WireEntity at the given position.  Returns true
-    // if that wire entity was found.
-    // TODO: This is depth first recursive, because that is the simplest thing,
-    // but if this causes issues with recursion depth it can be changed.
-    auto doLoad = [&](this auto const& self,
-                      Vec2I const& pos) -> std::expected<bool, StarException> {
-        auto sector = worldStorage_->sector_for_position(pos);
+    auto enter = [&](Vec2I const& pos) -> std::expected<bool, StarException> {
+        auto sector = storage.sector_for_position(pos);
         if (!sector)
             return false;
 
-        if (worldStorage_->sector_load_level(*sector) == SectorLoadLevel::Loaded) {
-            auto ttl = *worldStorage_->sector_time_to_live(*sector);
-            if (highestTtl)
-                highestTtl = std::max(*highestTtl, ttl);
-            else
-                highestTtl = ttl;
+        // Sample before the visited/missing checks, including revisits to sectors
+        // that acquired a randomized TTL during this scan.
+        if (auto ttl = storage.sector_time_to_live(*sector, SectorLoadLevel::Loaded)) {
+            highestTtl = highestTtl ? std::max(*highestTtl, *ttl) : *ttl;
         } else {
-            if (auto r = worldStorage_->load_sector(*sector); !r)
+            if (auto r = storage.load_sector(*sector); !r)
                 return std::unexpected(std::move(r.error()));
-            auto region = worldStorage_->region_for_sector(*sector);
+            auto region = storage.region_for_sector(*sector);
             if (!region)
                 return std::unexpected(StarException("Wire sector has no region"));
             auto populated =
-                worldStorage_->entity_map()
-                    ->for_each_entity(RectF(*region),
-                                      [&](std::shared_ptr<Entity> const& entity)
-                                          -> std::expected<void, StarException> {
-                                          if (auto wireEntity = as_ref<WireEntity>(*entity))
-                                              return populate_working_(wireEntity->get());
-                                          return {};
-                                      });
+                storage.entity_map()->for_each_entity(RectF(*region), [&](auto const& entity) {
+                    return collect(*entity, true);
+                });
             if (!populated)
                 return std::unexpected(std::move(populated.error()));
         }
 
-        auto wes = workingWireEntities_.find_ref(pos);
+        auto wes = working.find_ref(pos);
         if (!wes)
             return false;
         if (wes->get().networkLoaded)
@@ -209,64 +224,50 @@ std::expected<void, StarException> WireProcessor::load_network_(Vec2I tilePositi
         wes->get().networkLoaded = true;
         networkSectors.add(*sector);
 
-        // Recursively descend into all the inbound and outbound nodes, and if we
-        // ever cannot load the wire entity for a connection, go ahead and remove
-        // the connection.
-        std::size_t inboundNodeCount = wes->get().wireEntity.get().node_count(WireDirection::Input);
-        for (std::size_t i = 0; i < inboundNodeCount; ++i) {
-            auto connections = wes->get().wireEntity.get().connections_for_node(
-                {.direction = WireDirection::Input, .nodeIndex = i});
-            if (!connections)
-                return std::unexpected(std::move(connections.error()));
-            for (auto const& connection : *connections) {
-                auto loaded = self(connection.entityLocation);
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                if (!*loaded) {
-                    if (auto r = wes->get()
-                                     .wireEntity.get()
-                                     .remove_node_connection({.direction = WireDirection::Input,
-                                                              .nodeIndex = i},
-                                                             connection);
-                        !r)
-                        return std::unexpected(std::move(r.error()));
-                }
-            }
-        }
-        std::size_t outboundNodeCount =
-            wes->get().wireEntity.get().node_count(WireDirection::Output);
-        for (std::size_t i = 0; i < outboundNodeCount; ++i) {
-            auto connections = wes->get().wireEntity.get().connections_for_node(
-                {.direction = WireDirection::Output, .nodeIndex = i});
-            if (!connections)
-                return std::unexpected(std::move(connections.error()));
-            for (auto const& connection : *connections) {
-                auto loaded = self(connection.entityLocation);
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                if (!*loaded) {
-                    if (auto r = wes->get()
-                                     .wireEntity.get()
-                                     .remove_node_connection({.direction = WireDirection::Output,
-                                                              .nodeIndex = i},
-                                                             connection);
-                        !r)
-                        return std::unexpected(std::move(r.error()));
-                }
-            }
-        }
+        auto& entity = wes->get().wireEntity.get();
+        stack.emplace_back(entity, WireDirection::Input, entity.node_count(WireDirection::Input));
         return true;
     };
 
-    if (auto r = doLoad(tilePosition); !r)
-        return std::unexpected(std::move(r.error()));
+    if (auto root = enter(position); !root)
+        return std::unexpected(std::move(root.error()));
+    while (!stack.empty()) {
+        auto& frame = stack.back();
+        if (frame.nextConnection < frame.connections.size()) {
+            auto const& connection = frame.connections[frame.nextConnection++];
+            auto found = enter(connection.entityLocation);
+            if (!found)
+                return std::unexpected(std::move(found.error()));
+            if (!*found) {
+                // No child was pushed: frame and its owned snapshot are still valid.
+                auto removed =
+                    frame.entity.remove_node_connection({frame.direction, frame.nextNode - 1},
+                                                        connection);
+                if (!removed)
+                    return removed;
+            }
+        } else if (frame.nextNode < frame.nodeCount) {
+            auto connections =
+                frame.entity.connections_for_node({frame.direction, frame.nextNode++});
+            if (!connections)
+                return std::unexpected(std::move(connections.error()));
+            frame.connections = std::move(*connections);
+            frame.nextConnection = 0;
+        } else if (frame.direction == WireDirection::Input) {
+            frame.direction = WireDirection::Output;
+            frame.nodeCount = frame.entity.node_count(WireDirection::Output);
+            frame.nextNode = 0;
+        } else {
+            stack.pop_back();
+        }
+    }
 
     // Set the sector ttl for the entire network to be equal to the highest
     // entry, so that the entire network either lives or dies together, but
     // without artificially extending the lifetime of the network.
     if (highestTtl) {
         for (auto const& sector : networkSectors)
-            worldStorage_->set_sector_time_to_live(sector, *highestTtl);
+            storage.set_sector_time_to_live(sector, *highestTtl);
     }
     return {};
 }

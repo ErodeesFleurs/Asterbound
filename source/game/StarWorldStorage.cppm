@@ -240,10 +240,9 @@ public:
     [[nodiscard]] std::expected<RpcPromise<Vec2I>, StarException>
     enqueue_placement(List<BiomeItemDistribution> placements, std::optional<DungeonId> id);
 
-    // Return the remaining time to live for a sector, if loaded.  A sector's
-    // time to live is reset when loaded or generated, and when the time to live
-    // reaches zero, the sector is automatically unloaded.
-    std::optional<float> sector_time_to_live(Sector sector) const;
+    // Return the TTL if the sector has metadata and meets the requested load level.
+    std::optional<float> sector_time_to_live(Sector sector,
+                                             SectorLoadLevel minimum = SectorLoadLevel::None) const;
     // Set the given sector's time to live, if it is loaded at all.  Returns
     // false if the sector was not loaded so no action was taken.
     bool set_sector_time_to_live(Sector sector, float newTimeToLive);

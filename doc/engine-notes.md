@@ -128,6 +128,12 @@ entities, live `storage`. On the wire the creation configuration is separate
 from the first entity state: that state supplies the authoritative identity
 and position before the replica enters the world.
 
+Server wiring snapshots each object's outputs before evaluating inputs. A
+failed pass discards those snapshots; it does not undo earlier disconnect
+notifications. Loading a connected sector can reveal a separate network that
+must also be processed in the same pass. Endpoints in already loaded sectors
+contribute their TTL even if the endpoint is missing or was visited before.
+
 The server records a replica as known to a client only after its creation
 packet is ready. Failed serialization leaves creation eligible for retry,
 not for a delta. If a client receives a duplicate entity ID, it decodes the

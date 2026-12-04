@@ -32,13 +32,7 @@ private:
         bool networkLoaded;
     };
 
-    // Add the given WireEntity to the working entities set, populating inbound /
-    // outbound nodes and states.
-    [[nodiscard]] std::expected<void, StarException> populate_working_(WireEntity& wireEntity);
-    // Scans a wire network, starting at an entity at the given position, while
-    // also loading any unloaded entries in the network and marking each entry as
-    // now having been 'networkLoaded'.
-    [[nodiscard]] std::expected<void, StarException> load_network_(Vec2I tilePosition);
+    struct Scan;
 
     std::shared_ptr<WorldStorage> worldStorage_;
     StableHashMap<Vec2I, WireEntityState> workingWireEntities_;
