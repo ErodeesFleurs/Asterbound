@@ -309,6 +309,14 @@ not substitute an empty chunk for unreadable data.
 
 `entityUpdateDelta`, `stepLead`, and `stepMaxDistance` are in legacy 60 Hz steps, regardless of simulation or display rate. Disabling interpolation disables clock tracking and extrapolation, not entity update transmission. A new tracker returns zero lead until its first heartbeat has been followed by a logic update. Once synchronized, a heartbeat changes the lead used by subsequent packets immediately; smoothing and distance limiting run on the next logic update.
 
+### Joining a world
+
+The server prepares the world-start and central-structure packets before
+registering a joining connection. A preparation failure leaves the connection
+ID free and sends neither packet. The world script's `addClient` hook still
+sees the registered client; effects already performed by a script are not
+rolled back.
+
 ### Client monitoring regions
 
 `worldClientStateUpdateDelta` is a positive interval in simulation ticks,

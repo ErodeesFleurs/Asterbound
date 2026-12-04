@@ -629,11 +629,15 @@ private:
 
     using SectorSnapshotCache =
         HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>>;
+    using NetStateCache =
+        HashMap<NetCompatibilityRules,
+                HashMap<std::pair<EntityId, std::uint64_t>, std::pair<ByteArray, std::uint64_t>>>;
 
     // Queues pending (step based) updates to the given player
     [[nodiscard]] std::expected<void, StarException> queue_update_packets_(
         ConnectionId clientId, bool sendRemoteUpdates, List<RectI> const& monitoringRegions,
-        SectorSnapshotCache& sectorSnapshots, std::shared_ptr<EntityFactory const>& entityFactory);
+        SectorSnapshotCache& sectorSnapshots, NetStateCache& netStates,
+        std::shared_ptr<EntityFactory const>& entityFactory);
     [[nodiscard]] std::expected<void, StarException> update_damage_(float dt);
 
     [[nodiscard]] std::expected<void, StarException> update_damaged_blocks_(float dt);
@@ -641,9 +645,8 @@ private:
     // Check for any newly broken entities in this rect
     [[nodiscard]] std::expected<void, StarException> check_entity_breaks_(RectF const& rect);
     // Push modified tile data to each client.
-    [[nodiscard]] std::expected<void, StarException> queue_tile_updates_(Vec2I const& pos);
-    [[nodiscard]] std::expected<void, StarException> queue_tile_damage_updates_(Vec2I const& pos,
-                                                                                TileLayer layer);
+    void queue_tile_updates_(Vec2I const& pos);
+    void queue_tile_damage_updates_(Vec2I const& pos, TileLayer layer);
     static void write_net_tile_(ServerTile const& tile, NetTile& netTile);
 
     [[nodiscard]] std::expected<Vec2F, StarException>
@@ -724,9 +727,6 @@ private:
 
     CollisionGenerator collisionGenerator_;
 
-    HashMap<NetCompatibilityRules,
-            HashMap<std::pair<EntityId, std::uint64_t>, std::pair<ByteArray, std::uint64_t>>>
-        netStateCache_;
     OrderedHashMap<ConnectionId, std::shared_ptr<ClientInfo>> clientInfo_;
 
     GameTimer entityUpdateTimer_;

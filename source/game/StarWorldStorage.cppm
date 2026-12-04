@@ -17,6 +17,7 @@ import star.list;
 import star.bi_map;
 import star.game_types;
 import star.vector;
+import star.small_vector;
 import star.string;
 import star.map;
 import star.io_device;
@@ -256,13 +257,15 @@ public:
     // unique entity is found, returns the entity id, otherwise null_entity_id.
     [[nodiscard]] std::expected<EntityId, StarException> load_unique_entity(String const& uniqueId);
 
-    // Does any queued generation work, potentially limiting the total number of
-    // increases of SectorGenerationLevel by the sectorGenerationLevelLimit, if
-    // given.  If sectorOrdering is given, then it will be used to prioritize the
-    // queued sectors.
+    using GenerationPriorityPositions = SmallVector<Vec2F, 4>;
+
+    // Limits the total number of generation level increases when a budget is given.
+    // With multiple queued sectors, collect the priority positions once and stably
+    // sort by distance to the nearest position before spending any of the budget.
     [[nodiscard]] std::expected<void, StarException>
     generate_queue(std::optional<std::size_t> sectorGenerationLevelLimit,
-                   std::function<bool(Sector, Sector)> sectorOrdering = {});
+                   std::function<GenerationPriorityPositions()> const& collectPriorityPositions =
+                       {});
     // Ticks down the TTL on sectors and generation queue entries, stores old
     // sectors, expires old generation queue entries, and unloads any zombie
     // entities.
@@ -324,6 +327,11 @@ private:
         SectorLoadLevel loadLevel;
         SectorGenerationLevel generationLevel;
         float timeToLive;
+    };
+
+    struct GenerationQueueEntry {
+        float timeToLive;
+        float sortKey = 0.0f;  // Recomputed in place before each sort.
     };
 
     [[nodiscard]] static std::expected<ByteArray, StarException> metadata_key_();
@@ -431,7 +439,7 @@ private:
     bool floatingDungeonWorld_;
 
     StableHashMap<Sector, SectorMetadata> sectorMetadata_;
-    OrderedHashMap<Sector, float> generationQueue_;
+    OrderedHashMap<Sector, GenerationQueueEntry> generationQueue_;
     BTreeDatabase db_;
 };
 

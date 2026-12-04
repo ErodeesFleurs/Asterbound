@@ -439,7 +439,7 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
             return {};
     }
 
-    auto p = generationQueue_.insert(sector, generationQueueTimeToLive_);
+    auto p = generationQueue_.insert(sector, GenerationQueueEntry{generationQueueTimeToLive_});
     generationQueue_.move_to_front(p.first);
     return {};
 }
@@ -533,12 +533,23 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
 
 std::expected<void, StarException>
 WorldStorage::generate_queue(std::optional<std::size_t> sectorGenerationLevelLimit,
-                             std::function<bool(Sector, Sector)> sectorOrdering) {
+                             std::function<GenerationPriorityPositions()> const&
+                                 collectPriorityPositions) {
     auto result = [&]() -> std::expected<void, StarException> {
-        if (sectorOrdering) {
-            generationQueue_.sort([&sectorOrdering](auto const& a, auto const& b) {
-                return sectorOrdering(a.first, b.first);
-            });
+        if (generationQueue_.size() > 1 && collectPriorityPositions) {
+            auto const positions = collectPriorityPositions();
+            if (!positions.empty()) {
+                for (auto& [sector, entry] : generationQueue_) {
+                    Vec2F const center = RectF(tileArray_->sector_region(sector)).center();
+                    float distance = std::numeric_limits<float>::max();
+                    for (auto const& position : positions)
+                        distance = std::min(vmag(center - position), distance);
+                    entry.sortKey = distance;
+                }
+                generationQueue_.sort([](auto const& a, auto const& b) {
+                    return a.second.sortKey < b.second.sortKey;
+                });
+            }
         }
 
         while (!generationQueue_.empty()) {
@@ -577,8 +588,8 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
     auto result = [&]() -> std::expected<void, StarException> {
         // Tick down generation queue entries, and erase any that are expired.
         Star::erase_if(generationQueue_, [dt](auto& p) {
-            p.second -= dt;
-            return p.second <= 0.0f;
+            p.second.timeToLive -= dt;
+            return p.second.timeToLive <= 0.0f;
         });
 
         // Tick down sector TTL values

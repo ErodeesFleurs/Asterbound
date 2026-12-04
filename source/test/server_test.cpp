@@ -51,6 +51,7 @@ import star.ref_ptr;
 import star.logging;
 import star.listener;
 
+import star.lua;
 import star.lua_root;
 import star.universe;
 import star.celestial_coordinate;
@@ -167,6 +168,7 @@ import star.game_timers;
 import star.time;
 
 #include "gtest/gtest.h"
+#include "gtest/gtest-spi.h"
 
 using namespace Star;
 
@@ -180,10 +182,12 @@ struct WorldServerTestAccess {
     snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
                     Vec2F position) {
         WorldServer::SectorSnapshotCache sectors;
+        WorldServer::NetStateCache netStates;
         std::shared_ptr<EntityFactory const> factory;
         List<RectI> const regions{RectI::with_center(Vec2I::floor(position), {16, 16})};
         for (auto observer : observers) {
-            if (auto queued = world.queue_update_packets_(observer, true, regions, sectors, factory);
+            if (auto queued = world.queue_update_packets_(observer, true, regions, sectors,
+                                                          netStates, factory);
                 !queued)
                 return queued;
         }
@@ -245,6 +249,15 @@ struct WorldServerTestAccess {
 
     static std::expected<void, StarException> unload_sectors(WorldServer& world) {
         return world.worldStorage_->unload_all(true);
+    }
+
+    static WorldStructure& central_structure(WorldServer& world) {
+        return world.centralStructure_;
+    }
+
+    static void install_join_script(WorldServer& world,
+                                    std::shared_ptr<WorldServer::ScriptComponent> script) {
+        world.scriptContexts_.set("joinProbe", std::move(script));
     }
 };
 
@@ -446,6 +459,142 @@ const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_DELTA(
         auto forwarded = (*receiver)->write_delta();
         ASSERT_TRUE(forwarded);
         EXPECT_EQ(*forwarded, *delta);
+    });
+
+const GameTestRegistration WORLD_JOIN_PACKET_RETRY(
+    "WorldServerJoin", "FailedStartupPacketAllowsSameIdRetryInOrder", [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Vec2F const position{1024, 1024};
+        SpawnTarget const spawn = SpawnTargetPosition(position);
+
+        auto empty = WorldStructure().store();
+        ASSERT_TRUE(empty) << empty.error().what();
+        auto encoded = empty->set("objects", JsonArray{JsonObject{{"position", JsonArray{1, 2}},
+                                                                  {"name", "woodenchair"},
+                                                                  {"direction", "left"}}});
+        ASSERT_TRUE(encoded) << encoded.error().what();
+        auto decoded = WorldStructure::create(*encoded);
+        ASSERT_TRUE(decoded) << decoded.error().what();
+        auto expectedStructure = decoded->store();
+        ASSERT_TRUE(expectedStructure) << expectedStructure.error().what();
+        auto& structure = WorldServerTestAccess::central_structure(world);
+        structure = std::move(*decoded);
+
+        auto failed = [&] {
+            // The active structure is mutable; only the serialization-facing view is const.
+            // An unencodable direction fails the real second packet's store.
+            auto& object = const_cast<WorldStructure::Object&>(structure.objects().front());
+            auto direction = std::exchange(object.direction, static_cast<Direction>(255));
+            auto restore = make_scope_exit([&] { object.direction = direction; });
+            return world.add_client(CLIENT, spawn, true);
+        }();
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<MapException>()) << failed.error().what();
+        EXPECT_FALSE(world.has_client(CLIENT));
+        EXPECT_FALSE(world.get_outgoing_packets(CLIENT));
+
+        auto retried = world.add_client(CLIENT, spawn, true);
+        ASSERT_TRUE(retried) << retried.error().what();
+        ASSERT_TRUE(*retried);
+        auto packets = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(packets) << packets.error().what();
+        ASSERT_EQ(packets->size(), 2u);
+        auto start = as<WorldStartPacket>((*packets)[0]);
+        ASSERT_TRUE(start);
+        EXPECT_EQ(start->clientId, CLIENT);
+        EXPECT_EQ(start->playerStart, position);
+        EXPECT_TRUE(start->localInterpolationMode);
+        auto central = as<CentralStructureUpdatePacket>((*packets)[1]);
+        ASSERT_TRUE(central);
+        EXPECT_EQ(central->structureData, *expectedStructure);
+    });
+
+const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
+    "WorldServerJoin", "HostFailureWithdrawsOnlyTheOriginalAdmission", [](GameTest& fixture) {
+        for (bool replace : {false, true}) {
+            SCOPED_TRACE(replace);
+            auto created = create_scheduling_world(fixture.root());
+            ASSERT_TRUE(created) << created.error().what();
+            auto& world = **created;
+            auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+            constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+            SpawnTarget const spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+            constexpr std::string_view FAILURE = "join hook host failure";
+            auto script = std::make_shared<WorldServer::ScriptComponent>(fixture.root());
+            WorldServerTestAccess::install_join_script(world, script);
+
+            LuaCallbacks probe;
+            ASSERT_TRUE(probe.register_callback("isJoined", [&](ConnectionId id) {
+                return world.has_client(id);
+            }));
+            ASSERT_TRUE(
+                probe.register_callback("fail",
+                                        [&world, replace, spawn, failure = FAILURE](
+                                            ConnectionId id) -> std::expected<void, StarException> {
+                                            if (replace) {
+                                                auto removed = world.remove_client(id);
+                                                if (!removed)
+                                                    return std::unexpected(
+                                                        std::move(removed.error()));
+                                                auto added = world.add_client(id, spawn, false);
+                                                if (!added)
+                                                    return std::unexpected(
+                                                        std::move(added.error()));
+                                                if (!*added)
+                                                    return std::unexpected(StarException(
+                                                        "replacement join was rejected"));
+                                            }
+                                            return std::unexpected(
+                                                LuaHostError(std::string(failure)));
+                                        }));
+            ASSERT_TRUE(script->add_callbacks("probe", std::move(probe)));
+            ASSERT_TRUE(script->init(world));
+            ASSERT_TRUE(script->eval(R"LUA(
+                function addClient(id, isLocal)
+                    if isLocal then
+                        world.setProperty("joinHookSawClient", probe.isJoined(id))
+                        probe.fail(id)
+                    end
+                end
+                function removeClient()
+                    world.setProperty("removeHookRan", true)
+                end
+            )LUA"));
+
+            testing::TestPartResultArray logged;
+            auto joined = [&] {
+                testing::ScopedFakeTestPartResultReporter
+                    capture(testing::ScopedFakeTestPartResultReporter::
+                                INTERCEPT_ONLY_CURRENT_THREAD,
+                            &logged);
+                return world.add_client(CLIENT, spawn, true);
+            }();
+            ASSERT_FALSE(joined);
+            EXPECT_TRUE(joined.error().is<LuaHostError>()) << joined.error().what();
+            EXPECT_NE(std::string_view(joined.error().what()).find(FAILURE),
+                      std::string_view::npos);
+            for (int i = 0; i < logged.size(); ++i)
+                EXPECT_NE(std::string_view(logged.GetTestPartResult(i).message()).find(FAILURE),
+                          std::string_view::npos);
+            EXPECT_EQ(world.get_property("joinHookSawClient"), Json(true));
+            EXPECT_EQ(world.get_property("removeHookRan", Json(false)), Json(replace));
+            EXPECT_EQ(world.has_client(CLIENT), replace);
+            auto packets = world.get_outgoing_packets(CLIENT);
+            if (replace) {
+                ASSERT_TRUE(packets) << packets.error().what();
+                ASSERT_EQ(packets->size(), 2u);
+                auto start = as<WorldStartPacket>((*packets)[0]);
+                ASSERT_TRUE(start);
+                EXPECT_FALSE(start->localInterpolationMode);
+                EXPECT_TRUE(as<CentralStructureUpdatePacket>((*packets)[1]));
+            } else {
+                EXPECT_FALSE(packets);
+            }
+        }
     });
 
 const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
@@ -886,6 +1035,112 @@ const GameTestRegistration TILE_SECTOR_SNAPSHOT_BYTES(
             }
         }
         EXPECT_EQ(deltas, 1u);
+    });
+
+const GameTestRegistration ITEM_INDEPENDENT_PACKETS(
+    "WorldServerTilePackets", "HandshakeAndWindowUpdatesDoNotRequireAnItemCatalog",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random()).value();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(directory)); });
+        auto overlay = File::relative_to(directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto owned = plant_test_root(fixture, directory, overlay);
+        ASSERT_TRUE(owned) << owned.error().what();
+        auto& root = **owned;
+        auto world = create_scheduling_world(root).value();
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_EQ(world->add_client(CLIENT, SpawnTargetPosition(Vec2F(1024, 1024)), true), true);
+        auto state = WorldClientState::create(root).value();
+        RectI const window(1020, 1018, 1030, 1024);
+        state->set_window(window);
+        auto delta = state->write_delta().value();
+
+        ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(overlay, "broken.item")));
+        ASSERT_TRUE(root.reload());
+        auto catalog = root.item_database();
+        ASSERT_FALSE(catalog);
+        ASSERT_TRUE(world->handle_incoming_packets(CLIENT, {}));
+        auto received =
+            world->handle_incoming_packets(CLIENT, {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                    std::make_shared<StepUpdatePacket>(1.0),
+                                                    std::make_shared<WorldClientStateUpdatePacket>(
+                                                        std::move(delta))});
+        ASSERT_TRUE(received) << received.error().what();
+        EXPECT_EQ(world->client_window(CLIENT), RectF(window));
+    });
+
+const GameTestRegistration TILE_DELTA_RECIPIENTS(
+    "WorldServerTilePackets", "RoutesBothDamageLayersAndTileEditsAcrossTheSeam",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto materials = root.material_database().value();
+        auto dirt = materials->material_id("dirt").value();
+        auto parameters = materials->material_damage_parameters(dirt).value();
+        constexpr ConnectionId WEST = MIN_CLIENT_CONNECTION_ID, EAST = WEST + 1;
+        // Middle two cells straddle the seam and belong to both observers;
+        // the outer cells are well outside the opposite monitoring border.
+        std::array<Vec2I, 4> const sites{{{1792, 1024}, {2047, 1024}, {0, 1024}, {256, 1024}}};
+        for (auto pos : sites)
+            ASSERT_TRUE(world.generate_region(RectI::with_size(pos, {1, 1})));
+        for (auto observer : {WEST, EAST}) {
+            auto window =
+                observer == WEST ? RectI(-288, 1016, 8, 1032) : RectI(-8, 1016, 288, 1032);
+            ASSERT_EQ(world.add_client(observer, SpawnTargetPosition(Vec2F(0, 1024)), true), true);
+            auto state = WorldClientState::create(root).value();
+            state->set_window(window);
+            auto delta = state->write_delta().value();
+            ASSERT_TRUE(
+                world.handle_incoming_packets(observer,
+                                              {std::make_shared<WorldStartAcknowledgePacket>(),
+                                               std::make_shared<WorldClientStateUpdatePacket>(
+                                                   std::move(delta))}));
+            ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, observer, {0, 1024}));
+            ASSERT_TRUE(world.get_outgoing_packets(observer));
+        }
+
+        for (auto pos : sites) {
+            auto tile = world.modify_server_tile(pos, false);
+            ASSERT_TRUE(tile && *tile);
+            auto& t = (*tile)->get();
+            t.foreground = t.background = dirt;
+            t.foregroundMod = t.backgroundMod = NO_MOD_ID;
+            ASSERT_EQ(world.damage_tiles({pos}, TileLayer::Foreground, {},
+                                         blockish_hit(parameters.get(), 0.25f)),
+                      TileDamageResult::Normal);
+            ASSERT_EQ(world.damage_tiles({pos}, TileLayer::Background, {},
+                                         blockish_hit(parameters.get(), 0.5f)),
+                      TileDamageResult::Normal);
+        }
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, {WEST, EAST}, {0, 1024}));
+        for (auto observer : {WEST, EAST}) {
+            auto packets = world.get_outgoing_packets(observer);
+            ASSERT_TRUE(packets) << packets.error().what();
+            std::array<unsigned, 4> updates{}, foreground{}, background{};
+            for (auto const& packet : *packets) {
+                if (auto edit = as<TileUpdatePacket>(packet)) {
+                    auto it = std::ranges::find(sites, edit->position);
+                    ASSERT_NE(it, sites.end());
+                    ++updates[it - sites.begin()];
+                    EXPECT_EQ(edit->tile.foreground, dirt);
+                } else if (auto damage = as<TileDamageUpdatePacket>(packet)) {
+                    auto it = std::ranges::find(sites, damage->position);
+                    ASSERT_NE(it, sites.end());
+                    bool const front = damage->layer == TileLayer::Foreground;
+                    ++(front ? foreground : background)[it - sites.begin()];
+                    EXPECT_FLOAT_EQ(damage->tileDamage.damage_percentage(), front ? 0.25f : 0.5f);
+                }
+            }
+            std::array<unsigned, 4> const expected{observer == WEST ? 1u : 0u, 1, 1,
+                                                   observer == EAST ? 1u : 0u};
+            EXPECT_EQ(updates, expected);
+            EXPECT_EQ(foreground, expected);
+            EXPECT_EQ(background, expected);
+        }
     });
 
 const GameTestRegistration APPLY_TILE_EDITS_LIQUID(

@@ -330,6 +330,82 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
             EXPECT_EQ(rejected.error().what(), badBiome.error().what());
         });
     });
+
+const GameTestRegistration FINITE_GENERATION_ORDER(
+    "WorldStorageGeneration", "FiniteBudgetPreservesPriorityTiesAndDependencies",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size{500, 160};
+        auto worldFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(worldFile) << worldFile.error().what();
+        auto world = WorldServer::create(root, size, *worldFile);
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+
+        auto storageFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storageFile) << storageFile.error().what();
+        auto storage = WorldStorage::create(root, size, *storageFile,
+                                            std::make_shared<WorldGenerator>(**world));
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto closeStorage = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
+
+        using Level = SectorGenerationLevel;
+        using Positions = WorldStorage::GenerationPriorityPositions;
+        WorldStorage::Sector const left{0, 2}, right{9, 2}, far{3, 2}, seam{15, 2};
+        std::array const sectors{left, far, right, seam};
+        auto level = [&](WorldStorage::Sector sector) {
+            return (*storage)->sector_generation_level(sector).value_or(Level::None);
+        };
+        for (auto const& sector : sectors)
+            ASSERT_TRUE((*storage)->queue_sector_activation(sector));
+
+        // The right sector was queued more recently. Its squared distance is
+        // slightly higher than the left's, but both vmag distances round to 16.
+        // The clipped seam sector would come first if the distance wrapped.
+        ASSERT_TRUE((*storage)->generate_queue(0, [] {
+            return Positions{{0.0f, 80.0f}, {320.0f, 80.005f}};
+        }));
+        for (auto const& sector : sectors)
+            EXPECT_EQ(level(sector), Level::None);
+
+        // The zero-budget sort persists even when the next call supplies no positions.
+        ASSERT_TRUE((*storage)->generate_queue(1));
+        EXPECT_EQ(level(right), Level::BaseTiles);
+        for (auto const& sector : {left, far, seam})
+            EXPECT_EQ(level(sector), Level::None);
+
+        // One level of work now goes to a prerequisite, not the head or next queue entry.
+        ASSERT_TRUE((*storage)->generate_queue(1));
+        EXPECT_EQ(level({8, 1}), Level::BaseTiles);
+        EXPECT_EQ(level(right), Level::BaseTiles);
+        for (auto const& sector : {left, far, seam})
+            EXPECT_EQ(level(sector), Level::None);
+
+        ASSERT_TRUE((*storage)->generate_queue(1, [] {
+            return Positions{{16.0f, 80.0f}, {200.0f, 80.0f}};
+        }));
+        EXPECT_EQ(level(left), Level::BaseTiles);
+        EXPECT_EQ(level(right), Level::BaseTiles);
+        EXPECT_EQ(level(far), Level::None);
+        EXPECT_EQ(level(seam), Level::None);
+
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto config = (*assets)->json("/worldstorage.config");
+        ASSERT_TRUE(config) << config.error().what();
+        auto lifetime = config->get_float("generationQueueTimeToLive");
+        ASSERT_TRUE(lifetime) << lifetime.error().what();
+        ASSERT_TRUE((*storage)->tick(*lifetime * 0.75f));
+        // Moving the old entry to the head does not renew its queue lifetime.
+        ASSERT_TRUE((*storage)->queue_sector_activation(far));
+        ASSERT_TRUE((*storage)->tick(*lifetime * 0.5f));
+        ASSERT_TRUE((*storage)->queue_sector_activation(seam));
+        ASSERT_TRUE((*storage)->generate_queue(1, [] {
+            return Positions{{112.0f, 80.0f}};  // The expired sector would win.
+        }));
+        EXPECT_EQ(level(far), Level::None);
+        EXPECT_EQ(level(seam), Level::BaseTiles);
+    });
 }  // namespace
 
 const GameTestRegistration LIQUID_DEFAULT_VALUES(

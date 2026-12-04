@@ -131,6 +131,7 @@ import star.terrain_database;
 import star.terrain_cache;
 import star.entity_factory;
 import star.player;
+import star.player_factory;
 import star.test_universe;
 import star.universe_client;
 import star.universe_settings;
@@ -2664,6 +2665,174 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
                 EXPECT_EQ(wire.data(), retained.wire);
             }
         }
+    });
+
+const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
+    "WorldSnapshot", "EntityDeltaSnapshotDiscardsFailedTick", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto connection : world.client_ids()) {
+                auto removed = world.remove_client(connection);
+                EXPECT_TRUE(removed) << removed.error().what();
+            }
+            auto closed = world.close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        world.set_spawning_enabled(false);
+
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID, FAILING = FIRST + 1;
+        constexpr std::array<ConnectionId, 4> CONNECTIONS{FIRST, FAILING, FAILING + 1, FAILING + 2};
+        constexpr std::array<ConnectionId, 3> OBSERVERS{FIRST, CONNECTIONS[2], CONNECTIONS[3]};
+        auto rulesFor = [&OBSERVERS](ConnectionId connection) {
+            return NetCompatibilityRules{}.with_sub_world_retirement(connection ==
+                                                                     OBSERVERS.back());
+        };
+        Vec2I const projectileCenter{1000, 1000}, playerCenter{1400, 1000};
+        for (auto const& center : {projectileCenter, playerCenter})
+            ASSERT_TRUE(world.generate_region(RectI::with_center(center, {48, 48})));
+        for (auto connection : CONNECTIONS) {
+            auto const center = connection == FAILING ? playerCenter : projectileCenter;
+            auto const window = RectI::with_center(center, {48, 48});
+            auto const rules = rulesFor(connection);
+            auto added = world.add_client(connection, SpawnTargetPosition(Vec2F(center)), true,
+                                          false, rules);
+            ASSERT_TRUE(added && *added);
+            auto state = WorldClientState::create(root);
+            ASSERT_TRUE(state) << state.error().what();
+            (*state)->set_net_compatibility_rules(rules);
+            (*state)->set_window(window);
+            auto delta = (*state)->write_delta();
+            ASSERT_TRUE(delta) << delta.error().what();
+            ASSERT_TRUE(
+                world.handle_incoming_packets(connection,
+                                              {std::make_shared<WorldStartAcknowledgePacket>(),
+                                               std::make_shared<WorldClientStateUpdatePacket>(
+                                                   std::move(*delta))}));
+        }
+
+        auto projectiles = root.projectile_database();
+        ASSERT_TRUE(projectiles) << projectiles.error().what();
+        auto projectile =
+            (*projectiles)
+                ->create_projectile("grenade", JsonObject{{"timeToLive", 3600},
+                                                          {"power", 0},
+                                                          {"scripts", JsonArray{}},
+                                                          {"movementSettings",
+                                                           JsonObject{{"collisionEnabled", false},
+                                                                      {"gravityEnabled", false}}}});
+        ASSERT_TRUE(projectile) << projectile.error().what();
+        (*projectile)->set_initial_position(Vec2F(projectileCenter));
+        (*projectile)->set_initial_velocity({});
+        ASSERT_TRUE(world.add_entity(*projectile));
+        EntityId const projectileId = (*projectile)->entity_id();
+
+        auto factory = root.entity_factory();
+        ASSERT_TRUE(factory) << factory.error().what();
+        constexpr float DT = 1.0f / 60.0f;
+        ASSERT_TRUE(world.update(DT));
+        std::array<std::shared_ptr<Entity>, OBSERVERS.size()> replicas;
+        for (std::size_t i = 0; i < OBSERVERS.size(); ++i) {
+            auto packets = world.get_outgoing_packets(OBSERVERS[i]);
+            ASSERT_TRUE(packets) << packets.error().what();
+            auto const rules = rulesFor(OBSERVERS[i]);
+            for (auto const& packet : *packets) {
+                if (auto create = as<EntityCreatePacket>(packet);
+                    create && create->entityId == projectileId) {
+                    ASSERT_FALSE(replicas[i]);
+                    auto replica =
+                        (*factory)->net_load_entity(create->entityType, create->storeData, rules);
+                    ASSERT_TRUE(replica) << replica.error().what();
+                    ASSERT_TRUE((*replica)->read_net_state(create->firstNetState, 0.0f, rules));
+                    replicas[i] = std::move(*replica);
+                }
+            }
+            ASSERT_TRUE(replicas[i]);
+            EXPECT_EQ(replicas[i]->position(), Vec2F(projectileCenter));
+        }
+
+        auto consume = [&](std::size_t i, std::optional<Vec2F> expectedPosition) {
+            SCOPED_TRACE(OBSERVERS[i]);
+            auto packets = world.get_outgoing_packets(OBSERVERS[i]);
+            ASSERT_TRUE(packets) << packets.error().what();
+            unsigned updates = 0;
+            for (auto const& packet : *packets) {
+                if (auto create = as<EntityCreatePacket>(packet))
+                    EXPECT_NE(create->entityId, projectileId);
+                if (auto update = as<EntityUpdateSetPacket>(packet);
+                    update && update->forConnection == SERVER_CONNECTION_ID) {
+                    ++updates;
+                    auto delta = update->deltas.find_ref(projectileId);
+                    ASSERT_EQ(delta.has_value(), expectedPosition.has_value());
+                    if (delta) {
+                        ASSERT_TRUE(replicas[i]->read_net_state(delta->get(), 0.0f,
+                                                                rulesFor(OBSERVERS[i])));
+                        EXPECT_EQ(replicas[i]->position(), *expectedPosition);
+                    }
+                }
+            }
+            EXPECT_EQ(updates, 1u);
+        };
+        // Full creates advance serialization independently. This quiet update
+        // brings all three observer cursors to the same version.
+        ASSERT_TRUE(world.update(DT));
+        for (std::size_t i = 0; i < OBSERVERS.size(); ++i)
+            ASSERT_NO_FATAL_FAILURE(consume(i, std::nullopt));
+        ASSERT_TRUE(world.get_outgoing_packets(FAILING));
+        auto settled = (*projectile)->snapshot_net_state();
+        ASSERT_TRUE(settled) << settled.error().what();
+
+        auto players = root.player_factory();
+        ASSERT_TRUE(players) << players.error().what();
+        auto donor = (*players)->create();
+        ASSERT_TRUE(donor) << donor.error().what();
+        ASSERT_TRUE((*donor)->finalize_creation());
+        ASSERT_TRUE((*donor)->move_to(Vec2F(playerCenter)));
+        auto playerStore = (*donor)->net_store(rulesFor(FIRST));
+        auto playerState = (*donor)->write_net_state(0, rulesFor(FIRST));
+        auto playerSpace = connection_entity_space(FIRST);
+        ASSERT_TRUE(playerStore && playerState && playerSpace);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(FIRST,
+                                          {std::make_shared<
+                                              EntityCreatePacket>(EntityType::Player,
+                                                                  std::move(*playerStore),
+                                                                  std::move(playerState->first),
+                                                                  playerSpace->first)}));
+        auto player = as<Player>(world.entity(playerSpace->first));
+        ASSERT_TRUE(player && player->unique_id());
+        auto identity = player->unique_id();
+        struct PlayerIdentityAccess : Entity {
+            static void assign(Entity& entity, std::optional<String> id) {
+                std::invoke(&PlayerIdentityAccess::set_unique_id, entity, std::move(id));
+            }
+        };
+        PlayerIdentityAccess::assign(*player, std::nullopt);
+        auto const failedPosition = Vec2F(projectileCenter) + Vec2F(4, 0);
+        (*projectile)->set_initial_position(failedPosition);
+        auto failed = world.update(DT);
+        PlayerIdentityAccess::assign(*player, std::move(identity));
+        ASSERT_FALSE(failed);
+        ASSERT_TRUE(failed.error().is<PlayerException>()) << failed.error().what();
+        ASSERT_NO_FATAL_FAILURE(consume(0, failedPosition));
+        auto afterFailure = (*projectile)->snapshot_net_state();
+        ASSERT_TRUE(afterFailure) << afterFailure.error().what();
+        EXPECT_EQ(afterFailure->second, settled->second + 1);
+
+        auto const nextPosition = Vec2F(projectileCenter) + Vec2F(12, 0);
+        (*projectile)->set_initial_position(nextPosition);
+        ASSERT_TRUE(world.update(DT));
+        for (std::size_t i = 0; i < OBSERVERS.size(); ++i)
+            ASSERT_NO_FATAL_FAILURE(consume(i, nextPosition));
+        auto retried = (*projectile)->snapshot_net_state();
+        ASSERT_TRUE(retried) << retried.error().what();
+        // FIRST advanced in the failed tick. The later observers still share the
+        // original cursor; a universe-only capability must not split their write.
+        EXPECT_EQ(retried->second, afterFailure->second + 2);
     });
 
 const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(
