@@ -910,12 +910,9 @@ std::expected<void, StarException>
 CelestialMasterDatabase::store_versioned_chunk_(Vec2I const& chunkIndex,
                                                 VersionedJson const& chunk) {
     DataStreamBuffer stream;
-    auto written = stream.write(chunk);
+    auto written = chunk.write_record(stream);
     if (!written)
-        return std::unexpected(std::move(written.error()));
-    auto subVersioning = VersionedJson::write_sub_versioning(stream, chunk);
-    if (!subVersioning)
-        return std::unexpected(std::move(subVersioning.error()));
+        return written;
     auto key = DataStreamBuffer::serialize(chunkIndex);
     if (!key)
         return std::unexpected(std::move(key.error()));
@@ -943,8 +940,8 @@ CelestialMasterDatabase::get_chunk_locked_(
                                     auto decompressed = decompress(**data);
                                     if (!decompressed)
                                         return std::unexpected(std::move(decompressed.error()));
-                                    auto versioned = DataStreamBuffer::deserialize<VersionedJson>(
-                                        decompressed->span());
+                                    DataStreamReader stream(decompressed->span());
+                                    auto versioned = VersionedJson::read_record(stream);
                                     if (!versioned)
                                         return std::unexpected(std::move(versioned.error()));
                                     auto versioning = root_.versioning_database();

@@ -31,6 +31,7 @@ import star.test_universe;
 import star.universe_client;
 import star.universe_server;
 import star.vector;
+import star.versioning_database;
 
 using namespace Star;
 
@@ -70,6 +71,78 @@ const GameTestRegistration PERSISTENCE(
         ASSERT_TRUE(reopened) << reopened.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*reopened)->close()); });
         check(**reopened, true);
+    });
+
+const GameTestRegistration CHUNK_SUB_MIGRATION(
+    "CelestialDatabase", "AppliesChunkSubMigrationOnlyOnceAcrossReopens", [](GameTest& fixture) {
+        auto& baseRoot = fixture.root();
+        auto directory = File::temporary_directory(baseRoot.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto path = File::relative_to(*directory, "universe.chunks");
+        Vec2I const index{0, 0};
+        std::size_t originalCount{};
+        {
+            auto database = CelestialMasterDatabase::create(baseRoot, path);
+            ASSERT_TRUE(database) << database.error().what();
+            auto marked = (*database)->mark_persistent(CelestialCoordinate(Vec3I(1, 1, 1)));
+            ASSERT_TRUE(marked) << marked.error().what();
+            auto response = (*database)->respond_to_request(make_left(index));
+            ASSERT_TRUE(response) << response.error().what();
+            ASSERT_TRUE(response->is_left());
+            ASSERT_TRUE(response->left_ref().persistent);
+            originalCount = response->left_ref().constellations.size();
+            auto closed = (*database)->close();
+            ASSERT_TRUE(closed) << closed.error().what();
+        }
+
+        auto baseVersions = baseRoot.versioning_database();
+        ASSERT_TRUE(baseVersions) << baseVersions.error().what();
+        auto baseChunk = (*baseVersions)->make_current_versioned_json("CelestialChunk", JsonObject{});
+        ASSERT_TRUE(baseChunk) << baseChunk.error().what();
+        auto overlay = File::relative_to(*directory, "assets");
+        auto versioning = File::relative_to(overlay, "versioning");
+        ASSERT_TRUE(File::create_directories(versioning));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"add","path":"/CelestialChunk","value":{"chunkrestartproof":1}}])"),
+            File::relative_to(versioning, "subVersioning.config.patch")));
+        auto script = String(std::format("CelestialChunk_{}_chunkrestartproof_0_1.lua",
+                                         baseChunk->version));
+        // Reapplying this submigration would grow the persisted collection again.
+        ASSERT_TRUE(File::write_file(String(R"(
+            function update(chunk)
+                table.insert(chunk.constellations, {{{123, 456}, {124, 457}}})
+                return chunk
+            end
+        )"), File::relative_to(versioning, script)));
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        for (int reopen = 1; reopen <= 2; ++reopen) {
+            SCOPED_TRACE(reopen);
+            auto database = CelestialMasterDatabase::create(**root, path);
+            ASSERT_TRUE(database) << database.error().what();
+            auto response = (*database)->respond_to_request(make_left(index));
+            ASSERT_TRUE(response) << response.error().what();
+            ASSERT_TRUE(response->is_left());
+            auto const& chunk = response->left_ref();
+            EXPECT_TRUE(chunk.persistent);
+            EXPECT_EQ(chunk.chunkIndex, index);
+            ASSERT_EQ(chunk.constellations.size(), originalCount + 1);
+            auto const& added = chunk.constellations.back();
+            ASSERT_EQ(added.size(), 1u);
+            EXPECT_EQ(added.front().first, Vec2I(123, 456));
+            EXPECT_EQ(added.front().second, Vec2I(124, 457));
+            auto closed = (*database)->close();
+            ASSERT_TRUE(closed) << closed.error().what();
+        }
     });
 
 const GameTestRegistration REPLACE_INCOMPATIBLE(

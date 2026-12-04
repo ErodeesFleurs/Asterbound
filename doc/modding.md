@@ -27,6 +27,13 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 
 The existing handshake does not negotiate a common minimum version. Accepting a version number is not proof of compatibility with a future implementation. The owned asset namespace has moved to `asterbound`; this does not rename entity IDs, script contexts or public APIs. The `doc/lua/openstarbound/` and `doc/json/openstarbound/` reference paths also remain stable.
 
+Save migration versions (including mod sub-versions) are unsigned 32-bit
+integers, from `0` through `4294967295`. Out-of-range script filename components
+and fractional or out-of-range JSON versions are errors, not aliases for another
+version. A standalone record stores its sub-versions after its body; older records
+without that trailer remain readable. Installed migrations run at each reached
+main version, including the final one. Removed mods' sub-versions are preserved.
+
 The extension version selects the packet and nested entity field layouts; it is an unsigned 32-bit value. It does not grant access to another player's inventory. Cached entity deltas must also distinguish the recipient's inventory visibility, even for two clients using the same extension version.
 
 Status properties use a full property object for extension versions 0 and 1, including when a delta is needed. Later versions use map change records. A relay encodes newly added dynamic elements for the receiving peer; it does not forward opaque bytes from the sending peer.

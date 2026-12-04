@@ -41,6 +41,11 @@ struct VersionedJson {
     read_file(String const& filename);
     [[nodiscard]] static std::expected<void, StarException>
     write_file(VersionedJson const& versionedJson, String const& filename);
+
+    // One body followed by its optional trailer. Entity sectors instead group
+    // all bodies before all trailers; their stream operators remain body-only.
+    [[nodiscard]] static std::expected<VersionedJson, StarException> read_record(DataStream& ds);
+    [[nodiscard]] std::expected<void, StarException> write_record(DataStream& ds) const;
     [[nodiscard]] static std::expected<void, StarException>
     write_sub_versioning(DataStream& ds, VersionedJson const& versionedJson);
     [[nodiscard]] static std::expected<void, StarException>
@@ -113,13 +118,13 @@ private:
         VersionNumber toVersion;
     };
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_versioning_callbacks_(
-        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
+    class Migration;
 
     Root& root_;
-    mutable std::recursive_mutex mutex_;
+    mutable std::recursive_mutex luaMutex_;
     std::shared_ptr<LuaRoot> luaRoot_;
 
+    // Catalogs are initialized before publication and never changed afterward.
     StringMap<VersionNumber> currentVersions_;
     StringMap<List<VersionUpdateScript>> versionUpdateScripts_;
 
