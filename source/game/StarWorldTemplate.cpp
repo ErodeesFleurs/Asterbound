@@ -731,14 +731,7 @@ std::expected<MaterialHue, StarException> WorldTemplate::biome_mod_hue_shift(Bio
     auto result = biome(biomeIndex);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    if (auto const& biome = *result) {
-        if (mod == biome->surfacePlaceables.grassMod ||
-            mod == biome->surfacePlaceables.ceilingGrassMod ||
-            mod == biome->undergroundPlaceables.grassMod ||
-            mod == biome->undergroundPlaceables.ceilingGrassMod)
-            return biome->materialHueShift;
-    }
-    return MaterialHue();
+    return *result ? (*result)->hue_for_mod(mod) : MaterialHue{};
 }
 
 WeatherPool WorldTemplate::weathers() const {
@@ -941,23 +934,18 @@ WorldTemplate::visit_natural_biome_distributions_(int x, int y, Visitor&& visito
     return visit(*thisBlockBiome, BiomePlacementArea::Underground, BiomePlacementMode::Background);
 }
 
-std::expected<WorldTemplate::PotentialBiomeItems, StarException>
-WorldTemplate::potential_biome_items_at(int x, int y) const {
-    PotentialBiomeItems potentialBiomeItems;
-    auto sampled =
-        visit_natural_biome_distributions_(x, y,
-                                           [&](int sampleX, int sampleY,
-                                               List<BiomeItemDistribution> const& distributions,
-                                               BiomePlacementArea area, BiomePlacementMode mode) {
-                                               return add_potential_biome_items(sampleX, sampleY,
-                                                                                potentialBiomeItems,
-                                                                                distributions, area,
-                                                                                mode);
-                                           });
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-
-    return potentialBiomeItems;
+std::expected<void, StarException>
+WorldTemplate::potential_biome_items_at(int x, int y, PotentialBiomeItems& items) const {
+    return visit_natural_biome_distributions_(x, y,
+                                              [&](int sampleX, int sampleY,
+                                                  List<BiomeItemDistribution> const& distributions,
+                                                  BiomePlacementArea area,
+                                                  BiomePlacementMode mode) {
+                                                  return add_potential_biome_items(sampleX, sampleY,
+                                                                                   items,
+                                                                                   distributions,
+                                                                                   area, mode);
+                                              });
 }
 
 std::expected<void, StarException>
@@ -1006,19 +994,6 @@ WorldTemplate::biome_item_validity_at(int x, int y) const {
                                  block->foregroundCave,
                              block->terrain && block->foregroundCave && !block->backgroundCave,
                              block->oceanLiquid != EMPTY_LIQUID_ID && y == block->oceanLiquidLevel};
-}
-
-std::expected<List<BiomeItemPlacement>, StarException>
-WorldTemplate::valid_biome_items(int x, int y, PotentialBiomeItems potentialBiomeItems) const {
-    auto validity = biome_item_validity_at(x, y);
-    if (!validity)
-        return std::unexpected(std::move(validity.error()));
-    List<BiomeItemPlacement> biomeItems;
-    potentialBiomeItems.append_valid(*validity, [&](BiomeItemPlacement&& item) {
-        biomeItems.push_back(std::move(item));
-    });
-
-    return biomeItems;
 }
 
 std::expected<float, StarException> WorldTemplate::gravity() const {

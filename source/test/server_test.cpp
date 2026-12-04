@@ -1756,6 +1756,69 @@ const GameTestRegistration PLANT_FELLING(
 
 namespace {
 
+const GameTestRegistration FINALIZE_BIOME_LAYERS(
+    "WorldGeneration", "FinalizeKeepsPaintedCollisionAndUsesTheLocalGrassHue",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto grass = (*materials)->mod_id("grass");
+        ASSERT_TRUE(dirt && grass);
+        Biome biome;
+        biome.mainBlock = *dirt;
+        biome.materialHueShift = 37;
+        biome.surfacePlaceables.grassMod = *grass;
+        biome.surfacePlaceables.grassModDensity = 1.0f;
+        auto biomeJson = biome.to_json();
+        ASSERT_TRUE(biomeJson);
+        auto layout =
+            WorldLayout::create(root, JsonObject{{"worldSize", JsonArray{128, 128}},
+                                                 {"biomes", JsonArray{*biomeJson}},
+                                                 {"terrainSelectors", JsonArray{}},
+                                                 {"layers", JsonArray{}},
+                                                 {"regionBlending", 1},
+                                                 {"playerStartSearchRegions", JsonArray{}}});
+        ASSERT_TRUE(layout);
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U{128, 128}, *file);
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto& storage = WorldServerTestAccess::world_storage(**world);
+        WorldGenerator generator(**world);
+        Vec2I const pos{42, 42};
+        auto tiles = storage.tile_array();
+        auto sector = tiles->sector_for(pos);
+        ASSERT_TRUE(storage.load_sector(sector));
+        ASSERT_TRUE(
+            generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles));
+        (*world)->world_template()->set_world_layout(*layout);
+        auto wasFloating = storage.floating_dungeon_world();
+        auto restore = make_scope_exit([&] { storage.set_floating_dungeon_world(wasFloating); });
+        for (bool floating : {false, true}) {
+            SCOPED_TRACE(floating);
+            storage.set_floating_dungeon_world(floating);
+            auto& tile = tiles->modify_tile(pos)->get();
+            tile.blockBiomeIndex = 1;
+            tile.foreground = BIOME_MATERIAL_ID;
+            tile.background = EMPTY_MATERIAL_ID;
+            tile.foregroundMod = BIOME_MOD_ID;
+            tile.foregroundModHueShift = 0;
+            tile.collision = CollisionKind::Platform;
+            auto& above = tiles->modify_tile(pos + Vec2I{0, 1})->get();
+            above.foreground = above.background = EMPTY_MATERIAL_ID;
+            auto result =
+                generator.generate_sector_level(storage, sector, SectorGenerationLevel::Finalize);
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(tile.foreground, *dirt);
+            EXPECT_EQ(tile.foregroundHueShift, 37);
+            EXPECT_EQ(tile.foregroundMod, *grass);
+            EXPECT_EQ(tile.foregroundModHueShift, 37);
+            EXPECT_EQ(tile.collision, CollisionKind::Platform);
+        }
+    });
+
 class MicroDungeonFlushObserver : public LogSink {
 public:
     std::expected<void, StarException> log(std::string_view message, LogLevel level) override {

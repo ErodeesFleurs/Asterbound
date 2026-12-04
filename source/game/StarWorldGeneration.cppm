@@ -302,16 +302,14 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     prepare_sector_biome_blocks_(WorldStorage& worldStorage, Sector const& sector);
 
-    [[nodiscard]] std::expected<void, StarException>
-    place_biome_grass_(WorldStorage& worldStorage, ServerTile& tile, Vec2I const& position);
-
     [[nodiscard]] std::expected<void, StarException> reapply_biome_(WorldStorage& worldStorage,
                                                                     Sector const& sector);
 
-    [[nodiscard]] std::expected<Set<Vec2I>, StarException>
-    cave_liquid_seeds_(WorldStorage& worldStorage, Sector const& sector);
-    Map<Vec2I, float> determine_liquid_level_(Set<Vec2I> const& spots, Set<Vec2I> const& filled);
-    void level_cluster_(Set<Vec2I>& cluster, Set<Vec2I> const& filled, Map<Vec2I, float>& results);
+    [[nodiscard]] static std::expected<Set<Vec2I>, StarException>
+    cave_liquid_seeds_(RectI const& sectorTiles, float const& seedDensity);
+    Map<Vec2I, float> determine_liquid_level_(Set<Vec2I> openSet, Set<Vec2I> const& exposed);
+    void level_cluster_(Set<Vec2I> const& cluster, Set<Vec2I> const& exposed,
+                        Map<Vec2I, float>& results);
 
     // Special plant placement routine that does slight terrain adjustments to
     // fit plants.

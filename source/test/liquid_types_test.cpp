@@ -26,6 +26,15 @@ import star.particle;
 import star.particle_database;
 import star.random;
 import star.world_server;
+import star.biome;
+import star.game_types;
+import star.material_types;
+import star.tile_sector_array;
+import star.world_generation;
+import star.world_layout;
+import star.world_storage;
+import star.world_template;
+import star.world_tiles;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -75,6 +84,253 @@ const GameTestRegistration DUNGEON_PRESSURE_EDGES(
                           "pressure follows actual neighbors, not wrapped coordinates");
         }
     });
+
+namespace {
+struct CaveLiquidFixture {
+    WorldServer& world;
+    WorldStorage& storage;
+    WorldGenerator& generator;
+    MaterialId wall;
+    MaterialId biomeBlock;
+    LiquidId water;
+
+    std::expected<void, StarException> set_layout(float density, bool enclose = true) {
+        Biome biome;
+        biome.mainBlock = biomeBlock;
+        auto encodedBiome = biome.to_json();
+        if (!encodedBiome)
+            return std::unexpected(std::move(encodedBiome.error()));
+
+        WorldRegion region;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        region.regionLiquids = {.caveLiquid = water,
+                                .caveLiquidSeedDensity = density,
+                                .oceanLiquid = EMPTY_LIQUID_ID,
+                                .oceanLiquidLevel = 0,
+                                .encloseLiquids = enclose,
+                                .fillMicrodungeons = false};
+        auto const size = storage.tile_array()->size();
+        auto layout = WorldLayout::create(
+            world.root(), JsonObject{{"worldSize", JsonArray{size.x(), size.y()}},
+                                     {"biomes", JsonArray{std::move(*encodedBiome)}},
+                                     {"terrainSelectors", JsonArray{}},
+                                     {"layers", JsonArray{JsonObject{
+                                                    {"yStart", 0},
+                                                    {"boundaries", JsonArray{}},
+                                                    {"cells", JsonArray{region.to_json()}}}}},
+                                     {"regionBlending", 1},
+                                     {"playerStartSearchRegions", JsonArray{}}});
+        if (!layout)
+            return std::unexpected(std::move(layout.error()));
+        world.world_template()->set_world_layout(std::move(*layout));
+        return {};
+    }
+
+    ServerTile& tile(Vec2I const& position) {
+        return storage.tile_array()->modify_tile(position).value().get();
+    }
+
+    void clear_foreground(std::initializer_list<Vec2I> positions) {
+        for (auto const& position : positions)
+            tile(position).foreground = EMPTY_MATERIAL_ID;
+    }
+
+    std::expected<void, StarException> generate(WorldStorage::Sector sector) {
+        return generator.generate_sector_level(storage, sector, SectorGenerationLevel::CaveLiquid);
+    }
+
+    void expect_tile(Vec2I const& position, float pressure, MaterialId background) {
+        SCOPED_TRACE(std::format("tile ({}, {})", position.x(), position.y()));
+        auto const& result = tile(position);
+        EXPECT_EQ(result.liquid.liquid, pressure > 0 ? water : EMPTY_LIQUID_ID);
+        EXPECT_EQ(result.liquid.level, pressure > 0 ? 1.0f : 0.0f);
+        EXPECT_EQ(result.liquid.pressure, pressure);
+        EXPECT_FALSE(result.liquid.source);
+        EXPECT_EQ(result.background, background);
+    }
+};
+
+void with_cave_liquid(GameTest& fixture, Vec2U const& size, auto&& test) {
+    auto& root = fixture.root();
+    auto materials = root.material_database();
+    ASSERT_TRUE(materials) << materials.error().what();
+    auto wall = (*materials)->material_id("cobblestone");
+    auto dirt = (*materials)->material_id("dirt");
+    ASSERT_TRUE(wall && dirt);
+    auto liquids = root.liquids_database();
+    ASSERT_TRUE(liquids) << liquids.error().what();
+    auto water = (*liquids)->liquid_id("water");
+    ASSERT_TRUE(water) << water.error().what();
+
+    auto worldFile = File::ephemeral_file(root.random());
+    ASSERT_TRUE(worldFile) << worldFile.error().what();
+    auto world = WorldServer::create(root, size, *worldFile);
+    ASSERT_TRUE(world) << world.error().what();
+    auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+    auto storageFile = File::ephemeral_file(root.random());
+    ASSERT_TRUE(storageFile) << storageFile.error().what();
+    auto generator = std::make_shared<WorldGenerator>(**world);
+    auto storage = WorldStorage::create(root, size, *storageFile, generator);
+    ASSERT_TRUE(storage) << storage.error().what();
+    auto closeStorage = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
+
+    // Supply exact tiles at the stage boundary and run the real CaveLiquid stage,
+    // without Finalize or a liquid update altering the generated pressures.
+    CaveLiquidFixture cave{**world, **storage, *generator, *wall, *dirt, *water};
+    auto const& tiles = (*storage)->tile_array();
+    for (unsigned y = 0; y < size.y(); y += WORLD_SECTOR_SIZE) {
+        for (unsigned x = 0; x < size.x(); x += WORLD_SECTOR_SIZE) {
+            auto sector = tiles->sector_for(Vec2I{static_cast<int>(x), static_cast<int>(y)});
+            auto loaded = (*storage)->load_sector(sector);
+            ASSERT_TRUE(loaded) << loaded.error().what();
+            auto const region = tiles->sector_region(sector);
+            for (int row = region.y_min(); row < region.y_max(); ++row) {
+                for (int column = region.x_min(); column < region.x_max(); ++column) {
+                    auto& tile = cave.tile({column, row});
+                    tile.foreground = *wall;
+                    tile.background = EMPTY_MATERIAL_ID;
+                    tile.dungeonId = NO_DUNGEON_ID;
+                    tile.blockBiomeIndex = 1;
+                }
+            }
+        }
+    }
+    test(cave);
+}
+
+const GameTestRegistration CAVE_LIQUID_STEPS(
+    "CaveLiquidGeneration", "SolidSeedFillsStaircaseToItsLowestOpening", [](GameTest& fixture) {
+        with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(4.0f));  // Only seed in this sector: (50, 50).
+            cave.clear_foreground({{47, 48}, {48, 48}, {49, 48},
+                                   {47, 49}, {48, 49}, {49, 49},
+                                   {47, 50}, {49, 50}, {49, 51}});
+            cave.tile({48, 48}).background = cave.wall;
+            auto generated = cave.generate({1, 1});
+            ASSERT_TRUE(generated) << generated.error().what();
+            for (int y = 48; y <= 51; ++y) {
+                for (int x = 46; x <= 50; ++x) {
+                    float const pressure = x >= 47 && x <= 49 && y <= 49 ? 50.0f - y : 0.0f;
+                    auto const background =
+                        x == 48 && y == 48 ? cave.wall
+                                           : pressure > 0 ? cave.biomeBlock : EMPTY_MATERIAL_ID;
+                    cave.expect_tile({x, y}, pressure, background);
+                }
+            }
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_LEAK(
+    "CaveLiquidGeneration", "RejectedEmptyTileLeaksSidewaysAndUpButNotDown", [](GameTest& fixture) {
+        with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(4.0f));
+            cave.clear_foreground({{49, 48}, {51, 48},
+                                   {49, 49}, {50, 49}, {51, 49},
+                                   {49, 50}, {51, 50}, {49, 51}, {48, 51}});
+            // The protected empty tile is not a candidate, but leaks into both
+            // sides and up through the open passage above the left branch.
+            cave.tile({50, 49}).dungeonId = 42;
+            auto generated = cave.generate({1, 1});
+            ASSERT_TRUE(generated) << generated.error().what();
+            for (int y = 48; y <= 51; ++y) {
+                for (int x = 48; x <= 52; ++x) {
+                    bool const bottom = y == 48 && (x == 49 || x == 51);
+                    cave.expect_tile({x, y}, bottom ? 1.0f : 0.0f,
+                                     bottom ? cave.biomeBlock : EMPTY_MATERIAL_ID);
+                }
+            }
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_SEAM(
+    "CaveLiquidGeneration", "WrappedClustersKeepTheirAsymmetricSeamPressure", [](GameTest& fixture) {
+        with_cave_liquid(fixture, {17, 96}, [](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(4.0f));  // Only seed in this sector: (0, 50).
+            cave.clear_foreground({{16, 48}, {0, 48}, {1, 48},
+                                   {16, 49}, {0, 49}, {1, 49},
+                                   {16, 50}, {1, 50}, {16, 51}, {1, 51}});
+            auto generated = cave.generate({0, 1});
+            ASSERT_TRUE(generated) << generated.error().what();
+            // The -1 search column writes physical column 16. Its middle cell
+            // is not clustered through -1 neighbors, unlike the canonical column 1.
+            for (int y = 47; y <= 52; ++y) {
+                for (int x = 0; x < 17; ++x) {
+                    float pressure = 0.0f;
+                    if ((x == 16 || x == 0 || x == 1) && y >= 48 && y <= 50 &&
+                        !(x == 0 && y == 50))
+                        pressure = x == 16 && y == 49 ? 1.0f : 51.0f - y;
+                    cave.expect_tile({x, y}, pressure,
+                                     pressure > 0 ? cave.biomeBlock : EMPTY_MATERIAL_ID);
+                }
+            }
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_BOUNDARIES(
+    "CaveLiquidGeneration", "PartialTopSectorEndsBeforeNextSeedAndBottomEdgeLeaks",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {17, 50}, [](CaveLiquidFixture& cave) {
+            cave.clear_foreground({{7, 47}, {7, 48}, {7, 49}, {10, 0}, {10, 1}, {10, 2}});
+            auto& center = cave.tile({8, 41});
+            center.blockBiomeIndex = NULL_BIOME_INDEX;
+            ASSERT_TRUE(cave.set_layout(4.0f));  // The next world-grid row (50) is exclusive.
+            ASSERT_TRUE(cave.generate({0, 1}));
+            cave.expect_tile({7, 47}, 0, EMPTY_MATERIAL_ID);
+
+            center.blockBiomeIndex = 1;
+            ASSERT_TRUE(cave.set_layout(100.0f));
+            auto generatedTop = cave.generate({0, 1});
+            ASSERT_TRUE(generatedTop) << generatedTop.error().what();
+            cave.expect_tile({7, 47}, 2, cave.biomeBlock);
+            cave.expect_tile({7, 48}, 1, cave.biomeBlock);
+            cave.expect_tile({7, 49}, 0, EMPTY_MATERIAL_ID);
+
+            auto generatedBottom = cave.generate({0, 0});
+            ASSERT_TRUE(generatedBottom) << generatedBottom.error().what();
+            for (int y = 0; y <= 2; ++y)
+                cave.expect_tile({10, y}, 0, EMPTY_MATERIAL_ID);
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_ERRORS(
+    "CaveLiquidGeneration", "RejectsBadDensityAndPreservesBiomeLookupBoundary",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+            auto& center = cave.tile({48, 48});
+            center.blockBiomeIndex = NULL_BIOME_INDEX;
+            for (float density : {0.0f, -0.0f, 5.0e-8f}) {
+                ASSERT_TRUE(cave.set_layout(density, false));
+                auto generated = cave.generate({1, 1});
+                ASSERT_TRUE(generated) << generated.error().what();
+            }
+
+            for (float density : {-1.0f, 101.0f, std::numeric_limits<float>::quiet_NaN(),
+                                  std::numeric_limits<float>::infinity(),
+                                  -std::numeric_limits<float>::infinity(),
+                                  4.0e-8f, std::numeric_limits<float>::min()}) {
+                ASSERT_TRUE(cave.set_layout(density, false));
+                auto rejected = cave.generate({1, 1});
+                ASSERT_FALSE(rejected);
+                EXPECT_NE(std::string_view{rejected.error().what()}.find("Cave liquid seed"),
+                          std::string_view::npos);
+            }
+
+            // A seed still requires a center biome even with no candidates and
+            // with background enclosure disabled.
+            ASSERT_TRUE(cave.set_layout(4.0f, false));
+            auto missing = cave.generate({1, 1});
+            ASSERT_FALSE(missing);
+            EXPECT_NE(std::string_view{missing.error().what()}.find("sector center"),
+                      std::string_view::npos);
+            center.blockBiomeIndex = 250;
+            auto badBiome = cave.world.world_template()->biome(center.blockBiomeIndex);
+            auto rejected = cave.generate({1, 1});
+            ASSERT_FALSE(badBiome);
+            ASSERT_FALSE(rejected);
+            EXPECT_EQ(rejected.error().what(), badBiome.error().what());
+        });
+    });
+}  // namespace
 
 const GameTestRegistration LIQUID_DEFAULT_VALUES(
     "LiquidStoreTest", "DefaultsAndFactoriesPreserveEmptyAndSourceState", [](GameTest& fixture) {

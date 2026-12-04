@@ -48,6 +48,14 @@ struct Biome {
         return material == mainBlock ? materialHueShift : MaterialHue{};
     }
 
+    [[nodiscard]] MaterialHue hue_for_mod(ModId mod) const noexcept {
+        return mod == surfacePlaceables.grassMod || mod == surfacePlaceables.ceilingGrassMod ||
+                       mod == undergroundPlaceables.grassMod ||
+                       mod == undergroundPlaceables.ceilingGrassMod
+                   ? materialHueShift
+                   : MaterialHue{};
+    }
+
     String baseName;
     String description;
 

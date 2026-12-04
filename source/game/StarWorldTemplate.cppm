@@ -318,12 +318,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> add_potential_biome_items(
         int x, int y, PotentialBiomeItems& items, List<BiomeItemDistribution> const& distributions,
         BiomePlacementArea area, std::optional<BiomePlacementMode> mode = {}) const;
-    [[nodiscard]] std::expected<PotentialBiomeItems, StarException>
-    potential_biome_items_at(int x, int y) const;
-
-    // Return only the potential items that can spawn at the given block.
-    [[nodiscard]] std::expected<List<BiomeItemPlacement>, StarException>
-    valid_biome_items(int x, int y, PotentialBiomeItems potentialBiomeItems) const;
+    [[nodiscard]] std::expected<void, StarException>
+    potential_biome_items_at(int x, int y, PotentialBiomeItems& items) const;
 
     // Sample before checking terrain so rejected sites still surface sampling errors.
     [[nodiscard]] std::expected<void, StarException>
