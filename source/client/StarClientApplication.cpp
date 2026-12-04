@@ -842,7 +842,7 @@ std::expected<void, StarException> ClientApplication::update() {
     auto displayCamera = make_scope_exit([this] {
         // A handoff may have invalidated the snapshot during this update.
         if (inputCamera_)
-            worldPainter_->camera().restore_render_transform(inputCamera_->camera);
+            worldPainter_->camera().restore_render_transform(inputCamera_->transform);
     });
     auto configuration = root_->configuration();
     if (!configuration)
@@ -1143,8 +1143,8 @@ std::expected<void, StarException> ClientApplication::render() {
                                        std::chrono::nanoseconds(500)) -
                                    totalStart)
                                       .count()));
-            preparedCamera_ =
-                PresentedCamera{camera, worldClient, player_, playerEpoch, renderEpoch};
+            preparedCamera_ = PresentedCamera{camera.render_transform(), worldClient, player_,
+                                              playerEpoch, renderEpoch};
 
             auto size = Vec2F(renderer->screen_size());
             auto quad = render_flat_rect(RectF::with_size(size / -2, size), Vec4B::filled(0), 0.0f);
@@ -1201,7 +1201,7 @@ void ClientApplication::restore_presented_camera_() {
         worldPainter_->camera().reset_presentation();
         return;
     }
-    worldPainter_->camera().restore_render_transform(inputCamera_->camera);
+    worldPainter_->camera().restore_render_transform(inputCamera_->transform);
 }
 
 std::expected<void, StarException> ClientApplication::frame_presented() {
@@ -2842,8 +2842,7 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
         return {};
 
     WorldCamera& camera = worldPainter_->camera();
-    camera.begin_update();
-    camera.set_screen_size(Application::renderer()->screen_size());
+    camera.begin_update(Application::renderer()->screen_size());
     camera.set_target_pixel_ratio(guiContext_->render_preferences().zoomLevel);
     camera.update(dt);
 
@@ -2851,11 +2850,6 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
         universeClient_->world_client()->set_client_window(camera.world_tile_rect());
         return {};
     }
-
-    auto assetsResult = root_->assets();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = *assetsResult;
 
     const float triggerRadius = 100.0f;
     const float deadzone = 0.1f;
@@ -2866,14 +2860,19 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
     auto cameraPosition = player_->camera_position();
     if (!cameraPosition)
         return std::unexpected(std::move(cameraPosition.error()));
-    auto playerCameraPosition = *cameraPosition;
+    auto const baseCamera = *cameraPosition;
+
+    // Camera focus can ask an entity for its position. Read the current world
+    // only after that call, so its reentrant work cannot stale this snapshot.
+    auto world = universeClient_->world_client();
+    if (!world)
+        return {};
+    auto const geometry = world->geometry();
 
     if (is_held_action_taken_(InterfaceAction::CameraShift)) {
         snapBackCameraOffset_ = false;
         cameraOffsetDownTime_ += dt;
-        Vec2F aim = universeClient_->world_client()
-                        ->geometry()
-                        .diff(mainInterface_->cursor_world_position(), playerCameraPosition);
+        Vec2F aim = geometry.diff(mainInterface_->cursor_world_position(), baseCamera);
 
         float magnitude = aim.magnitude() / (triggerRadius / camera.pixel_ratio());
         if (magnitude > deadzone) {
@@ -2898,48 +2897,26 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
         }
         cameraOffsetDownTime_ = 0.f;
     }
-    Vec2F newCameraPosition;
 
-    newCameraPosition.set_x(playerCameraPosition.x());
-    newCameraPosition.set_y(playerCameraPosition.y());
+    auto smoothing = camera_smoothing_settings_();
+    if (!smoothing)
+        return std::unexpected(std::move(smoothing.error()));
 
-    auto baseCamera = newCameraPosition;
-
-    auto smoothRadius = assets->json("/interface.config:cameraSmoothRadius").and_then([](Json j) {
-        return j.to_float();
-    });
-    if (!smoothRadius)
-        return std::unexpected(std::move(smoothRadius.error()));
-    const float cameraSmoothRadius = *smoothRadius;
-    auto smoothFactor = assets->json("/interface.config:cameraSmoothFactor").and_then([](Json j) {
-        return j.to_float();
-    });
-    if (!smoothFactor)
-        return std::unexpected(std::move(smoothFactor.error()));
-    const float cameraSmoothFactor = *smoothFactor;
-
-    auto cameraSmoothDistance = universeClient_->world_client()
-                                    ->geometry()
-                                    .diff(cameraPositionSmoother_, newCameraPosition)
-                                    .magnitude();
-    if (cameraSmoothDistance > cameraSmoothRadius) {
-        auto cameraDelta = universeClient_->world_client()->geometry().diff(cameraPositionSmoother_,
-                                                                            newCameraPosition);
-        cameraPositionSmoother_ = newCameraPosition + cameraDelta.normalized() * cameraSmoothRadius;
+    auto newCameraPosition = baseCamera;
+    auto cameraDelta = geometry.diff(cameraPositionSmoother_, baseCamera);
+    auto distance = cameraDelta.magnitude();
+    if (distance > smoothing->radius) {
+        if (distance != 0.0f)
+            cameraDelta = cameraDelta / distance;
+        cameraPositionSmoother_ = baseCamera + cameraDelta * smoothing->radius;
         cameraSmoothDelta_ = {};
+        // The clamped position has been rounded to world coordinates. Reapply
+        // the wrapped difference rather than using the nominal radius.
+        cameraDelta = geometry.diff(cameraPositionSmoother_, baseCamera);
+        distance = cameraDelta.magnitude();
     }
-
-    auto cameraDelta = universeClient_->world_client()->geometry().diff(cameraPositionSmoother_,
-                                                                        newCameraPosition);
-    auto deadzoneValue =
-        assets->json("/interface.config:cameraSmoothDeadzone").and_then([](Json j) {
-            return j.to_float();
-        });
-    if (!deadzoneValue)
-        return std::unexpected(std::move(deadzoneValue.error()));
-    if (cameraDelta.magnitude() > *deadzoneValue)
-        newCameraPosition =
-            newCameraPosition + cameraDelta * (cameraSmoothFactor - 1.0) / cameraSmoothFactor;
+    if (distance > smoothing->deadzone)
+        newCameraPosition = baseCamera + cameraDelta * (smoothing->factor - 1.0) / smoothing->factor;
     cameraPositionSmoother_ = newCameraPosition;
 
     newCameraPosition.set_x(newCameraPosition.x() + cameraXOffset_ / camera.pixel_ratio());
@@ -2947,12 +2924,57 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
 
     auto smoothDelta = newCameraPosition - baseCamera;
 
-    worldPainter_->set_camera_position(universeClient_->world_client()->geometry(),
+    worldPainter_->set_camera_position(geometry,
                                        baseCamera + (smoothDelta + cameraSmoothDelta_) * 0.5f);
     cameraSmoothDelta_ = smoothDelta;
 
-    universeClient_->world_client()->set_client_window(camera.world_tile_rect());
+    world->set_client_window(camera.world_tile_rect());
     return {};
+}
+
+std::expected<ClientApplication::CameraSmoothingSettings, StarException>
+ClientApplication::camera_smoothing_settings_() {
+    auto loaded = root_->assets();
+    if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+    auto const& assets = *loaded;
+    auto epoch = assets->reload_epoch();
+    // Asset identity and epoch cover replacement and hot reload. Do not pin the
+    // document: explicit cache clearing and normal expiry can evict it when
+    // otherwise unowned, which must also invalidate the parsed settings.
+    if (cameraSmoothingCache_ && cameraSmoothingCache_->epoch == epoch &&
+        !cameraSmoothingCache_->assets.owner_before(assets) &&
+        !assets.owner_before(cameraSmoothingCache_->assets) &&
+        !cameraSmoothingCache_->document.expired())
+        return cameraSmoothingCache_->settings;
+
+    static String const path = "/interface.config";
+    auto config = assets->json(path);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto readSetting = [&](String const& key) -> std::expected<float, StarException> {
+        auto value = config->get_float(key);
+        if (!value)
+            return std::unexpected(assets->with_asset_context(
+                std::move(value.error()), path, Star::format("Reading '{}'", key)));
+        return value;
+    };
+    auto radius = readSetting("cameraSmoothRadius");
+    if (!radius)
+        return std::unexpected(std::move(radius.error()));
+    auto factor = readSetting("cameraSmoothFactor");
+    if (!factor)
+        return std::unexpected(std::move(factor.error()));
+    auto deadzone = readSetting("cameraSmoothDeadzone");
+    if (!deadzone)
+        return std::unexpected(std::move(deadzone.error()));
+    auto document = config->object_ptr();
+    if (!document)
+        return std::unexpected(std::move(document.error()));
+
+    CameraSmoothingSettings settings{*radius, *factor, *deadzone};
+    cameraSmoothingCache_.emplace(assets, *document, epoch, settings);
+    return settings;
 }
 
 }  // namespace Star

@@ -736,7 +736,7 @@ class TileDirectiveRegression : public VulkanRendererRegression {
             checked(renderer->start_frame());
             select("internal");
             checked(painter.setup(camera, data));
-            checked(painter.render_foreground(camera));
+            checked(painter.render_foreground(TilePainter::tile_transformation(camera)));
             auto frame = pixels();
             auto materialX = static_cast<unsigned>(materialPixel.x());
             auto modX = static_cast<unsigned>(modPixel.x());
@@ -807,11 +807,11 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
     camera.set_screen_size({WIDTH, HEIGHT});
     camera.set_pixel_ratio(1.0f);
     camera.set_center_world_position({16, 8}, true);
-    auto draw = [&](TilePainter& painter) {
+    auto draw = [&](TilePainter& painter, Mat3F const& transformation) {
         checked(renderer->start_frame());
         select("internal");
         checked(painter.setup(camera, data));
-        checked(painter.render_foreground(camera));
+        checked(painter.render_foreground(transformation));
         auto frame = pixels();
         painter.cleanup();
         return frame;
@@ -821,17 +821,36 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
         return frame[static_cast<unsigned>(p.y()) * WIDTH + static_cast<unsigned>(p.x())];
     };
     auto painter = checked(TilePainter::create(*root, renderer));
-    auto before = draw(*painter);
+    auto const transformation = TilePainter::tile_transformation(camera);
+    auto before = draw(*painter, transformation);
     auto overlap = sample(before, 14.5f);
     ASSERT_GT(overlap[0], 0);
     ASSERT_GT(overlap[1], overlap[0]); // Green body is drawn over the preceding red edge.
     ASSERT_NE(sample(before, 16.5f), overlap);
 
     data.tiles(15, 8).foreground = 1; // Chunk zero's hash range starts at world x = -2.
-    auto after = draw(*painter);
+    auto after = draw(*painter, transformation);
     EXPECT_EQ(sample(after, 16.5f), overlap);
     auto fresh = checked(TilePainter::create(*root, renderer));
-    EXPECT_EQ(after, draw(*fresh));
+    EXPECT_EQ(after, draw(*fresh, transformation));
+
+    // Across the world seam at fractional zoom, compare the actual drawn pixels
+    // against the old translate/scale/translate sequence and require a visible tile.
+    data.tileMinPosition = {-16, 0};
+    data.tiles.fill(empty);
+    data.tiles(15, 8).foreground = 1;  // Wrapped world tile -1.
+    camera.set_pixel_ratio(1.3f);
+    camera.set_center_world_position({0.25f, 8}, true);
+    auto const tileMin = Vec2F(camera.world_tile_rect().min());
+    auto const screenMin = camera.world_screen_rect().min();
+    float const scale = TILE_PIXELS * camera.pixel_ratio();
+    auto previous = Mat3F::identity();
+    previous.translate(-tileMin);
+    previous.scale(scale);
+    previous.translate((tileMin - screenMin) * scale);
+    auto panned = draw(*painter, TilePainter::tile_transformation(camera));
+    EXPECT_GT(sample(panned, -0.5f)[1], 0);
+    EXPECT_EQ(panned, draw(*painter, previous));
 }
 
 TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {

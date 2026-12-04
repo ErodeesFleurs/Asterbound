@@ -381,7 +381,11 @@ Nameplates and speech bubbles sample both their entity anchors and separation
 offsets. Separation solving and offset tweening run only on ticks; render visits
 are read-only. Newly created or replaced entities/bubbles start without stale
 offset history. Camera presentation still aligns the tile grid to screen pixels;
-higher sampling does not remove that spatial quantization.
+higher sampling does not remove that spatial quantization. A resize affects the
+next logic tick's streaming window, even for a fixed camera. Until a new frame
+is presented, input still uses the displayed viewport, wrap geometry, aligned
+center and zoom. Restoring that transform does not rewind the logic samples.
+Terrain and liquid layers in a world draw share one tile-to-screen matrix.
 
 Timers, one-shot audio/particle collection and beam transitions belong to ticks, including offscreen entities. Resource-cache jitter and native cosmetic noise use a separate presentation random service rather than consuming gameplay randomness. Display sampling does not write interpolated coordinates back to movement controllers. Camera conversions and overlay anchors use the displayed transform; input between frames retains the last displayed camera.
 

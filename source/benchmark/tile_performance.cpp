@@ -14,6 +14,7 @@ import star.liquid_types;
 import star.liquids_database;
 import star.logging;
 import star.material_database;
+import star.matrix3;
 import star.material_render_profile;
 import star.material_types;
 import star.native_runtime;
@@ -197,19 +198,20 @@ std::expected<std::uint64_t, StarException> image_hash(TilePainter& painter, Til
         if (!setup)
             return std::unexpected(std::move(setup.error()));
     }
+    auto const tileTransformation = TilePainter::tile_transformation(fixture.camera);
     if (!liquidOnly) {
-        auto background = painter.render_background(fixture.camera);
+        auto background = painter.render_background(tileTransformation);
         if (!background)
             return std::unexpected(std::move(background.error()));
-        auto midground = painter.render_midground(fixture.camera);
+        auto midground = painter.render_midground(tileTransformation);
         if (!midground)
             return std::unexpected(std::move(midground.error()));
     }
-    auto liquid = painter.render_liquid(fixture.camera);
+    auto liquid = painter.render_liquid(tileTransformation);
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     if (!liquidOnly) {
-        auto foreground = painter.render_foreground(fixture.camera);
+        auto foreground = painter.render_foreground(tileTransformation);
         if (!foreground)
             return std::unexpected(std::move(foreground.error()));
     }

@@ -16,6 +16,7 @@ import star.list;
 import star.map;
 import star.bi_map;
 import star.game_types;
+import star.matrix3;
 import star.material_types;
 import star.vector;
 import star.color;
@@ -110,10 +111,13 @@ public:
     [[nodiscard]] std::expected<void, StarException> setup(WorldCamera const& camera,
                                                            WorldRenderData& renderData);
 
-    [[nodiscard]] std::expected<void, StarException> render_background(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> render_midground(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> render_liquid(WorldCamera const& camera);
-    [[nodiscard]] std::expected<void, StarException> render_foreground(WorldCamera const& camera);
+    // Compute once per draw and share the transform across the interleaved layers.
+    [[nodiscard]] static Mat3F tile_transformation(WorldCamera const& camera);
+
+    [[nodiscard]] std::expected<void, StarException> render_background(Mat3F const& transformation);
+    [[nodiscard]] std::expected<void, StarException> render_midground(Mat3F const& transformation);
+    [[nodiscard]] std::expected<void, StarException> render_liquid(Mat3F const& transformation);
+    [[nodiscard]] std::expected<void, StarException> render_foreground(Mat3F const& transformation);
 
     // Clears any render data, as well as cleaning up old cached textures and
     // chunks.
@@ -158,7 +162,7 @@ private:
     chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex);
 
     [[nodiscard]] std::expected<void, StarException>
-    render_terrain_chunks_(WorldCamera const& camera, TerrainLayer terrainLayer);
+    render_terrain_chunks_(Mat3F const& transformation, TerrainLayer terrainLayer);
 
     [[nodiscard]] std::expected<std::shared_ptr<TerrainChunk const>, StarException>
     get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);

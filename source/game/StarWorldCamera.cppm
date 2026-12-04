@@ -4,10 +4,8 @@ import std;
 import star.world_geometry;
 import star.vector;
 import star.game_types;
-import star.interpolation;
 
 import star.rect;
-import star.math_common;
 namespace Star {
 
 class WorldCamera {
@@ -30,11 +28,11 @@ public:
 
     // Transforms world coordinates into one set of screen coordinates.  Since
     // the world is non-euclidean, one world coordinate can transform to
-    // potentially an infinite number of screen coordinates.  This will retrun
-    // the closest to the center of the screen.
+    // potentially an infinite number of screen coordinates. Return the one
+    // closest to the center of the screen.
     Vec2F world_to_screen(Vec2F worldCoord) const;
 
-    // Assumes top left corner of screen is (0, 0) in screen coordinates.
+    // Screen coordinates use the same upward-positive Y axis as world coordinates.
     Vec2F screen_to_world(Vec2F screen) const;
 
     // Returns screen dimensions in world space.
@@ -50,10 +48,18 @@ public:
     void update(float dt);
 
     // Logic samples stay independent of the camera used to present and hit-test.
-    void begin_update();
+    void begin_update(Vec2U screenSize);
     void set_render_interpolation(float interpolation);
     void reset_presentation();
-    void restore_render_transform(WorldCamera const& displayed);
+
+    struct RenderTransform {
+        WorldGeometry geometry;
+        Vec2U screenSize;
+        Vec2F center;
+        float pixelRatio = 1.0f;
+    };
+    RenderTransform render_transform() const;
+    void restore_render_transform(RenderTransform const& displayed);
 private:
     void update_render_position_(Vec2F position, bool force);
 
@@ -61,20 +67,19 @@ private:
     Vec2U screenSize_;
     float pixelRatio_ = 1.0f;
     float targetPixelRatio_ = 1.0f;
-    Vec2F worldCenter_;
+    RenderTransform render_;
     Vec2F rawWorldCenter_;
     Vec2F previousWorldCenter_;
     float previousPixelRatio_ = 1.0f;
-    float renderPixelRatio_ = 1.0f;
     bool presentationValid_ = false;
 };
 
 inline void WorldCamera::set_screen_size(Vec2U screenSize) {
-    screenSize_ = screenSize;
+    render_.screenSize = screenSize_ = screenSize;
 }
 
 inline Vec2U WorldCamera::screen_size() const {
-    return screenSize_;
+    return render_.screenSize;
 }
 
 inline void WorldCamera::set_target_pixel_ratio(float targetPixelRatio) {
@@ -82,67 +87,66 @@ inline void WorldCamera::set_target_pixel_ratio(float targetPixelRatio) {
 }
 
 inline void WorldCamera::set_pixel_ratio(float pixelRatio) {
-    pixelRatio_ = targetPixelRatio_ = renderPixelRatio_ = previousPixelRatio_ = pixelRatio;
+    pixelRatio_ = targetPixelRatio_ = render_.pixelRatio = previousPixelRatio_ = pixelRatio;
     update_render_position_(rawWorldCenter_, true);
 }
 
 inline float WorldCamera::pixel_ratio() const {
-    return renderPixelRatio_;
+    return render_.pixelRatio;
 }
 
 inline void WorldCamera::set_world_geometry(WorldGeometry geometry) {
     if (worldGeometry_ != geometry)
         presentationValid_ = false;
-    worldGeometry_ = std::move(geometry);
+    render_.geometry = worldGeometry_ = geometry;
 }
 
 inline WorldGeometry WorldCamera::world_geometry() const {
-    return worldGeometry_;
+    return render_.geometry;
 }
 
 inline Vec2F WorldCamera::center_world_position() const {
-    return Vec2F(worldCenter_);
+    return render_.center;
 }
 
 inline Vec2F WorldCamera::world_to_screen(Vec2F worldCoord) const {
-    Vec2F wrappedCoord = worldGeometry_.nearest_to(Vec2F(worldCenter_), worldCoord);
-    return Vec2F((wrappedCoord[0] - worldCenter_[0]) * (TILE_PIXELS * renderPixelRatio_) +
-                     static_cast<float>(screenSize_[0]) / 2.0,
-                 (wrappedCoord[1] - worldCenter_[1]) * (TILE_PIXELS * renderPixelRatio_) +
-                     static_cast<float>(screenSize_[1]) / 2.0);
+    auto wrapped = render_.geometry.nearest_to(render_.center, worldCoord);
+    float scale = TILE_PIXELS * render_.pixelRatio;
+    return Vec2F((wrapped[0] - render_.center[0]) * scale +
+                     static_cast<float>(render_.screenSize[0]) / 2.0,
+                 (wrapped[1] - render_.center[1]) * scale +
+                     static_cast<float>(render_.screenSize[1]) / 2.0);
 }
 
 inline Vec2F WorldCamera::screen_to_world(Vec2F screen) const {
-    return Vec2F((screen[0] - static_cast<float>(screenSize_[0]) / 2.0) /
-                         (TILE_PIXELS * renderPixelRatio_) +
-                     worldCenter_[0],
-                 (screen[1] - static_cast<float>(screenSize_[1]) / 2.0) /
-                         (TILE_PIXELS * renderPixelRatio_) +
-                     worldCenter_[1]);
+    float scale = TILE_PIXELS * render_.pixelRatio;
+    return Vec2F((screen[0] - static_cast<float>(render_.screenSize[0]) / 2.0) / scale +
+                     render_.center[0],
+                 (screen[1] - static_cast<float>(render_.screenSize[1]) / 2.0) / scale +
+                     render_.center[1]);
 }
 
 inline RectF WorldCamera::world_screen_rect() const {
-    // screen dimensions in world space
-    float w = static_cast<float>(screenSize_[0]) / (TILE_PIXELS * renderPixelRatio_);
-    float h = static_cast<float>(screenSize_[1]) / (TILE_PIXELS * renderPixelRatio_);
-    return RectF::with_size(Vec2F(worldCenter_[0] - w / 2, worldCenter_[1] - h / 2), Vec2F(w, h));
+    Vec2F size = Vec2F(render_.screenSize) / (TILE_PIXELS * render_.pixelRatio);
+    return RectF::with_size(render_.center - size / 2.0f, size);
 }
 
 inline RectI WorldCamera::world_tile_rect() const {
     RectF screen = world_screen_rect();
     Vec2I min = Vec2I::floor(screen.min());
-    Vec2I size = Vec2I::ceil(Vec2F(screenSize_) / (TILE_PIXELS * renderPixelRatio_) +
+    Vec2I size = Vec2I::ceil(Vec2F(render_.screenSize) / (TILE_PIXELS * render_.pixelRatio) +
                              (screen.min() - Vec2F(min)));
     return RectI::with_size(min, size);
 }
 
 inline Vec2F WorldCamera::tile_min_screen() const {
-    RectF screenRect = world_screen_rect();
-    RectI tileRect = world_tile_rect();
-    return (Vec2F(tileRect.min()) - screenRect.min()) * (TILE_PIXELS * renderPixelRatio_);
+    auto screenMin = world_screen_rect().min();
+    return (Vec2F(Vec2I::floor(screenMin)) - screenMin) * (TILE_PIXELS * render_.pixelRatio);
 }
 
 inline void WorldCamera::update(float dt) {
+    if (pixelRatio_ == targetPixelRatio_)
+        return;
     float newPixelRatio = std::lerp(targetPixelRatio_, pixelRatio_, std::exp(-20.0f * dt));
     if (std::abs(newPixelRatio - targetPixelRatio_) < 0.0125f)
         newPixelRatio = targetPixelRatio_;
@@ -152,9 +156,12 @@ inline void WorldCamera::update(float dt) {
     }
 }
 
-inline void WorldCamera::restore_render_transform(WorldCamera const& displayed) {
-    worldCenter_ = displayed.worldCenter_;
-    renderPixelRatio_ = displayed.renderPixelRatio_;
+inline WorldCamera::RenderTransform WorldCamera::render_transform() const {
+    return render_;
+}
+
+inline void WorldCamera::restore_render_transform(RenderTransform const& displayed) {
+    render_ = displayed;
 }
 
 }  // namespace Star

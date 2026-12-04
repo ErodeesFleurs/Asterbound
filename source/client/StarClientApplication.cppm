@@ -12,6 +12,7 @@ import star.host_address;
 import star.p2p_networking_service;
 import star.world_render_data;
 import star.key_bindings;
+import star.assets;
 import star.root;
 import star.listener;
 import star.logging;
@@ -108,6 +109,19 @@ private:
         std::optional<std::reference_wrapper<PostProcessGroup>> group;
     };
 
+    struct CameraSmoothingSettings {
+        float radius;
+        float factor;
+        float deadzone;
+    };
+
+    struct CameraSmoothingCache {
+        std::weak_ptr<Assets const> assets;
+        std::weak_ptr<JsonObject const> document;
+        std::uint64_t epoch;
+        CameraSmoothingSettings settings;
+    };
+
     [[nodiscard]] std::expected<void, StarException> render_reload_();
     [[nodiscard]] std::expected<void, StarException> apply_render_settings_(Json const& settings);
 
@@ -150,6 +164,7 @@ private:
     bool is_held_action_taken_(InterfaceAction action) const;
 
     [[nodiscard]] std::expected<void, StarException> update_camera_(float dt);
+    [[nodiscard]] std::expected<CameraSmoothingSettings, StarException> camera_smoothing_settings_();
     void restore_presented_camera_();
 
     std::unique_ptr<Root> root_;
@@ -196,13 +211,14 @@ private:
     float cameraOffsetDownTime_ = 0.f;
     Vec2F cameraPositionSmoother_;
     Vec2F cameraSmoothDelta_;
+    std::optional<CameraSmoothingCache> cameraSmoothingCache_;
     int cameraZoomDirection_ = 0;
     std::weak_ptr<WorldClient> presentedWorld_;
     std::weak_ptr<Player> presentedPlayer_;
     std::uint64_t presentedPlayerEpoch_ = 0;
     std::uint64_t presentedRenderEpoch_ = 0;
     struct PresentedCamera {
-        WorldCamera camera;
+        WorldCamera::RenderTransform transform;
         std::weak_ptr<WorldClient> world;
         std::weak_ptr<Player> player;
         std::uint64_t playerEpoch;

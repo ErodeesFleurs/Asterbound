@@ -11,6 +11,7 @@ import star.list;
 import star.map;
 import star.math_common;
 import star.vector;
+import star.matrix3;
 import star.rect;
 import star.image_processing;
 import star.hash;
@@ -371,11 +372,12 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACKGROUND_TILE); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = tilePainter_->render_background(camera_); !r)
+    auto const tileTransformation = TilePainter::tile_transformation(camera_);
+    if (auto r = tilePainter_->render_background(tileTransformation); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_PLATFORM); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = tilePainter_->render_midground(camera_); !r)
+    if (auto r = tilePainter_->render_midground(tileTransformation); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACK_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
@@ -401,7 +403,7 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = tilePainter_->render_liquid(camera_); !r)
+    if (auto r = tilePainter_->render_liquid(tileTransformation); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
@@ -409,7 +411,7 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FOREGROUND_TILE); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = tilePainter_->render_foreground(camera_); !r)
+    if (auto r = tilePainter_->render_foreground(tileTransformation); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FOREGROUND_OVERLAY); !r)
         return std::unexpected(std::move(r.error()));

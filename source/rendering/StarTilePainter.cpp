@@ -256,20 +256,25 @@ std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
     return prepared;
 }
 
-std::expected<void, StarException> TilePainter::render_background(WorldCamera const& camera) {
-    return render_terrain_chunks_(camera, TerrainLayer::Background);
+Mat3F TilePainter::tile_transformation(WorldCamera const& camera) {
+    auto const screenMin = camera.world_screen_rect().min();
+    auto const tileMin = screenMin.floor();
+    float const scale = TILE_PIXELS * camera.pixel_ratio();
+    // Translate to the tile origin, scale, then apply the sub-tile screen offset.
+    auto const offset = (tileMin - screenMin) * scale;
+    auto const translation = -tileMin * scale + offset;
+    return Mat3F(scale, 0, translation.x(), 0, scale, translation.y(), 0, 0, 1);
 }
 
-std::expected<void, StarException> TilePainter::render_midground(WorldCamera const& camera) {
-    return render_terrain_chunks_(camera, TerrainLayer::Midground);
+std::expected<void, StarException> TilePainter::render_background(Mat3F const& transformation) {
+    return render_terrain_chunks_(transformation, TerrainLayer::Background);
 }
 
-std::expected<void, StarException> TilePainter::render_liquid(WorldCamera const& camera) {
-    Mat3F transformation = Mat3F::identity();
-    transformation.translate(-Vec2F(camera.world_tile_rect().min()));
-    transformation.scale(TILE_PIXELS * camera.pixel_ratio());
-    transformation.translate(camera.tile_min_screen());
+std::expected<void, StarException> TilePainter::render_midground(Mat3F const& transformation) {
+    return render_terrain_chunks_(transformation, TerrainLayer::Midground);
+}
 
+std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& transformation) {
     for (auto const& chunk : pendingLiquidChunks_) {
         for (auto const& p : *chunk) {
             auto rendered = renderer_->render_buffer(p.second, transformation);
@@ -281,8 +286,8 @@ std::expected<void, StarException> TilePainter::render_liquid(WorldCamera const&
     return renderer_->flush();
 }
 
-std::expected<void, StarException> TilePainter::render_foreground(WorldCamera const& camera) {
-    return render_terrain_chunks_(camera, TerrainLayer::Foreground);
+std::expected<void, StarException> TilePainter::render_foreground(Mat3F const& transformation) {
+    return render_terrain_chunks_(transformation, TerrainLayer::Foreground);
 }
 
 void TilePainter::cleanup() {
@@ -352,8 +357,8 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
     return std::pair{xx_hash3(terrainBuffer), xx_hash3(liquidBuffer)};
 }
 
-std::expected<void, StarException> TilePainter::render_terrain_chunks_(WorldCamera const& camera,
-                                                                       TerrainLayer terrainLayer) {
+std::expected<void, StarException> TilePainter::render_terrain_chunks_(
+    Mat3F const& transformation, TerrainLayer terrainLayer) {
     auto clear = make_scope_exit([&] { terrainSubmissions_.clear(); });
     for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
         auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
@@ -363,11 +368,6 @@ std::expected<void, StarException> TilePainter::render_terrain_chunks_(WorldCame
     std::ranges::sort(terrainSubmissions_, [](auto const& a, auto const& b) {
         return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
     });
-
-    Mat3F transformation = Mat3F::identity();
-    transformation.translate(-Vec2F(camera.world_tile_rect().min()));
-    transformation.scale(TILE_PIXELS * camera.pixel_ratio());
-    transformation.translate(camera.tile_min_screen());
 
     for (auto const& entry : terrainSubmissions_) {
         auto rendered = renderer_->render_buffer(entry.buffer.get(), transformation);
