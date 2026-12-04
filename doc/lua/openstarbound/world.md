@@ -152,10 +152,9 @@ Returns whether the given position is considered exposed to weather.
 
 #### `Maybe<String>` world.activeWeather(`Vec2F` position)
 
-Returns the current weather for the given position. This is `nil` if the weather pool at that position has no options.
-If an area has weather, it will always return the current weather. Note that `"clear"` is a weather type.
+Returns the selected weather name, or `nil` when no weather is selected. `"clear"` is a named weather type, not `nil`. A failed attempt to select a new weather type leaves the previous selection active.
 
-For client worlds, only one weather domain is networked at a time, so the output is based on the player position instead.
+The server resolves the domain at `position`. A client receives only the domain at the center of its current view, not a separate weather state for each position it queries. The selected name does not imply that particles or status effects are active underground.
 
 ---
 

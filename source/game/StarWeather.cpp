@@ -92,31 +92,8 @@ ServerWeather::ServerWeather(Root& root) : root_(root) {
 
 std::expected<std::shared_ptr<ServerWeather>, StarException> ServerWeather::create(Root& root) {
     auto result = std::shared_ptr<ServerWeather>(new ServerWeather(root));
-    {
-        auto added = result->netGroup_.add_net_element(result->weatherPoolNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->undergroundLevelNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWeatherIndexNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWeatherIntensityNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWindNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto registered = result->net_.register_fields(); !registered)
+        return std::unexpected(std::move(registered.error()));
     return result;
 }
 
@@ -124,6 +101,7 @@ void ServerWeather::setup(WeatherPool weatherPool, float undergroundLevel,
                           WorldGeometry worldGeometry,
                           WeatherEffectsActiveQuery weatherEffectsActiveQuery) {
     weatherPool_ = std::move(weatherPool);
+    poolNeedsSync_ = true;
     undergroundLevel_ = undergroundLevel;
 
     worldGeometry_ = worldGeometry;
@@ -131,6 +109,9 @@ void ServerWeather::setup(WeatherPool weatherPool, float undergroundLevel,
 
     currentWeatherIndex_ = npos;
     currentWeatherType_ = {};
+    currentWeatherIntensity_ = 0.0f;
+    currentWind_ = 0.0f;
+    forceWeather_ = false;
 
     currentTime_ = 0.0;
     lastWeatherChangeTime_ = 0.0;
@@ -151,10 +132,15 @@ void ServerWeather::set_client_visible_regions(List<RectI> regions) {
 
 std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
 ServerWeather::write_update(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-    auto states = set_net_states_();
-    if (!states)
-        return std::unexpected(std::move(states.error()));
-    return netGroup_.write_net_state(fromVersion, rules);
+    if (poolNeedsSync_) {
+        auto bytes = DataStreamBuffer::serialize_container(weatherPool_.items());
+        if (!bytes)
+            return std::unexpected(std::move(bytes.error()));
+        net_.pool.set(std::move(*bytes));
+        poolNeedsSync_ = false;
+    }
+    sync_scalar_states_();
+    return net_.group.write_net_state(fromVersion, rules);
 }
 
 std::expected<void, StarException> ServerWeather::update(double dt) {
@@ -177,51 +163,47 @@ std::expected<void, StarException> ServerWeather::update(double dt) {
         auto assets = root_.get().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto cooldownConfig = (*assets)->json("/weather.config:weatherCooldownTime");
-        if (!cooldownConfig)
-            return std::unexpected(std::move(cooldownConfig.error()));
-        auto cooldown = cooldownConfig->to_double();
-        if (!cooldown)
-            return std::unexpected(std::move(cooldown.error()));
-        auto warmupConfig = (*assets)->json("/weather.config:weatherWarmupTime");
-        if (!warmupConfig)
-            return std::unexpected(std::move(warmupConfig.error()));
-        auto warmup = warmupConfig->to_double();
-        if (!warmup)
-            return std::unexpected(std::move(warmup.error()));
+        auto const epoch = (*assets)->reload_epoch();
+        if (!timing_ || timing_->epoch != epoch || timing_->assets.owner_before(*assets) ||
+            (*assets).owner_before(timing_->assets)) {
+            auto cooldownConfig = (*assets)->json("/weather.config:weatherCooldownTime");
+            if (!cooldownConfig)
+                return std::unexpected(std::move(cooldownConfig.error()));
+            auto cooldown = cooldownConfig->to_double();
+            if (!cooldown)
+                return std::unexpected(std::move(cooldown.error()));
+            auto warmupConfig = (*assets)->json("/weather.config:weatherWarmupTime");
+            if (!warmupConfig)
+                return std::unexpected(std::move(warmupConfig.error()));
+            auto warmup = warmupConfig->to_double();
+            if (!warmup)
+                return std::unexpected(std::move(warmup.error()));
+            timing_.emplace(*assets, epoch, *cooldown, *warmup);
+        }
         if (currentTime_ >= nextWeatherChangeTime_) {
-            currentWeatherIndex_ = weatherPool_.select_index(root_.get().random());
-            if (currentWeatherIndex_ == npos)
-                currentWeatherType_ = {};
-            else {
-                auto biomes = root_.get().biome_database();
-                if (!biomes)
-                    return std::unexpected(std::move(biomes.error()));
-                auto name = weatherPool_.item(currentWeatherIndex_);
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                {
-                    auto value = (*biomes)->weather_type(name->get());
-                    if (!value)
-                        return std::unexpected(std::move(value.error()));
-                    currentWeatherType_ = std::move(*value);
-                }
-            }
-            lastWeatherChangeTime_ = nextWeatherChangeTime_;
-            if (!currentWeatherType_)
+            auto& random = root_.get().random();
+            auto index = weatherPool_.select_index(random);
+            if (index == npos)
                 return std::unexpected(
                     StarException("No selected weather type in a nonempty weather pool"));
-            auto duration = root_.get().random().uniform_double(currentWeatherType_->duration[0],
-                                                                currentWeatherType_->duration[1]);
+            auto type = load_weather_type_(index);
+            if (!type)
+                return std::unexpected(std::move(type.error()));
+            auto duration = sample_weather_duration_(*type);
             if (!duration)
                 return std::unexpected(std::move(duration.error()));
+            auto wind = type->maximumWind * (random.next_bool() ? 1 : -1);
+
+            currentWeatherIndex_ = index;
+            currentWeatherType_ = std::move(*type);
+            currentWind_ = wind;
+            lastWeatherChangeTime_ = nextWeatherChangeTime_;
             nextWeatherChangeTime_ = currentTime_ + *duration;
-            currentWind_ =
-                currentWeatherType_->maximumWind * (root_.get().random().next_bool() ? 1 : -1);
         }
         currentWeatherIntensity_ =
-            std::min(std::clamp((currentTime_ - lastWeatherChangeTime_) / *warmup, 0.0, 1.0),
-                     std::clamp((nextWeatherChangeTime_ - currentTime_) / *cooldown, 0.0, 1.0));
+            std::min(std::clamp((currentTime_ - lastWeatherChangeTime_) / timing_->warmup, 0.0, 1.0),
+                     std::clamp((nextWeatherChangeTime_ - currentTime_) / timing_->cooldown, 0.0,
+                                1.0));
     } else {
         currentWeatherIndex_ = npos;
         currentWeatherType_ = {};
@@ -277,61 +259,174 @@ std::expected<void, StarException> ServerWeather::set_weather(String const& weat
 
 std::expected<void, StarException> ServerWeather::set_weather_index(std::size_t weatherIndex,
                                                                     bool force) {
-    forceWeather_ = force;
-    if (weatherIndex == npos || weatherIndex >= weatherPool_.size()) {
+    double nextChange = currentTime_;
+    if (weatherIndex >= weatherPool_.size()) {
         currentWeatherIndex_ = npos;
-        currentWeatherType_ = {};
+        currentWeatherType_.reset();
         currentWeatherIntensity_ = 0.0f;
         currentWind_ = 0.0f;
     } else {
-        currentWeatherIndex_ = weatherIndex;
-        auto biomes = root_.get().biome_database();
-        if (!biomes)
-            return std::unexpected(std::move(biomes.error()));
-        auto name = weatherPool_.item(currentWeatherIndex_);
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        {
-            auto value = (*biomes)->weather_type(name->get());
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            currentWeatherType_ = std::move(*value);
+        auto type = load_weather_type_(weatherIndex);
+        if (!type)
+            return std::unexpected(std::move(type.error()));
+        // Manual selection draws wind before duration; automatic selection does the reverse.
+        auto wind = type->maximumWind * (root_.get().random().next_bool() ? 1 : -1);
+        if (!force) {
+            auto duration = sample_weather_duration_(*type);
+            if (!duration)
+                return std::unexpected(std::move(duration.error()));
+            nextChange += *duration;
         }
+
+        currentWeatherIndex_ = weatherIndex;
+        currentWeatherType_ = std::move(*type);
         currentWeatherIntensity_ = 1.0f;
-        currentWind_ =
-            currentWeatherType_->maximumWind * (root_.get().random().next_bool() ? 1 : -1);
+        currentWind_ = wind;
     }
-    lastWeatherChangeTime_ = currentTime_;
-    if (forceWeather_)
-        nextWeatherChangeTime_ = std::numeric_limits<float>::infinity();
-    else if (currentWeatherType_) {
-        auto duration = root_.get().random().uniform_double(currentWeatherType_->duration[0],
-                                                            currentWeatherType_->duration[1]);
-        if (!duration)
-            return std::unexpected(std::move(duration.error()));
-        nextWeatherChangeTime_ = currentTime_ + *duration;
-    } else
-        nextWeatherChangeTime_ = currentTime_;
-    return set_net_states_();
-}
-
-void ServerWeather::force_weather(bool force) {
     forceWeather_ = force;
-    if (force)
-        nextWeatherChangeTime_ = std::numeric_limits<float>::infinity();
-}
-
-std::expected<void, StarException> ServerWeather::set_net_states_() {
-    auto serialized = DataStreamBuffer::serialize_container(weatherPool_.items());
-    if (!serialized)
-        return std::unexpected(std::move(serialized.error()));
-    weatherPoolNetState_.set(std::move(*serialized));
-    undergroundLevelNetState_.set(undergroundLevel_);
-    currentWeatherIndexNetState_.set(currentWeatherIndex_);
-    currentWeatherIntensityNetState_.set(currentWeatherIntensity_);
-    currentWindNetState_.set(currentWind_);
+    lastWeatherChangeTime_ = currentTime_;
+    nextWeatherChangeTime_ = nextChange;
+    sync_scalar_states_();
     return {};
 }
+
+std::expected<void, StarException> ServerWeather::force_weather(bool force) {
+    if (force == forceWeather_)
+        return {};
+    if (!force) {
+        double nextChange = currentTime_;
+        if (currentWeatherType_) {
+            auto duration = sample_weather_duration_(*currentWeatherType_);
+            if (!duration)
+                return std::unexpected(std::move(duration.error()));
+            nextChange += *duration;
+        }
+        nextWeatherChangeTime_ = nextChange;
+    }
+    forceWeather_ = force;
+    return {};
+}
+
+std::expected<WeatherType, StarException> ServerWeather::load_weather_type_(std::size_t index) const {
+    auto biomes = root_.get().biome_database();
+    if (!biomes)
+        return std::unexpected(std::move(biomes.error()));
+    auto name = weatherPool_.item(index);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return (*biomes)->weather_type(name->get());
+}
+
+std::expected<double, StarException>
+ServerWeather::sample_weather_duration_(WeatherType const& type) const {
+    return root_.get().random().uniform_double(type.duration[0], type.duration[1]);
+}
+
+void ServerWeather::sync_scalar_states_() {
+    net_.undergroundLevel.set(undergroundLevel_);
+    net_.index.set(currentWeatherIndex_);
+    net_.intensity.set(currentWeatherIntensity_);
+    net_.wind.set(currentWind_);
+}
+
+namespace {
+
+struct ProjectileSpawnRegion {
+    int left;
+    int right;
+    int height;
+};
+
+using ProjectileSpawnRegions = SmallList<ProjectileSpawnRegion, 16>;
+
+void split_degenerate_spawn_regions(ProjectileSpawnRegions const& baseRegions,
+                                    SmallList<int, 32> const& edges,
+                                    ProjectileSpawnRegions& regions) {
+    // A point or reversed interval still competed at its left edge, and could
+    // replace a positive-width section there. Preserve the old sort's input
+    // order and key when different widths can tie at both X and height.
+    for (auto const& base : baseRegions) {
+        int left = base.left;
+        for (auto edge = std::upper_bound(edges.begin(), edges.end(), left);
+             edge != edges.end() && *edge < base.right; ++edge) {
+            regions.emplace_back(left, *edge, base.height);
+            left = *edge;
+        }
+        regions.emplace_back(left, base.right, base.height);
+    }
+    std::sort(regions.begin(), regions.end(), [](auto const& lhs, auto const& rhs) {
+        return std::tie(lhs.left, lhs.height) < std::tie(rhs.left, rhs.height);
+    });
+    auto output = regions.begin();
+    for (auto it = regions.begin(); it != regions.end(); ++it) {
+        auto next = std::next(it);
+        if (next == regions.end() || it->left != next->left)
+            *output++ = *it;
+    }
+    regions.erase(output, regions.end());
+}
+
+std::expected<void, StarException>
+projectile_spawn_regions(WorldGeometry const& geometry, List<RectI> const& clientRegions, int pad,
+                         ProjectileSpawnRegions& regions) {
+    regions.clear();
+    ProjectileSpawnRegions baseRegions;
+    bool hasDegenerateRegion = false;
+    for (auto const& client : clientRegions) {
+        auto pieces = geometry.split_x_region(Vec2I(client.x_min() - pad, client.x_max() + pad));
+        if (!pieces)
+            return std::unexpected(std::move(pieces.error()));
+        for (auto const& piece : *pieces) {
+            baseRegions.emplace_back(piece[0], piece[1], client.y_max());
+            hasDegenerateRegion |= piece[0] >= piece[1];
+        }
+    }
+    if (baseRegions.empty())
+        return {};
+    if (baseRegions.size() == 1) {
+        regions.emplace_back(baseRegions.front());
+        return {};
+    }
+
+    SmallList<int, 32> edges;
+    edges.reserve(baseRegions.size() * 2);
+    for (auto const& base : baseRegions) {
+        edges.emplace_back(base.left);
+        edges.emplace_back(base.right);
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    if (hasDegenerateRegion) {
+        split_degenerate_spawn_regions(baseRegions, edges, regions);
+        return {};
+    }
+
+    std::ranges::sort(baseRegions, {}, &ProjectileSpawnRegion::left);
+    // Max-heap of (height, right edge). Expired intervals below the top
+    // do not affect the result and are removed only when they reach it.
+    SmallList<std::pair<int, int>, 16> active;
+    active.reserve(baseRegions.size());
+    regions.reserve(edges.size() - 1);
+    auto start = baseRegions.begin();
+    for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+        int left = edges[i];
+        while (start != baseRegions.end() && start->left == left) {
+            active.emplace_back(start->height, start->right);
+            std::push_heap(active.begin(), active.end());
+            ++start;
+        }
+        while (!active.empty() && active.front().second <= left) {
+            std::pop_heap(active.begin(), active.end());
+            active.pop_back();
+        }
+        // Do not merge equal-height neighbors: each section owns a rounding draw.
+        if (!active.empty())
+            regions.emplace_back(left, edges[i + 1], active.front().first);
+    }
+    return {};
+}
+
+}  // namespace
 
 std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(float dt) {
     if (!currentWeatherType_ || clientVisibleRegions_.empty())
@@ -340,77 +435,21 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
     if (!projectileDatabase)
         return std::unexpected(std::move(projectileDatabase.error()));
 
-    // TODO: The complexity of this method is TERRIBLE, if this becomes a problem
-    // for any reason there are large numbers of ways to make this much better,
-    // but this was the lazy, simple-ish, and clear (hah) way.
-
+    ProjectileSpawnRegions spawnRegions;
+    std::optional<int> coveredPad;
     for (auto const& projectileConfig : currentWeatherType_->projectiles) {
-        // Gather all the tops of the client regions together with the proper
-        // padding, splitting at the world wrap boundary.
-        List<std::pair<Vec2I, int>> baseSpawnRegions;
-        for (auto const& clientRegion : clientVisibleRegions_) {
-            Vec2I baseRegion = {clientRegion.x_min() - projectileConfig.spawnHorizontalPad,
-                                clientRegion.x_max() + projectileConfig.spawnHorizontalPad};
-            int height = clientRegion.y_max();
-            auto regions = worldGeometry_.split_x_region(baseRegion);
-            if (!regions)
-                return std::unexpected(std::move(regions.error()));
-            for (auto const& region : *regions)
-                baseSpawnRegions.push_back({region, height});
+        if (coveredPad != projectileConfig.spawnHorizontalPad) {
+            auto gathered = projectile_spawn_regions(worldGeometry_, clientVisibleRegions_,
+                                                     projectileConfig.spawnHorizontalPad,
+                                                     spawnRegions);
+            if (!gathered)
+                return std::unexpected(std::move(gathered.error()));
+            coveredPad = projectileConfig.spawnHorizontalPad;
         }
 
-        // We are going to have to eliminate vertically redundant sections of
-        // spawning regions, so gather up every left and right edge of a spawn
-        // region is a "split point"
-        List<int> splitPoints;
-        for (auto const& baseSpawnRegion : baseSpawnRegions) {
-            splitPoints.push_back(baseSpawnRegion.first[0]);
-            splitPoints.push_back(baseSpawnRegion.first[1]);
-        }
-
-        // Split every spawn region on every split point.
-        List<std::pair<Vec2I, int>> splitSpawnRegions;
-        for (auto const& baseSpawnRegion : baseSpawnRegions) {
-            List<Vec2I> regions = {baseSpawnRegion.first};
-            for (auto splitPoint : splitPoints) {
-                auto prevRegions = std::exchange(regions, {});
-                for (auto const& region : prevRegions) {
-                    if (splitPoint > region[0] && splitPoint < region[1]) {
-                        regions.push_back({region[0], splitPoint});
-                        regions.push_back({splitPoint, region[1]});
-                    } else {
-                        regions.push_back(region);
-                    }
-                }
-            }
-            for (auto const& region : regions)
-                splitSpawnRegions.push_back({region, baseSpawnRegion.second});
-        }
-
-        // Sort the split spawn regions by leftmost point then height, preparing to
-        // remove the lower overlapping sections.
-        std::sort(splitSpawnRegions.begin(), splitSpawnRegions.end(),
-                  [](std::pair<Vec2I, int> const& lhs, std::pair<Vec2I, int> rhs) {
-                      return std::tie(lhs.first[0], lhs.second) <
-                             std::tie(rhs.first[0], rhs.second);
-                  });
-
-        // For each region, at this point, if the region to the right shares the
-        // same starting X, because we've split up each region on each possible
-        // overlapping point, then they totally overlap.  The lower region (which
-        // should come before in the list) is totally redundant and should be
-        // removed.
-        for (auto sit = splitSpawnRegions.begin(); sit != splitSpawnRegions.end();) {
-            auto right = std::next(sit);
-            if (right != splitSpawnRegions.end() && sit->first[0] == right->first[0])
-                sit = splitSpawnRegions.erase(sit);
-            else
-                ++sit;
-        }
-
-        for (auto const& spawnRegion : splitSpawnRegions) {
-            RectF spawnRect = RectF(spawnRegion.first[0], spawnRegion.second, spawnRegion.first[1],
-                                    spawnRegion.second + projectileConfig.spawnAboveRegion);
+        for (auto const& spawnRegion : spawnRegions) {
+            RectF spawnRect(spawnRegion.left, spawnRegion.height, spawnRegion.right,
+                            spawnRegion.height + projectileConfig.spawnAboveRegion);
 
             // Figure out a good target value based on the rate per x tile, making
             // sure to handle very low count values appropriately on average.
@@ -429,6 +468,8 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
 
                 if (position[1] > undergroundLevel_) {
                     if (weatherEffectsActiveQuery_) {
+                        // External code can replace the client regions before the next config.
+                        coveredPad.reset();
                         auto active = weatherEffectsActiveQuery_(Vec2I::floor(position));
                         if (!active)
                             return std::unexpected(std::move(active.error()));
@@ -471,36 +512,12 @@ ClientWeather::ClientWeather(Root& root) : root_(root) {
     currentWeatherIndex_ = npos;
     currentWeatherIntensity_ = 0.0f;
     currentWind_ = 0.0f;
-    currentTime_ = 0.0;
 }
 
 std::expected<std::shared_ptr<ClientWeather>, StarException> ClientWeather::create(Root& root) {
     auto result = std::shared_ptr<ClientWeather>(new ClientWeather(root));
-    {
-        auto added = result->netGroup_.add_net_element(result->weatherPoolNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->undergroundLevelNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWeatherIndexNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWeatherIntensityNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    {
-        auto added = result->netGroup_.add_net_element(result->currentWindNetState_);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto registered = result->net_.register_fields(); !registered)
+        return std::unexpected(std::move(registered.error()));
     return result;
 }
 
@@ -508,13 +525,12 @@ void ClientWeather::setup(WorldGeometry worldGeometry,
                           WeatherEffectsActiveQuery weatherEffectsActiveQuery) {
     worldGeometry_ = worldGeometry;
     weatherEffectsActiveQuery_ = std::move(weatherEffectsActiveQuery);
-    currentTime_ = 0.0;
 }
 
 std::expected<void, StarException> ClientWeather::read_update(ByteArray const& data,
                                                               NetCompatibilityRules rules) {
     if (!data.empty()) {
-        auto read = netGroup_.read_net_state(data, 0.0f, rules);
+        auto read = net_.group.read_net_state(data, 0.0f, rules);
         if (!read)
             return std::unexpected(std::move(read.error()));
         return get_net_states_();
@@ -525,6 +541,7 @@ std::expected<void, StarException> ClientWeather::read_update(ByteArray const& d
 std::expected<void, StarException> ClientWeather::clear() {
     currentWeatherIndex_ = npos;
     currentWeatherType_.reset();
+    resolvedWeatherBiomes_.reset();
     currentWeatherIntensity_ = 0.0f;
     currentWind_ = 0.0f;
     visibleRegion_ = {};
@@ -538,26 +555,36 @@ void ClientWeather::set_visible_region(RectI visibleRegion) {
 }
 
 std::expected<void, StarException> ClientWeather::update(double dt) {
-    currentTime_ += dt;
-    if (currentWeatherIndex_ == npos)
-        currentWeatherType_ = {};
-    else if (visibleRegion_ == RectI() || visibleRegion_.y_max() > undergroundLevel_) {
+    bool const hasVisibleRegion = visibleRegion_ != RectI();
+    if (currentWeatherIndex_ != npos &&
+        (!hasVisibleRegion || visibleRegion_.y_max() > undergroundLevel_)) {
         auto biomes = root_.get().biome_database();
         if (!biomes)
             return std::unexpected(std::move(biomes.error()));
-        auto name = weatherPool_.item(currentWeatherIndex_);
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        {
+        if (resolvedWeatherBiomes_.owner_before(*biomes) ||
+            (*biomes).owner_before(resolvedWeatherBiomes_)) {
+            auto name = weatherPool_.item(currentWeatherIndex_);
+            if (!name)
+                return std::unexpected(std::move(name.error()));
             auto value = (*biomes)->weather_type(name->get());
             if (!value)
                 return std::unexpected(std::move(value.error()));
+            // Nonanimated weather only depends on the immutable biome catalog. Animated weather
+            // reads live animation assets and draws a new variant from Root RNG on every resolution.
+            if (std::ranges::none_of(value->particles, [](auto const& config) {
+                    return config.particle.type == Particle::Type::Animated;
+                }))
+                resolvedWeatherBiomes_ = *biomes;
+            else
+                resolvedWeatherBiomes_.reset();
             currentWeatherType_ = std::move(*value);
         }
-    } else
-        currentWeatherType_ = {};
-    if (currentWeatherType_ && visibleRegion_ != RectI())
-        return spawn_weather_particles_(RectF(visibleRegion_), dt);
+        if (hasVisibleRegion)
+            return spawn_weather_particles_(RectF(visibleRegion_), dt);
+    } else {
+        currentWeatherType_.reset();
+        resolvedWeatherBiomes_.reset();
+    }
     return {};
 }
 
@@ -601,20 +628,24 @@ std::optional<std::reference_wrapper<String const>> ClientWeather::weather_paral
 }
 
 std::expected<void, StarException> ClientWeather::get_net_states_() {
-    if (weatherPoolNetState_.pull_updated()) {
+    if (net_.pool.pull_updated()) {
         auto items = DataStreamBuffer::deserialize_container<WeatherPool::container_type>(
-            weatherPoolNetState_.get().span());
+            net_.pool.get().span());
         if (!items)
             return std::unexpected(std::move(items.error()));
         auto pool = WeatherPool::from_range(std::move(*items));
         if (!pool)
             return std::unexpected(std::move(pool.error()));
         weatherPool_ = std::move(*pool);
+        resolvedWeatherBiomes_.reset();
     }
-    undergroundLevel_ = undergroundLevelNetState_.get();
-    currentWeatherIndex_ = currentWeatherIndexNetState_.get();
-    currentWeatherIntensity_ = currentWeatherIntensityNetState_.get();
-    currentWind_ = currentWindNetState_.get();
+    undergroundLevel_ = net_.undergroundLevel.get();
+    if (currentWeatherIndex_ != net_.index.get()) {
+        currentWeatherIndex_ = net_.index.get();
+        resolvedWeatherBiomes_.reset();
+    }
+    currentWeatherIntensity_ = net_.intensity.get();
+    currentWind_ = net_.wind.get();
     return {};
 }
 
@@ -623,46 +654,54 @@ std::expected<void, StarException> ClientWeather::spawn_weather_particles_(RectF
     if (!currentWeatherType_)
         return {};
 
+    if (currentWeatherType_->particles.empty()) {
+        lastParticleVisibleRegion_ = newClientRegion;
+        return {};
+    }
+
+    // Align the previous viewport once; each particle prototype then sweeps
+    // it according to its own velocity.
+    RectF visibleRegion(worldGeometry_.nearest_to(newClientRegion.min(),
+                                                  lastParticleVisibleRegion_.min()),
+                        worldGeometry_.nearest_to(newClientRegion.max(),
+                                                  lastParticleVisibleRegion_.max()));
     for (auto const& particleConfig : currentWeatherType_->particles) {
-        // Move client region to same wrap region as newClientRegion
-        RectF visibleRegion(worldGeometry_.nearest_to(newClientRegion.min(),
-                                                      lastParticleVisibleRegion_.min()),
-                            worldGeometry_.nearest_to(newClientRegion.max(),
-                                                      lastParticleVisibleRegion_.max()));
-
         Vec2F targetVelocity = particleConfig.particle.velocity + Vec2F(wind(), 0);
-        float angleChange = Vec2F::angle_between_2(Vec2F(0, 1), targetVelocity);
-        visibleRegion.translate(targetVelocity * dt);
+        float angleChange = particleConfig.autoRotate
+                                ? Vec2F::angle_between_2(Vec2F(0, 1), targetVelocity)
+                                : 0.0f;
+        auto sweptRegion = visibleRegion;
+        sweptRegion.translate(targetVelocity * dt);
 
-        for (auto const& renderZone : newClientRegion.subtract(visibleRegion)) {
-            float count = particleConfig.density * renderZone.width() * renderZone.height() *
-                          currentWeatherIntensity_;
+        for (auto const& renderZone : newClientRegion.subtract(sweptRegion)) {
+            float width = renderZone.width();
+            float height = renderZone.height();
+            float count = particleConfig.density * width * height * currentWeatherIntensity_;
             if (root_.get().random().uniform_float() > fractional_part(count))
                 count = std::floor(count);
             else
                 count = std::ceil(count);
 
             for (int i = 0; i < count; ++i) {
-                auto newParticle = particleConfig.particle;
-                float x =
-                    root_.get().random().uniform_float() * renderZone.width() + renderZone.x_min();
-                float y =
-                    root_.get().random().uniform_float() * renderZone.height() + renderZone.y_min();
-                newParticle.position += worldGeometry_.xwrap(Vec2F(x, y));
-                newParticle.velocity = targetVelocity;
-                if (y > undergroundLevel_) {
-                    if (weatherEffectsActiveQuery_) {
-                        auto active =
-                            weatherEffectsActiveQuery_(Vec2I::floor(newParticle.position));
-                        if (!active)
-                            return std::unexpected(std::move(active.error()));
-                        if (!*active)
-                            continue;
-                    }
-                    if (particleConfig.autoRotate)
-                        newParticle.rotation += angleChange;
-                    particles_.push_back(std::move(newParticle));
+                float x = root_.get().random().uniform_float() * width + renderZone.x_min();
+                float y = root_.get().random().uniform_float() * height + renderZone.y_min();
+                if (!(y > undergroundLevel_))
+                    continue;
+
+                Vec2F position =
+                    particleConfig.particle.position + worldGeometry_.xwrap(Vec2F(x, y));
+                if (weatherEffectsActiveQuery_) {
+                    auto active = weatherEffectsActiveQuery_(Vec2I::floor(position));
+                    if (!active)
+                        return std::unexpected(std::move(active.error()));
+                    if (!*active)
+                        continue;
                 }
+                auto& newParticle = particles_.emplace_back(particleConfig.particle);
+                newParticle.position = position;
+                newParticle.velocity = targetVelocity;
+                if (particleConfig.autoRotate)
+                    newParticle.rotation += angleChange;
             }
         }
     }

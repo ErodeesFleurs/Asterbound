@@ -24,6 +24,7 @@ import star.particle;
 import star.weather_types;
 import star.world_geometry;
 
+import star.net_element;
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_system;
@@ -31,6 +32,8 @@ import star.net_element_system;
 import star.vector;
 namespace Star {
 
+class Assets;
+class BiomeDatabase;
 class Clock;
 class Projectile;
 class Root;
@@ -40,6 +43,26 @@ class Root;
 // whether or not the region is below the underground level are performed
 // separately of this, this is just to check the actual tile data.
 using WeatherEffectsActiveQuery = std::function<std::expected<bool, StarException>(Vec2I)>;
+
+struct WeatherNetState {
+    NetElementBytes pool;
+    NetElementFloat undergroundLevel;
+    NetElementSize index;
+    NetElementFloat intensity;
+    NetElementFloat wind;
+    NetElementTopGroup group;
+
+    [[nodiscard]] std::expected<void, StarException> register_fields() {
+        // Wire field numbers are determined by registration order.
+        std::initializer_list<std::reference_wrapper<NetElement>> fields{
+            pool, undergroundLevel, index, intensity, wind};
+        for (auto field : fields) {
+            if (auto added = group.add_net_element(field.get()); !added)
+                return added;
+        }
+        return {};
+    }
+};
 
 class ServerWeather {
 public:
@@ -61,8 +84,7 @@ public:
     std::expected<void, StarException> update(double dt);
 
     // Immediately sets the active weather index. If the index is npos or out of
-    // range, weather is cleared.  If force is true, weather will not automatically
-    // change until setWeatherIndex/SetWeather is called again.
+    // range, weather is cleared. Forced weather does not change automatically.
     [[nodiscard]]
     std::expected<void, StarException> set_weather_index(std::size_t weatherIndex,
                                                          bool force = false);
@@ -73,8 +95,9 @@ public:
 
     StringList weather_list() const;
 
-    // Set or clear forcing without changing the current weather
-    void force_weather(bool force);
+    // Keep the current weather; clearing forcing schedules its next change.
+    [[nodiscard]]
+    std::expected<void, StarException> force_weather(bool force);
 
     float wind() const;
     float weather_intensity() const;
@@ -87,8 +110,13 @@ public:
     std::expected<std::optional<String>, StarException> active_weather() const;
 private:
     explicit ServerWeather(Root& root);
+    void sync_scalar_states_();
+
     [[nodiscard]]
-    std::expected<void, StarException> set_net_states_();
+    std::expected<WeatherType, StarException> load_weather_type_(std::size_t index) const;
+
+    [[nodiscard]]
+    std::expected<double, StarException> sample_weather_duration_(WeatherType const& type) const;
 
     [[nodiscard]]
     std::expected<void, StarException> spawn_weather_projectiles_(float dt);
@@ -115,14 +143,18 @@ private:
     double lastWeatherChangeTime_;
     double nextWeatherChangeTime_;
 
+    struct Timing {
+        std::weak_ptr<Assets const> assets;
+        std::uint64_t epoch;
+        double cooldown;
+        double warmup;
+    };
+    std::optional<Timing> timing_;
+
     List<std::shared_ptr<Projectile>> newProjectiles_;
 
-    NetElementTopGroup netGroup_;
-    NetElementBytes weatherPoolNetState_;
-    NetElementFloat undergroundLevelNetState_;
-    NetElementSize currentWeatherIndexNetState_;
-    NetElementFloat currentWeatherIntensityNetState_;
-    NetElementFloat currentWindNetState_;
+    WeatherNetState net_;
+    bool poolNeedsSync_ = true;
 };
 
 class ClientWeather {
@@ -173,21 +205,16 @@ private:
 
     std::size_t currentWeatherIndex_;
     std::optional<WeatherType> currentWeatherType_;
+    std::weak_ptr<BiomeDatabase const> resolvedWeatherBiomes_;
     float currentWeatherIntensity_;
     float currentWind_;
 
-    double currentTime_;
     RectI visibleRegion_;
 
     List<Particle> particles_;
     RectF lastParticleVisibleRegion_;
 
-    NetElementTopGroup netGroup_;
-    NetElementBytes weatherPoolNetState_;
-    NetElementFloat undergroundLevelNetState_;
-    NetElementSize currentWeatherIndexNetState_;
-    NetElementFloat currentWeatherIntensityNetState_;
-    NetElementFloat currentWindNetState_;
+    WeatherNetState net_;
 };
 
 }  // namespace Star
