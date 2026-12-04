@@ -9,6 +9,7 @@ import star.game_types;
 import star.interaction_types;
 import star.interactive_entity;
 import star.json;
+import star.lounging_entities;
 import star.lua;
 import star.monster;
 import star.monster_database;
@@ -171,6 +172,95 @@ const GameTestRegistration VEHICLE_SEATS(
                   std::string_view::npos);
         ASSERT_TRUE((*broken)->eval_script("function onInteraction() return 'ShowPopup' end"));
         expect_action(**broken, request, InteractActionType::ShowPopup);
+    });
+
+const GameTestRegistration VEHICLE_CONTROL(
+    "InteractionEntities", "VehicleControlSnapshotsAreAtomicAndPerSender", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, {128, 128}, *file);
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto config = Json::parse(R"({
+    "name":"vehicle-control-test", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
+    "slaveControlHeartbeat":1, "movementSettings":{},
+    "animation":{"animatedParts":{"stateTypes":{},"parts":{"body":{"properties":{"seat":[0,0]}}}}},
+    "loungePositions":{"a":{"part":"body","partAnchor":"seat"},
+                       "b":{"part":"body","partAnchor":"seat"}}
+  })");
+        ASSERT_TRUE(config) << config.error().what();
+        float timeStep = root.timing().timeStep;
+        auto vehicle = Vehicle::create(root, *config, "/",
+                                       JsonObject{{"slaveControlTimeout", 2.5f * timeStep}});
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        (*vehicle)->set_position({20, 20});
+        ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
+        auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
+
+        constexpr ConnectionId FIRST = 17;
+        constexpr ConnectionId SECOND = 31;
+        auto expectLua = [&](String const& code, bool expected) {
+            auto value = (*vehicle)->eval_script(code);
+            ASSERT_TRUE(value) << value.error().what();
+            ASSERT_TRUE(*value);
+            EXPECT_EQ(**value, LuaValue(expected)) << code.utf8();
+        };
+
+        // No query or control_on has created either key before the first heartbeat.
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "CoNtRoL_AlL",
+                                                {0, JsonArray{"jUmP", "Walk", "Walk"}}));
+        expectLua("return vehicle.controlHeld('a', 'Jump') and vehicle.shiftingHeld('a')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_on", {0, "Jump"}));
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {1, JsonArray{"Jump"}}));
+        ASSERT_TRUE((*vehicle)->lounge_control(0, LoungeControl::Up));
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Right"}}));
+        expectLua("return vehicle.controlHeld('a', 'Right') and vehicle.controlHeld('a', 'Jump') "
+                   "and vehicle.controlHeld('a', 'Up') and not vehicle.shiftingHeld('a')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{}}));
+        expectLua("return not vehicle.controlHeld('a', 'Right') "
+                   "and vehicle.controlHeld('a', 'Jump') and vehicle.controlHeld('b', 'Jump') "
+                   "and vehicle.controlHeld('a', 'Up')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "Jump"}));
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "AltFire"}));
+        expectLua("return vehicle.controlHeld('a', 'Jump') or vehicle.controlHeld('a', 'AltFire')",
+                   false);
+
+        ASSERT_TRUE((*vehicle)->eval_script(
+            "message.setHandler('WireProbe', function(name, isLocal, arg) "
+            "return {name, isLocal, arg} end)"));
+        auto custom = (*vehicle)->receive_message(SERVER_CONNECTION_ID, "WireProbe", {42});
+        ASSERT_TRUE(custom) << custom.error().what();
+        ASSERT_TRUE(*custom && std::holds_alternative<Json>(**custom));
+        EXPECT_EQ(std::get<Json>(**custom), Json(JsonArray{"WireProbe", true, 42}));
+
+        // Two ticks leave half a tick on each sender's lease.
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_on", {0, "Right"}));
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_on", {0, "Down"}));
+        ASSERT_TRUE((*vehicle)->update(timeStep, 0));
+        ASSERT_TRUE((*vehicle)->update(timeStep, 1));
+        expectLua("return vehicle.controlHeld('a', 'Up')", false);
+        EXPECT_FALSE((*vehicle)->receive_message(FIRST, "control_all",
+                                                 {0, JsonArray{"Left", "NotAControl"}}));
+        EXPECT_FALSE((*vehicle)->receive_message(
+            FIRST, "control_all", {0, JsonArray{"Left", Json(std::string("Jump\xff"))}}));
+        EXPECT_FALSE((*vehicle)->receive_message(
+            FIRST, String(std::string("control_all_\xff")), {0, JsonArray{"Left"}}));
+
+        expectLua("return vehicle.controlHeld('a', 'Right') "
+                   "and not vehicle.controlHeld('a', 'Left')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "AiM", {0, 12, 34}));
+        EXPECT_FALSE((*vehicle)->receive_message(FIRST, "aim", {0, 99, "invalid"}));
+        expectLua("local aim = vehicle.aimPosition('a'); return aim[1] == 12 and aim[2] == 34",
+                   true);
+        // The rejected packets did not extend FIRST's lease. SECOND's valid aim did.
+        ASSERT_TRUE((*vehicle)->update(timeStep, 2));
+        expectLua("return not vehicle.controlHeld('a', 'Right') "
+                   "and not vehicle.controlHeld('b', 'Jump') and vehicle.controlHeld('a', 'Down')",
+                   true);
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Left"}}));
+        expectLua("return vehicle.controlHeld('a', 'Left') "
+                   "and not vehicle.controlHeld('a', 'Right')", true);
     });
 
 const GameTestRegistration ENTITY_DISK_REPAIR(

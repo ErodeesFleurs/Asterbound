@@ -22,6 +22,7 @@ import star.audio;
 import star.list;
 import star.map;
 import star.set;
+import star.small_vector;
 import star.vector;
 import star.bi_map;
 import star.color;
@@ -133,408 +134,375 @@ Vehicle::create(Root& rootContext, Json baseConfig, String path, Json dynamicCon
 }
 
 std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json baseConfig,
-                                                        String path, Json dynamicConfig) {
+                                                       String path, Json dynamicConfig) {
     baseConfig_ = std::move(baseConfig);
     path_ = std::move(path);
     dynamicConfig_ = std::move(dynamicConfig);
-    auto result1006 = MovementController::create(rootContext);
-    if (!result1006)
-        return std::unexpected(std::move(result1006.error()));
-    movementController_ = std::move(*result1006);
 
-    auto result1007 = baseConfig_.get_string("name");
-    if (!result1007)
-        return std::unexpected(std::move(result1007.error()));
-    typeName_ = std::move(*result1007);
+    auto movementController = MovementController::create(rootContext);
+    if (!movementController)
+        return std::unexpected(std::move(movementController.error()));
+    movementController_ = std::move(*movementController);
 
-    auto result1008 = config_value_("persistent", false);
-    if (!result1008)
-        return std::unexpected(std::move(result1008.error()));
-    auto result1009 = std::move(*result1008).to_bool();
-    if (!result1009)
-        return std::unexpected(std::move(result1009.error()));
-    set_persistent(std::move(*result1009));
-    auto result1010 = config_value_("clientEntityMode", "ClientSlaveOnly");
-    if (!result1010)
-        return std::unexpected(std::move(result1010.error()));
-    auto result1011 = std::move(*result1010).to_string();
-    if (!result1011)
-        return std::unexpected(std::move(result1011.error()));
+    auto typeName = baseConfig_.get_string("name");
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    typeName_ = std::move(*typeName);
+
+    auto persistent = config_value_("persistent", false).and_then(&Json::to_bool);
+    if (!persistent)
+        return std::unexpected(std::move(persistent.error()));
+    set_persistent(*persistent);
+
+    auto clientModeName =
+        config_value_("clientEntityMode", "ClientSlaveOnly").and_then(&Json::to_string);
+    if (!clientModeName)
+        return std::unexpected(std::move(clientModeName.error()));
     if (!CLIENT_ENTITY_MODE_NAMES)
         return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
-    auto result1012 = CLIENT_ENTITY_MODE_NAMES->get_left(std::move(*result1011));
-    if (!result1012)
-        return std::unexpected(std::move(result1012.error()));
-    clientEntityMode_ = result1012->get();
+    auto clientMode = CLIENT_ENTITY_MODE_NAMES->get_left(*clientModeName);
+    if (!clientMode)
+        return std::unexpected(std::move(clientMode.error()));
+    clientEntityMode_ = clientMode->get();
 
-    auto result1013 = config_value_("script");
-    if (!result1013)
-        return std::unexpected(std::move(result1013.error()));
-    auto result1014 = std::move(*result1013).to_string();
-    if (!result1014)
-        return std::unexpected(std::move(result1014.error()));
-    auto result1015 =
-        scriptComponent_.set_script(AssetPath::relative_to(path_, std::move(*result1014)));
-    if (!result1015)
-        return std::unexpected(std::move(result1015.error()));
-    auto result1016 = config_value_("scriptDelta", 1);
-    if (!result1016)
-        return std::unexpected(std::move(result1016.error()));
-    auto result1017 = std::move(*result1016).to_uint();
-    if (!result1017)
-        return std::unexpected(std::move(result1017.error()));
-    scriptComponent_.set_update_delta(std::move(*result1017));
-    auto result1018 = config_value_("boundBox");
-    if (!result1018)
-        return std::unexpected(std::move(result1018.error()));
-    auto result1019 = json_to_rectf(std::move(*result1018));
-    if (!result1019)
-        return std::unexpected(std::move(result1019.error()));
-    boundBox_ = std::move(*result1019);
-    auto result1020 = config_value_("slaveControlTimeout");
-    if (!result1020)
-        return std::unexpected(std::move(result1020.error()));
-    auto result1021 = std::move(*result1020).to_float();
-    if (!result1021)
-        return std::unexpected(std::move(result1021.error()));
-    slaveControlTimeout_ = std::move(*result1021);
-    auto result1022 = config_value_("receiveExtraControls", false);
-    if (!result1022)
-        return std::unexpected(std::move(result1022.error()));
-    auto result1023 = std::move(*result1022).to_bool();
-    if (!result1023)
-        return std::unexpected(std::move(result1023.error()));
-    receiveExtraControls_ = std::move(*result1023);
-    auto result1024 = config_value_("slaveControlHeartbeat");
-    if (!result1024)
-        return std::unexpected(std::move(result1024.error()));
-    auto result1025 = std::move(*result1024).to_float();
-    if (!result1025)
-        return std::unexpected(std::move(result1025.error()));
-    slaveHeartbeatTimer_ = GameTimer(std::move(*result1025));
-    auto result1026 = config_value_("damageTeam");
-    if (!result1026)
-        return std::unexpected(std::move(result1026.error()));
-    auto teamConfig = std::move(*result1026);
-    if (!teamConfig.is_null()) {
-        auto result1027 = EntityDamageTeam::create(teamConfig);
-        if (!result1027)
-            return std::unexpected(std::move(result1027.error()));
-        damageTeam_.set(std::move(*result1027));
-    } else
+    auto script = config_value_("script").and_then(&Json::to_string);
+    if (!script)
+        return std::unexpected(std::move(script.error()));
+    if (auto loaded = scriptComponent_.set_script(AssetPath::relative_to(path_, *script)); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+
+    auto scriptDelta = config_value_("scriptDelta", 1).and_then(&Json::to_uint);
+    if (!scriptDelta)
+        return std::unexpected(std::move(scriptDelta.error()));
+    scriptComponent_.set_update_delta(*scriptDelta);
+
+    auto boundBox = config_value_("boundBox").and_then(json_to_rectf);
+    if (!boundBox)
+        return std::unexpected(std::move(boundBox.error()));
+    boundBox_ = *boundBox;
+
+    auto slaveTimeout = config_value_("slaveControlTimeout").and_then(&Json::to_float);
+    if (!slaveTimeout)
+        return std::unexpected(std::move(slaveTimeout.error()));
+    slaveControlTimeout_ = *slaveTimeout;
+
+    auto receiveExtraControls = config_value_("receiveExtraControls", false).and_then(&Json::to_bool);
+    if (!receiveExtraControls)
+        return std::unexpected(std::move(receiveExtraControls.error()));
+    receiveExtraControls_ = *receiveExtraControls;
+
+    auto slaveHeartbeat = config_value_("slaveControlHeartbeat").and_then(&Json::to_float);
+    if (!slaveHeartbeat)
+        return std::unexpected(std::move(slaveHeartbeat.error()));
+    slaveHeartbeatTimer_ = GameTimer(*slaveHeartbeat);
+
+    auto teamConfig = config_value_("damageTeam");
+    if (!teamConfig)
+        return std::unexpected(std::move(teamConfig.error()));
+    if (!teamConfig->is_null()) {
+        auto damageTeam = EntityDamageTeam::create(*teamConfig);
+        if (!damageTeam)
+            return std::unexpected(std::move(damageTeam.error()));
+        damageTeam_.set(std::move(*damageTeam));
+    } else {
         damageTeam_.set(EntityDamageTeam{});
-    auto result1028 = config_value_("interactive", true);
-    if (!result1028)
-        return std::unexpected(std::move(result1028.error()));
-    auto result1029 = std::move(*result1028).to_bool();
-    if (!result1029)
-        return std::unexpected(std::move(result1029.error()));
-    interactive_.set(std::move(*result1029));
-    auto result1030 = config_value_("baseRenderLayer", "Vehicle");
-    if (!result1030)
-        return std::unexpected(std::move(result1030.error()));
-    auto result1031 = std::move(*result1030).to_string();
-    if (!result1031)
-        return std::unexpected(std::move(result1031.error()));
-    auto result1032 = parse_render_layer(*result1031);
-    if (!result1032)
-        return std::unexpected(std::move(result1032.error()));
-    baseRenderLayer_ = std::move(*result1032);
-    auto result1033 = config_value_("overrideRenderLayer");
-    if (!result1033)
-        return std::unexpected(std::move(result1033.error()));
-    if (!std::move(*result1033).is_null()) {
-        auto result1034 = config_value_("overrideRenderLayer");
-        if (!result1034)
-            return std::unexpected(std::move(result1034.error()));
-        auto result1035 = std::move(*result1034).to_string();
-        if (!result1035)
-            return std::unexpected(std::move(result1035.error()));
-        auto result1036 = parse_render_layer(*result1035);
-        if (!result1036)
-            return std::unexpected(std::move(result1036.error()));
-        overrideRenderLayer_ = std::move(*result1036);
     }
 
-    auto result1037 = config_value_("animationScript");
-    if (!result1037)
-        return std::unexpected(std::move(result1037.error()));
-    auto result1038 = std::move(*result1037).opt_string();
-    if (!result1038)
-        return std::unexpected(std::move(result1038.error()));
-    if (auto animationScript = std::move(*result1038)) {
-        auto result1039 = scriptedAnimator_.set_script(*animationScript);
-        if (!result1039)
-            return std::unexpected(std::move(result1039.error()));
+    auto interactive = config_value_("interactive", true).and_then(&Json::to_bool);
+    if (!interactive)
+        return std::unexpected(std::move(interactive.error()));
+    interactive_.set(*interactive);
+
+    auto baseLayerName = config_value_("baseRenderLayer", "Vehicle").and_then(&Json::to_string);
+    if (!baseLayerName)
+        return std::unexpected(std::move(baseLayerName.error()));
+    auto baseLayer = parse_render_layer(*baseLayerName);
+    if (!baseLayer)
+        return std::unexpected(std::move(baseLayer.error()));
+    baseRenderLayer_ = *baseLayer;
+
+    auto overrideLayerConfig = config_value_("overrideRenderLayer");
+    if (!overrideLayerConfig)
+        return std::unexpected(std::move(overrideLayerConfig.error()));
+    if (!overrideLayerConfig->is_null()) {
+        auto overrideLayerName = overrideLayerConfig->to_string();
+        if (!overrideLayerName)
+            return std::unexpected(std::move(overrideLayerName.error()));
+        auto overrideLayer = parse_render_layer(*overrideLayerName);
+        if (!overrideLayer)
+            return std::unexpected(std::move(overrideLayer.error()));
+        overrideRenderLayer_ = *overrideLayer;
     }
 
-    auto result1040 = config_value_("loungePositions", JsonObject());
-    if (!result1040)
-        return std::unexpected(std::move(result1040.error()));
-    auto result1041 = std::move(*result1040).iterate_object();
-    if (!result1041)
-        return std::unexpected(std::move(result1041.error()));
-    for (auto const& pair : std::move(*result1041)) {
-        auto& loungePosition = loungePositions_[pair.first];
-        auto result1042 = pair.second.get_string("part");
-        if (!result1042)
-            return std::unexpected(std::move(result1042.error()));
-        loungePosition.part = std::move(*result1042);
-        auto result1043 = pair.second.get_string("partAnchor");
-        if (!result1043)
-            return std::unexpected(std::move(result1043.error()));
-        loungePosition.partAnchor = std::move(*result1043);
-        auto result1044 = pair.second.get("exitBottomOffset", Json());
-        if (!result1044)
-            return std::unexpected(std::move(result1044.error()));
-        auto result1045 = json_to_optional<Vec2F>(std::move(*result1044), json_to_vec2f);
-        if (!result1045)
-            return std::unexpected(std::move(result1045.error()));
-        loungePosition.exitBottomOffset = std::move(*result1045);
-        auto result1046 = pair.second.get_object("armorCosmeticOverrides", JsonObject());
-        if (!result1046)
-            return std::unexpected(std::move(result1046.error()));
-        loungePosition.armorCosmeticOverrides = std::move(*result1046);
-        auto result1047 = pair.second.opt_string("cursorOverride");
-        if (!result1047)
-            return std::unexpected(std::move(result1047.error()));
-        loungePosition.cursorOverride = std::move(*result1047);
-        auto result1048 = pair.second.get_bool("cameraFocus", false);
-        if (!result1048)
-            return std::unexpected(std::move(result1048.error()));
-        loungePosition.cameraFocus = std::move(*result1048);
-        auto result1049 = pair.second.get_bool("enabled", true);
-        if (!result1049)
-            return std::unexpected(std::move(result1049.error()));
-        loungePosition.enabled.set(std::move(*result1049));
-        auto result1050 = pair.second.opt_string("orientation");
-        if (!result1050)
-            return std::unexpected(std::move(result1050.error()));
-        if (auto orientation = std::move(*result1050)) {
-            if (!LOUNGE_ORIENTATION_NAMES)
-                return std::unexpected(LOUNGE_ORIENTATION_NAMES.error());
-            auto result1051 = LOUNGE_ORIENTATION_NAMES->get_left(*orientation);
-            if (!result1051)
-                return std::unexpected(std::move(result1051.error()));
-            loungePosition.orientation.set(result1051->get());
-        }
-        auto result1052 = pair.second.opt_string("emote");
-        if (!result1052)
-            return std::unexpected(std::move(result1052.error()));
-        loungePosition.emote.set(std::move(*result1052));
-        auto result1053 = pair.second.opt_string("dance");
-        if (!result1053)
-            return std::unexpected(std::move(result1053.error()));
-        loungePosition.dance.set(std::move(*result1053));
-        auto result1054 = pair.second.opt_string("directives");
-        if (!result1054)
-            return std::unexpected(std::move(result1054.error()));
-        loungePosition.directives.set(std::move(*result1054));
-        auto result1055 = pair.second.get("statusEffects", JsonArray{});
-        if (!result1055)
-            return std::unexpected(std::move(result1055.error()));
-        auto result1056 = json_to_list<PersistentStatusEffect>(std::move(*result1055),
-                                                               json_to_persistent_status_effect);
-        if (!result1056)
-            return std::unexpected(std::move(result1056.error()));
-        loungePosition.statusEffects.set(std::move(*result1056));
-        auto result1057 = pair.second.opt_bool("suppressTools");
-        if (!result1057)
-            return std::unexpected(std::move(result1057.error()));
-        loungePosition.suppressTools = std::move(*result1057);
+    auto animationScript = config_value_("animationScript").and_then(
+        [](Json&& value) { return value.opt_string(); });
+    if (!animationScript)
+        return std::unexpected(std::move(animationScript.error()));
+    if (*animationScript) {
+        if (auto loaded = scriptedAnimator_.set_script(std::move(**animationScript)); !loaded)
+            return std::unexpected(std::move(loaded.error()));
     }
 
-    auto result1058 = config_value_("physicsCollisions", JsonObject());
-    if (!result1058)
-        return std::unexpected(std::move(result1058.error()));
-    auto result1059 = std::move(*result1058).iterate_object();
-    if (!result1059)
-        return std::unexpected(std::move(result1059.error()));
-    for (auto const& pair : std::move(*result1059)) {
-        auto& collisionConfig = movingCollisions_[pair.first];
-        auto result1060 = PhysicsMovingCollision::from_json(pair.second);
-        if (!result1060)
-            return std::unexpected(std::move(result1060.error()));
-        collisionConfig.movingCollision = std::move(*result1060);
-        auto result1061 = pair.second.opt_string("attachToPart");
-        if (!result1061)
-            return std::unexpected(std::move(result1061.error()));
-        collisionConfig.attachToPart = std::move(*result1061);
-        auto result1062 = pair.second.get_bool("enabled", true);
-        if (!result1062)
-            return std::unexpected(std::move(result1062.error()));
-        collisionConfig.enabled.set(std::move(*result1062));
+    if (auto parsed = parse_lounge_positions_(); !parsed)
+        return std::unexpected(std::move(parsed.error()));
+    if (auto parsed = parse_moving_collisions_(); !parsed)
+        return std::unexpected(std::move(parsed.error()));
+    if (auto parsed = parse_force_regions_(); !parsed)
+        return std::unexpected(std::move(parsed.error()));
+    if (auto parsed = parse_damage_sources_(); !parsed)
+        return std::unexpected(std::move(parsed.error()));
+
+    auto assets = this->root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto animation = config_value_("animation");
+    if (!animation)
+        return std::unexpected(std::move(animation.error()));
+    auto animationConfig = (*assets)->fetch_json(*animation, path_);
+    if (!animationConfig)
+        return std::unexpected(std::move(animationConfig.error()));
+    auto customAnimation = config_value_("animationCustom");
+    if (!customAnimation)
+        return std::unexpected(std::move(customAnimation.error()));
+    if (*customAnimation)
+        *animationConfig = json_merge(*animationConfig, *customAnimation);
+
+    auto animator = NetworkedAnimator::create(this->root(), *animationConfig, path_);
+    if (!animator)
+        return std::unexpected(std::move(animator.error()));
+    networkedAnimator_ = std::move(*animator);
+
+    auto globalTags =
+        config_value_("animationGlobalTags", JsonObject{}).and_then(&Json::iterate_object);
+    if (!globalTags)
+        return std::unexpected(std::move(globalTags.error()));
+    for (auto const& [tag, value] : *globalTags) {
+        auto text = value.to_string();
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        networkedAnimator_->set_global_tag(tag, std::move(*text));
     }
 
-    auto result1063 = config_value_("physicsForces", JsonObject());
-    if (!result1063)
-        return std::unexpected(std::move(result1063.error()));
-    auto result1064 = std::move(*result1063).iterate_object();
-    if (!result1064)
-        return std::unexpected(std::move(result1064.error()));
-    for (auto const& pair : std::move(*result1064)) {
-        auto& forceRegionConfig = forceRegions_[pair.first];
-        auto result1065 = json_to_physics_force_region(pair.second);
-        if (!result1065)
-            return std::unexpected(std::move(result1065.error()));
-        forceRegionConfig.forceRegion = std::move(*result1065);
-        auto result1066 = pair.second.opt_string("attachToPart");
-        if (!result1066)
-            return std::unexpected(std::move(result1066.error()));
-        forceRegionConfig.attachToPart = std::move(*result1066);
-        auto result1067 = pair.second.get_bool("enabled", true);
-        if (!result1067)
-            return std::unexpected(std::move(result1067.error()));
-        forceRegionConfig.enabled.set(std::move(*result1067));
-    }
-
-    auto result1068 = config_value_("damageSources", JsonObject());
-    if (!result1068)
-        return std::unexpected(std::move(result1068.error()));
-    auto result1069 = std::move(*result1068).iterate_object();
-    if (!result1069)
-        return std::unexpected(std::move(result1069.error()));
-    for (auto const& pair : std::move(*result1069)) {
-        auto& damageSourceConfig = damageSources_[pair.first];
-        auto result1070 = DamageSource::create(pair.second);
-        if (!result1070)
-            return std::unexpected(std::move(result1070.error()));
-        damageSourceConfig.damageSource = std::move(*result1070);
-        auto result1071 = pair.second.opt_string("attachToPart");
-        if (!result1071)
-            return std::unexpected(std::move(result1071.error()));
-        damageSourceConfig.attachToPart = std::move(*result1071);
-        auto result1072 = pair.second.get_bool("enabled", true);
-        if (!result1072)
-            return std::unexpected(std::move(result1072.error()));
-        damageSourceConfig.enabled.set(std::move(*result1072));
-    }
-
-    auto result1073 = this->root().assets();
-    if (!result1073)
-        return std::unexpected(std::move(result1073.error()));
-    auto assets = std::move(*result1073);
-    auto result1074 = config_value_("animation");
-    if (!result1074)
-        return std::unexpected(std::move(result1074.error()));
-    auto result1075 = assets->fetch_json(std::move(*result1074), path_);
-    if (!result1075)
-        return std::unexpected(std::move(result1075.error()));
-    auto animationConfig = std::move(*result1075);
-    auto result1076 = config_value_("animationCustom");
-    if (!result1076)
-        return std::unexpected(std::move(result1076.error()));
-    if (auto customConfig = std::move(*result1076))
-        animationConfig = json_merge(animationConfig, customConfig);
-
-    auto result1078 = NetworkedAnimator::create(this->root(), animationConfig, path_);
-    if (!result1078)
-        return std::unexpected(std::move(result1078.error()));
-    networkedAnimator_ = std::move(*result1078);
-
-    auto result1079 = config_value_("animationGlobalTags", JsonObject());
-    if (!result1079)
-        return std::unexpected(std::move(result1079.error()));
-    auto result1080 = std::move(*result1079).iterate_object();
-    if (!result1080)
-        return std::unexpected(std::move(result1080.error()));
-    for (auto const& p : std::move(*result1080)) {
-        auto result1081 = p.second.to_string();
-        if (!result1081)
-            return std::unexpected(std::move(result1081.error()));
-        networkedAnimator_->set_global_tag(p.first, std::move(*result1081));
-    }
-    auto result1082 = config_value_("animationPartTags", JsonObject());
-    if (!result1082)
-        return std::unexpected(std::move(result1082.error()));
-    auto result1083 = std::move(*result1082).iterate_object();
-    if (!result1083)
-        return std::unexpected(std::move(result1083.error()));
-    for (auto const& partPair : std::move(*result1083)) {
-        auto result1084 = partPair.second.iterate_object();
-        if (!result1084)
-            return std::unexpected(std::move(result1084.error()));
-        for (auto const& tagPair : std::move(*result1084)) {
-            auto result1085 = tagPair.second.to_string();
-            if (!result1085)
-                return std::unexpected(std::move(result1085.error()));
-            networkedAnimator_->set_part_tag(partPair.first, tagPair.first, std::move(*result1085));
+    auto partTags = config_value_("animationPartTags", JsonObject{}).and_then(&Json::iterate_object);
+    if (!partTags)
+        return std::unexpected(std::move(partTags.error()));
+    for (auto const& [part, config] : *partTags) {
+        auto tags = config.iterate_object();
+        if (!tags)
+            return std::unexpected(std::move(tags.error()));
+        for (auto const& [tag, value] : *tags) {
+            auto text = value.to_string();
+            if (!text)
+                return std::unexpected(std::move(text.error()));
+            networkedAnimator_->set_part_tag(part, tag, std::move(*text));
         }
     }
 
-    auto result1086 = config_value_("movementSettings");
-    if (!result1086)
-        return std::unexpected(std::move(result1086.error()));
-    auto result1087 = MovementParameters::create(std::move(*result1086));
-    if (!result1087)
-        return std::unexpected(std::move(result1087.error()));
-    auto movementParameters = std::move(*result1087);
-    if (!movementParameters.physicsEffectCategories)
-        movementParameters.physicsEffectCategories = StringSet({"vehicle"});
-    auto result1088 = movementController_->reset_parameters(movementParameters);
-    if (!result1088)
-        return std::unexpected(std::move(result1088.error()));
+    auto movement = config_value_("movementSettings").and_then(MovementParameters::create);
+    if (!movement)
+        return std::unexpected(std::move(movement.error()));
+    if (!movement->physicsEffectCategories)
+        movement->physicsEffectCategories = StringSet({"vehicle"});
+    if (auto reset = movementController_->reset_parameters(*movement); !reset)
+        return std::unexpected(std::move(reset.error()));
 
-    auto result1089 = netGroup_.add_net_element(interactive_);
-    if (!result1089)
-        return std::unexpected(std::move(result1089.error()));
-    auto result1090 = netGroup_.add_net_element(*movementController_);
-    if (!result1090)
-        return std::unexpected(std::move(result1090.error()));
-    auto result1091 = netGroup_.add_net_element(*networkedAnimator_);
-    if (!result1091)
-        return std::unexpected(std::move(result1091.error()));
-    auto result1092 = netGroup_.add_net_element(damageTeam_);
-    if (!result1092)
-        return std::unexpected(std::move(result1092.error()));
+    // Registration order is part of the vehicle wire format.
+    if (auto added = netGroup_.add_net_element(interactive_); !added)
+        return std::unexpected(std::move(added.error()));
+    if (auto added = netGroup_.add_net_element(*movementController_); !added)
+        return std::unexpected(std::move(added.error()));
+    if (auto added = netGroup_.add_net_element(*networkedAnimator_); !added)
+        return std::unexpected(std::move(added.error()));
+    if (auto added = netGroup_.add_net_element(damageTeam_); !added)
+        return std::unexpected(std::move(added.error()));
 
     loungePositions_.sort_by_key();
-    for (auto& p : loungePositions_) {
-        auto result1093 = netGroup_.add_net_element(p.second.enabled);
-        if (!result1093)
-            return std::unexpected(std::move(result1093.error()));
-        auto result1094 = netGroup_.add_net_element(p.second.orientation);
-        if (!result1094)
-            return std::unexpected(std::move(result1094.error()));
-        auto result1095 = netGroup_.add_net_element(p.second.emote);
-        if (!result1095)
-            return std::unexpected(std::move(result1095.error()));
-        auto result1096 = netGroup_.add_net_element(p.second.dance);
-        if (!result1096)
-            return std::unexpected(std::move(result1096.error()));
-        auto result1097 = netGroup_.add_net_element(p.second.directives);
-        if (!result1097)
-            return std::unexpected(std::move(result1097.error()));
-        auto result1098 = netGroup_.add_net_element(p.second.statusEffects);
-        if (!result1098)
-            return std::unexpected(std::move(result1098.error()));
+    for (auto& [name, position] : loungePositions_) {
+        if (auto added = netGroup_.add_net_element(position.enabled); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_element(position.orientation); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_element(position.emote); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_element(position.dance); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_element(position.directives); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_element(position.statusEffects); !added)
+            return std::unexpected(std::move(added.error()));
     }
 
     movingCollisions_.sort_by_key();
-    for (auto& p : movingCollisions_) {
-        auto result1099 = netGroup_.add_net_element(p.second.enabled);
-        if (!result1099)
-            return std::unexpected(std::move(result1099.error()));
+    for (auto& [name, collision] : movingCollisions_) {
+        if (auto added = netGroup_.add_net_element(collision.enabled); !added)
+            return std::unexpected(std::move(added.error()));
     }
 
     forceRegions_.sort_by_key();
-    for (auto& p : forceRegions_) {
-        auto result1100 = netGroup_.add_net_element(p.second.enabled);
-        if (!result1100)
-            return std::unexpected(std::move(result1100.error()));
+    for (auto& [name, region] : forceRegions_) {
+        if (auto added = netGroup_.add_net_element(region.enabled); !added)
+            return std::unexpected(std::move(added.error()));
     }
 
     damageSources_.sort_by_key();
-    for (auto& p : damageSources_) {
-        auto result1101 = netGroup_.add_net_element(p.second.enabled);
-        if (!result1101)
-            return std::unexpected(std::move(result1101.error()));
+    for (auto& [name, source] : damageSources_) {
+        if (auto added = netGroup_.add_net_element(source.enabled); !added)
+            return std::unexpected(std::move(added.error()));
     }
 
-    // don't interpolate scripted animation parameters
-    auto result1102 = netGroup_.add_net_element(scriptedAnimationParameters_, false);
-    if (!result1102)
-        return std::unexpected(std::move(result1102.error()));
+    // Don't interpolate scripted animation parameters.
+    return netGroup_.add_net_element(scriptedAnimationParameters_, false);
+}
+
+std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
+    auto positions = config_value_("loungePositions", JsonObject{}).and_then(&Json::iterate_object);
+    if (!positions)
+        return std::unexpected(std::move(positions.error()));
+    for (auto const& [name, config] : *positions) {
+        auto& position = loungePositions_[name];
+        auto part = config.get_string("part");
+        if (!part)
+            return std::unexpected(std::move(part.error()));
+        position.part = std::move(*part);
+
+        auto partAnchor = config.get_string("partAnchor");
+        if (!partAnchor)
+            return std::unexpected(std::move(partAnchor.error()));
+        position.partAnchor = std::move(*partAnchor);
+
+        auto exitBottomOffset = config.get("exitBottomOffset", Json{}).and_then([](Json const& value) {
+            return json_to_optional<Vec2F>(value, json_to_vec2f);
+        });
+        if (!exitBottomOffset)
+            return std::unexpected(std::move(exitBottomOffset.error()));
+        position.exitBottomOffset = *exitBottomOffset;
+
+        auto armorCosmeticOverrides = config.get_object("armorCosmeticOverrides", JsonObject{});
+        if (!armorCosmeticOverrides)
+            return std::unexpected(std::move(armorCosmeticOverrides.error()));
+        position.armorCosmeticOverrides = std::move(*armorCosmeticOverrides);
+
+        auto cursorOverride = config.opt_string("cursorOverride");
+        if (!cursorOverride)
+            return std::unexpected(std::move(cursorOverride.error()));
+        position.cursorOverride = std::move(*cursorOverride);
+
+        auto cameraFocus = config.get_bool("cameraFocus", false);
+        if (!cameraFocus)
+            return std::unexpected(std::move(cameraFocus.error()));
+        position.cameraFocus = *cameraFocus;
+
+        auto enabled = config.get_bool("enabled", true);
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        position.enabled.set(*enabled);
+
+        auto orientationName = config.opt_string("orientation");
+        if (!orientationName)
+            return std::unexpected(std::move(orientationName.error()));
+        if (*orientationName) {
+            if (!LOUNGE_ORIENTATION_NAMES)
+                return std::unexpected(LOUNGE_ORIENTATION_NAMES.error());
+            auto orientation = LOUNGE_ORIENTATION_NAMES->get_left(**orientationName);
+            if (!orientation)
+                return std::unexpected(std::move(orientation.error()));
+            position.orientation.set(orientation->get());
+        }
+
+        auto emote = config.opt_string("emote");
+        if (!emote)
+            return std::unexpected(std::move(emote.error()));
+        position.emote.set(std::move(*emote));
+
+        auto dance = config.opt_string("dance");
+        if (!dance)
+            return std::unexpected(std::move(dance.error()));
+        position.dance.set(std::move(*dance));
+
+        auto directives = config.opt_string("directives");
+        if (!directives)
+            return std::unexpected(std::move(directives.error()));
+        position.directives.set(std::move(*directives));
+
+        auto statusEffects = config.get("statusEffects", JsonArray{}).and_then([](Json const& value) {
+            return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
+        });
+        if (!statusEffects)
+            return std::unexpected(std::move(statusEffects.error()));
+        position.statusEffects.set(std::move(*statusEffects));
+
+        auto suppressTools = config.opt_bool("suppressTools");
+        if (!suppressTools)
+            return std::unexpected(std::move(suppressTools.error()));
+        position.suppressTools = *suppressTools;
+    }
+    return {};
+}
+
+std::expected<void, StarException> Vehicle::parse_moving_collisions_() {
+    auto collisions =
+        config_value_("physicsCollisions", JsonObject{}).and_then(&Json::iterate_object);
+    if (!collisions)
+        return std::unexpected(std::move(collisions.error()));
+    for (auto const& [name, config] : *collisions) {
+        auto& collision = movingCollisions_[name];
+        auto parsed = PhysicsMovingCollision::from_json(config);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        collision.movingCollision = std::move(*parsed);
+        auto attachToPart = config.opt_string("attachToPart");
+        if (!attachToPart)
+            return std::unexpected(std::move(attachToPart.error()));
+        collision.attachToPart = std::move(*attachToPart);
+        auto enabled = config.get_bool("enabled", true);
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        collision.enabled.set(*enabled);
+    }
+    return {};
+}
+
+std::expected<void, StarException> Vehicle::parse_force_regions_() {
+    auto regions = config_value_("physicsForces", JsonObject{}).and_then(&Json::iterate_object);
+    if (!regions)
+        return std::unexpected(std::move(regions.error()));
+    for (auto const& [name, config] : *regions) {
+        auto& region = forceRegions_[name];
+        auto force = json_to_physics_force_region(config);
+        if (!force)
+            return std::unexpected(std::move(force.error()));
+        region.forceRegion = std::move(*force);
+        auto attachToPart = config.opt_string("attachToPart");
+        if (!attachToPart)
+            return std::unexpected(std::move(attachToPart.error()));
+        region.attachToPart = std::move(*attachToPart);
+        auto enabled = config.get_bool("enabled", true);
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        region.enabled.set(*enabled);
+    }
+    return {};
+}
+
+std::expected<void, StarException> Vehicle::parse_damage_sources_() {
+    auto sources = config_value_("damageSources", JsonObject{}).and_then(&Json::iterate_object);
+    if (!sources)
+        return std::unexpected(std::move(sources.error()));
+    for (auto const& [name, config] : *sources) {
+        auto& source = damageSources_[name];
+        auto damage = DamageSource::create(config);
+        if (!damage)
+            return std::unexpected(std::move(damage.error()));
+        source.damageSource = std::move(*damage);
+        auto attachToPart = config.opt_string("attachToPart");
+        if (!attachToPart)
+            return std::unexpected(std::move(attachToPart.error()));
+        source.attachToPart = std::move(*attachToPart);
+        auto enabled = config.get_bool("enabled", true);
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        source.enabled.set(*enabled);
+    }
     return {};
 }
 
@@ -718,44 +686,34 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
 }
 
 std::expected<void, StarException> Vehicle::uninit() {
-    auto result1230 = recover_lua_script_error(scriptComponent_.uninit());
-    if (!result1230)
-        return std::unexpected(std::move(result1230.error()));
-    auto result1231 = scriptComponent_.remove_callbacks("vehicle");
-    if (!result1231)
-        return std::unexpected(std::move(result1231.error()));
-    auto result1232 = scriptComponent_.remove_callbacks("config");
-    if (!result1232)
-        return std::unexpected(std::move(result1232.error()));
-    auto result1233 = scriptComponent_.remove_callbacks("entity");
-    if (!result1233)
-        return std::unexpected(std::move(result1233.error()));
-    auto result1234 = scriptComponent_.remove_callbacks("mcontroller");
-    if (!result1234)
-        return std::unexpected(std::move(result1234.error()));
-    auto result1235 = scriptComponent_.remove_callbacks("animator");
-    if (!result1235)
-        return std::unexpected(std::move(result1235.error()));
-    movementController_->uninit();
-
-    auto result1236 = world();
-    if (!result1236)
-        return std::unexpected(std::move(result1236.error()));
-    if (result1236->get().is_client()) {
-        auto result1237 = scriptedAnimator_.remove_callbacks("animationConfig");
-        if (!result1237)
-            return std::unexpected(std::move(result1237.error()));
-        auto result1238 = scriptedAnimator_.remove_callbacks("config");
-        if (!result1238)
-            return std::unexpected(std::move(result1238.error()));
-        auto result1239 = scriptedAnimator_.remove_callbacks("entity");
-        if (!result1239)
-            return std::unexpected(std::move(result1239.error()));
+    std::optional<StarException> error;
+    auto remember = [&](auto result) {
+        if (!result) {
+            if (!error)
+                error = std::move(result.error());
+            else
+                error = error->with_related(result.error(),
+                                            "Additional error while uninitializing vehicle");
+        }
+    };
+    if (is_master()) {
+        remember(recover_lua_script_error(scriptComponent_.uninit()));
+        remember(scriptComponent_.remove_callbacks("vehicle"));
+        remember(scriptComponent_.remove_callbacks("config"));
+        remember(scriptComponent_.remove_callbacks("entity"));
+        remember(scriptComponent_.remove_callbacks("mcontroller"));
+        remember(scriptComponent_.remove_callbacks("animator"));
     }
-
-    auto result1240 = Entity::uninit();
-    if (!result1240)
-        return std::unexpected(std::move(result1240.error()));
+    if (auto attachedWorld = maybe_world(); attachedWorld && attachedWorld->get().is_client()) {
+        remember(recover_lua_script_error(scriptedAnimator_.uninit()));
+        remember(scriptedAnimator_.remove_callbacks("animationConfig"));
+        remember(scriptedAnimator_.remove_callbacks("config"));
+        remember(scriptedAnimator_.remove_callbacks("entity"));
+    }
+    movementController_->uninit();
+    remember(Entity::uninit());
+    if (error)
+        return std::unexpected(std::move(*error));
     return {};
 }
 
@@ -806,160 +764,121 @@ std::expected<void, StarException> Vehicle::disable_interpolation() {
 std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
     set_team(damageTeam_.get());
 
-    auto result1200 = world();
-    if (!result1200)
-        return std::unexpected(std::move(result1200.error()));
-    if (result1200->get().is_client()) {
-        auto result1201 = networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
-        if (!result1201)
-            return std::unexpected(std::move(result1201.error()));
+    auto animatorWorld = world();
+    if (!animatorWorld)
+        return std::unexpected(std::move(animatorWorld.error()));
+    if (animatorWorld->get().is_client()) {
+        if (auto updated = networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
+            !updated)
+            return std::unexpected(std::move(updated.error()));
         networkedAnimatorDynamicTarget_.update_position(position());
-    } else {
-        auto result1203 = networkedAnimator_->update(dt, std::nullopt);
-        if (!result1203)
-            return std::unexpected(std::move(result1203.error()));
+    } else if (auto updated = networkedAnimator_->update(dt, std::nullopt); !updated) {
+        return std::unexpected(std::move(updated.error()));
     }
 
     if (is_master()) {
-        auto result1204 = movementController_->tick_master(dt);
-        if (!result1204)
-            return std::unexpected(std::move(result1204.error()));
-        auto result1205 =
-            recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-        if (!result1205)
-            return std::unexpected(std::move(result1205.error()));
+        if (auto moved = movementController_->tick_master(dt); !moved)
+            return std::unexpected(std::move(moved.error()));
+        if (auto scripted =
+                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
+            !scripted)
+            return std::unexpected(std::move(scripted.error()));
 
+        auto const timeStep = root().timing().timeStep;
+        auto const connectionsBefore = aliveMasterConnections_.size();
         Star::erase_if(aliveMasterConnections_,
-                       [this](decltype(aliveMasterConnections_)::value_type& connection) {
-                           return connection.second.tick(root().timing().timeStep);
-                       });
-
-        for (auto& loungePositionPair : loungePositions_) {
-            for (auto& p : loungePositionPair.second.masterControlState) {
-                p.second.masterHeld = false;
-                filter(p.second.slavesHeld,
-                       [this](ConnectionId id) { return aliveMasterConnections_.contains(id); });
+                       [timeStep](auto& connection) { return connection.second.tick(timeStep); });
+        bool const expired = aliveMasterConnections_.size() != connectionsBefore;
+        for (auto& [name, seat] : loungePositions_) {
+            for (auto& [control, state] : seat.masterControlState) {
+                state.masterHeld = false;
+                if (expired)
+                    filter(state.slavesHeld,
+                           [this](ConnectionId id) { return aliveMasterConnections_.contains(id); });
             }
         }
     } else {
-        auto result1206 = netGroup_.tick_net_interpolation(dt);
-        if (!result1206)
-            return std::unexpected(std::move(result1206.error()));
+        if (auto interpolated = netGroup_.tick_net_interpolation(dt); !interpolated)
+            return std::unexpected(std::move(interpolated.error()));
+        if (auto moved = movementController_->tick_slave(dt); !moved)
+            return std::unexpected(std::move(moved.error()));
 
-        auto result1207 = movementController_->tick_slave(dt);
-        if (!result1207)
-            return std::unexpected(std::move(result1207.error()));
-
-        bool heartbeat = slaveHeartbeatTimer_.wrap_tick(root().timing().timeStep);
-
-        for (auto& p : loungePositions_) {
+        bool const heartbeat = slaveHeartbeatTimer_.wrap_tick(root().timing().timeStep);
+        auto controlAllowed = [this](LoungeControl control) {
+            return control <= LoungeControl::Special3 || receiveExtraControls_;
+        };
+        for (auto&& [index, entry] : std::views::enumerate(loungePositions_)) {
+            auto& seat = entry.second;
             if (heartbeat) {
-                JsonArray allControlsHeld;
-                for (LoungeControl control : p.second.slaveNewControls) {
-                    if (control > LoungeControl::Special3 && !receiveExtraControls_)
+                JsonArray held;
+                for (auto control : seat.slaveNewControls) {
+                    if (!controlAllowed(control))
                         continue;
                     if (!LOUNGE_CONTROL_NAMES)
                         return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                    auto result1208 = LOUNGE_CONTROL_NAMES->get_right(control);
-                    if (!result1208)
-                        return std::unexpected(std::move(result1208.error()));
-                    allControlsHeld.push_back(result1208->get());
+                    auto name = LOUNGE_CONTROL_NAMES->get_right(control);
+                    if (!name)
+                        return std::unexpected(std::move(name.error()));
+                    held.emplace_back(name->get());
                 }
-                auto result1209 = world();
-                if (!result1209)
-                    return std::unexpected(std::move(result1209.error()));
-                auto result1210 = lounge_index_(p.first);
-                if (!result1210)
-                    return std::unexpected(std::move(result1210.error()));
-                auto result1211 =
-                    result1209->get().send_entity_message(entity_id(), "control_all",
-                                                          {std::move(*result1210),
-                                                           std::move(allControlsHeld)});
-                if (!result1211)
-                    return std::unexpected(std::move(result1211.error()));
-            } else {
-                for (auto control :
-                     p.second.slaveNewControls.difference(p.second.slaveOldControls)) {
-                    if (control > LoungeControl::Special3 && !receiveExtraControls_)
-                        continue;
-                    auto result1212 = world();
-                    if (!result1212)
-                        return std::unexpected(std::move(result1212.error()));
-                    auto result1213 = lounge_index_(p.first);
-                    if (!result1213)
-                        return std::unexpected(std::move(result1213.error()));
-                    if (!LOUNGE_CONTROL_NAMES)
-                        return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                    auto result1214 = LOUNGE_CONTROL_NAMES->get_right(control);
-                    if (!result1214)
-                        return std::unexpected(std::move(result1214.error()));
-                    auto result1215 =
-                        result1212->get().send_entity_message(entity_id(), "control_on",
-                                                              {std::move(*result1213),
-                                                               result1214->get()});
-                    if (!result1215)
-                        return std::unexpected(std::move(result1215.error()));
-                }
-                for (auto control :
-                     p.second.slaveOldControls.difference(p.second.slaveNewControls)) {
-                    if (control > LoungeControl::Special3 && !receiveExtraControls_)
-                        continue;
-                    auto result1216 = world();
-                    if (!result1216)
-                        return std::unexpected(std::move(result1216.error()));
-                    auto result1217 = lounge_index_(p.first);
-                    if (!result1217)
-                        return std::unexpected(std::move(result1217.error()));
-                    if (!LOUNGE_CONTROL_NAMES)
-                        return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                    auto result1218 = LOUNGE_CONTROL_NAMES->get_right(control);
-                    if (!result1218)
-                        return std::unexpected(std::move(result1218.error()));
-                    auto result1219 =
-                        result1216->get().send_entity_message(entity_id(), "control_off",
-                                                              {std::move(*result1217),
-                                                               result1218->get()});
-                    if (!result1219)
-                        return std::unexpected(std::move(result1219.error()));
-                }
+                auto sent = animatorWorld->get().send_entity_message(entity_id(), "control_all",
+                                                                     {index, std::move(held)});
+                if (!sent)
+                    return std::unexpected(std::move(sent.error()));
+            } else if (seat.slaveNewControls != seat.slaveOldControls) {
+                auto sendChanges = [&](Set<LoungeControl> const& from,
+                                       Set<LoungeControl> const& exclude,
+                                       bool pressed) -> std::expected<void, StarException> {
+                    for (auto control : from) {
+                        if (!controlAllowed(control) || exclude.contains(control))
+                            continue;
+                        if (!LOUNGE_CONTROL_NAMES)
+                            return std::unexpected(LOUNGE_CONTROL_NAMES.error());
+                        auto name = LOUNGE_CONTROL_NAMES->get_right(control);
+                        if (!name)
+                            return std::unexpected(std::move(name.error()));
+                        auto sent = animatorWorld->get().send_entity_message(
+                            entity_id(), pressed ? String("control_on") : String("control_off"),
+                            {index, name->get()});
+                        if (!sent)
+                            return std::unexpected(std::move(sent.error()));
+                    }
+                    return {};
+                };
+                if (auto sent = sendChanges(seat.slaveNewControls, seat.slaveOldControls, true);
+                    !sent)
+                    return std::unexpected(std::move(sent.error()));
+                if (auto sent = sendChanges(seat.slaveOldControls, seat.slaveNewControls, false);
+                    !sent)
+                    return std::unexpected(std::move(sent.error()));
             }
-
-            if (p.second.slaveOldAimPosition != p.second.slaveNewAimPosition) {
-                auto result1220 = world();
-                if (!result1220)
-                    return std::unexpected(std::move(result1220.error()));
-                auto result1221 = lounge_index_(p.first);
-                if (!result1221)
-                    return std::unexpected(std::move(result1221.error()));
-                auto result1222 =
-                    result1220->get().send_entity_message(entity_id(), "aim",
-                                                          {std::move(*result1221),
-                                                           p.second.slaveNewAimPosition[0],
-                                                           p.second.slaveNewAimPosition[1]});
-                if (!result1222)
-                    return std::unexpected(std::move(result1222.error()));
+            if (seat.slaveOldAimPosition != seat.slaveNewAimPosition) {
+                auto sent = animatorWorld->get().send_entity_message(
+                    entity_id(), "aim",
+                    {index, seat.slaveNewAimPosition[0], seat.slaveNewAimPosition[1]});
+                if (!sent)
+                    return std::unexpected(std::move(sent.error()));
             }
-
-            p.second.slaveOldControls = std::exchange(p.second.slaveNewControls, {});
-            p.second.slaveOldAimPosition = p.second.slaveNewAimPosition;
+            seat.slaveOldControls = std::exchange(seat.slaveNewControls, {});
+            seat.slaveOldAimPosition = seat.slaveNewAimPosition;
         }
     }
 
-    auto result1223 = world();
-    if (!result1223)
-        return std::unexpected(std::move(result1223.error()));
-    if (result1223->get().is_client()) {
-        auto result1224 = recover_lua_script_error(scriptedAnimator_.update());
-        if (!result1224)
-            return std::unexpected(std::move(result1224.error()));
+    auto scriptWorld = world();
+    if (!scriptWorld)
+        return std::unexpected(std::move(scriptWorld.error()));
+    if (scriptWorld->get().is_client()) {
+        if (auto scripted = recover_lua_script_error(scriptedAnimator_.update()); !scripted)
+            return std::unexpected(std::move(scripted.error()));
     }
 
-    auto result1225 = world();
-    if (!result1225)
-        return std::unexpected(std::move(result1225.error()));
-    if (result1225->get().is_client()) {
-        this->root().spatial_logger().log_poly("world", movementController_->collision_body(),
-                                               {255, 255, 0, 255});
+    auto debugWorld = world();
+    if (!debugWorld)
+        return std::unexpected(std::move(debugWorld.error()));
+    if (debugWorld->get().is_client()) {
+        auto& spatialLog = root().spatial_logger();
+        if (spatialLog.observed())
+            spatialLog.log_poly("world", movementController_->collision_body(), {255, 255, 0, 255});
     }
     return {};
 }
@@ -1058,148 +977,103 @@ Vehicle::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCal
 
 MessageResponseResult Vehicle::receive_message(ConnectionId connectionId, String const& message,
                                                JsonArray const& args) {
-    aliveMasterConnections_[connectionId] = GameTimer(slaveControlTimeout_);
-    auto result1145 = message.equals_ignore_case("control_on");
-    if (!result1145)
-        return std::unexpected(std::move(result1145.error()));
-    if (std::move(*result1145)) {
-        auto result1146 = args.at(0);
-        if (!result1146)
-            return std::unexpected(std::move(result1146.error()));
-        auto result1147 = result1146->get().to_uint();
-        if (!result1147)
-            return std::unexpected(std::move(result1147.error()));
-        auto result1148 = loungePositions_.value_at(std::move(*result1147));
-        if (!result1148)
-            return std::unexpected(std::move(result1148.error()));
-        auto& loungePosition = result1148->get();
-        auto result1149 = args.at(1);
-        if (!result1149)
-            return std::unexpected(std::move(result1149.error()));
-        auto result1150 = result1149->get().to_string();
-        if (!result1150)
-            return std::unexpected(std::move(result1150.error()));
+    enum class Command { ControlOn, ControlOff, ControlAll, Aim };
+    static constexpr std::array<std::pair<Command, std::string_view>, 4> COMMANDS{{
+        {Command::ControlOn, "control_on"},
+        {Command::ControlOff, "control_off"},
+        {Command::ControlAll, "control_all"},
+        {Command::Aim, "aim"},
+    }};
+
+    auto command = maybe_enum_value<COMMANDS>(message);
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    if (!*command) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        aliveMasterConnections_.insert_or_assign(connectionId, GameTimer(slaveControlTimeout_));
+        return recover_lua_script_error(scriptComponent_.handle_message(
+            message, connectionId == currentWorld->get().connection(), args));
+    }
+
+    auto seatArg = args.at(0);
+    if (!seatArg)
+        return std::unexpected(std::move(seatArg.error()));
+    auto seatIndex = seatArg->get().to_uint();
+    if (!seatIndex)
+        return std::unexpected(std::move(seatIndex.error()));
+    auto seat = loungePositions_.value_at(*seatIndex);
+    if (!seat)
+        return std::unexpected(std::move(seat.error()));
+    auto firstArg = args.at(1);
+    if (!firstArg)
+        return std::unexpected(std::move(firstArg.error()));
+
+    auto readControl = [](Json const& value) -> std::expected<LoungeControl, StarException> {
+        auto name = value.string_ref();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
         if (!LOUNGE_CONTROL_NAMES)
             return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-        auto result1151 = LOUNGE_CONTROL_NAMES->get_left(std::move(*result1150));
-        if (!result1151)
-            return std::unexpected(std::move(result1151.error()));
-        loungePosition.masterControlState[result1151->get()].slavesHeld.add(connectionId);
-        return ChainableJsonMessageResponse(Json());
-    } else {
-        auto result1152 = message.equals_ignore_case("control_off");
-        if (!result1152)
-            return std::unexpected(std::move(result1152.error()));
-        if (std::move(*result1152)) {
-            auto result1153 = args.at(0);
-            if (!result1153)
-                return std::unexpected(std::move(result1153.error()));
-            auto result1154 = result1153->get().to_uint();
-            if (!result1154)
-                return std::unexpected(std::move(result1154.error()));
-            auto result1155 = loungePositions_.value_at(std::move(*result1154));
-            if (!result1155)
-                return std::unexpected(std::move(result1155.error()));
-            auto& loungePosition = result1155->get();
-            auto result1156 = args.at(1);
-            if (!result1156)
-                return std::unexpected(std::move(result1156.error()));
-            auto result1157 = result1156->get().to_string();
-            if (!result1157)
-                return std::unexpected(std::move(result1157.error()));
-            if (!LOUNGE_CONTROL_NAMES)
-                return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-            auto result1158 = LOUNGE_CONTROL_NAMES->get_left(std::move(*result1157));
-            if (!result1158)
-                return std::unexpected(std::move(result1158.error()));
-            loungePosition.masterControlState[result1158->get()].slavesHeld.remove(connectionId);
-            return ChainableJsonMessageResponse(Json());
-        } else {
-            auto result1159 = message.equals_ignore_case("control_all");
-            if (!result1159)
-                return std::unexpected(std::move(result1159.error()));
-            if (std::move(*result1159)) {
-                auto result1160 = args.at(0);
-                if (!result1160)
-                    return std::unexpected(std::move(result1160.error()));
-                auto result1161 = result1160->get().to_uint();
-                if (!result1161)
-                    return std::unexpected(std::move(result1161.error()));
-                auto result1162 = loungePositions_.value_at(std::move(*result1161));
-                if (!result1162)
-                    return std::unexpected(std::move(result1162.error()));
-                auto& loungePosition = result1162->get();
-                Set<LoungeControl> allControlsHeld;
-                auto result1163 = args.at(1);
-                if (!result1163)
-                    return std::unexpected(std::move(result1163.error()));
-                auto result1164 = result1163->get().iterate_array();
-                if (!result1164)
-                    return std::unexpected(std::move(result1164.error()));
-                for (auto const& s : std::move(*result1164)) {
-                    auto result1165 = s.to_string();
-                    if (!result1165)
-                        return std::unexpected(std::move(result1165.error()));
-                    if (!LOUNGE_CONTROL_NAMES)
-                        return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                    auto result1166 = LOUNGE_CONTROL_NAMES->get_left(std::move(*result1165));
-                    if (!result1166)
-                        return std::unexpected(std::move(result1166.error()));
-                    allControlsHeld.add(result1166->get());
-                }
-                for (auto& p : loungePosition.masterControlState) {
-                    if (allControlsHeld.contains(p.first))
-                        p.second.slavesHeld.add(connectionId);
-                    else
-                        p.second.slavesHeld.remove(connectionId);
-                }
-                return ChainableJsonMessageResponse(Json());
-            } else {
-                auto result1167 = message.equals_ignore_case("aim");
-                if (!result1167)
-                    return std::unexpected(std::move(result1167.error()));
-                if (std::move(*result1167)) {
-                    auto result1168 = args.at(0);
-                    if (!result1168)
-                        return std::unexpected(std::move(result1168.error()));
-                    auto result1169 = result1168->get().to_uint();
-                    if (!result1169)
-                        return std::unexpected(std::move(result1169.error()));
-                    auto result1170 = loungePositions_.value_at(std::move(*result1169));
-                    if (!result1170)
-                        return std::unexpected(std::move(result1170.error()));
-                    auto& loungePosition = result1170->get();
-                    auto result1171 = args.at(1);
-                    if (!result1171)
-                        return std::unexpected(std::move(result1171.error()));
-                    auto result1172 = result1171->get().to_float();
-                    if (!result1172)
-                        return std::unexpected(std::move(result1172.error()));
-                    auto result1173 = args.at(2);
-                    if (!result1173)
-                        return std::unexpected(std::move(result1173.error()));
-                    auto result1174 = result1173->get().to_float();
-                    if (!result1174)
-                        return std::unexpected(std::move(result1174.error()));
-                    loungePosition.masterAimPosition = {std::move(*result1172),
-                                                        std::move(*result1174)};
-                    return ChainableJsonMessageResponse(Json());
-                } else {
-                    auto result1175 = world();
-                    if (!result1175)
-                        return std::unexpected(std::move(result1175.error()));
-                    auto result1176 = recover_lua_script_error(
-                        scriptComponent_.handle_message(message,
-                                                        connectionId ==
-                                                            result1175->get().connection(),
-                                                        args));
-                    if (!result1176)
-                        return std::unexpected(std::move(result1176.error()));
-                    return std::move(*result1176);
-                }
-            }
-        }
+        auto control = LOUNGE_CONTROL_NAMES->get_left(name->get());
+        if (!control)
+            return std::unexpected(std::move(control.error()));
+        return control->get();
+    };
+
+    switch (**command) {
+    case Command::ControlOn:
+    case Command::ControlOff: {
+        auto control = readControl(firstArg->get());
+        if (!control)
+            return std::unexpected(std::move(control.error()));
+        auto& states = seat->get().masterControlState;
+        if (**command == Command::ControlOn)
+            states[*control].slavesHeld.add(connectionId);
+        else if (auto state = states.find_ref(*control))
+            state->get().slavesHeld.remove(connectionId);
+        break;
     }
+    case Command::ControlAll: {
+        auto controls = firstArg->get().array_ref();
+        if (!controls)
+            return std::unexpected(std::move(controls.error()));
+        // Hold the complete, validated snapshot before changing any input.
+        SmallVector<LoungeControl, std::to_underlying(LoungeControl::Walk) + 1> held;
+        for (auto const& value : controls->get()) {
+            auto control = readControl(value);
+            if (!control)
+                return std::unexpected(std::move(control.error()));
+            if (!std::ranges::contains(held, *control))
+                held.push_back(*control);
+        }
+        auto& states = seat->get().masterControlState;
+        for (auto& [control, state] : states) {
+            if (!std::ranges::contains(held, control))
+                state.slavesHeld.remove(connectionId);
+        }
+        for (auto control : held)
+            states[control].slavesHeld.add(connectionId);
+        break;
+    }
+    case Command::Aim: {
+        auto x = firstArg->get().to_float();
+        if (!x)
+            return std::unexpected(std::move(x.error()));
+        auto yArg = args.at(2);
+        if (!yArg)
+            return std::unexpected(std::move(yArg.error()));
+        auto y = yArg->get().to_float();
+        if (!y)
+            return std::unexpected(std::move(y.error()));
+        seat->get().masterAimPosition = {*x, *y};
+        break;
+    }
+    }
+
+    aliveMasterConnections_.insert_or_assign(connectionId, GameTimer(slaveControlTimeout_));
+    return ChainableJsonMessageResponse(Json());
 }
 
 RectF Vehicle::interactive_bound_box() const {
@@ -1234,38 +1108,35 @@ std::expected<InteractAction, StarException> Vehicle::interact(InteractRequest c
                                               lounge.partAnchor, lounge.part)));
         return vmag_squared(**anchor + position() - request.interactPosition);
     };
-    std::optional<std::size_t> index;
+    std::optional<std::reference_wrapper<LoungePositionConfig const>> first;
+    std::size_t bestIndex{};
     std::optional<float> bestDistance;
-    for (std::size_t i = 0; i < loungePositions_.size(); ++i) {
-        auto candidate = loungePositions_.value_at(i);
-        if (!candidate)
-            return std::unexpected(std::move(candidate.error()));
-        if (!candidate->get().enabled.get())
+    for (auto&& [index, entry] : std::views::enumerate(loungePositions_)) {
+        auto const& seat = entry.second;
+        if (!seat.enabled.get())
             continue;
-        if (!index) {
-            index = i;
+        if (!first) {
+            first = std::cref(seat);
+            bestIndex = index;
             continue;
         }
-        auto distance = distanceSquared(candidate->get());
+        auto distance = distanceSquared(seat);
         if (!distance)
             return std::unexpected(std::move(distance.error()));
         if (!bestDistance) {
-            auto selected = loungePositions_.value_at(*index);
-            if (!selected)
-                return std::unexpected(std::move(selected.error()));
-            auto selectedDistance = distanceSquared(selected->get());
+            auto selectedDistance = distanceSquared(first->get());
             if (!selectedDistance)
                 return std::unexpected(std::move(selectedDistance.error()));
             bestDistance = *selectedDistance;
         }
         if (*distance < *bestDistance) {
-            index = i;
+            bestIndex = index;
             bestDistance = *distance;
         }
     }
 
-    if (index)
-        return InteractAction(InteractActionType::SitDown, entity_id(), *index);
+    if (first)
+        return InteractAction(InteractActionType::SitDown, entity_id(), bestIndex);
 
     return InteractAction();
 }
@@ -1466,59 +1337,51 @@ EntityRenderLayer Vehicle::render_layer_(VehicleLayer vehicleLayer) const {
 std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
     LuaCallbacks callbacks;
 
-    auto result1104 =
-        callbacks.register_callback("controlHeld",
-                                    [this](String const& loungeName, String const& controlName)
-                                        -> std::expected<bool, StarException> {
-                                        auto result1004 = loungePositions_.get(loungeName);
-                                        if (!result1004)
-                                            return std::unexpected(std::move(result1004.error()));
-                                        if (!LOUNGE_CONTROL_NAMES)
-                                            return std::unexpected(LOUNGE_CONTROL_NAMES.error());
-                                        auto result1005 =
-                                            LOUNGE_CONTROL_NAMES->get_left(controlName);
-                                        if (!result1005)
-                                            return std::unexpected(std::move(result1005.error()));
-                                        auto const& mc =
-                                            result1004->get().masterControlState[result1005->get()];
-                                        return mc.masterHeld || !mc.slavesHeld.empty();
-                                    });
-    if (!result1104)
-        return std::unexpected(std::move(result1104.error()));
+    auto controlHeld = callbacks.register_callback(
+        "controlHeld", [this](String const& loungeName,
+                              String const& controlName) -> std::expected<bool, StarException> {
+            auto lounge = loungePositions_.get(loungeName);
+            if (!lounge)
+                return std::unexpected(std::move(lounge.error()));
+            if (!LOUNGE_CONTROL_NAMES)
+                return std::unexpected(LOUNGE_CONTROL_NAMES.error());
+            auto control = LOUNGE_CONTROL_NAMES->get_left(controlName);
+            if (!control)
+                return std::unexpected(std::move(control.error()));
+            auto const& states = lounge->get().masterControlState;
+            auto state = states.find_ref(control->get());
+            return state && (state->get().masterHeld || !state->get().slavesHeld.empty());
+        });
+    if (!controlHeld)
+        return std::unexpected(std::move(controlHeld.error()));
 
-    auto result1105 =
-        callbacks
-            .register_callback("shiftingHeld",
-                               [this](
-                                   String const& loungeName) -> std::expected<bool, StarException> {
-                                   auto result1000 = loungePositions_.get(loungeName);
-                                   if (!result1000)
-                                       return std::unexpected(std::move(result1000.error()));
-                                   auto const& mc =
-                                       result1000->get().masterControlState[LoungeControl::Walk];
-                                   if (mc.masterHeld || !mc.slavesHeld.empty())
-                                       return true;
-                                   else {
-                                       auto result1001 = lounge_index_(loungeName);
-                                       if (!result1001)
-                                           return std::unexpected(std::move(result1001.error()));
-                                       auto result1002 =
-                                           entities_lounging_in(std::move(*result1001));
-                                       if (!result1002)
-                                           return std::unexpected(std::move(result1002.error()));
-                                       for (EntityId entity : std::move(*result1002)) {
-                                           auto result1003 = world();
-                                           if (!result1003)
-                                               return std::unexpected(
-                                                   std::move(result1003.error()));
-                                           if (auto player = result1003->get().get<Player>(entity))
-                                               return player->shifting();
-                                       }
-                                   }
-                                   return false;
-                               });
-    if (!result1105)
-        return std::unexpected(std::move(result1105.error()));
+    auto shiftingHeld = callbacks.register_callback(
+        "shiftingHeld", [this](String const& loungeName) -> std::expected<bool, StarException> {
+            auto lounge = loungePositions_.get(loungeName);
+            if (!lounge)
+                return std::unexpected(std::move(lounge.error()));
+            auto const& states = lounge->get().masterControlState;
+            if (auto walk = states.find_ref(LoungeControl::Walk);
+                walk && (walk->get().masterHeld || !walk->get().slavesHeld.empty()))
+                return true;
+
+            auto index = lounge_index_(loungeName);
+            if (!index)
+                return std::unexpected(std::move(index.error()));
+            auto occupants = entities_lounging_in(*index);
+            if (!occupants)
+                return std::unexpected(std::move(occupants.error()));
+            for (EntityId entity : *occupants) {
+                auto currentWorld = world();
+                if (!currentWorld)
+                    return std::unexpected(std::move(currentWorld.error()));
+                if (auto player = currentWorld->get().get<Player>(entity))
+                    return player->shifting();
+            }
+            return false;
+        });
+    if (!shiftingHeld)
+        return std::unexpected(std::move(shiftingHeld.error()));
 
     auto result1106 =
         callbacks.register_callback("aimPosition",
@@ -1722,11 +1585,9 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
     return callbacks;
 }
 
-std::expected<Json, StarException> Vehicle::config_value_(String const& name, Json def) const {
-    auto result1103 = json_merge_query_def(name, std::move(def), baseConfig_, dynamicConfig_);
-    if (!result1103)
-        return std::unexpected(std::move(result1103.error()));
-    return std::move(*result1103);
+std::expected<Json, StarException> Vehicle::config_value_(String const& key,
+                                                        Json defaultValue) const {
+    return json_merge_query_def(key, std::move(defaultValue), baseConfig_, dynamicConfig_);
 }
 
 std::expected<std::size_t, StarException> Vehicle::lounge_index_(String const& name) const {

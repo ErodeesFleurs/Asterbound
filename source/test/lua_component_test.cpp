@@ -57,6 +57,8 @@ import star.vector;
 import star.thread;
 import star.tile_entity;
 import star.uuid;
+import star.vehicle;
+import star.vehicle_database;
 import star.warping;
 import star.world_client;
 import star.world_server;
@@ -1351,6 +1353,127 @@ struct FailingLuaLogTag {
     }
 };
 using FailingLuaLog = StarError<FailingLuaLogTag, StarException>;
+
+const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
+    "LuaComponentLifecycle", "RetainedClientVehicleShutsDownAnimationBeforeDetaching",
+    [](GameTest& fixture) {
+        struct Drawables final : NullRenderCallback {
+            std::expected<void, StarException> add_drawable(Drawable, EntityRenderLayer) override {
+                ++count;
+                return {};
+            }
+            unsigned count = 0;
+        };
+        class ShutdownLog final : public LogSink {
+        public:
+            ShutdownLog() {
+                set_level(LogLevel::Info);
+            }
+            std::expected<void, StarException> log(std::string_view message,
+                                                  LogLevel level) override {
+                if (level == LogLevel::Info) {
+                    if (message == "vehicle probe behavior shutdown" && failBehavior)
+                        return std::unexpected(FailingLuaLog("vehicle behavior shutdown log failed"));
+                    if (message.starts_with("vehicle probe animation shutdown: "))
+                        animationHooks.emplace_back(message);
+                }
+                return {};
+            }
+            bool failBehavior = false;
+            std::vector<std::string> animationHooks;
+        };
+
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto write = [&](String const& name, String const& content) {
+            return File::write_file(content, File::relative_to(overlay, name));
+        };
+        ASSERT_TRUE(write("vehicle-shutdown-probe.vehicle", R"({
+    "name":"vehicle-shutdown-probe", "clientEntityMode":"ClientMasterAllowed",
+    "script":"/vehicle-shutdown-behavior.lua", "animationScript":"/vehicle-shutdown-animation.lua",
+    "boundBox":[-1,-1,1,1], "slaveControlTimeout":1, "slaveControlHeartbeat":1,
+    "movementSettings":{}, "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+  })"));
+        ASSERT_TRUE(write("vehicle-shutdown-behavior.lua", R"LUA(
+    function uninit()
+      sb.logInfo("vehicle probe behavior shutdown")
+    end
+  )LUA"));
+        ASSERT_TRUE(write("vehicle-shutdown-animation.lua", R"LUA(
+    function init()
+      self.id = entity.id()
+      localAnimator.addJsonDrawable({line={{0,0},{1,1}}, width=1})
+    end
+    function uninit()
+      assert(entity.id() == self.id and world.size()[1] > 0)
+      assert(config.getParameter("name") == "vehicle-shutdown-probe")
+      assert(animationConfig.animationParameter("missing", 73) == 73)
+      sb.logInfo("vehicle probe animation shutdown: " .. self.id)
+    end
+  )LUA"));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = TestUniverse::create(**root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        auto world = (*universe)->world_client();
+        ASSERT_TRUE(world);
+        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!world->in_world()) {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+            auto updated = (*universe)->update();
+            ASSERT_TRUE(updated) << updated.error().what();
+        }
+
+        auto vehicles = (*root)->vehicle_database();
+        ASSERT_TRUE(vehicles) << vehicles.error().what();
+        auto vehicle = (*vehicles)->create("vehicle-shutdown-probe", JsonObject{});
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        (*vehicle)->set_position({8, 8});
+        auto log = std::make_shared<ShutdownLog>();
+        (*root)->logger().add_sink(log);
+        auto removeSink = make_scope_exit([&] { (*root)->logger().remove_sink(log); });
+        std::vector<std::string> expectedHooks;
+        for (bool failBehavior : {true, false}) {
+            SCOPED_TRACE(failBehavior);
+            log->failBehavior = failBehavior;
+            auto added = world->add_entity(*vehicle);
+            ASSERT_TRUE(added) << added.error().what();
+            auto id = (*vehicle)->entity_id();
+            ASSERT_EQ(world->entity(id), *vehicle);
+            Drawables active;
+            ASSERT_TRUE((*vehicle)->render(active));
+            EXPECT_EQ(active.count, 1u);
+
+            auto removed = world->remove_entity(id, false);
+            if (failBehavior) {
+                ASSERT_FALSE(removed);
+                EXPECT_TRUE(removed.error().is<LuaHostError>()) << removed.error().what();
+            } else {
+                ASSERT_TRUE(removed) << removed.error().what();
+            }
+            EXPECT_FALSE(world->entity(id));
+            EXPECT_FALSE((*vehicle)->in_world());
+            expectedHooks.push_back("vehicle probe animation shutdown: " + std::to_string(id));
+            EXPECT_EQ(log->animationHooks, expectedHooks);
+            Drawables retired;
+            ASSERT_TRUE((*vehicle)->render(retired));
+            EXPECT_EQ(retired.count, 0u);
+        }
+    });
 
 const GameTestRegistration LOGGING_FAILURE_CATEGORY(
     "LuaComponentLifecycle", "LoggingFailureRemainsInfrastructureFailure", [](GameTest& fixture) {

@@ -10,6 +10,8 @@ The vehicle table contains bindings specific to vehicles which are available in 
 
 Returns `true` if the specified control is currently being held by an occupant of the specified lounge position and `false` otherwise.
 
+A remote seat heartbeat supplies that connection's complete held controls. A control can be held before the first script query; releasing it on one connection does not release it on another.
+
 ---
 
 #### `Vec2F` vehicle.aimPosition(`String` loungeName)

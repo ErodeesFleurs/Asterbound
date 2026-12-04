@@ -1,12 +1,14 @@
 import std;
 import star.algorithm;
 import star.byte_array;
+import star.casting;
 import star.celestial_coordinate;
 import star.client_context;
 import star.damage_types;
 import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.entity;
 import star.format;
 import star.file;
 import star.game_test;
@@ -15,6 +17,7 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.logging;
+import star.lounging_entities;
 import star.map;
 import star.net_compatibility;
 import star.net_packets;
@@ -30,6 +33,7 @@ import star.universe_client;
 import star.vector;
 import star.string;
 import star.uuid;
+import star.vehicle;
 import star.warping;
 import star.world_client;
 import star.world_storage;
@@ -565,6 +569,74 @@ const GameTestRegistration WORLD_PACKET_DATABASES(
         ASSERT_FALSE(received);
         EXPECT_TRUE(std::string_view(received.error().what()).contains("packet-test-broken.material"));
         EXPECT_EQ((*world)->get_property("packet-order"), Json(1));
+    });
+
+const GameTestRegistration VEHICLE_CONTROL_PACKETS(
+    "WorldClientTest", "VehicleSendsOrderedControlEdgesAndFullHeartbeats", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+        auto worldTemplate = WorldTemplate::create(root, Vec2U{32, 32});
+        ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
+        auto data = (*worldTemplate)->store();
+        ASSERT_TRUE(data) << data.error().what();
+        auto start = std::make_shared<WorldStartPacket>();
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->respawnInWorld = false;
+        start->templateData = std::move(*data);
+        ASSERT_TRUE((*client)->handle_incoming_packets({start}));
+        (void)(*client)->get_outgoing_packets();
+
+        auto config = Json::parse(R"({
+            "name":"packet-test","script":"/scripts/util.lua","slaveControlTimeout":1,
+            "animation":{"animatedParts":{"stateTypes":{},"parts":{}}},
+            "loungePositions":{"rider":{"part":"body","partAnchor":"rear"},
+                              "driver":{"part":"body","partAnchor":"front"}},
+            "boundBox":[-1,-1,1,1],
+            "movementSettings":{"collisionPoly":[[-1,-1],[1,-1],[1,1],[-1,1]]}
+        })");
+        ASSERT_TRUE(config) << config.error().what();
+        auto vehicle = Vehicle::create(root, *config, "/",
+                                       JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().timeStep}});
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        constexpr EntityId ID = 217;
+        (*vehicle)->set_position({12, 12});
+        ASSERT_TRUE((*vehicle)->init(**client, ID, EntityMode::Slave));
+        auto detach = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
+        std::uint64_t step{};
+        auto expectPackets = [&](JsonArray expected) {
+            auto updated = (*vehicle)->update(0.0f, ++step);
+            ASSERT_TRUE(updated) << updated.error().what();
+            JsonArray actual;
+            for (auto const& packet : (*client)->get_outgoing_packets()) {
+                auto message = as<EntityMessagePacket>(packet);
+                ASSERT_TRUE(message);
+                EXPECT_EQ(message->entityId, decltype(message->entityId)(ID));
+                actual.emplace_back(JsonArray{message->message, message->args});
+            }
+            EXPECT_EQ(actual, expected);
+        };
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Jump));
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Walk));
+        ASSERT_TRUE((*vehicle)->lounge_aim(1, {18, 9}));
+        expectPackets({JsonArray{"control_on", JsonArray{1, "Jump"}},
+                       JsonArray{"aim", JsonArray{1, 18.0f, 9.0f}}});
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Left));
+        expectPackets({JsonArray{"control_on", JsonArray{1, "Left"}},
+                       JsonArray{"control_off", JsonArray{1, "Jump"}}});
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Left));
+        expectPackets({});
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Right));
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Left));
+        ASSERT_TRUE((*vehicle)->lounge_control(1, LoungeControl::Walk));
+        expectPackets({JsonArray{"control_all", JsonArray{0, JsonArray{}}},
+                       JsonArray{"control_all", JsonArray{1, JsonArray{"Left", "Right"}}}});
     });
 
 }  // namespace

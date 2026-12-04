@@ -751,6 +751,22 @@ level-difference threshold. Empty liquid emits nothing; unknown nonempty IDs
 are errors. Compare ordered particle fields and the next RNG value, including
 for a template with zero variance.
 
+### Vehicles
+
+`InteractionEntities.VehicleEnabledSeatsAndAnchorOrder` checks seating decisions,
+including the single-seat case where no anchor lookup is required.
+`WorldClientTest.VehicleSendsOrderedControlEdgesAndFullHeartbeats` inspects
+the outgoing replica packets: presses before releases, aim after controls,
+and a complete heartbeat for every seat, including an empty one.
+
+For Release comparisons use the same vehicle config and seat order on both
+sides. Measure interaction separately from construction and the master tick
+separately from the client tick. Distinguish steady input, changed input,
+heartbeat and connection expiry; compare packet payloads and held controls
+before comparing time. Measure observed and unobserved spatial logging
+separately: disabling debug geometry does not remove the physics sampler's
+own collision-body calculation.
+
 ### Entity rendering
 
 Verify world-space particle birth on the logic tick separately from drawable,

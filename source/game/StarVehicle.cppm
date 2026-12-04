@@ -196,10 +196,14 @@ private:
     Vehicle(Root& rootContext);
     [[nodiscard]] std::expected<void, StarException> initialize_(Root& rootContext, Json baseConfig,
                                                                  String path, Json dynamicConfig);
+    [[nodiscard]] std::expected<void, StarException> parse_lounge_positions_();
+    [[nodiscard]] std::expected<void, StarException> parse_moving_collisions_();
+    [[nodiscard]] std::expected<void, StarException> parse_force_regions_();
+    [[nodiscard]] std::expected<void, StarException> parse_damage_sources_();
 
     struct MasterControlState {
         Set<ConnectionId> slavesHeld;
-        bool masterHeld;
+        bool masterHeld = false;
     };
 
     struct LoungePositionConfig {
@@ -252,8 +256,8 @@ private:
     EntityRenderLayer render_layer_(VehicleLayer vehicleLayer) const;
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_vehicle_callbacks_();
-    [[nodiscard]] std::expected<Json, StarException> config_value_(String const& name,
-                                                                   Json def = {}) const;
+    [[nodiscard]] std::expected<Json, StarException> config_value_(String const& key,
+                                                                   Json defaultValue = {}) const;
 
     String typeName_;
     Json baseConfig_;
