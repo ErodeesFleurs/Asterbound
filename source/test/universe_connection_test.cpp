@@ -1237,6 +1237,95 @@ const GameTestRegistration SUBWORLD_PACKET_REPLACEMENT(
                       "empty group clears the previous generation");
     });
 
+struct SubworldTransmission {
+    ClientSubWorldId id;
+    bool detach;
+    List<String> lookups;
+
+    bool operator==(SubworldTransmission const&) const = default;
+};
+
+// Observe the client end of a real server connection. Snapshot the data before
+// forwarding: the server takes ownership of each group's child packets.
+class SubworldPacketObserver final : public PacketSocket {
+public:
+    SubworldPacketObserver(std::unique_ptr<LocalPacketSocket> socket,
+                           List<SubworldTransmission>& transmissions)
+        : socket_(std::move(socket)),
+          transmissions_(transmissions) {}
+
+    bool is_open() const override {
+        return socket_->is_open();
+    }
+    void close() override {
+        socket_->close();
+    }
+    std::expected<void, StarException>
+    send_packets(List<std::shared_ptr<Packet>> packets) override {
+        List<SubworldTransmission> sent;
+        for (auto const& packet : packets) {
+            if (auto group = as_ref<ClientSubWorldPackets>(*packet)) {
+                auto& transmission =
+                    sent.emplace_back(group->get().subWorldId, false, List<String>{});
+                for (auto const& child : group->get().packets)
+                    if (auto lookup = as_ref<FindUniqueEntityPacket>(*child))
+                        transmission.lookups.push_back(lookup->get().uniqueEntityId);
+            } else if (auto request = as_ref<ClientSubWorldRequest>(*packet);
+                       request && std::holds_alternative<std::monostate>(request->get().worldId)) {
+                sent.emplace_back(request->get().subWorldId, true, List<String>{});
+            }
+        }
+        if (auto forwarded = socket_->send_packets(std::move(packets)); !forwarded)
+            return std::unexpected(std::move(forwarded.error()));
+        transmissions_.append_range(std::move(sent));
+        return {};
+    }
+    std::expected<List<std::shared_ptr<Packet>>, StarException> receive_packets() override {
+        return socket_->receive_packets();
+    }
+    bool sent_packets_pending() const override {
+        return socket_->sent_packets_pending();
+    }
+    std::expected<bool, StarException> write_data() override {
+        return socket_->write_data();
+    }
+    std::expected<bool, StarException> read_data() override {
+        return socket_->read_data();
+    }
+    std::expected<void, StarException>
+    wait_for_data(bool writable, std::chrono::steady_clock::time_point deadline) override {
+        return socket_->wait_for_data(writable, deadline);
+    }
+    void set_net_rules(NetCompatibilityRules rules) override {
+        socket_->set_net_rules(rules);
+    }
+    NetCompatibilityRules net_rules() const override {
+        return socket_->net_rules();
+    }
+private:
+    std::unique_ptr<LocalPacketSocket> socket_;
+    List<SubworldTransmission>& transmissions_;
+};
+
+class SubworldUpdateFailureSink final : public LogSink {
+public:
+    SubworldUpdateFailureSink() {
+        set_level(LogLevel::Info);
+    }
+    std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+        if (level == LogLevel::Info && message == "subworld fixture update") {
+            ++failures;
+            return std::unexpected(StarException("Subworld fixture log sink failure"));
+        }
+        if (level == LogLevel::Error && message.starts_with("WorldClientThread error:"))
+            ++reports;
+        return {};
+    }
+
+    std::atomic<unsigned> failures{};
+    std::atomic<unsigned> reports{};
+};
+
 const GameTestRegistration SUBWORLD_RETIREMENT(
     "UniverseConnections", "SubworldRetirementFencesMailboxAndIdReuse", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1247,10 +1336,14 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         ASSERT_TRUE(File::write_file(String(R"([
     {"op":"add","path":"/universeScriptContexts","value":{"subWorldFence":["/subworld_universe.lua"]}},
     {"op":"add","path":"/subWorldScriptContexts","value":{"subWorldFence":["/subworld_mailbox.lua"]}}
-  ])"), File::relative_to(overlay, "client.config.patch")));
+  ])"),
+                                     File::relative_to(overlay, "client.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"(
     function init()
       message.setHandler("subworldDeferredReply", subWorldFence.deferReply)
+      message.setHandler("subworldMainSessionEcho", function(_, _, payload)
+        return payload
+      end)
     end
     function onClientSubWorldRejectPacket()
       subWorldFence.interceptRejection()
@@ -1261,9 +1354,15 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
     function uninit()
       subWorldFence.testShutdownAdmission()
     end
-  )"), File::relative_to(overlay, "subworld_universe.lua")));
+  )"),
+                                     File::relative_to(overlay, "subworld_universe.lua")));
         ASSERT_TRUE(File::write_file(String(R"(
+    local steps = 0
     function init()
+      script.setUpdateDelta(1)
+      message.setHandler("subworldSteps", function()
+        return steps
+      end)
       local generation = root.getConfiguration("subWorldTestGeneration") + 1
       root.setConfiguration("subWorldTestGeneration", generation)
       message.setHandler("subworldObserve", function(_, _, tag)
@@ -1274,8 +1373,25 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         root.setConfiguration("subWorldTestDeferredDispatched", true)
         return pending
       end)
+      message.setHandler("subworldQueueLookup", function(_, _, uniqueId)
+        world.findUniqueEntity(uniqueId)
+        return true
+      end)
+      message.setHandler("subworldNaturalRetire", function()
+        world.findUniqueEntity("subworldFenceFirst")
+        world.findUniqueEntity("subworldFenceLast")
+        world.unload()
+        return true
+      end)
     end
-  )"), File::relative_to(overlay, "subworld_mailbox.lua")));
+    function update()
+      steps = steps + 1
+      if root.getConfiguration("subWorldTestFault") then
+        sb.logInfo("subworld fixture update")
+      end
+    end
+  )"),
+                                     File::relative_to(overlay, "subworld_mailbox.lua")));
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
@@ -1290,6 +1406,7 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         ASSERT_TRUE((*config)->set("disallowClientSubWorlds", true));
         ASSERT_TRUE((*config)->set("subWorldTestGeneration", 0));
         ASSERT_TRUE((*config)->set("subWorldTestDeferredDispatched", false));
+        ASSERT_TRUE((*config)->set("subWorldTestFault", false));
 
         bool cancelAtRejection = true;
         bool staleRejectionSeen = false;
@@ -1297,10 +1414,46 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         WorldId ship;
         List<ClientSubWorldId> reportedRejections;
         auto deferredReply = RpcPromise<Json>::make_pair();
+        List<SubworldTransmission> transmissions;
         auto universe = TestUniverse::create(**root, Vec2U(100, 100));
         ASSERT_TRUE(universe) << universe.error().what();
         auto& client = *(*universe)->client();
-        ASSERT_TRUE(client.client_context()->net_compatibility_rules().supports_sub_world_retirement());
+        auto& server = *(*universe)->server();
+        auto waitUntil = [&](auto&& condition, bool updateClient = true) {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!condition()) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    return false;
+                if (updateClient) {
+                    auto updated = (*universe)->update();
+                    if (!updated) {
+                        ADD_FAILURE() << updated.error().what();
+                        return false;
+                    }
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+            return true;
+        };
+
+        // Reconnect the fixture's real client through the observing socket;
+        // the server side remains an ordinary unmodified local connection.
+        auto player = client.main_player();
+        ASSERT_TRUE(client.disconnect());
+        ASSERT_TRUE(waitUntil([&] { return server.number_of_clients() == 0; }, false));
+        ASSERT_TRUE(client.set_main_player(std::move(player)));
+        auto pair = LocalPacketSocket::open_pair();
+        ASSERT_TRUE(server.add_client(UniverseConnection(std::move(pair.first))));
+        auto connected =
+            client.connect(UniverseConnection(
+                               std::make_unique<SubworldPacketObserver>(std::move(pair.second),
+                                                                        transmissions)),
+                           true, "", "", false);
+        ASSERT_TRUE(connected) << connected.error().what();
+        ASSERT_FALSE(*connected) << (*connected)->utf8();
+        ASSERT_TRUE(
+            client.client_context()->net_compatibility_rules().supports_sub_world_retirement());
         auto uuid = client.main_player()->uuid();
         ASSERT_TRUE(uuid);
         ship = ClientShipWorldId(*uuid);
@@ -1308,30 +1461,34 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         ASSERT_TRUE(id) << id.error().what();
         LuaCallbacks callbacks;
         ASSERT_TRUE(callbacks.register_callback("interceptRejection",
-            [&]() -> std::expected<void, StarException> {
-                if (!std::exchange(cancelAtRejection, false))
-                    return {};
-                staleRejectionSeen = true;
-                return client.destroy_sub_world_on_world(ship);
-            }));
+                                                [&]() -> std::expected<void, StarException> {
+                                                    if (!std::exchange(cancelAtRejection, false))
+                                                        return {};
+                                                    staleRejectionSeen = true;
+                                                    return client.destroy_sub_world_on_world(ship);
+                                                }));
         ASSERT_TRUE(callbacks.register_callback("recordRejection", [&](ClientSubWorldId rejected) {
             reportedRejections.push_back(rejected);
         }));
-        ASSERT_TRUE(callbacks.register_callback("deferReply", [&] {
-            return deferredReply.first;
-        }));
-        ASSERT_TRUE(callbacks.register_callback("testShutdownAdmission",
-            [&]() -> std::expected<void, StarException> {
-                auto message = client.send_sub_world_on_world_message(ship, "subworldObserve");
-                if (!message)
-                    return std::unexpected(std::move(message.error()));
-                auto failed = message->failed();
-                if (!failed)
-                    return std::unexpected(std::move(failed.error()));
-                rejectedDuringShutdown = *failed && !client.create_sub_world() &&
-                                         !client.sub_world_exists_on_world(ship);
-                return {};
-            }));
+        ASSERT_TRUE(callbacks.register_callback("deferReply", [&] { return deferredReply.first; }));
+        ASSERT_TRUE(
+            callbacks
+                .register_callback("testShutdownAdmission",
+                                   [&]() -> std::expected<void, StarException> {
+                                       auto message =
+                                           client
+                                               .send_sub_world_on_world_message(ship,
+                                                                                "subworldObserve");
+                                       if (!message)
+                                           return std::unexpected(std::move(message.error()));
+                                       auto failed = message->failed();
+                                       if (!failed)
+                                           return std::unexpected(std::move(failed.error()));
+                                       rejectedDuringShutdown =
+                                           *failed && !client.create_sub_world() &&
+                                           !client.sub_world_exists_on_world(ship);
+                                       return {};
+                                   }));
         ASSERT_TRUE(client.set_lua_callbacks("subWorldFence", callbacks));
         ASSERT_TRUE(client.start_lua_scripts());
         auto script = client.script_context("subWorldFence");
@@ -1339,24 +1496,20 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         auto hook = script->context()->get<LuaFunction>("onClientSubWorldRejectPacket");
         ASSERT_TRUE(hook) << hook.error().what();
 
-        auto waitUntil = [&](auto&& condition) {
-            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while (!condition()) {
-                if (std::chrono::steady_clock::now() >= deadline)
-                    return false;
-                auto updated = (*universe)->update();
-                if (!updated) {
-                    ADD_FAILURE() << updated.error().what();
-                    return false;
-                }
-            }
-            return true;
-        };
+        ASSERT_TRUE(
+            waitUntil([&] { return client.is_connected() && client.world_client()->in_world(); }));
+        std::weak_ptr<WorldClient> const mainWorld = client.world_client();
+        auto const connectionId = client.client_context()->connection_id();
         auto isFinished = [](RpcPromise<Json> const& promise) {
             auto status = promise.finished();
             EXPECT_TRUE(status);
             return status && *status;
         };
+        auto awaitDeferredDispatch = [&] {
+            return waitUntil(
+                [&] { return (*config)->get("subWorldTestDeferredDispatched") == Json(true); });
+        };
+        auto const detached = List<SubworldTransmission>{{*id, true, {}}};
 
         ASSERT_TRUE(client.set_sub_world_world(*id, ship));
         auto old = client.send_sub_world_on_world_message(ship, "subworldObserve", {"discard"});
@@ -1389,23 +1542,146 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         ASSERT_TRUE(waitUntil([&] { return isFinished(*first); }));
         EXPECT_EQ(first->result(), Json(JsonArray{1, "first"}));
 
+        auto readWorkerSteps = [&]() -> std::expected<std::uint64_t, StarException> {
+            auto sample = client.send_sub_world_on_world_message(ship, "subworldSteps");
+            if (!sample)
+                return std::unexpected(std::move(sample.error()));
+            if (!waitUntil([&] { return isFinished(*sample); }, false))
+                return std::unexpected(
+                    StarException("Subworld did not answer a step-count request"));
+            auto result = sample->result();
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            if (!*result)
+                return std::unexpected(StarException("Subworld step-count request had no reply"));
+            return (**result).to_uint();
+        };
+        // This local server and client share a Root. Change its live scale
+        // without pumping the owner; the worker must still answer at scale zero.
+        ASSERT_TRUE(server.set_timescale(0.0f));
+        ASSERT_TRUE(readWorkerSteps());  // Allow a step already in progress.
+        auto pausedSteps = readWorkerSteps();
+        ASSERT_TRUE(pausedSteps) << pausedSteps.error().what();
+        auto stillPaused = readWorkerSteps();
+        ASSERT_TRUE(stillPaused) << stillPaused.error().what();
+        EXPECT_EQ(*stillPaused, *pausedSteps);
+        ASSERT_TRUE(server.set_timescale(1.0f));
+        ASSERT_TRUE(readWorkerSteps());  // Allow the last zero-scale step.
+        auto resumedSteps = readWorkerSteps();
+        ASSERT_TRUE(resumedSteps) << resumedSteps.error().what();
+        EXPECT_GT(*resumedSteps, *stillPaused);
+
         auto deferred = client.send_sub_world_on_world_message(ship, "subworldDeferred");
         ASSERT_TRUE(deferred);
-        ASSERT_TRUE(waitUntil([&] {
-            return (*config)->get("subWorldTestDeferredDispatched") == Json(true);
-        })) << "the ready worker never dispatched the deferred message";
+        ASSERT_TRUE(awaitDeferredDispatch())
+            << "the ready worker never dispatched the deferred message";
         EXPECT_FALSE(isFinished(*deferred));
+        transmissions.clear();
+        auto discard = client.send_sub_world_on_world_message(ship, "subworldQueueLookup",
+                                                              {"subworldFenceDiscard"});
+        ASSERT_TRUE(discard);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*discard); }, false));
+        ASSERT_EQ(discard->result(), Json(true));
+        // The next mailbox dispatch runs after the previous tick has published
+        // its lookup. Leave it unread by the owner, then explicitly stop.
+        auto afterDiscard =
+            client.send_sub_world_on_world_message(ship, "subworldObserve", {"after discard"});
+        ASSERT_TRUE(afterDiscard);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*afterDiscard); }, false));
+        ASSERT_EQ(afterDiscard->result(), Json(JsonArray{1, "after discard"}));
         ASSERT_TRUE(client.destroy_sub_world_on_world(ship));
         EXPECT_EQ(deferred->status(), RpcPromiseStatus::Cancelled);
         EXPECT_FALSE(client.sub_world_exists_on_world(ship));
         EXPECT_FALSE(client.set_sub_world_world(*id, ship));
 
         ASSERT_TRUE(waitUntil([&] { return bool(client.set_sub_world_world(*id, ship)); }));
+        EXPECT_EQ(transmissions, detached) << "explicit stop must not forward the old world batch";
         auto second = client.send_sub_world_on_world_message(ship, "subworldObserve", {"second"});
         ASSERT_TRUE(second);
         ASSERT_TRUE(waitUntil([&] { return isFinished(*second); }));
         EXPECT_EQ(second->result(), Json(JsonArray{2, "second"}));
 
+        ASSERT_TRUE((*config)->set("subWorldTestDeferredDispatched", false));
+        auto naturalPending = client.send_sub_world_on_world_message(ship, "subworldDeferred");
+        ASSERT_TRUE(naturalPending);
+        ASSERT_TRUE(awaitDeferredDispatch());
+        EXPECT_FALSE(isFinished(*naturalPending));
+        transmissions.clear();
+        auto natural = client.send_sub_world_on_world_message(ship, "subworldNaturalRetire");
+        ASSERT_TRUE(natural);
+        // Do not advance the owner. Cancellation of an already-dispatched
+        // deferred reply witnesses worker exit after the final batch was published.
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*naturalPending); }, false));
+        ASSERT_EQ(naturalPending->status(), RpcPromiseStatus::Cancelled);
+        ASSERT_EQ(natural->result(), Json(true));
+        ASSERT_TRUE(client.sub_world_exists_on_world(ship));
+        ASSERT_TRUE(transmissions.empty());
+        ASSERT_TRUE(waitUntil([&] { return !client.sub_world_exists_on_world(ship); }));
+        EXPECT_FALSE(client.set_sub_world_world(*id, ship)) << "detach needs the server's fence";
+        ASSERT_TRUE(waitUntil([&] { return bool(client.set_sub_world_world(*id, ship)); }));
+        ASSERT_FALSE(transmissions.empty());
+        EXPECT_EQ(transmissions.back(), detached.front());
+        List<SubworldTransmission> naturalTail;
+        for (auto const& transmission : transmissions)
+            if (transmission.detach || !transmission.lookups.empty())
+                naturalTail.push_back(transmission);
+        EXPECT_EQ(naturalTail,
+                  (List<SubworldTransmission>{{*id,
+                                               false,
+                                               {"subworldFenceFirst", "subworldFenceLast"}},
+                                              {*id, true, {}}}));
+
+        ASSERT_TRUE((*config)->set("subWorldTestDeferredDispatched", false));
+        auto faultPending = client.send_sub_world_on_world_message(ship, "subworldDeferred");
+        ASSERT_TRUE(faultPending);
+        ASSERT_TRUE(awaitDeferredDispatch());
+        EXPECT_FALSE(isFinished(*faultPending));
+        auto failureSink = std::make_shared<SubworldUpdateFailureSink>();
+        (*root)->logger().add_sink(failureSink);
+        auto removeSink = make_scope_exit([&] { (*root)->logger().remove_sink(failureSink); });
+        // Park the owner so this marked group cannot already be in the connection.
+        auto faultLookup = client.send_sub_world_on_world_message(ship, "subworldQueueLookup",
+                                                                  {"subworldFenceFault"});
+        ASSERT_TRUE(faultLookup);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*faultLookup); }, false));
+        ASSERT_EQ(faultLookup->result(), Json(true));
+        auto afterLookup =
+            client.send_sub_world_on_world_message(ship, "subworldObserve", {"queued"});
+        ASSERT_TRUE(afterLookup);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*afterLookup); }, false));
+        ASSERT_EQ(afterLookup->result(), Json(JsonArray{3, "queued"}));
+        ASSERT_TRUE((*config)->set("subWorldTestFault", true));
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*faultPending); }, false));
+        ASSERT_EQ(faultPending->status(), RpcPromiseStatus::Cancelled);
+        ASSERT_EQ(failureSink->failures.load(), 1u);
+        ASSERT_TRUE((*config)->set("subWorldTestFault", false));
+        transmissions.clear();
+        ASSERT_TRUE(waitUntil([&] { return !client.sub_world_exists_on_world(ship); }));
+        EXPECT_FALSE(client.set_sub_world_world(*id, ship));
+
+        auto echo = server.send_universe_message(connectionId, "subworldMainSessionEcho",
+                                                 {"main session survived"});
+        ASSERT_TRUE(echo);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*echo); }));
+        EXPECT_EQ(echo->result(), Json("main session survived"));
+        ASSERT_TRUE(client.is_connected());
+        EXPECT_EQ(client.client_context()->connection_id(), connectionId);
+        ASSERT_EQ(client.world_client(), mainWorld.lock());
+        EXPECT_TRUE(client.world_client()->in_world());
+
+        ASSERT_TRUE(waitUntil([&] { return bool(client.set_sub_world_world(*id, ship)); }));
+        ASSERT_FALSE(transmissions.empty());
+        EXPECT_EQ(transmissions.back(), detached.front());
+        EXPECT_EQ(std::ranges::count(transmissions, true, &SubworldTransmission::detach), 1);
+        for (auto const& transmission : transmissions)
+            EXPECT_FALSE(transmission.lookups.contains("subworldFenceFault"))
+                << "the faulted worker must discard groups not yet handed to the connection";
+        EXPECT_EQ(failureSink->reports.load(), 1u);
+        auto afterFault =
+            client.send_sub_world_on_world_message(ship, "subworldObserve", {"after fault"});
+        ASSERT_TRUE(afterFault);
+        ASSERT_TRUE(waitUntil([&] { return isFinished(*afterFault); }));
+        EXPECT_EQ(afterFault->result(), Json(JsonArray{4, "after fault"}));
         ASSERT_TRUE(client.destroy_sub_world_on_world(ship));
         auto replacement = client.get_sub_world_on_world(ship);
         ASSERT_TRUE(replacement);

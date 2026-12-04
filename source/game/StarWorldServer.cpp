@@ -1843,7 +1843,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
         return std::unexpected(std::move(result180.error()));
     if (auto delta = std::move(*result180)) {
         auto result181 =
-            worldStorage_->tick(*delta * this->root().timing().timeStep, std::cref(worldId_));
+            worldStorage_->tick(*delta * this->root().timing().time_step(), std::cref(worldId_));
         if (!result181)
             return std::unexpected(std::move(result181.error()));
     }

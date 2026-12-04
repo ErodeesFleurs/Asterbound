@@ -795,7 +795,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
             !scripted)
             return std::unexpected(std::move(scripted.error()));
 
-        auto const timeStep = root().timing().timeStep;
+        auto const timeStep = root().timing().time_step();
         auto const connectionsBefore = aliveMasterConnections_.size();
         Star::erase_if(aliveMasterConnections_,
                        [timeStep](auto& connection) { return connection.second.tick(timeStep); });
@@ -814,7 +814,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
         if (auto moved = movementController_->tick_slave(dt); !moved)
             return std::unexpected(std::move(moved.error()));
 
-        bool const heartbeat = slaveHeartbeatTimer_.wrap_tick(root().timing().timeStep);
+        bool const heartbeat = slaveHeartbeatTimer_.wrap_tick(root().timing().time_step());
         auto controlAllowed = [this](LoungeControl control) {
             return control <= LoungeControl::Special3 || receiveExtraControls_;
         };

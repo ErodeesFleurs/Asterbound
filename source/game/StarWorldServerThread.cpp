@@ -557,7 +557,7 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
         return std::unexpected(std::move(storageIntervalConfig.error()));
     double storageInterval = *storageIntervalConfig / 1000.0;
     Timer storageTimer = Timer::with_time(storageInterval);
-    double initialStep = root.timing().serverTimeStep;
+    double initialStep = root.timing().server_time_step();
     if (!valid_tick_interval(initialStep) || !valid_tick_interval(*updateMeasureWindow))
         return std::unexpected(StarException("Invalid tick interval or measurement window"));
     TickRateApproacher tickApproacher(1.0 / initialStep, *updateMeasureWindow);
@@ -574,7 +574,7 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
         auto updated = update_(fidelity);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        double currentStep = root.timing().serverTimeStep;
+        double currentStep = root.timing().server_time_step();
         if (!valid_tick_interval(currentStep))
             return std::unexpected(StarException("Invalid tick interval or measurement window"));
         tickApproacher.set_target_rate(1.0 / currentStep);
@@ -635,8 +635,8 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
         }
     }
 
-    float dt =
-        worldServer_->root().timing().serverTimeStep * worldServer_->root().timing().timeScale;
+    auto const& timing = worldServer_->root().timing();
+    float dt = timing.server_time_step() * timing.time_scale();
     if (auto set = worldServer_->set_fidelity(fidelity); !set)
         return std::unexpected(std::move(set.error()));
     if (dt > 0.0f && (!pause_ || *pause_ == false)) {

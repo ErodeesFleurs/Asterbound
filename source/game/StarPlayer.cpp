@@ -2199,7 +2199,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
             }
         }
 
-        log_.add_play_time(root().timing().timeStep);
+        log_.add_play_time(root().timing().time_step());
 
         if (ageItemsTimer_.wrap_tick(dt)) {
             auto itemDatabaseResult = root().item_database();

@@ -1995,7 +1995,7 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     for (std::size_t index = 0; index < periodicActions_.size();) {
         auto& [timer, repeat, action] = periodicActions_[index];
         if (resumed == index ||
-            !(repeat ? timer.wrap_tick(root().timing().timeStep) : timer.tick(dt))) {
+            !(repeat ? timer.wrap_tick(root().timing().time_step()) : timer.tick(dt))) {
             ++index;
             continue;
         }

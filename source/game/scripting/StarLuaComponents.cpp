@@ -646,7 +646,7 @@ LuaScriptStorage::finish_shutdown(std::expected<JsonObject, StarException> stora
 
 LuaScriptUpdate::LuaScriptUpdate(LuaBaseComponent& host)
     : host_(host),
-      lastDt_(host.root().timing().timeStep * host.root().timing().timeScale) {}
+      lastDt_(host.root().timing().client_snapshot().scaled_time_step()) {}
 
 void LuaScriptUpdate::destroy() {
     // Child threads must stop before the parent-message queue is destroyed.

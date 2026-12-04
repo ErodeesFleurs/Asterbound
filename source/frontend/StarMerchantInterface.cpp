@@ -520,7 +520,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
             dismiss();
     }
 
-    if (refreshTimer_.wrap_tick(context().root().timing().timeStep)) {
+    if (refreshTimer_.wrap_tick(context().root().timing().time_step())) {
         for (std::size_t i = 0; i < itemList_.size(); ++i) {
             auto itemConfig = itemList_.get(i);
             auto itemWidget = itemGuiList_->item_at(i);

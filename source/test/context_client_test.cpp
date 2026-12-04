@@ -630,7 +630,7 @@ const GameTestRegistration WORLD_CLIENT_STATE_UPDATE_PERIOD(
             ASSERT_TRUE((*client)->handle_incoming_packets({start}));
             (void)(*client)->get_outgoing_packets();
             for (int step = 1; step <= 6; ++step) {
-                auto updated = (*client)->update((*root)->timing().timeStep);
+                auto updated = (*client)->update((*root)->timing().time_step());
                 if (period <= 0) {
                     ASSERT_FALSE(updated);
                     EXPECT_TRUE(std::string_view(updated.error().what())
@@ -737,7 +737,7 @@ const GameTestRegistration VEHICLE_CONTROL_PACKETS(
         ASSERT_TRUE(config) << config.error().what();
         auto vehicle =
             Vehicle::create(root, *config, "/",
-                            JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().timeStep}});
+                            JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().time_step()}});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
         constexpr EntityId ID = 217;
         (*vehicle)->set_position({12, 12});

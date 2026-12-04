@@ -672,7 +672,7 @@ std::expected<String, StarException> CommandProcessor::timescale_(ConnectionId,
     auto& arguments = *parsedArguments;
 
     if (arguments.empty())
-        return Star::format("Current timescale is {:6.6f}x", root_.timing().timeScale);
+        return Star::format("Current timescale is {:6.6f}x", root_.timing().time_scale());
 
     auto parsedScale = lexical_cast<float>(arguments[0]);
     if (!parsedScale)
@@ -692,7 +692,7 @@ std::expected<String, StarException> CommandProcessor::tickrate_(ConnectionId,
     auto& arguments = *parsedArguments;
 
     if (arguments.empty())
-        return Star::format("Current tick rate is {:4.2f}Hz", 1.0f / root_.timing().serverTimeStep);
+        return Star::format("Current tick rate is {:4.2f}Hz", 1.0f / root_.timing().server_time_step());
 
     auto parsedRate = lexical_cast<float>(arguments[0]);
     if (!parsedRate)

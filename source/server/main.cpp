@@ -199,7 +199,9 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                 auto updateRate = rateSetting->to_float();
                 if (!updateRate)
                     return std::unexpected(std::move(updateRate.error()));
-                root->timing().serverTimeStep = root->timing().timeStep = 1.0f / *updateRate;
+                float const timeStep = 1.0f / *updateRate;
+                root->timing().set_time_step(timeStep);
+                root->timing().set_server_time_step(timeStep);
                 auto rateLogged =
                     root->logger().info("Configured tick rate is {:4.2f}hz", *updateRate);
                 if (!rateLogged)

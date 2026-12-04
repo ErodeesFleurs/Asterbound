@@ -432,7 +432,7 @@ operator<<(DataStream& ds, MovementParameters const& movementParameters) {
 MovementController::MovementController(Root& root) : root_(root) {
     resting_ = false;
 
-    timeStep_ = root.timing().timeStep;
+    timeStep_ = root.timing().time_step();
 
     liquidPercentage_ = 0.0f;
     liquidId_ = EMPTY_LIQUID_ID;

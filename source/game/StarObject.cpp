@@ -929,7 +929,7 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
     auto& currentWorld = currentWorldResult->get();
     if (is_master()) {
         tileDamageStatus_->recover(config_->tileDamageParameters, dt);
-        if (liquidCheckTimer_.wrap_tick(root().timing().timeStep)) {
+        if (liquidCheckTimer_.wrap_tick(root().timing().time_step())) {
             auto operation1 = check_liquid_broken_();
             if (!operation1)
                 return std::unexpected(std::move(operation1.error()));

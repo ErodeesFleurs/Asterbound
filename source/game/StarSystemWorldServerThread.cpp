@@ -316,7 +316,7 @@ std::expected<bool, StarException> SystemWorldServerThread::update_(bool readSto
     clientShipSpeeds_.clear();
     if (!pause_ || !*pause_) {
         auto updated =
-            systemWorld_->update(SYSTEM_WORLD_TIME_STEP * systemWorld_->root().timing().timeScale);
+            systemWorld_->update(SYSTEM_WORLD_TIME_STEP * systemWorld_->root().timing().time_scale());
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }

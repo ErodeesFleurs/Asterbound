@@ -3,6 +3,7 @@ import star.assets;
 import star.format;
 import star.game_test;
 import star.game_timers;
+import star.game_types;
 import star.interpolation_tracker;
 import star.json;
 import star.map;
@@ -11,6 +12,79 @@ import star.string;
 #include "gtest/gtest.h"
 
 using namespace Star;
+
+TEST(GameTimingTest, SnapshotRetainsItsValuesAndServerStepIsIndependent) {
+    GameTiming timing;
+    auto const initial = timing.client_snapshot();
+    EXPECT_FLOAT_EQ(initial.timeStep, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(initial.timeScale, 1.0f);
+    EXPECT_FLOAT_EQ(timing.server_time_step(), 1.0f / 60.0f);
+
+    timing.set_time_scale(0.0f);
+    EXPECT_FLOAT_EQ(timing.client_snapshot().scaled_time_step(), 0.0f);
+    timing.set_time_step(0.125f);
+    EXPECT_FLOAT_EQ(timing.time_step(), 0.125f);
+    EXPECT_FLOAT_EQ(timing.time_scale(), 0.0f);
+    timing.set_time_scale(1.5f);
+    EXPECT_FLOAT_EQ(timing.server_time_step(), 1.0f / 60.0f);
+
+    timing.set_server_time_step(0.25f);
+    auto const current = timing.client_snapshot();
+    EXPECT_FLOAT_EQ(current.timeStep, 0.125f);
+    EXPECT_FLOAT_EQ(current.timeScale, 1.5f);
+    EXPECT_FLOAT_EQ(current.scaled_time_step(), 0.1875f);
+    EXPECT_FLOAT_EQ(timing.server_time_step(), 0.25f);
+    EXPECT_FLOAT_EQ(initial.scaled_time_step(), 1.0f / 60.0f);
+}
+
+TEST(GameTimingTest, ConcurrentWritersPreserveBothChanges) {
+    GameTiming timing;
+    constexpr int ROUNDS = 1024;
+    std::barrier phase(3);
+    std::jthread stepWriter([&] {
+        for (int i = 1; i <= ROUNDS; ++i) {
+            phase.arrive_and_wait();
+            timing.set_time_step(static_cast<float>(i));
+            phase.arrive_and_wait();
+        }
+    });
+    std::jthread scaleWriter([&] {
+        for (int i = 1; i <= ROUNDS; ++i) {
+            phase.arrive_and_wait();
+            timing.set_time_scale(static_cast<float>(i));
+            phase.arrive_and_wait();
+        }
+    });
+    for (int i = 1; i <= ROUNDS; ++i) {
+        phase.arrive_and_wait();
+        phase.arrive_and_wait();
+        auto const snapshot = timing.client_snapshot();
+        EXPECT_EQ(snapshot.timeStep, static_cast<float>(i)) << "round " << i;
+        EXPECT_EQ(snapshot.timeScale, static_cast<float>(i)) << "round " << i;
+    }
+}
+
+TEST(GameTimingTest, SnapshotNeverMixesDifferentPublications) {
+    GameTiming timing;
+    timing.set_time_step(0.0f);
+    timing.set_time_scale(0.0f);
+    constexpr int ROUNDS = 32'768;
+    std::barrier start(2);
+    std::jthread writer([&] {
+        start.arrive_and_wait();
+        for (int i = 1; i <= ROUNDS; ++i) {
+            timing.set_time_step(static_cast<float>(i));
+            timing.set_time_scale(static_cast<float>(i));
+        }
+    });
+    start.arrive_and_wait();
+    for (int i = 0; i != ROUNDS; ++i) {
+        auto const snapshot = timing.client_snapshot();
+        ASSERT_TRUE(snapshot.timeStep == snapshot.timeScale ||
+                    snapshot.timeStep == snapshot.timeScale + 1.0f)
+            << snapshot.timeStep << ", " << snapshot.timeScale;
+    }
+}
 
 namespace {
 

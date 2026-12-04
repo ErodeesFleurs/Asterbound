@@ -455,7 +455,7 @@ std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
                 connectionServer_
                     ->send_packets(p.first,
                                    {std::make_shared<PausePacket>(*pause_,
-                                                                  root_.timing().timeScale)});
+                                                                  root_.timing().time_scale())});
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -464,13 +464,13 @@ std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
 
 std::expected<void, StarException> UniverseServer::set_timescale(float timescale) {
     std::shared_lock clientsLocker(clientsLock_);
-    root_.timing().timeScale = timescale;
+    root_.timing().set_time_scale(timescale);
     for (auto& p : clients_) {
         if (auto result =
                 connectionServer_
                     ->send_packets(p.first,
                                    {std::make_shared<PausePacket>(*pause_,
-                                                                  root_.timing().timeScale)});
+                                                                  root_.timing().time_scale())});
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -478,7 +478,7 @@ std::expected<void, StarException> UniverseServer::set_timescale(float timescale
 }
 
 void UniverseServer::set_tick_rate(float tickRate) {
-    root_.timing().serverTimeStep = 1.0f / tickRate;
+    root_.timing().set_server_time_step(1.0f / tickRate);
 }
 
 std::expected<List<WorldId>, StarException> UniverseServer::active_worlds() const {
@@ -4471,7 +4471,7 @@ UniverseServer::accept_connection_(UniverseConnection connection,
                                     std::make_shared<UniverseTimeUpdatePacket>(
                                         universeClock_->time()),
                                     std::make_shared<PausePacket>(*pause_,
-                                                                  root_.timing().timeScale)});
+                                                                  root_.timing().time_scale())});
             !sent)
             return std::unexpected(std::move(sent.error()));
         if (auto added = clients_.try_emplace(clientId, client); !added)

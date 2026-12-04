@@ -560,7 +560,8 @@ TestUniverse::wait_for_world_ready(std::int64_t timeoutMilliseconds) {
                     return std::unexpected(std::move(active.error()));
                 schedulesReady = *active && step > ready.firstServerStep;
                 expiryTime = world.expiry_time();
-                float dt = world.root().timing().serverTimeStep * world.root().timing().timeScale;
+                auto const& timing = world.root().timing();
+                float dt = timing.server_time_step() * timing.time_scale();
 
                 auto settled = [&](Observation& observation, double period) {
                     observation.present = true;

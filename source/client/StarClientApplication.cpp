@@ -530,7 +530,7 @@ ClientApplication::application_init(std::shared_ptr<ApplicationController> appCo
     } else {
         appController->set_normal_window(*windowedSize);
     }
-    float updateRate = 1.0f / root_->timing().timeStep;
+    float updateRate = 1.0f / root_->timing().time_step();
     auto configuredRate = settings.get("updateRate", {});
     if (!configuredRate)
         return std::unexpected(std::move(configuredRate.error()));
@@ -541,7 +541,7 @@ ClientApplication::application_init(std::shared_ptr<ApplicationController> appCo
         if (!is_finite(*rate) || *rate <= 0.0f)
             return std::unexpected(StarException("updateRate must be finite and positive"));
         updateRate = *rate;
-        root_->timing().timeStep = 1.0f / updateRate;
+        root_->timing().set_time_step(1.0f / updateRate);
     }
     auto serverRate = settings.get("serverUpdateRate", {});
     if (!serverRate)
@@ -552,7 +552,7 @@ ClientApplication::application_init(std::shared_ptr<ApplicationController> appCo
             return std::unexpected(std::move(rate.error()));
         if (!is_finite(*rate) || *rate <= 0.0f)
             return std::unexpected(StarException("serverUpdateRate must be finite and positive"));
-        root_->timing().serverTimeStep = 1.0f / *rate;
+        root_->timing().set_server_time_step(1.0f / *rate);
     }
     appController->set_target_update_rate(updateRate);
     // Must precede anything that can load assets.
@@ -849,7 +849,7 @@ std::expected<void, StarException> ClientApplication::update() {
         return std::unexpected(std::move(configuration.error()));
     if (auto applied = apply_render_settings_((*configuration)->current_configuration()); !applied)
         return std::unexpected(std::move(applied.error()));
-    float dt = root_->timing().timeStep * root_->timing().timeScale;
+    float dt = root_->timing().client_snapshot().scaled_time_step();
     auto& app = app_controller();
     if (state_ >= MainAppState::Title) {
         if (auto service = app->p2p_networking_service()) {
@@ -1071,7 +1071,7 @@ std::expected<void, StarException> ClientApplication::render() {
 
     } else if (state_ == MainAppState::Title) {
         auto title = titleScreen_->render(
-            root_->timing().timeScale == 0.0f ? 1.0f : app_controller()->render_interpolation());
+            root_->timing().time_scale() == 0.0f ? 1.0f : app_controller()->render_interpolation());
         if (!title)
             return std::unexpected(std::move(title.error()));
         auto cinematic = cinematicOverlay_->render();
@@ -1081,7 +1081,7 @@ std::expected<void, StarException> ClientApplication::render() {
     } else if (state_ > MainAppState::Title) {
         std::shared_ptr<WorldClient> worldClient = universeClient_->world_client();
         PresentationContext const presentation(universeClient_->paused() ||
-                                                       root_->timing().timeScale == 0.0f
+                                                       root_->timing().time_scale() == 0.0f
                                                    ? 1.0f
                                                    : app_controller()->render_interpolation(),
                                                app_controller()->render_epoch());
@@ -2240,7 +2240,7 @@ std::expected<void, StarException> ClientApplication::update_title_(float dt) {
         return std::unexpected(std::move(updated.error()));
     if (auto mixed = mainMixer_->update(dt); !mixed)
         return std::unexpected(std::move(mixed.error()));
-    mainMixer_->set_speed(root_->timing().timeScale);
+    mainMixer_->set_speed(root_->timing().time_scale());
 
     auto& app = app_controller();
     auto active = titleScreen_->text_input_active();
@@ -2737,7 +2737,7 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
             mainMixer_->update(dt, cinematicOverlay_->mute_sfx(), cinematicOverlay_->mute_music());
         !mixed)
         return std::unexpected(std::move(mixed.error()));
-    mainMixer_->set_speed(root_->timing().timeScale);
+    mainMixer_->set_speed(root_->timing().time_scale());
 
     auto active = mainInterface_->text_input_active();
     if (!active)

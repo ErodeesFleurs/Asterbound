@@ -217,7 +217,7 @@ const GameTestRegistration VEHICLE_CONTROL(
                        "b":{"part":"body","partAnchor":"seat"}}
   })");
         ASSERT_TRUE(config) << config.error().what();
-        float timeStep = root.timing().timeStep;
+        float timeStep = root.timing().time_step();
         auto vehicle = Vehicle::create(root, *config, "/",
                                        JsonObject{{"slaveControlTimeout", 2.5f * timeStep}});
         ASSERT_TRUE(vehicle) << vehicle.error().what();

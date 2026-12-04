@@ -910,7 +910,7 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
             }
         }
     }
-    if (environmentStatusEffectUpdateTimer_.wrap_tick(root_.timing().timeStep)) {
+    if (environmentStatusEffectUpdateTimer_.wrap_tick(root_.timing().time_step())) {
         auto world = parentEntity_->get().world();
         if (!world)
             return std::unexpected(std::move(world.error()));

@@ -316,6 +316,21 @@ An incomplete state update keeps the last successfully received window, player
 and presence list together. Switching worlds clears those entity IDs but
 retains the camera window and negotiated protocol for the next full state.
 
+### Headless client subworlds
+
+A subworld uses one timing snapshot for its simulation step and tick cadence.
+Pause or zero time scale stops simulation, not packet and message handling.
+Stopping wakes the worker without advancing a tick. On natural retirement the
+owner sends the last completed packet groups before requesting detach; a peer
+stop or a disconnected session does not flush stale groups. ID reuse still
+waits for the negotiated retirement fence.
+
+A faulted worker discards groups it has not handed to the connection; it
+cannot retract packets already handed off. The owner reports the original
+error with the subworld ID after join. If the world was safely closed, that
+failure does not disconnect the main client. A teardown failure remains an
+error for the owner.
+
 ### Buffer and snapshot ownership
 
 Entity creation encoders transfer completed buffers instead of copying them. Read-only RPC and monster/NPC variant decoders borrow their input only during decoding; decoded fields remain owned. Network formats and compatibility versions are unchanged. Frame data owns reusable entity collections and particle snapshots; painters borrow them only during submission. Typed spatial queries collect a single owned result list without changing traversal order, wrapping, deduplication or insertion-safe candidate snapshots.

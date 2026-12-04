@@ -102,10 +102,60 @@ inline constexpr auto RARITY_NAMES =
 // distance (one tile).
 inline constexpr unsigned TILE_PIXELS = 8;
 
-struct GameTiming {
-    float timeScale = 1.0f;
-    float timeStep = 1.0f / 60.0f;
-    float serverTimeStep = 1.0f / 60.0f;
+class GameTiming {
+public:
+    struct ClientSnapshot {
+        float timeStep;
+        float timeScale;
+
+        [[nodiscard]] float scaled_time_step() const { return timeStep * timeScale; }
+    };
+
+    [[nodiscard]] ClientSnapshot client_snapshot() const {
+        auto const bits = clientTiming_.load(std::memory_order_relaxed);
+        return {std::bit_cast<float>(static_cast<std::uint32_t>(bits)),
+                std::bit_cast<float>(static_cast<std::uint32_t>(bits >> 32))};
+    }
+
+    [[nodiscard]] float time_step() const { return client_snapshot().timeStep; }
+    [[nodiscard]] float time_scale() const { return client_snapshot().timeScale; }
+
+    void set_time_step(float timeStep) {
+        update_client_timing_(SCALE_MASK, std::bit_cast<std::uint32_t>(timeStep));
+    }
+
+    void set_time_scale(float timeScale) {
+        auto const bits = std::uint64_t{std::bit_cast<std::uint32_t>(timeScale)} << 32;
+        update_client_timing_(STEP_MASK, bits);
+    }
+
+    [[nodiscard]] float server_time_step() const {
+        return serverTimeStep_.load(std::memory_order_relaxed);
+    }
+
+    void set_server_time_step(float timeStep) {
+        serverTimeStep_.store(timeStep, std::memory_order_relaxed);
+    }
+
+private:
+    static constexpr float DEFAULT_TIME_STEP = 1.0f / 60.0f;
+    static constexpr std::uint64_t STEP_MASK = 0xffff'ffff;
+    static constexpr std::uint64_t SCALE_MASK = STEP_MASK << 32;
+
+    void update_client_timing_(std::uint64_t keepMask, std::uint64_t bits) {
+        auto previous = clientTiming_.load(std::memory_order_relaxed);
+        while (!clientTiming_.compare_exchange_weak(previous, (previous & keepMask) | bits,
+                                                    std::memory_order_relaxed,
+                                                    std::memory_order_relaxed)) {
+        }
+    }
+
+    // Low word: time step. High word: time scale. The atomic publishes just these values,
+    // not any other state, so a snapshot needs only one relaxed load.
+    std::atomic<std::uint64_t> clientTiming_{
+        (std::uint64_t{std::bit_cast<std::uint32_t>(1.0f)} << 32) |
+        std::bit_cast<std::uint32_t>(DEFAULT_TIME_STEP)};
+    std::atomic<float> serverTimeStep_{DEFAULT_TIME_STEP};
 };
 inline constexpr float SYSTEM_WORLD_TIME_STEP = 1.0f / 20.0f;
 

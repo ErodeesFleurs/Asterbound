@@ -282,8 +282,8 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     !written)
                     return std::unexpected(std::move(written.error()));
             }
-            auto updated =
-                worldServer.update(root->timing().serverTimeStep * root->timing().timeScale);
+            auto const& timing = root->timing();
+            auto updated = worldServer.update(timing.server_time_step() * timing.time_scale());
             if (!updated)
                 return std::unexpected(std::move(updated.error()));
         }

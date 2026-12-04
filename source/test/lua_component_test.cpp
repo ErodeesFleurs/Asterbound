@@ -933,11 +933,11 @@ const GameTestRegistration NPC_UPDATE_RECOVERY(
         ASSERT_TRUE(setup->npc->eval_script(
             "function update(dt) error('npc update recovery fault', 0) end"));
         auto updated = expect_logged_failure(
-            [&] { return setup->world->update(fixture.root().timing().serverTimeStep); },
+            [&] { return setup->world->update(fixture.root().timing().server_time_step()); },
             "npc update recovery fault");
         ASSERT_TRUE(updated) << updated.error().what();
         EXPECT_FALSE(setup->world->entity(id));
-        ASSERT_TRUE(setup->world->update(fixture.root().timing().serverTimeStep));
+        ASSERT_TRUE(setup->world->update(fixture.root().timing().server_time_step()));
     });
 
 const GameTestRegistration NPC_MESSAGE_RECOVERY(

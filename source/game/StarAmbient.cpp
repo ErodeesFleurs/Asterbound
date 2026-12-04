@@ -190,7 +190,7 @@ AmbientManager::update_tracks(std::span<String const> tracks, int loops,
     }
     if (volumeChanged_) {
         if (delay_ > 0)
-            delay_ -= root_.timing().timeStep;
+            delay_ -= root_.timing().time_step();
         else {
             volumeChanged_ = false;
             if (currentTrack_)

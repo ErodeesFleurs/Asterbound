@@ -487,8 +487,9 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
             mainPlayer_->set_statistics(statistics_);
             mainPlayer_->set_universe_client(std::ref(*this));
             // The main world's worker callbacks capture this session's database by value.
-            auto celestial = CelestialSlaveDatabase::create(
-                assets, root_.random(), std::move(success->celestialInformation));
+            auto celestial =
+                CelestialSlaveDatabase::create(assets, root_.random(),
+                                               std::move(success->celestialInformation));
             if (!celestial)
                 return std::unexpected(std::move(celestial.error()));
             celestialDatabase_ = std::move(*celestial);
@@ -592,7 +593,7 @@ std::expected<void, StarException> UniverseClient::disconnect() {
         }
         return {};
     }();
-    root_.timing().timeScale = 1.0f;
+    root_.timing().set_time_scale(1.0f);
     auto cleared = reset_();
     if (mainPlayer_)
         mainPlayer_->set_universe_client(std::nullopt);
@@ -717,7 +718,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
         }
     }
     if (warpCinemaCancelTimer_) {
-        warpCinemaCancelTimer_->tick(root_.timing().timeStep);
+        warpCinemaCancelTimer_->tick(root_.timing().time_step());
         if (warpCinemaCancelTimer_->ready() && !warping_) {
             warpCinemaCancelTimer_.reset();
             auto operation46 = mainPlayer_->set_pending_cinematic(Json());
@@ -780,12 +781,13 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
     for (auto const& [id, slot] : subWorldSlots_) {
         if (slot.phase != SubWorldPhase::Started)
             continue;
-        if (slot.thread->should_retire()) {
-            retiringSubWorlds.push_back(id);
-        } else if (auto packets = slot.thread->pull_outgoing_packets(); !packets.empty()) {
-            if (auto sent = connection_->push(std::move(packets)); !sent)
+        auto output = slot.thread->pull_output();
+        if (!output.packets.empty()) {
+            if (auto sent = connection_->push(std::move(output.packets)); !sent)
                 return std::unexpected(std::move(sent.error()));
         }
+        if (output.finished)
+            retiringSubWorlds.push_back(id);
     }
     for (auto id : retiringSubWorlds)
         if (auto retired = retire_sub_world_(id); !retired)
@@ -2108,10 +2110,9 @@ std::expected<void, StarException> UniverseClient::set_sub_world_world(ClientSub
         !logged)
         return std::unexpected(std::move(logged.error()));
 
-    auto thread = WorldClientThread::create(root_, subWorldId, *this);
+    auto thread = WorldClientThread::create(root_, subWorldId, *this, pause_);
     if (!thread)
         return std::unexpected(std::move(thread.error()));
-    (*thread)->set_pause(pause_);
     if (auto added = subWorlds_.add(subWorldId, worldId); !added)
         return std::unexpected(std::move(added.error()));
     if (auto sent = connection_->push_single(
@@ -2229,8 +2230,7 @@ std::expected<void, StarException> UniverseClient::retire_sub_world_(ClientSubWo
     return sent;
 }
 
-std::expected<void, StarException>
-UniverseClient::handle_sub_world_reject_(ClientSubWorldId id) {
+std::expected<void, StarException> UniverseClient::handle_sub_world_reject_(ClientSubWorldId id) {
     if (retiringSession_)
         return {};
     auto slot = subWorldSlots_.find_ref(id);
@@ -2292,7 +2292,8 @@ UniverseClient::route_sub_world_packets_(ClientSubWorldId id,
     if (slot.phase == SubWorldPhase::LegacyAwaitingStart) {
         // Old peers cannot fence cancellation of a pending add. Never send a
         // detach until its terminal reject or its WorldStart has been received.
-        auto sent = connection_->push_single(std::make_shared<ClientSubWorldRequest>(id, WorldId{}));
+        auto sent =
+            connection_->push_single(std::make_shared<ClientSubWorldRequest>(id, WorldId{}));
         if (sent)
             slot.phase = SubWorldPhase::LegacyAwaitingStop;
         return sent;
@@ -2464,7 +2465,7 @@ UniverseClient::handle_packets_(List<std::shared_ptr<Packet>> const& packets) {
                 celestialDatabase_->invalidate_cache_for(planet->coordinate);
             } else if (auto pause = as<PausePacket>(packet)) {
                 set_pause_(pause->pause);
-                root_.timing().timeScale = std::clamp(pause->timescale, 0.0f, 1024.f);
+                root_.timing().set_time_scale(std::clamp(pause->timescale, 0.0f, 1024.f));
             } else if (auto info = as<ServerInfoPacket>(packet)) {
                 serverInfo_ = ServerInfo{info->players, info->maxPlayers};
             } else if (auto request = as<ClientCustomWorldRequest>(packet)) {
@@ -2575,8 +2576,9 @@ UniverseClient::handle_packets_(List<std::shared_ptr<Packet>> const& packets) {
             } else if (auto rejected = as<ClientSubWorldReject>(packet)) {
                 if (auto handled = handle_sub_world_reject_(rejected->subWorldId); !handled)
                     return std::unexpected(std::move(handled.error()));
-            } else if (auto subworld = as<ClientSubWorldPackets>(packet)) {
-                if (auto routed = route_sub_world_packets_(subworld->subWorldId, subworld->packets);
+            } else if (auto subworld = as_ref<ClientSubWorldPackets>(*packet)) {
+                auto const& group = subworld->get();
+                if (auto routed = route_sub_world_packets_(group.subWorldId, group.packets);
                     !routed)
                     return std::unexpected(std::move(routed.error()));
             } else if (auto log = as<LogMapUpdate>(packet)) {
