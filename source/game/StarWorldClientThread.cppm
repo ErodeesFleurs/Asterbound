@@ -115,9 +115,6 @@ public:
         RpcPromiseKeeper<Json> promise;
     };
 
-    using WorldClientAction =
-        std::function<std::expected<void, StarException>(WorldClientThread&, WorldClient&)>;
-
     [[nodiscard]]
     static std::expected<std::shared_ptr<WorldClientThread>, StarException>
     create(Root& root, ClientSubWorldId subWorldId, UniverseClient& universe);
@@ -138,14 +135,6 @@ public:
     void push_incoming_packets(std::span<std::shared_ptr<Packet> const> packets);
     List<std::shared_ptr<Packet>> pull_outgoing_packets();
 
-    // Executes an action under the world lock; returns its failure to the caller.
-    [[nodiscard]]
-    std::expected<void, StarException> execute_action(WorldClientAction action);
-
-    // If a callback is set here, then this is called after every world update,
-    // also in a thread safe context.
-    void set_update_action(WorldClientAction updateAction);
-
     [[nodiscard]]
     std::expected<void, StarException> pass_message(Message&& message);
 protected:
@@ -160,11 +149,8 @@ private:
     [[nodiscard]]
     std::expected<void, StarException> run_loop_(std::stop_token stopToken);
 
-    mutable std::recursive_mutex mutex_;
-
     std::shared_ptr<WorldClient> worldClient_;
     ClientSubWorldId subWorldId_;
-    WorldClientAction updateAction_;
 
     mutable std::recursive_mutex queueMutex_;
     List<std::shared_ptr<Packet>> incomingPacketQueue_;

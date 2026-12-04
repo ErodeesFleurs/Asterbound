@@ -1,24 +1,42 @@
 #include "gtest/gtest.h"
 
 import std;
+import star.algorithm;
 import star.assets;
 import star.cellular_light_array;
 import star.cellular_lighting;
+import star.client_context;
+import star.configuration;
+import star.entity_rendering_types;
+import star.file;
 import star.format;
 import star.game_test;
+import star.game_types;
 import star.image;
+import star.input;
+import star.input_lua_bindings;
 import star.json;
 import star.liquid_types;
 import star.liquids_database;
 import star.material_database;
 import star.material_types;
+import star.net_packets;
+import star.player;
+import star.player_factory;
+import star.random;
 import star.rect;
 import star.root;
+import star.sky;
+import star.sky_parameters;
 import star.string;
 import star.tile_sector_array;
+import star.universe_client;
+import star.uuid;
 import star.vector;
 import star.worker_pool;
 import star.world_client;
+import star.world_render_data;
+import star.world_template;
 import star.world_tiles;
 
 using namespace Star;
@@ -945,3 +963,185 @@ TEST(CellularLightArray, ExactCenterAlwaysAddsAndBeamThresholdDependsOnTraits) {
     check_point_center_and_beam<ScalarLightTraits>();
     check_point_center_and_beam<ColoredLightTraits>();
 }
+
+const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
+    "ClientLightingWorld", "OneShotAndLatestPublishWithOwnedInputsAndRetireOnWorldStop",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto input = Input::create(root);
+        ASSERT_TRUE(input) << input.error().what();
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto callbacks = lua_bindings::make_input_callbacks(**input);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE((*universe)->set_lua_callbacks("input", *callbacks));
+        auto factory = root.player_factory();
+        ASSERT_TRUE(factory) << factory.error().what();
+        auto player = (*factory)->create();
+        ASSERT_TRUE(player) << player.error().what();
+        ASSERT_TRUE((*player)->finalize_creation());
+        auto uuid = (*player)->uuid();
+        ASSERT_TRUE(uuid) << uuid.error().what();
+        auto context =
+            ClientContext::create(root.logger(), Uuid::nil(), *uuid, MIN_CLIENT_CONNECTION_ID, {});
+        ASSERT_TRUE(context) << context.error().what();
+        (*player)->set_client_context(*context);
+        auto client = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto& world = **client;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+
+        auto startWorld = [&](Vec2U size) -> std::expected<void, StarException> {
+            auto worldTemplate = WorldTemplate::create(root, size);
+            if (!worldTemplate)
+                return std::unexpected(std::move(worldTemplate.error()));
+            auto templateData = (*worldTemplate)->store();
+            if (!templateData)
+                return std::unexpected(std::move(templateData.error()));
+            auto sky = Sky::create(root, (*worldTemplate)->sky_parameters(), false);
+            if (!sky)
+                return std::unexpected(std::move(sky.error()));
+            auto skyUpdate = (*sky)->write_update();
+            if (!skyUpdate)
+                return std::unexpected(std::move(skyUpdate.error()));
+            auto start = std::make_shared<WorldStartPacket>();
+            start->clientId = MIN_CLIENT_CONNECTION_ID;
+            start->templateData = std::move(*templateData);
+            start->skyData = std::move(skyUpdate->first);
+            start->playerStart = start->playerRespawn = {64, 64};
+            start->respawnInWorld = true;
+            start->worldProperties = JsonObject{};
+            auto received = world.handle_incoming_packets({start});
+            if (!received)
+                return std::unexpected(std::move(received.error()));
+            return {};
+        };
+        auto started = startWorld({512, 384});
+        ASSERT_TRUE(started) << started.error().what();
+        auto configuration = root.configuration();
+        ASSERT_TRUE(configuration) << configuration.error().what();
+        auto oldMonochrome = (*configuration)->get("monochromeLighting");
+        ASSERT_TRUE(oldMonochrome) << oldMonochrome.error().what();
+        auto restore = make_scope_exit(
+            [&] { EXPECT_TRUE((*configuration)->set("monochromeLighting", *oldMonochrome)); });
+        ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
+
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto materialNames = (*materials)->material_names();
+        std::ranges::sort(materialNames);
+        std::optional<MaterialId> radiant;
+        for (auto const& name : materialNames) {
+            auto id = (*materials)->material_id(name);
+            ASSERT_TRUE(id) << id.error().what();
+            auto rgb = (*materials)->radiant_light(*id, NO_MOD_ID);
+            if (rgb.max() > rgb.min()) {
+                radiant = *id;
+                break;
+            }
+        }
+        ASSERT_TRUE(radiant);
+        auto marker = std::make_shared<TileArrayUpdatePacket>();
+        marker->min = {511, 6};
+        NetTile lit;
+        lit.foreground = *radiant;
+        ASSERT_TRUE(marker->array.set_size({1, 1}, lit));
+        ASSERT_TRUE(world.handle_incoming_packets({marker}));
+
+        WorldRenderData display;
+        auto render = [&](RectI window) {
+            world.set_client_window(window);
+            auto rendered = world.render(display, 0, std::nullopt, PresentationContext());
+            if (!rendered)
+                ADD_FAILURE() << rendered.error().what();
+            return rendered.has_value();
+        };
+        auto take = [&] { return world.wait_for_lighting(std::ref(display)); };
+        auto awaitOrigin = [&](RectI window, bool allowOlder) {
+            auto const expected = window.padded(1);
+            auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            do {
+                auto fresh = take();
+                ASSERT_TRUE(fresh) << fresh.error().what();
+                if (*fresh) {
+                    if (display.lightMinPosition == expected.min()) {
+                        EXPECT_EQ(display.lightMap.size(), Vec2U(expected.size()));
+                        return;
+                    }
+                    ASSERT_TRUE(allowOlder) << "Unexpected origin: "
+                                            << display.lightMinPosition[0] << ','
+                                            << display.lightMinPosition[1];
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (std::chrono::steady_clock::now() < deadline);
+            FAIL() << "The submitted light map did not publish at " << expected.x_min() << ','
+                   << expected.y_min();
+        };
+        RectI const seam(-4, 3, 8, 12);
+        RectI const wide(0, 0, 384, 256);
+        ASSERT_TRUE(render(seam));  // Capture synchronous reference pixels through the same path.
+        ASSERT_EQ(take(), true);
+        ASSERT_EQ(display.lightMinPosition, seam.padded(1).min());
+        auto index = Vec2I(-1, 6) - display.lightMinPosition;
+        auto color = display.lightMap.get(index[0], index[1]);
+        ASSERT_TRUE(color) << color.error().what();
+        ASSERT_GT(color->max(), color->min());
+        std::vector<float> reference(std::from_range, display.lightMap.span());
+
+        world.set_async_lighting(true);
+        RectI const first(48, 52, 60, 66);
+        ASSERT_TRUE(render(first));
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));  // No second render to kick the worker.
+        ASSERT_EQ(take(), false);
+
+        ASSERT_TRUE(render(wide));
+        for (int x : {70, 80, 90})
+            ASSERT_TRUE(render(RectI(x, 50, x + 8, 58)));
+        ASSERT_TRUE(render(seam));
+
+        // Mutate the live inputs immediately, without submitting again. Neither
+        // the tile state nor the lighting mode may affect the queued snapshot.
+        auto removeMarker = std::make_shared<TileUpdatePacket>();
+        removeMarker->position = marker->min;
+        removeMarker->tile.foreground = EMPTY_MATERIAL_ID;
+        ASSERT_TRUE(world.handle_incoming_packets({removeMarker}));
+        ASSERT_TRUE((*configuration)->set("monochromeLighting", true));
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(seam, true));
+        EXPECT_TRUE(std::ranges::equal(display.lightMap.span(), reference));
+        EXPECT_EQ(take(), false);
+
+        ASSERT_TRUE(render(wide));
+        ASSERT_TRUE(render(first));
+        ASSERT_TRUE(world.handle_incoming_packets({std::make_shared<WorldStopPacket>("lighting")}));
+        ASSERT_FALSE(world.in_world());
+        EXPECT_EQ(take(), false);
+        auto restarted = startWorld({256, 192});
+        ASSERT_TRUE(restarted) << restarted.error().what();
+        EXPECT_EQ(take(), false);
+        RectI const next(18, 23, 31, 39);
+        ASSERT_TRUE(render(next));
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
+        EXPECT_EQ(take(), false);
+
+        // Retire async work on a mode change and publish synchronously again.
+        ASSERT_TRUE(render(wide));
+        world.set_async_lighting(false);
+        EXPECT_EQ(take(), false);
+        ASSERT_TRUE(render(first));
+        ASSERT_EQ(take(), true);
+        EXPECT_EQ(display.lightMinPosition, first.padded(1).min());
+        EXPECT_EQ(take(), false);
+
+        // The actual render path must report bad owner-side settings even in
+        // async mode, without relying on a later render or map poll.
+        world.set_async_lighting(true);
+        ASSERT_TRUE((*configuration)->set("monochromeLighting", "invalid"));
+        auto invalid = world.render(display, 0, std::nullopt, PresentationContext());
+        EXPECT_FALSE(invalid);
+        ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
+        ASSERT_TRUE(render(first));
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
+    });

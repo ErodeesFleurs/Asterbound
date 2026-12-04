@@ -1,6 +1,7 @@
 module;
 import std;
 import star.list;
+import star.json;
 
 import star.rect;
 import star.vector;
@@ -56,6 +57,12 @@ public:
 
     void reset();
 private:
+    friend class WorldClient;
+
+    [[nodiscard]] static std::expected<Json, StarException> load_client_config_(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<WorldClientState>, StarException>
+    create_from_config_(Json const& clientConfig);
+
     WorldClientState();
 
     int windowMonitoringBorder_;

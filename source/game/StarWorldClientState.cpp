@@ -34,16 +34,25 @@ namespace Star {
 
 std::expected<std::shared_ptr<WorldClientState>, StarException>
 WorldClientState::create(Root& root) {
+    auto clientConfig = load_client_config_(root);
+    if (!clientConfig)
+        return std::unexpected(std::move(clientConfig.error()));
+    return create_from_config_(*clientConfig);
+}
+
+std::expected<Json, StarException> WorldClientState::load_client_config_(Root& root) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto clientConfig = (*assets)->json("/client.config");
-    if (!clientConfig)
-        return std::unexpected(std::move(clientConfig.error()));
-    auto windowBorder = clientConfig->get_int("windowMonitoringBorder");
+    return (*assets)->json("/client.config");
+}
+
+std::expected<std::shared_ptr<WorldClientState>, StarException>
+WorldClientState::create_from_config_(Json const& clientConfig) {
+    auto windowBorder = clientConfig.get_int("windowMonitoringBorder");
     if (!windowBorder)
         return std::unexpected(std::move(windowBorder.error()));
-    auto presenceBorder = clientConfig->get_int("presenceEntityMonitoringBorder");
+    auto presenceBorder = clientConfig.get_int("presenceEntityMonitoringBorder");
     if (!presenceBorder)
         return std::unexpected(std::move(presenceBorder.error()));
     auto state = std::shared_ptr<WorldClientState>(new WorldClientState());

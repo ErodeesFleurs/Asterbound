@@ -334,6 +334,13 @@ Each scheduler pass performs at most `maxFrameSkip + 1` due simulation ticks. Ba
 
 World presentation samples the previous and current fixed-tick states, normally adding one simulation tick of visual latency without extrapolating gameplay. Entity positions, supported native animation transforms, particles and the camera share the display sample. Pausing displays the current state. World/player replacement, reloads, native teleports and large corrections invalidate presentation history; authored small teleports can call [`mcontroller.resetPresentation()`](lua/movementcontroller.md). Continuous movement must not reset it each tick.
 
+Headless client subworlds simulate and replicate entities, but do not build the
+per-entity display history used by the main world's renderer and UI. Client
+timers belong to the active world: closing or replacing it discards its queued
+actions, including unexecuted actions from a batch already due. A delayed
+replica death applies only to the instance for which it was scheduled, not a
+replacement with the same entity ID.
+
 Animator includes may share a common file across branches. A repeated file on the active include chain is a cycle, not a request to silently omit the file. Likewise, `anchorPart` is resolved for the active pose: a shared parent is valid, but a cyclic chain is an error. Image alignment follows the active part's `centered` property even when two states use the same sprite. A literal `processingDirectives` string does not require a tag to take effect.
 
 Presentation alpha is sampled after the synchronous main-thread ImGui backend
@@ -462,16 +469,20 @@ and displayed float maps exchange owned storage rather than allocating and zeroi
 a new output every calculation. Capacity is retained for reuse; the calculator
 overwrites every channel before publishing. A separate ready bit distinguishes a
 fresh result from recycled storage, and a completed result is consumed only once.
-World reset drains propagation and clears readiness before releasing world state.
-Synchronous calculations serialize with the asynchronous worker.
+World reset discards pending inputs and completed maps. An in-flight calculation
+can finish using its own storage but must not publish into the next world.
 
-Entity light lists have three owners: frame collection, the latest complete
-pending frame, and the active calculation. A successful collection exchanges
-its list with the pending list; the calculator takes that list under the same
-lock. A superseded frame can therefore be recycled without changing the lights
-of an in-flight calculation. Actor and tool lights append in their original
-order. Flashlight offsets are authored in pixels; inspection-tool offsets are
-already in tiles.
+The world owner gathers tile, sky, entity and particle lighting inputs before
+handoff. The asynchronous worker propagates an owned grid; it never traverses
+live sectors or entities. One pending calculation can be replaced by a newer
+one. Publishing a request wakes the worker even if no subsequent frame is
+submitted. Display takes the latest completed map and its matching origin; it
+does not wait for this frame's calculation. Switching to synchronous calculation
+fences asynchronous publication.
+
+Actor and tool lights append in their original order, followed by particle lights.
+Flashlight offsets are authored in pixels; inspection-tool offsets are already
+in tiles.
 
 Render-side borrowing ends before the displayed map is exchanged; the threaded
 renderer owns its image copy before returning. Buffer reuse does not change the

@@ -507,6 +507,73 @@ public:
 
 }  // namespace
 
+const GameTestRegistration WORLD_ACTION_LIFETIMES(
+    "WorldClientTest", "TimersFollowWorldAndReplicaLifetimes", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseClient::create(root, {}, {}, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto& world = **client;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto worldTemplate = WorldTemplate::create(root, Vec2U{32, 32});
+        ASSERT_TRUE(worldTemplate);
+        auto data = (*worldTemplate)->store();
+        ASSERT_TRUE(data);
+        auto start = std::make_shared<WorldStartPacket>();
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->localInterpolationMode = false;
+        start->respawnInWorld = false;
+        start->templateData = std::move(*data);
+        ASSERT_TRUE(world.handle_incoming_packets({start}));
+
+        constexpr float DT = 1.0f / 60.0f;
+        auto original = std::make_shared<PresentationLifecycleEntity>(root);
+        ASSERT_TRUE(world.add_entity(original));
+        auto id = original->entity_id();
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {std::make_shared<EntityDestroyPacket>(id, ByteArray{}, true)}));
+        ASSERT_EQ(world.entity(id), original) << "The death must actually be deferred";
+        ASSERT_TRUE(world.remove_entity(id, false));
+        auto replacement = std::make_shared<PresentationLifecycleEntity>(root);
+        ASSERT_TRUE(world.add_entity(replacement, id));
+        ASSERT_EQ(replacement->entity_id(), id);
+        for (unsigned tick = 0; tick != 60; ++tick) {
+            auto updated = world.update(DT);
+            ASSERT_TRUE(updated) << updated.error().what();
+        }
+        EXPECT_EQ(world.entity(id), replacement);
+        EXPECT_EQ(replacement->destructions, 0u);
+        EXPECT_FLOAT_EQ(world.sample_entity(*replacement, PresentationContext(0.25f))
+                            .context.interpolation(),
+                        1.0f);
+
+        unsigned retiredActions = 0, newActions = 0;
+        auto retired = [&](World&) -> std::expected<void, StarException> {
+            ++retiredActions;
+            return {};
+        };
+        world.timer(0, [&](World&) -> std::expected<void, StarException> {
+            if (auto restarted = world.handle_incoming_packets({start}); !restarted)
+                return restarted;
+            world.timer(0, [&](World&) -> std::expected<void, StarException> {
+                ++newActions;
+                return {};
+            });
+            return {};
+        });
+        world.timer(0, retired);
+        world.timer(2 * DT, retired);
+        ASSERT_TRUE(world.update(DT));
+        EXPECT_EQ(newActions, 0u);
+        ASSERT_TRUE(world.update(DT));
+        EXPECT_EQ(newActions, 1u);
+        EXPECT_EQ(retiredActions, 0u);
+    });
+
 const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
     "SpawnTest", "PresentationRemovalCollectsOnceAndIsolatesSlaveFailures", [](GameTest& fixture) {
         // Failure isolation is the subject here; use a private Root rather than

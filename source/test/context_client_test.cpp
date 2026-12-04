@@ -21,6 +21,8 @@ import star.lounging_entities;
 import star.map;
 import star.net_compatibility;
 import star.net_packets;
+import star.player;
+import star.player_factory;
 import star.player_types;
 import star.player_universe_map;
 import star.root;
@@ -517,6 +519,67 @@ const GameTestRegistration SYSTEM_SHIP_DISPATCH(
         auto stale = client.handle_incoming_packet(hit);
         ASSERT_FALSE(stale);
         EXPECT_TRUE(std::string_view(stale.error().what()).contains(remote.hex().utf8()));
+    });
+
+const GameTestRegistration WORLD_CLIENT_CONFIG(
+    "WorldClientTest", "IgnoresObsoletePredictionTimeoutButValidatesModeConfig",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto patchPath = File::relative_to(overlay, "client.config.patch");
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"add","path":"/modifiedTilePredictionTimeout","value":"obsolete"}
+        ])"), patchPath));
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logFile.reset();
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseClient::create(**root, {}, {},
+                                               File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto factory = (*root)->player_factory();
+        ASSERT_TRUE(factory) << factory.error().what();
+        auto player = (*factory)->create();
+        ASSERT_TRUE(player) << player.error().what();
+        ASSERT_TRUE((*player)->finalize_creation());
+
+        auto createMain = [&] {
+            return WorldClient::create(**root, *player, (*universe)->lua_root(), **universe);
+        };
+        auto createHeadless = [&] {
+            return WorldClient::create(**root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+        };
+        {
+            auto main = createMain();
+            ASSERT_TRUE(main) << main.error().what();
+            EXPECT_FALSE((*main)->is_headless());
+            EXPECT_TRUE((*main)->close());
+
+            auto headless = createHeadless();
+            ASSERT_TRUE(headless) << headless.error().what();
+            EXPECT_TRUE((*headless)->is_headless());
+            EXPECT_TRUE((*headless)->close());
+        }
+
+        ASSERT_TRUE(File::write_file(String(R"([
+            {"op":"add","path":"/modifiedTilePredictionTimeout","value":"obsolete"},
+            {"op":"remove","path":"/worldDimTime"}
+        ])"), patchPath));
+        ASSERT_TRUE((*root)->hot_reload());
+        auto main = createMain();
+        ASSERT_FALSE(main);
+        EXPECT_TRUE(std::string_view(main.error().what()).contains("worldDimTime"));
+        auto headless = createHeadless();
+        ASSERT_TRUE(headless) << headless.error().what();
+        EXPECT_TRUE((*headless)->close());
     });
 
 const GameTestRegistration WORLD_PACKET_DATABASES(

@@ -26,6 +26,7 @@ import star.root;
 import star.algorithm;
 import star.input;
 import star.input_event;
+import star.input_lua_bindings;
 import star.file;
 import star.game_test;
 import star.lua;
@@ -119,6 +120,7 @@ import star.net_packets;
 import star.test_universe;
 import star.universe_client;
 import star.universe_server;
+import star.client_context;
 import star.rpc_promise;
 import star.message_types;
 import star.uuid;
@@ -470,9 +472,9 @@ TEST(WarpTextTest, TextTargetGrammar) {
     check("CustomWorld:area:gate=2147483647", SpawnTargetX{2147483647.f});
     check("CustomWorld:area:gate=1.5", SpawnTargetPosition(1, 5));
     check("CustomWorld:area:gate=012.034", SpawnTargetPosition(12, 34));
-    for (auto name : {"", "Return", "12x34", "12=34", "1e2", "-1", "+1", "1.", ".2", "1.-2",
-                      "1.2.3", " 12", "12 ", "１２.３４", "2147483648gate", "1.2147483648gate",
-                      "2147483648.1gate"}) {
+    for (auto name :
+         {"", "Return", "12x34", "12=34", "1e2", "-1", "+1", "1.", ".2", "1.-2", "1.2.3", " 12",
+          "12 ", "１２.３４", "2147483648gate", "1.2147483648gate", "2147483648.1gate"}) {
         auto text = Star::format("CustomWorld:area:gate={}", name);
         check(String(std::move(text)), SpawnTargetUniqueEntity(std::string_view(name)));
     }
@@ -523,8 +525,8 @@ TEST(WarpTextTest, LegacyWorldAndActionText) {
         SCOPED_TRACE(text.utf8());
         EXPECT_EQ(parse_warp_action(text), WarpAction(alias));
         EXPECT_EQ(print_warp_action(alias), name);
-        EXPECT_EQ(warp_action_to_json(alias), (JsonObject{{"actionKind", "Alias"},
-                                                        {"actionAlias", name}}));
+        EXPECT_EQ(warp_action_to_json(alias),
+                  (JsonObject{{"actionKind", "Alias"}, {"actionAlias", name}}));
     };
     checkAlias("rEtUrN", WarpAlias::Return, "Return");
     checkAlias("oRbItEdWoRlD", WarpAlias::OrbitedWorld, "OrbitedWorld");
@@ -600,7 +602,8 @@ const GameTestRegistration WARP_TARGET_WIRE("WarpTargetTest", "LegacyWireAndJson
     auto uuid = Uuid::from_hex("00112233445566778899aabbccddeeff");
     ASSERT_TRUE(uuid);
     auto custom = ClientCustomWorldId(*uuid, "dock:west");
-    constexpr std::string_view CUSTOM_WIRE = "0500112233445566778899aabbccddeeff09646f636b3a7765737400";
+    constexpr std::string_view CUSTOM_WIRE =
+        "0500112233445566778899aabbccddeeff09646f636b3a7765737400";
     check(WarpToWorld(custom), CUSTOM_WIRE,
           "ClientCustomWorld:00112233445566778899aabbccddeeff:dock:west", Json{});
     WarpToWorld const original(CustomWorldId("retained"), SpawnTargetX{-2.f});
@@ -1439,7 +1442,8 @@ const GameTestRegistration TECH_PREPARE_FAILURE(
                                "start equipped script and animator"))
                 return;
             if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1) &&
-                                   tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                   tech_recovery_replies(controller, "enableRecoveryEffects",
+                                                         true) &&
                                    tech_recovery_effects(controller, true, "?hueshift=30"),
                                "seed live equipment storage and aggregate effects"))
                 return;
@@ -1519,9 +1523,10 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                     !fixture.check(bool(controller.set_override_tech({"tech-recovery-live"})),
                                    "override with the same module name"))
                     return;
-                if (!fixture.check(tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
-                                       tech_recovery_replies(controller, "corruptOnUninit", true),
-                                   "publish effects and arm native storage failure after Lua uninit"))
+                if (!fixture
+                         .check(tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                    tech_recovery_replies(controller, "corruptOnUninit", true),
+                                "publish effects and arm native storage failure after Lua uninit"))
                     return;
                 auto failed = [&] {
                     if (operation == Operation::Clear)
@@ -1535,9 +1540,10 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                                    "override"))
                     return;
                 auto retired = controller.receive_message("techRecovery", true);
-                if (!fixture.check(retired && !*retired &&
-                                       tech_recovery_effects(controller, false, {}),
-                                   "failed uninit retires the Lua session and its aggregate effects"))
+                if (!fixture
+                         .check(retired && !*retired &&
+                                    tech_recovery_effects(controller, false, {}),
+                                "failed uninit retires the Lua session and its aggregate effects"))
                     return;
                 if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
                                        tech_recovery_replies(controller, "techRecovery", 1),
@@ -1555,9 +1561,9 @@ const GameTestRegistration TECH_LIFECYCLE_FAILURE(
                                "native script initialization failure cancels the override"))
                 return;
             auto retired = controller.receive_message("techRecovery", true);
-            if (!fixture.check(retired && !*retired &&
-                                   tech_recovery_effects(controller, false, {}),
-                               "initialization failure retires the earlier candidate and its effects"))
+            if (!fixture
+                     .check(retired && !*retired && tech_recovery_effects(controller, false, {}),
+                            "initialization failure retires the earlier candidate and its effects"))
                 return;
             fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
                               tech_recovery_replies(controller, "techRecovery", 1),
@@ -1572,7 +1578,8 @@ const GameTestRegistration TECH_EFFECT_RETIREMENT(
             if (!fixture.check(bool(controller.set_override_tech(
                                    {"tech-recovery-live", "tech-recovery-effects"})) &&
                                    tech_recovery_effects(controller, true, "?brightness=15") &&
-                                   tech_recovery_replies(controller, "enableRecoveryEffects", true) &&
+                                   tech_recovery_replies(controller, "enableRecoveryEffects",
+                                                         true) &&
                                    tech_recovery_effects(controller, true,
                                                          "?hueshift=30?brightness=15"),
                                "new init publishes effects and combines them in module order"))
@@ -1586,7 +1593,8 @@ const GameTestRegistration TECH_EFFECT_RETIREMENT(
                                    tech_recovery_effects(controller, true, "?brightness=15"),
                                "reattach publishes new effects without reviving old contributions"))
                 return;
-            if (!fixture.check(tech_recovery_replies(controller, "disableInitRecoveryEffects", true) &&
+            if (!fixture.check(tech_recovery_replies(controller, "disableInitRecoveryEffects",
+                                                     true) &&
                                    tech_recovery_effects(controller, false, {}),
                                "a silent reinitialized module no longer suppresses tools"))
                 return;
@@ -1596,7 +1604,8 @@ const GameTestRegistration TECH_EFFECT_RETIREMENT(
                                "successful replacement clears retired aggregate effects"))
                 return;
             fixture.check(controller.parent_state() == TechController::ParentState::Duck &&
-                              controller.parent_hidden() && controller.parent_offset() == Vec2F(1, 2),
+                              controller.parent_hidden() &&
+                              controller.parent_offset() == Vec2F(1, 2),
                           "retirement does not reset independent direct parent setters");
         });
     });
@@ -1610,10 +1619,12 @@ const GameTestRegistration TECH_INPUT_CADENCE(
                 controller.move_right();
                 controller.begin_alt_fire();
             });
-            if (!fixture.check(bool(registered), "register native input change from the first module"))
+            if (!fixture.check(bool(registered),
+                               "register native input change from the first module"))
                 return;
             luaRoot.add_callbacks("techInputNative", native);
-            if (!fixture.check(bool(controller.set_override_tech({"tech-input-two", "tech-input-three"})),
+            if (!fixture.check(bool(controller.set_override_tech(
+                                   {"tech-input-two", "tech-input-three"})),
                                "start two real scripts with different update deltas"))
                 return;
 
@@ -2527,6 +2538,153 @@ const GameTestRegistration VANISHED_WARP_TARGET(
         EXPECT_TRUE(client->is_connected());
     });
 
+const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
+    "WorldClientTest", "HighlightSettingsFollowAssetInvalidationAndLiveOption",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "highlights");
+        ASSERT_TRUE(settings) << settings.error().what();
+        auto path = File::relative_to(settings->assetSources.back(), "highlights.config.patch");
+        auto write = [&](String const& contents) { return File::write_file(contents, path); };
+        ASSERT_TRUE(write(R"({"interactivePulseAmount":0.5,"interactivePulseRate":0,
+                              "inspectionFlickerAmount":0})"));
+        auto objectPath =
+            File::relative_to(settings->assetSources.back(), "highlight-target.object");
+        ASSERT_TRUE(File::write_file(String(R"({
+            "objectName":"highlight-target", "hasObjectItem":false,
+            "clientEntityMode":"ClientMasterAllowed", "interactAction":"ScriptPane",
+            "orientations":[{"imageLayers":[], "spaces":[[0,0]], "anchors":[]}]
+        })"),
+                                     objectPath));
+        auto isolated = Root::create(std::move(*settings));
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+
+        auto input = Input::create(root);
+        ASSERT_TRUE(input) << input.error().what();
+        auto universe =
+            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto inputCallbacks = lua_bindings::make_input_callbacks(**input);
+        ASSERT_TRUE(inputCallbacks) << inputCallbacks.error().what();
+        ASSERT_TRUE((*universe)->set_lua_callbacks("input", *inputCallbacks));
+        auto players = root.player_factory();
+        ASSERT_TRUE(players) << players.error().what();
+        auto player = (*players)->create();
+        ASSERT_TRUE(player) << player.error().what();
+        ASSERT_TRUE((*player)->finalize_creation());
+        (*player)->set_admin(true);
+        auto uuid = (*player)->uuid();
+        ASSERT_TRUE(uuid) << uuid.error().what();
+        auto context =
+            ClientContext::create(root.logger(), Uuid::nil(), *uuid, MIN_CLIENT_CONNECTION_ID, {});
+        ASSERT_TRUE(context) << context.error().what();
+        (*player)->set_client_context(*context);
+        auto client = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto& world = **client;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+
+        auto worldTemplate = WorldTemplate::create(root, Vec2U{128, 128});
+        ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
+        auto templateData = (*worldTemplate)->store();
+        ASSERT_TRUE(templateData) << templateData.error().what();
+        auto sky = Sky::create(root, (*worldTemplate)->sky_parameters(), false);
+        ASSERT_TRUE(sky) << sky.error().what();
+        auto skyUpdate = (*sky)->write_update();
+        ASSERT_TRUE(skyUpdate) << skyUpdate.error().what();
+        auto start = std::make_shared<WorldStartPacket>();
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->templateData = std::move(*templateData);
+        start->skyData = std::move(skyUpdate->first);
+        start->playerStart = start->playerRespawn = {64, 64};
+        start->respawnInWorld = true;
+        start->worldProperties = JsonObject{};
+        auto started = world.handle_incoming_packets({start});
+        ASSERT_TRUE(started) << started.error().what();
+        world.set_client_window({60, 60, 70, 70});
+        world.set_full_bright(true);
+
+        auto objects = root.object_database();
+        ASSERT_TRUE(objects) << objects.error().what();
+        Vec2I const target{66, 64};
+        auto tiles = std::make_shared<TileArrayUpdatePacket>();
+        tiles->min = target;
+        NetTile air;
+        air.foreground = air.background = EMPTY_MATERIAL_ID;
+        air.collision = CollisionKind::None;
+        ASSERT_TRUE(tiles->array.set_size({1, 1}, air));
+        ASSERT_TRUE(world.handle_incoming_packets({tiles}));
+        auto object = (*objects)->create_object("highlight-target");
+        ASSERT_TRUE(object) << object.error().what();
+        ASSERT_TRUE((*object)->set_tile_position(target));
+        ASSERT_TRUE(world.add_entity(*object));
+        ASSERT_TRUE((*object)->is_interactive());
+        ASSERT_FALSE((*object)->interactive_spaces().empty());
+        (*player)->aim(Vec2F(target) + Vec2F::filled(0.5f));
+        auto aimed = (*player)->best_interaction_entity(false);
+        ASSERT_TRUE(aimed && *aimed);
+        ASSERT_EQ((*aimed)->entity_id(), (*object)->entity_id());
+
+        auto config = root.configuration();
+        ASSERT_TRUE(config) << config.error().what();
+        WorldRenderData frame;
+        auto render = [&] { return world.render(frame, 0, std::nullopt, PresentationContext{}); };
+        auto isInteractive = [](EntityDrawables const& drawable) {
+            return drawable.highlightEffect.type == EntityHighlightEffectType::Interactive;
+        };
+        auto expectPulse = [&](float level) {
+            auto rendered = render();
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            auto effect = std::ranges::find_if(frame.entityDrawables, isInteractive);
+            ASSERT_NE(effect, frame.entityDrawables.end());
+            EXPECT_FLOAT_EQ(effect->highlightEffect.level, level);
+        };
+        auto tick = [&] { return world.update(1.0f / 60.0f); };
+
+        ASSERT_TRUE((*config)->set("interactiveHighlight", true));
+        expectPulse(0.75f);
+        ASSERT_TRUE((*config)->set("interactiveHighlight", false));
+        ASSERT_TRUE(render());
+        EXPECT_FALSE(std::ranges::any_of(frame.entityDrawables, isInteractive));
+        world.set_interactive_highlight_mode(true);
+        ASSERT_TRUE(tick());
+
+        ASSERT_TRUE(write(R"({"interactivePulseAmount":1,"interactivePulseRate":0,
+                              "inspectionFlickerAmount":"invalid"})"));
+        expectPulse(0.75f);
+        ASSERT_TRUE(root.hot_reload());
+        expectPulse(0.5f);
+        auto badFlicker = tick();
+        ASSERT_FALSE(badFlicker);
+        EXPECT_TRUE(badFlicker.error().is<JsonException>()) << badFlicker.error().what();
+
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto clear = [&] { std::const_pointer_cast<Assets>(*assets)->clear_cache(); };
+        ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":"invalid",
+                              "inspectionFlickerAmount":0})"));
+        clear();
+        ASSERT_TRUE(tick());
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto badRate = render();
+            ASSERT_FALSE(badRate);
+            EXPECT_TRUE(badRate.error().is<JsonException>()) << badRate.error().what();
+        }
+        ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":0,
+                              "inspectionFlickerAmount":0})"));
+        clear();
+        expectPulse(0.875f);
+
+        ASSERT_TRUE(write(R"({"interactivePulseAmount":0.75,"interactivePulseRate":0,
+                              "inspectionFlickerAmount":0})"));
+        ASSERT_TRUE(root.reload());
+        expectPulse(0.625f);
+        ASSERT_TRUE(tick());
+    });
+
 const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
     "WorldClientTest", "TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage",
     [](GameTest& fixture) {
@@ -2571,7 +2729,8 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
 
         auto parameters = (*materials)->material_damage_parameters(*dirt);
         ASSERT_TRUE(parameters) << parameters.error().what();
-        auto const coefficient = parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f});
+        auto const coefficient =
+            parameters->get().damage_fraction({TileDamageType::Blockish, 1.0f});
         ASSERT_GT(coefficient, 0);
         TileDamageStatus status;
         status.damage(parameters->get(), {}, {TileDamageType::Blockish, 0.75f / coefficient});
@@ -2582,7 +2741,8 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
         ASSERT_TRUE(world->handle_incoming_packets({foregroundDamage, backgroundDamage}));
         TileDamage const hit{TileDamageType::Blockish, 0.5f / coefficient};
 
-        PlaceMaterial const placement{TileLayer::Foreground, *dirt, 53, TileCollisionOverride::Block};
+        PlaceMaterial const placement{TileLayer::Foreground, *dirt, 53,
+                                      TileCollisionOverride::Block};
         auto edit = world->apply_tile_modifications({{predicted, placement}}, true);
         ASSERT_TRUE(edit) << edit.error().what();
         ASSERT_TRUE(edit->empty());
@@ -2590,11 +2750,11 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
         ASSERT_EQ(world->point_collision(insidePrediction), true);
 
         auto const hasHaloBlock = [&] {
-            return world->collision_blocks_satisfy(
-                RectI::with_size(haloSpace, {1, 1}),
-                [](CollisionBlock const& block) -> std::expected<bool, StarException> {
-                    return block.kind == CollisionKind::Block;
-                });
+            return world->collision_blocks_satisfy(RectI::with_size(haloSpace, {1, 1}),
+                                                   [](CollisionBlock const& block)
+                                                       -> std::expected<bool, StarException> {
+                                                       return block.kind == CollisionKind::Block;
+                                                   });
         };
         ASSERT_EQ(hasHaloBlock(), false);
         auto first = std::make_shared<TileArrayUpdatePacket>();
@@ -2610,7 +2770,8 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
         ASSERT_TRUE(second->array.set_size({1, 1}, solid));
         ASSERT_TRUE(world->handle_incoming_packets({second}));
         EXPECT_EQ(world->material_hue_shift(damaged, TileLayer::Foreground), MaterialHue{37});
-        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background), MaterialHue{41});
+        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background),
+                  MaterialHue{41});
         EXPECT_EQ(world->material({0, 10}, TileLayer::Foreground), *dirt);
         for (auto layer : {TileLayer::Foreground, TileLayer::Background})
             EXPECT_EQ(world->damage_would_destroy(damaged, layer, hit), true);
@@ -2619,7 +2780,8 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
 
         ASSERT_TRUE(world->handle_incoming_packets({snapshot}));
         EXPECT_EQ(world->material_hue_shift(damaged, TileLayer::Foreground), MaterialHue{0});
-        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background), MaterialHue{41});
+        EXPECT_EQ(world->material_hue_shift({width - 1, 10}, TileLayer::Background),
+                  MaterialHue{41});
         for (auto layer : {TileLayer::Foreground, TileLayer::Background})
             EXPECT_EQ(world->damage_would_destroy(damaged, layer, hit), false);
         EXPECT_EQ(hasHaloBlock(), false);
@@ -2642,7 +2804,8 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
         repeated->array(width, 0).backgroundHueShift = 77;
         ASSERT_TRUE(world->handle_incoming_packets({repeated}));
         EXPECT_EQ(world->material({width - 1, 12}, TileLayer::Foreground), EMPTY_MATERIAL_ID);
-        EXPECT_EQ(world->material_hue_shift({width - 1, 12}, TileLayer::Background), MaterialHue{77});
+        EXPECT_EQ(world->material_hue_shift({width - 1, 12}, TileLayer::Background),
+                  MaterialHue{77});
     });
 
 const GameTestRegistration PREDICTION_LIQUID_UPDATE(
@@ -2824,9 +2987,8 @@ const GameTestRegistration FAILED_TILE_EDIT_PREDICTION(
         // Replacement preflight only looks up the material for background
         // eligibility. Fail there after queuing the valid foreground key.
         PlaceMaterial const malformedBackground{TileLayer::Background, missing, {}};
-        EXPECT_FALSE(
-            world->replace_tiles({{position, terrain}, {invalidPos, malformedBackground}},
-                                 TileDamage{}, false));
+        EXPECT_FALSE(world->replace_tiles({{position, terrain}, {invalidPos, malformedBackground}},
+                                          TileDamage{}, false));
         EXPECT_TRUE(world->get_outgoing_packets().empty());
         auto retried = world->apply_tile_modifications(good, true);
         ASSERT_TRUE(retried) << retried.error().what();
@@ -3559,9 +3721,9 @@ write_isolation_modules(String const& overlay,
     return {};
 }
 
-std::expected<std::unique_ptr<Root>, StarException> make_tenant_test_root(
-    GameTest& fixture, String const& directory,
-    std::initializer_list<std::pair<String, String>> definitions) {
+std::expected<std::unique_ptr<Root>, StarException>
+make_tenant_test_root(GameTest& fixture, String const& directory,
+                      std::initializer_list<std::pair<String, String>> definitions) {
     auto settings = isolation_settings(fixture.root_settings(), directory, "tenant-catalog");
     if (!settings)
         return std::unexpected(std::move(settings.error()));
@@ -3593,23 +3755,22 @@ const GameTestRegistration TENANT_LUA_CONFIGS(
           "rent": null,
           "custom": {"flags": [true, null, false], "labels": [], "options": {}}
         })JSON");
-        auto root = make_tenant_test_root(
-            fixture, *directory,
-            {
-                {"a-furnished.tenant", original},
-                {"z-zero.tenant", R"JSON({
+        auto root = make_tenant_test_root(fixture, *directory,
+                                          {
+                                              {"a-furnished.tenant", original},
+                                              {"z-zero.tenant", R"JSON({
                   "name": "a-zero", "priority": 1, "colonyTagCriteria": {"optional": 0},
                   "tenants": [], "rent": {"periodRange": [10, 20], "pool": "fixture"}
                 })JSON"},
-                {"duplicate-a.tenant", R"JSON({
+                                              {"duplicate-a.tenant", R"JSON({
                   "name": "m-duplicate", "priority": 3, "colonyTagCriteria": {"furniture": 2},
                   "tenants": [], "provider": "a"
                 })JSON"},
-                {"duplicate-b.tenant", R"JSON({
+                                              {"duplicate-b.tenant", R"JSON({
                   "name": "m-duplicate", "priority": 3, "colonyTagCriteria": {"furniture": 2},
                   "tenants": [], "provider": "b"
                 })JSON"},
-            });
+                                          });
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
@@ -3621,8 +3782,8 @@ const GameTestRegistration TENANT_LUA_CONFIGS(
             return file.string() == "/duplicate-a.tenant" || file.string() == "/duplicate-b.tenant";
         });
         ASSERT_TRUE(firstDuplicate != files->get().end());
-        String const provider = firstDuplicate->string() == "/duplicate-a.tenant" ? String("a")
-                                                                               : String("b");
+        String const provider =
+            firstDuplicate->string() == "/duplicate-a.tenant" ? String("a") : String("b");
         auto lua = isolation_lua(**root);
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
@@ -3666,20 +3827,19 @@ const GameTestRegistration TENANT_LUA_LAZY_ERRORS(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_tenant_test_root(
-            fixture, *directory,
-            {
-                {"valid.tenant", R"JSON({
+        auto root = make_tenant_test_root(fixture, *directory,
+                                          {
+                                              {"valid.tenant", R"JSON({
                   "name": "a-valid", "priority": 1, "colonyTagCriteria": {}, "tenants": []
                 })JSON"},
-                {"a-invalid.tenant", R"JSON({
+                                              {"a-invalid.tenant", R"JSON({
                   "name": "z-bad-priority", "colonyTagCriteria": [], "tenants": null
                 })JSON"},
-                {"z-invalid.tenant", R"JSON({
+                                              {"z-invalid.tenant", R"JSON({
                   "name": "m-bad-spawn", "priority": 1, "colonyTagCriteria": {"missing": 1},
                   "tenants": [{"spawn": "unknown"}], "rent": {}
                 })JSON"},
-            });
+                                          });
         ASSERT_TRUE(root) << root.error().what();
         auto lua = isolation_lua(**root);
         ASSERT_TRUE(lua) << lua.error().what();
@@ -6223,23 +6383,21 @@ TEST(VersionedJson, ValidatesEnvelopeVersions) {
     EXPECT_EQ(legacy->content, payload);
     EXPECT_TRUE(legacy->subVersions.empty());
 
-    auto modern = VersionedJson::from_json(
-        JsonObject{{"id", "Modern"},
-                   {"__id", "Legacy"},
-                   {"version", static_cast<double>(MAX_VERSION)},
-                   {"__version", 0},
-                   {"content", payload},
-                   {"__content", JsonArray{}},
-                   {"subVersions", metadata}});
+    auto modern = VersionedJson::from_json(JsonObject{{"id", "Modern"},
+                                                      {"__id", "Legacy"},
+                                                      {"version", static_cast<double>(MAX_VERSION)},
+                                                      {"__version", 0},
+                                                      {"content", payload},
+                                                      {"__content", JsonArray{}},
+                                                      {"subVersions", metadata}});
     ASSERT_TRUE(modern) << modern.error().what();
-    EXPECT_EQ(modern->to_json(),
-              Json(JsonObject{{"id", "Modern"},
-                              {"version", MAX_VERSION},
-                              {"content", payload},
-                              {"subVersions", metadata}}));
+    EXPECT_EQ(modern->to_json(), Json(JsonObject{{"id", "Modern"},
+                                                 {"version", MAX_VERSION},
+                                                 {"content", payload},
+                                                 {"subVersions", metadata}}));
 
-    for (auto const& invalid : {overflow, Json(std::ldexp(1.0, 32)), Json(-1), Json(1.5),
-                                Json("1")}) {
+    for (auto const& invalid :
+         {overflow, Json(std::ldexp(1.0, 32)), Json(-1), Json(1.5), Json("1")}) {
         SCOPED_TRACE(invalid.repr().value().utf8());
         EXPECT_FALSE(VersionedJson::from_json(
             JsonObject{{"id", "Modern"}, {"version", invalid}, {"content", payload}}));
@@ -6259,15 +6417,18 @@ TEST(VersionedJson, ValidatesEnvelopeVersions) {
 TEST(VersionedJson, ReadsBodyAndOptionalTrailer) {
     constexpr auto MAX_VERSION = std::numeric_limits<VersionNumber>::max();
     const Json content{JsonObject{{"value", 7}}};
-    const VersionedJson embedded{
-        "Wire", 0, JsonObject{{"value", 7}, {"subVersions", JsonObject{{"shared", 0}, {"body", 2}}}},
-        {}};
+    const VersionedJson embedded{"Wire",
+                                 0,
+                                 JsonObject{{"value", 7},
+                                            {"subVersions",
+                                             JsonObject{{"shared", 0}, {"body", 2}}}},
+                                 {}};
     DataStreamBuffer wire;
     ASSERT_TRUE(wire.write(embedded));
     auto const bodySize = wire.size();
     ASSERT_TRUE(wire.write(VersionNumber{1}));
-    ASSERT_TRUE(wire.write(
-        JsonObject{{"subVersions", JsonObject{{"shared", MAX_VERSION}, {"tail", 0}}}}));
+    ASSERT_TRUE(
+        wire.write(JsonObject{{"subVersions", JsonObject{{"shared", MAX_VERSION}, {"tail", 0}}}}));
 
     ASSERT_TRUE(wire.seek(0));
     auto body = wire.read<VersionedJson>();
@@ -6303,8 +6464,10 @@ TEST(VersionedJson, ReadsBodyAndOptionalTrailer) {
     EXPECT_EQ(partial->to_json(), body->to_json());
 
     wire.clear();
-    const VersionedJson legacyNull{
-        "Wire", 0, JsonObject{{"value", 7}, {"subVersions", Json()}}, {}};
+    const VersionedJson legacyNull{"Wire",
+                                   0,
+                                   JsonObject{{"value", 7}, {"subVersions", Json()}},
+                                   {}};
     ASSERT_TRUE(wire.write(legacyNull));
     ASSERT_TRUE(wire.write(VersionNumber{2}));  // Unknown optional trailer format.
     ASSERT_TRUE(wire.seek(0));
@@ -6325,8 +6488,7 @@ TEST(VersionedJson, ReadsBodyAndOptionalTrailer) {
 TEST(VersionedJson, RejectsInvalidTrailerAndEmbeddedVersions) {
     const Json overflow{std::uint64_t{std::numeric_limits<VersionNumber>::max()} + 1};
     const VersionedJson body{"Wire", 0, JsonObject{}, {}};
-    for (auto const& trailer : {JsonObject{},
-                                JsonObject{{"subVersions", Json()}},
+    for (auto const& trailer : {JsonObject{}, JsonObject{{"subVersions", Json()}},
                                 JsonObject{{"subVersions", JsonArray{}}},
                                 JsonObject{{"subVersions", JsonObject{{"invalid", overflow}}}}}) {
         DataStreamBuffer wire;
@@ -6338,8 +6500,10 @@ TEST(VersionedJson, RejectsInvalidTrailerAndEmbeddedVersions) {
     }
 
     DataStreamBuffer wire;
-    const VersionedJson embedded{
-        "Wire", 0, JsonObject{{"subVersions", JsonObject{{"shared", overflow}}}}, {}};
+    const VersionedJson embedded{"Wire",
+                                 0,
+                                 JsonObject{{"subVersions", JsonObject{{"shared", overflow}}}},
+                                 {}};
     ASSERT_TRUE(wire.write(embedded));
     ASSERT_TRUE(wire.write(VersionNumber{1}));
     ASSERT_TRUE(wire.write(JsonObject{{"subVersions", JsonObject{{"shared", 1}}}}));
@@ -6370,13 +6534,15 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_versioning_test_root(
-            fixture, *directory,
-            {{"versioning.config", R"({"Edge":4294967295,"Zero":0})"},
-             {"versioning/subVersioning.config", R"({"Edge":{"steps":4294967295,"none":0}})"},
-             {"versioning/Edge_0_4294967295.lua", "function update(s) return s .. 'main' end"},
-             {"versioning/Edge_4294967295_steps_0_4294967295.lua",
-              "function update(s) return s .. 'sub' end"}});
+        auto root =
+            make_versioning_test_root(fixture, *directory,
+                                      {{"versioning.config", R"({"Edge":4294967295,"Zero":0})"},
+                                       {"versioning/subVersioning.config",
+                                        R"({"Edge":{"steps":4294967295,"none":0}})"},
+                                       {"versioning/Edge_0_4294967295.lua",
+                                        "function update(s) return s .. 'main' end"},
+                                       {"versioning/Edge_4294967295_steps_0_4294967295.lua",
+                                        "function update(s) return s .. 'sub' end"}});
         ASSERT_TRUE(root) << root.error().what();
         {
             auto database = (*root)->versioning_database();
@@ -6407,17 +6573,18 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
             EXPECT_TRUE(message.contains(relativePath.utf8())) << message;
             EXPECT_TRUE(message.contains("4294967296")) << message;
         };
-        for (auto const& filename : StringList{"versioning/Edge_4294967296_1.lua",
-                                               "versioning/Edge_0_4294967296.lua",
-                                               "versioning/Edge_4294967296_steps_0_1.lua",
-                                               "versioning/Edge_0_steps_4294967296_1.lua",
-                                               "versioning/Edge_0_steps_0_4294967296.lua"}) {
+        for (auto const& filename :
+             StringList{"versioning/Edge_4294967296_1.lua", "versioning/Edge_0_4294967296.lua",
+                        "versioning/Edge_4294967296_steps_0_1.lua",
+                        "versioning/Edge_0_steps_4294967296_1.lua",
+                        "versioning/Edge_0_steps_0_4294967296.lua"}) {
             expectOverflow(filename, "function update(s) return s end");
             ASSERT_TRUE(File::remove(File::relative_to(*directory, "assets/" + filename)));
         }
         expectOverflow("versioning/subVersioning.config", R"({"Edge":{"steps":4294967296}})");
-        ASSERT_TRUE(File::write_file(
-            String("{}"), File::relative_to(*directory, "assets/versioning/subVersioning.config")));
+        ASSERT_TRUE(File::write_file(String("{}"),
+                                     File::relative_to(*directory,
+                                                       "assets/versioning/subVersioning.config")));
         expectOverflow("versioning.config", R"({"Edge":4294967296})");
     });
 
@@ -6494,11 +6661,11 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_versioning_test_root(
-            fixture, *directory,
-            {{"versioning.config", R"({"Outer":2,"Nested":1,"Failure":2,"Probe":1})"},
-             {"versioning/subVersioning.config", "{}"},
-             {"versioning/Outer_0_1.lua", R"LUA(
+        auto root = make_versioning_test_root(fixture, *directory,
+                                              {{"versioning.config",
+                                                R"({"Outer":2,"Nested":1,"Failure":2,"Probe":1})"},
+                                               {"versioning/subVersioning.config", "{}"},
+                                               {"versioning/Outer_0_1.lua", R"LUA(
       function update(s)
         assert(migrationContext == nil)
         migrationContext = "outer"
@@ -6520,7 +6687,7 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         return s .. ":" .. nested
       end
     )LUA"},
-             {"versioning/Nested_0_1.lua", R"LUA(
+                                               {"versioning/Nested_0_1.lua", R"LUA(
       function update(s)
         assert(migrationContext == nil)
         migrationContext = "nested"
@@ -6530,7 +6697,7 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         return s .. "-migrated"
       end
     )LUA"},
-             {"versioning/Outer_1_2.lua", R"LUA(
+                                               {"versioning/Outer_1_2.lua", R"LUA(
       function update(s)
         assert(migrationContext == nil and type(sb.logInfo) == "function")
         assert(root.assetJson("/versioning.config").Outer == 2)
@@ -6538,18 +6705,18 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         return s .. ":finish"
       end
     )LUA"},
-             {"versioning/Failure_0_1.lua", R"LUA(
+                                               {"versioning/Failure_0_1.lua", R"LUA(
       function update(s)
         math.versioningFailedAsset = root.assetJson
         return s .. "-partial"
       end
     )LUA"},
-             {"versioning/Failure_1_2.lua", R"LUA(
+                                               {"versioning/Failure_1_2.lua", R"LUA(
       function update(s)
         error("intentional migration failure")
       end
     )LUA"},
-             {"versioning/Probe_0_1.lua", R"LUA(
+                                               {"versioning/Probe_0_1.lua", R"LUA(
       function update(s)
         local retired = math.assertRetiredVersioningCallback
         retired(math.versioningOuterAsset, "/versioning.config")
@@ -6568,8 +6735,8 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         auto database = (*root)->versioning_database();
         ASSERT_TRUE(database) << database.error().what();
         auto const& versions = **database;
-        auto nested = VersionedJson::write_file(
-            {"Nested", 0, "nested", {}}, (*root)->to_storage_path("nested.bin"));
+        auto nested = VersionedJson::write_file({"Nested", 0, "nested", {}},
+                                                (*root)->to_storage_path("nested.bin"));
         ASSERT_TRUE(nested) << nested.error().what();
 
         bool migrationUsed = false;
@@ -6583,8 +6750,8 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
         };
         EXPECT_EQ(loadOuter(current), Json("current"));
         EXPECT_FALSE(migrationUsed);
-        EXPECT_FALSE(versions.load_versioned_json(current, "Wrong", std::nullopt,
-                                                  std::ref(migrationUsed)));
+        EXPECT_FALSE(
+            versions.load_versioned_json(current, "Wrong", std::nullopt, std::ref(migrationUsed)));
         EXPECT_FALSE(migrationUsed);
 
         const VersionedJson failure{"Failure", 0, "", {}};

@@ -232,20 +232,6 @@ List<std::shared_ptr<Packet>> WorldClientThread::pull_outgoing_packets() {
     return std::exchange(outgoingPacketQueue_, {});
 }
 
-std::expected<void, StarException> WorldClientThread::execute_action(WorldClientAction action) {
-    std::unique_lock locker(mutex_, std::defer_lock);
-    lock_with_diagnostics(locker);
-    if (!action)
-        return std::unexpected(StarException("Cannot execute an empty client world action"));
-    return action(*this, *worldClient_);
-}
-
-void WorldClientThread::set_update_action(WorldClientAction updateAction) {
-    std::unique_lock locker(mutex_, std::defer_lock);
-    lock_with_diagnostics(locker);
-    updateAction_ = std::move(updateAction);
-}
-
 std::expected<void, StarException> WorldClientThread::pass_message(Message&& message) {
     std::unique_lock locker(messageMutex_, std::defer_lock);
     lock_with_diagnostics(locker);
@@ -337,8 +323,6 @@ std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token 
 }
 
 std::expected<void, StarException> WorldClientThread::update_() {
-    std::unique_lock locker(mutex_, std::defer_lock);
-    lock_with_diagnostics(locker);
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = std::exchange(incomingPacketQueue_, {});
@@ -390,8 +374,6 @@ std::expected<void, StarException> WorldClientThread::update_() {
         queueLocker.unlock();
     }
     shouldRetire_ = worldClient_->pull_requested_destroy() || worldClient_->should_expire();
-    if (updateAction_)
-        return updateAction_(*this, *worldClient_);
     return {};
 }
 

@@ -107,10 +107,12 @@ import star.interpolation_tracker;
 import star.ambient;
 import star.weather;
 import star.game_timers;
+import star.logging;
 
 namespace Star {
 
 class Root;
+class Assets;
 
 struct Biome;
 class WorldTemplate;
@@ -485,6 +487,7 @@ public:
     void request_destroy();
 private:
     explicit WorldClient(Root& root, UniverseClient& universe);
+    [[nodiscard]] std::expected<void, StarException> initialize_config_();
     [[nodiscard]] std::expected<void, StarException> initialize_(std::shared_ptr<Player> mainPlayer,
                                                                  std::shared_ptr<LuaRoot> luaRoot,
                                                                  UniverseClient& universe);
@@ -608,9 +611,42 @@ private:
         std::function<std::expected<std::reference_wrapper<ClientTile const>, StarException>(
             Vec2I)>;
 
+    struct LightingFrame {
+        CellularLightingCalculator calculator;
+        Vec2I minPosition;
+    };
+
+    // Only the owner prepares frames. The worker leases a complete calculator
+    // and has no access to the live world, even while a world is being retired.
+    class LightingPipeline {
+    public:
+        [[nodiscard]] std::expected<void, StarException>
+        submit(LightingFrame& frame, bool asynchronous, LogMap& log);
+        [[nodiscard]] std::expected<bool, StarException>
+        take(std::optional<std::reference_wrapper<WorldRenderData>> renderData);
+        [[nodiscard]] std::expected<void, StarException> stop();
+        void reset();
+    private:
+        [[nodiscard]] std::expected<void, StarException> run_(LogMap& log);
+        [[nodiscard]] std::expected<void, StarException>
+        calculate_(LightingFrame& frame, LogMap& log, std::optional<std::uint64_t> generation);
+
+        std::mutex mutex_;
+        std::condition_variable ready_;
+        bool pendingReady_ = false;
+        bool stopping_ = false;
+        std::uint64_t generation_ = 0;
+        LightingFrame pending_;
+        ClientLightingResult completed_;
+        std::optional<StarException> error_;
+        // Used by the worker, or by the owner after the worker has joined.
+        Lightmap output_;
+        ThreadFunction<void> worker_;
+    };
+
     [[nodiscard]] std::expected<void, StarException> lighting_tile_gather_();
-    [[nodiscard]] std::expected<void, StarException> calculate_lighting_();
-    [[nodiscard]] std::expected<void, StarException> lighting_main_(std::stop_token stopToken);
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights);
 
     [[nodiscard]] std::expected<void, StarException> init_world_(WorldStartPacket const& packet);
     [[nodiscard]] std::expected<void, StarException>
@@ -705,26 +741,10 @@ private:
     double currentTime_;
     bool fullBright_ = false;
     bool asyncLighting_ = false;
-    CellularLightingCalculator lightingCalculator_;
+    LightingFrame gatherLighting_;
+    LightingPipeline lighting_;
     mutable CellularLightIntensityCalculator lightIntensityCalculator_;
-    ThreadFunction<void> lightingThread_;
-    bool lightingThreadStarted_ = false;
-
-    std::mutex lightingMutex_;
-    std::condition_variable lightingCond_;
-    std::stop_source lightingStopSource_{std::nostopstate};
-
-    std::mutex lightMapPrepMutex_;
-    std::mutex lightMapMutex_;
-
-    Lightmap pendingLightMap_;
-    ClientLightingResult lightMap_;
-    // Render thread, pending under the prep mutex, and consumer under the lighting mutex.
     List<LightSource> gatherLights_;
-    List<LightSource> pendingLights_;
-    List<LightSource> calculationLights_;
-    RectI pendingLightRange_;
-    std::atomic<bool> pendingLightReady_;
     List<PreviewTile> previewTiles_;
 
     std::shared_ptr<Sky> sky_;
@@ -754,6 +774,21 @@ private:
     Vec3B worldDimColor_;
 
     bool interactiveHighlightMode_ = false;
+
+    template <std::size_t Count>
+    struct HighlightSettings {
+        std::weak_ptr<Assets const> assets;
+        std::weak_ptr<JsonObject const> document;
+        std::uint64_t epoch = 0;
+        std::array<float, Count> values{};
+    };
+    template <std::size_t Count>
+    [[nodiscard]] static std::expected<std::array<float, Count>, StarException>
+    highlight_settings_(std::shared_ptr<Assets const> const& assets,
+                        HighlightSettings<Count>& cached, std::array<String, Count> const& keys);
+
+    HighlightSettings<2> interactivePulseSettings_;
+    HighlightSettings<1> inspectionFlickerSettings_;
 
     GameTimer parallaxFadeTimer_;
     std::shared_ptr<Parallax const> currentParallax_;
@@ -823,7 +858,6 @@ private:
 
     std::shared_ptr<AmbientNoisesDescription const> altMusicDescription_;
 
-    int modifiedTilePredictionTimeout_;
     HashMap<Vec2I, PredictedTile> predictedTiles_;
     HashSet<EntityId> startupHiddenEntities_;
 
