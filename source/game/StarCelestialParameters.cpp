@@ -121,7 +121,7 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(By
     auto bytes = ds.read<ByteArray>();
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
-    auto visitable = net_load_visitable_world_parameters(*bytes);
+    auto visitable = net_load_visitable_world_parameters(bytes->span());
     if (!visitable)
         return std::unexpected(std::move(visitable.error()));
     result.visitableParameters_ = std::move(*visitable);

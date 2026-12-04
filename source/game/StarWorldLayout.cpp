@@ -1249,10 +1249,12 @@ std::expected<void, StarException> WorldLayout::add_layer_(std::uint64_t seed, i
     return {};
 }
 
-std::expected<void, StarException> WorldLayout::add_layer_(
-    std::uint64_t seed, TerrestrialWorldParameters const& parameters,
-    TerrestrialWorldParameters::TerrestrialLayer const& terrestrialLayer,
-    TerrestrialLayerSettings& settings) {
+std::expected<void, StarException>
+WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& parameters,
+                        TerrestrialWorldParameters::TerrestrialLayer const& terrestrialLayer,
+                        TerrestrialLayerSettings& settings) {
+    if (auto paired = terrestrialLayer.validate_secondary_regions(); !paired)
+        return paired;
     int yStart = terrestrialLayer.layerMinHeight;
     int yBase = terrestrialLayer.layerBaseHeight;
     auto makeRegionParams = [&](TerrestrialWorldParameters::TerrestrialRegion const& region) {

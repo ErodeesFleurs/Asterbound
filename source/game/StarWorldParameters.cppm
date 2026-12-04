@@ -125,6 +125,12 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
 
         Vec2F secondaryRegionSizeRange;
         Vec2F subRegionSizeRange;
+
+        [[nodiscard]] std::expected<void, StarException> validate_secondary_regions() const {
+            if (secondarySubRegions.size() < secondaryRegions.size())
+                return std::unexpected(StarException("Missing subregion for a secondary region"));
+            return {};
+        }
     };
 
     TerrestrialWorldParameters() = default;
@@ -133,8 +139,7 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
     [[nodiscard]] static std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
     create(Json const& store);
 
-    TerrestrialWorldParameters&
-    operator=(TerrestrialWorldParameters const& terrestrialWorldParameters);
+    TerrestrialWorldParameters& operator=(TerrestrialWorldParameters const&) = default;
 
     WorldParametersType type() const override;
 
@@ -229,7 +234,7 @@ disk_load_visitable_world_parameters(Json const& store);
 [[nodiscard]] std::expected<ByteArray, StarException> net_store_visitable_world_parameters(
     std::shared_ptr<VisitableWorldParameters const> const& parameters);
 [[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
-net_load_visitable_world_parameters(ByteArray data);
+net_load_visitable_world_parameters(std::span<char const> data);
 
 [[nodiscard]] std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
 generate_terrestrial_world_parameters(Root& root, String const& typeName, String const& sizeName,

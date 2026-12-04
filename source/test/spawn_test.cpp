@@ -743,8 +743,22 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         auto parametersData =
             net_store_visitable_world_parameters(world->current_template()->world_parameters());
         ASSERT_TRUE(parametersData);
-        auto parameters = net_load_visitable_world_parameters(std::move(*parametersData));
+        auto parameters = net_load_visitable_world_parameters(parametersData->span());
         ASSERT_TRUE(parameters && *parameters);
+        auto installed = world->current_template()->world_parameters();
+        ASSERT_GT(parametersData->size(), 1u);
+        parametersData->remove_suffix(1);
+        EXPECT_FALSE(world->handle_incoming_packets(
+            {std::make_shared<WorldParametersUpdatePacket>(std::move(*parametersData))}));
+        EXPECT_EQ(world->current_template()->world_parameters(), installed);
+        auto savedRule = (*parameters)->beamUpRule;
+        (*parameters)->beamUpRule = static_cast<BeamUpRule>(0xff);
+        auto unknownRule = net_store_visitable_world_parameters(*parameters);
+        ASSERT_TRUE(unknownRule);
+        EXPECT_FALSE(world->handle_incoming_packets(
+            {std::make_shared<WorldParametersUpdatePacket>(std::move(*unknownRule))}));
+        EXPECT_EQ(world->current_template()->world_parameters(), installed);
+        (*parameters)->beamUpRule = savedRule;
         auto metadata = root.image_metadata_database();
         ASSERT_TRUE(metadata);
         auto image = Drawable::make_image(**metadata, "/rendering/sprites/error.png", 1.0f, false,

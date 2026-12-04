@@ -410,6 +410,20 @@ const GameTestRegistration FLOATING_TRACK_OVERRIDES(
         EXPECT_EQ(*biomeAmbient, (*biome)->ambientNoises);
     });
 
+const GameTestRegistration TERRESTRIAL_LAYER_REQUIRES_SUBREGIONS(
+    "WorldParameters", "LayoutRejectsMissingNativeSubregion", [](GameTest& fixture) {
+        constexpr std::uint64_t SEED = 1234;
+        auto source =
+            generate_terrestrial_world_parameters(fixture.root(), "garden", "small", SEED);
+        ASSERT_TRUE(source) << source.error().what();
+        // Native callers can construct layers without passing through either decoder.
+        auto& layer = (*source)->coreLayer;
+        layer.secondarySubRegions.clear();
+        layer.secondaryRegions.push_back(layer.primaryRegion);
+        auto layout = WorldLayout::build_terrestrial_layout(fixture.root(), **source, SEED);
+        EXPECT_FALSE(layout);
+    });
+
 const GameTestRegistration INVALID_WEATHER_REPLACEMENT(
     "WeatherDomainTest", "InvalidReplacementPreservesTemplateWeather", [](GameTest& fixture) {
         constexpr std::uint64_t SEED = 1234;
@@ -647,7 +661,7 @@ const GameTestRegistration TERRAFORM_RETRY(
             else
                 fixture.check(packet == sharedPacket, "both clients share the prepared packet");
         }
-        auto decoded = net_load_visitable_world_parameters(sharedPacket->parametersData);
+        auto decoded = net_load_visitable_world_parameters(sharedPacket->parametersData.span());
         if (!fixture.check(bool(decoded), decoded ? "decode the queued world parameters"
                                                   : decoded.error().what()) ||
             !fixture.check(bool(*decoded), "the queued packet contains world parameters"))

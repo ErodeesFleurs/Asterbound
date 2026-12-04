@@ -2712,13 +2712,13 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 return std::unexpected(std::move(result147.error()));
             worldTemplate_->set_world_layout((std::move(*result147)));
         } else if (auto worldParametersUpdate = as<WorldParametersUpdatePacket>(packet)) {
-            auto result148 =
-                net_load_visitable_world_parameters(worldParametersUpdate->parametersData);
-            if (!result148)
-                return std::unexpected(std::move(result148.error()));
-            auto result149 = worldTemplate_->set_world_parameters(std::move(*result148));
-            if (!result149)
-                return std::unexpected(std::move(result149.error()));
+            auto parameters =
+                net_load_visitable_world_parameters(worldParametersUpdate->parametersData.span());
+            if (!parameters)
+                return std::unexpected(std::move(parameters.error()));
+            if (auto applied = worldTemplate_->set_world_parameters(std::move(*parameters));
+                !applied)
+                return applied;
         } else if (auto pongPacket = as<PongPacket>(packet)) {
             receive_pong_(pongPacket->time);
         } else {
