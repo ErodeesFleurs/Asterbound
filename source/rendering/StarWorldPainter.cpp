@@ -192,6 +192,7 @@ std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Ren
     tilePainter_ = std::move(*tilePainter);
     drawablePainter_ = std::move(drawablePainter);
     environmentPainter_ = std::move(*environmentPainter);
+    invalidate_lighting_texture();
     return {};
 }
 
@@ -277,53 +278,13 @@ WorldPainter::render(WorldRenderData& renderData,
     if (auto result = renderer_->flush(); !result)
         return std::unexpected(std::move(result.error()));
 
-    bool lightMapUpdated = false;
     if (lightWaiter) {
         auto waited = lightWaiter();
         if (!waited)
             return std::unexpected(std::move(waited.error()));
-        lightMapUpdated = *waited;
     }
-    if (auto result = renderer_->set_effect_parameter("lightMapEnabled", !renderData.isFullbright);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (renderData.isFullbright) {
-        if (auto result =
-                renderer_->set_effect_texture("lightMap",
-                                              Image::filled(Vec2U(1, 1), {255, 255, 255, 255},
-                                                            PixelFormat::RGB24));
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = renderer_->set_effect_parameter("lightMapMultiplier", 1.0f); !result)
-            return std::unexpected(std::move(result.error()));
-    } else {
-        if (lightMapUpdated) {
-            if (auto result = adjust_lighting(renderData); !result)
-                return std::unexpected(std::move(result.error()));
-            if (auto result = renderer_->set_effect_texture("lightMap", renderData.lightMap);
-                !result)
-                return std::unexpected(std::move(result.error()));
-        }
-        auto multiplierJson = assets_->json("/rendering.config:lightMapMultiplier");
-        if (!multiplierJson)
-            return std::unexpected(std::move(multiplierJson.error()));
-        auto multiplier = multiplierJson->to_float();
-        if (!multiplier)
-            return std::unexpected(std::move(multiplier.error()));
-        if (auto result = renderer_->set_effect_parameter("lightMapMultiplier", *multiplier);
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                renderer_->set_effect_parameter("lightMapScale",
-                                                Vec2F::filled(TILE_PIXELS * camera_.pixel_ratio()));
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = renderer_->set_effect_parameter("lightMapOffset",
-                                                          camera_.world_to_screen(
-                                                              Vec2F(renderData.lightMinPosition)));
-            !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto lighting = setup_lighting_(renderData); !lighting)
+        return lighting;
 
     // Parallax layers
 
@@ -423,9 +384,7 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_OVERLAY); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = draw_drawable_set_(renderData.nametags); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = render_bars_(renderData); !r)
+    if (auto r = render_bars_(renderData.overheadBars); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil({}); !r)
         return std::unexpected(std::move(r.error()));
@@ -449,8 +408,51 @@ WorldPainter::render(WorldRenderData& renderData,
     return {};
 }
 
-std::expected<void, StarException> WorldPainter::adjust_lighting(WorldRenderData& renderData) {
-    return tilePainter_->adjust_lighting(renderData);
+void WorldPainter::invalidate_lighting_texture() {
+    uploadedLightRevision_.reset();
+    neutralLightBound_ = false;
+}
+
+std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData& renderData) {
+    bool const enabled = !renderData.isFullbright && renderData.lightMapRevision.has_value();
+    if (auto result = renderer_->set_effect_parameter("lightMapEnabled", enabled); !result)
+        return result;
+    if (!enabled) {
+        if (!neutralLightBound_) {
+            static Image const neutral =
+                Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
+            if (auto result = renderer_->set_effect_texture("lightMap", neutral); !result)
+                return result;
+            neutralLightBound_ = true;
+            uploadedLightRevision_.reset();
+        }
+        return renderer_->set_effect_parameter("lightMapMultiplier", 1.0f);
+    }
+
+    bool const previewsChanged = !std::ranges::equal(uploadedLightPreviews_, renderData.lightPreviews);
+    if (uploadedLightRevision_ != renderData.lightMapRevision || previewsChanged) {
+        if (auto result = tilePainter_->upload_lighting(renderData); !result)
+            return result;
+        uploadedLightRevision_ = renderData.lightMapRevision;
+        if (previewsChanged)
+            uploadedLightPreviews_ = renderData.lightPreviews;
+        neutralLightBound_ = false;
+    }
+    auto multiplierJson = assets_->json("/rendering.config:lightMapMultiplier");
+    if (!multiplierJson)
+        return std::unexpected(std::move(multiplierJson.error()));
+    auto multiplier = multiplierJson->to_float();
+    if (!multiplier)
+        return std::unexpected(std::move(multiplier.error()));
+    if (auto result = renderer_->set_effect_parameter("lightMapMultiplier", *multiplier); !result)
+        return result;
+    if (auto result =
+            renderer_->set_effect_parameter("lightMapScale",
+                                            Vec2F::filled(TILE_PIXELS * camera_.pixel_ratio()));
+        !result)
+        return result;
+    return renderer_->set_effect_parameter(
+        "lightMapOffset", camera_.world_to_screen(Vec2F(renderData.lightMinPosition)));
 }
 
 std::expected<void, StarException> WorldPainter::render_particles_(List<Particle> const& particles,
@@ -543,9 +545,11 @@ std::expected<void, StarException> WorldPainter::render_particles_(List<Particle
     return renderer_->flush();
 }
 
-std::expected<void, StarException> WorldPainter::render_bars_(WorldRenderData& renderData) {
+std::expected<void, StarException> WorldPainter::render_bars_(std::span<OverheadBar const> bars) {
+    if (bars.empty())
+        return {};
     auto offset = entityBarOffset_;
-    for (auto const& bar : renderData.overheadBars) {
+    for (auto const& bar : bars) {
         auto position = bar.entityPosition + offset;
         offset += entityBarSpacing_;
         if (bar.icon) {
@@ -581,10 +585,13 @@ std::expected<void, StarException> WorldPainter::render_bars_(WorldRenderData& r
 std::expected<void, StarException>
 WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
                                  EntityHighlightEffect highlightEffect) {
-    auto maxLevel = highlightConfig_.get_float("maxHighlightLevel", 1.0);
-    if (!maxLevel)
-        return std::unexpected(std::move(maxLevel.error()));
-    highlightEffect.level *= *maxLevel;
+    if (!maxHighlightLevel_) {
+        auto level = highlightConfig_.get_float("maxHighlightLevel", 1.0);
+        if (!level)
+            return std::unexpected(std::move(level.error()));
+        maxHighlightLevel_ = *level;
+    }
+    highlightEffect.level *= *maxHighlightLevel_;
     if (auto directives = highlightDirectives_.find_ref(highlightEffect.type);
         directives && highlightEffect.level > 0) {
         auto const& underlayDirectives = directives->get().first;

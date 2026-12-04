@@ -1213,21 +1213,27 @@ std::expected<void, StarException> Monster::render(RenderCallback& renderCallbac
         return std::unexpected(std::move(parts.error()));
     auto layer = monsterVariant_.renderLayer;
     auto const& directives = statusController_->parent_directives();
-    std::shared_ptr<ImageMetadataDatabase const> metadata;
-    for (auto& drawable : *parts) {
-        if (!directives.empty() && drawable.is_image()) {
-            if (!metadata) {
-                auto loaded = root().image_metadata_database();
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                metadata = std::move(*loaded);
-            }
-            auto applied = drawable.image_part().add_directives_group(*metadata, directives, true);
-            if (!applied)
-                return std::unexpected(std::move(applied.error()));
-        }
-        if (auto result = renderCallback.add_drawable(std::move(drawable), layer); !result)
+    if (directives.empty()) {
+        if (auto result = renderCallback.add_drawables(std::move(*parts), layer); !result)
             return result;
+    } else {
+        std::shared_ptr<ImageMetadataDatabase const> metadata;
+        for (auto& drawable : *parts) {
+            if (drawable.is_image()) {
+                if (!metadata) {
+                    auto loaded = root().image_metadata_database();
+                    if (!loaded)
+                        return std::unexpected(std::move(loaded.error()));
+                    metadata = std::move(*loaded);
+                }
+                auto applied =
+                    drawable.image_part().add_directives_group(*metadata, directives, true);
+                if (!applied)
+                    return std::unexpected(std::move(applied.error()));
+            }
+            if (auto result = renderCallback.add_drawable(std::move(drawable), layer); !result)
+                return result;
+        }
     }
 
     auto effects = statusController_->drawables(interpolation);

@@ -8,7 +8,9 @@ import star.cellular_lighting;
 import star.client_context;
 import star.color;
 import star.configuration;
+import star.entity;
 import star.entity_map;
+import star.entity_rendering;
 import star.entity_rendering_types;
 import star.file;
 import star.format;
@@ -1094,6 +1096,36 @@ TEST(CellularLightArray, ExactCenterAlwaysAddsAndBeamThresholdDependsOnTraits) {
     check_point_center_and_beam<ColoredLightTraits>();
 }
 
+namespace {
+
+class PreviewLightingEntity : public Entity {
+public:
+    explicit PreviewLightingEntity(Root& root) : Entity(root) {}
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return {0, 6};
+    }
+    RectF meta_bound_box() const override {
+        return RectF(-2, 0, 3, 1);
+    }
+    ClientEntityMode client_entity_mode() const override {
+        return ClientEntityMode::ClientMasterAllowed;
+    }
+    std::expected<void, StarException> init(World& world, EntityId id, EntityMode) override {
+        return Entity::init(world, id, EntityMode::Slave);
+    }
+    std::expected<void, StarException> render(RenderCallback& renderer) override {
+        if (preview)
+            return renderer.add_tile_preview(*preview);
+        return {};
+    }
+    std::optional<PreviewTile> preview;
+};
+
+}  // namespace
+
 const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
     "ClientLightingWorld", "OneShotAndLatestPublishWithOwnedInputsAndRetireOnWorldStop",
     [](GameTest& fixture) {
@@ -1124,7 +1156,7 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         auto& world = **client;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
 
-        auto startWorld = [&](Vec2U size) -> std::expected<void, StarException> {
+        auto startWorld = [&](WorldClient& target, Vec2U size) -> std::expected<void, StarException> {
             auto worldTemplate = WorldTemplate::create(root, size);
             if (!worldTemplate)
                 return std::unexpected(std::move(worldTemplate.error()));
@@ -1144,12 +1176,12 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
             start->playerStart = start->playerRespawn = {64, 64};
             start->respawnInWorld = true;
             start->worldProperties = JsonObject{};
-            auto received = world.handle_incoming_packets({start});
+            auto received = target.handle_incoming_packets({start});
             if (!received)
                 return std::unexpected(std::move(received.error()));
             return {};
         };
-        auto started = startWorld({512, 384});
+        auto started = startWorld(world, {512, 384});
         ASSERT_TRUE(started) << started.error().what();
         auto configuration = root.configuration();
         ASSERT_TRUE(configuration) << configuration.error().what();
@@ -1220,6 +1252,35 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(color) << color.error().what();
         ASSERT_GT(color->max(), color->min());
         std::vector<float> reference(std::from_range, display.lightMap.span());
+        ASSERT_TRUE(display.lightMapRevision);
+        auto const originalRevision = *display.lightMapRevision;
+        EXPECT_EQ(take(), false);
+        EXPECT_EQ(display.lightMapRevision, originalRevision);
+
+        auto preview = std::make_shared<PreviewLightingEntity>(root);
+        ASSERT_TRUE(world.add_entity(preview));
+        constexpr Vec3B previewColor{69, 142, 203};
+        for (Vec2I site : {marker->min, Vec2I(2, 6)}) {
+            preview->preview.emplace(site, true, previewColor, true);
+            preview->preview->liqId = 1;
+            // The owner builds a new scene but has not exchanged the currently displayed base.
+            ASSERT_TRUE(render(seam));
+            EXPECT_EQ(display.lightMapRevision, originalRevision);
+            ASSERT_EQ(display.lightPreviews.size(), 1u);
+            EXPECT_EQ(display.lightPreviews.front(), (LightmapPreview{site, previewColor, 1}));
+            auto local = Vec2I(world.geometry().pdiff(site.x(), seam.x_min()),
+                               site.y() - seam.y_min());
+            auto const& tile = display.tiles(local.x(), local.y());
+            EXPECT_EQ(tile.liquidId, 1);
+            EXPECT_EQ(tile.liquidLevel, 255);
+            EXPECT_TRUE(std::ranges::equal(display.lightMap.span(), reference));
+        }
+        preview->preview.reset();
+        ASSERT_TRUE(render(seam));
+        EXPECT_TRUE(display.lightPreviews.empty());
+        EXPECT_EQ(display.lightMapRevision, originalRevision);
+        EXPECT_TRUE(std::ranges::equal(display.lightMap.span(), reference));
+        ASSERT_EQ(take(), true);
 
         world.set_async_lighting(true);
         RectI const first(48, 52, 60, 66);
@@ -1242,19 +1303,39 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(seam, true));
         EXPECT_TRUE(std::ranges::equal(display.lightMap.span(), reference));
         EXPECT_EQ(take(), false);
+        ASSERT_TRUE(display.lightMapRevision);
+        auto const stoppedGeneration = display.lightMapRevision->generation;
 
         ASSERT_TRUE(render(wide));
         ASSERT_TRUE(render(first));
         ASSERT_TRUE(world.handle_incoming_packets({std::make_shared<WorldStopPacket>("lighting")}));
         ASSERT_FALSE(world.in_world());
+        // A painter could run immediately after Stop, before any replacement is prepared.
+        ASSERT_TRUE(render(first));
+        EXPECT_FALSE(display.lightMapRevision);
         EXPECT_EQ(take(), false);
-        auto restarted = startWorld({256, 192});
+        auto restarted = startWorld(world, {256, 192});
         ASSERT_TRUE(restarted) << restarted.error().what();
         EXPECT_EQ(take(), false);
+        EXPECT_FALSE(display.lightMapRevision);
         RectI const next(18, 23, 31, 39);
         ASSERT_TRUE(render(next));
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
         EXPECT_EQ(take(), false);
+        ASSERT_TRUE(display.lightMapRevision);
+        EXPECT_NE(display.lightMapRevision->generation, stoppedGeneration);
+
+        ASSERT_TRUE(render(wide));  // Any already queued normal map is retired on fullbright.
+        world.set_full_bright(true);
+        ASSERT_TRUE(render(next));
+        EXPECT_TRUE(display.isFullbright);
+        EXPECT_FALSE(display.lightMapRevision);
+        EXPECT_EQ(take(), false);
+        world.set_full_bright(false);
+        EXPECT_EQ(take(), false);  // No lighting may reappear before a new submission.
+        ASSERT_TRUE(render(next));
+        EXPECT_FALSE(display.isFullbright);
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
 
         // Retire async work on a mode change and publish synchronously again.
         ASSERT_TRUE(render(wide));
@@ -1274,4 +1355,19 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
         ASSERT_TRUE(render(first));
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
+        ASSERT_TRUE(display.lightMapRevision);
+        auto const oldClientGeneration = display.lightMapRevision->generation;
+        ASSERT_TRUE(world.close());
+        auto replacement = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        auto closeReplacement = make_scope_exit([&] { EXPECT_TRUE((*replacement)->close()); });
+        ASSERT_TRUE(startWorld(**replacement, {256, 192}));
+        EXPECT_EQ((*replacement)->wait_for_lighting(std::ref(display)), false);
+        EXPECT_FALSE(display.lightMapRevision);
+        (*replacement)->set_client_window(first);
+        ASSERT_TRUE((*replacement)->render(display, 0, std::nullopt, PresentationContext()));
+        ASSERT_EQ((*replacement)->wait_for_lighting(std::ref(display)), true);
+        ASSERT_TRUE(display.lightMapRevision);
+        EXPECT_NE(display.lightMapRevision->generation, oldClientGeneration);
+        EXPECT_EQ(display.lightMinPosition, first.padded(1).min());
     });

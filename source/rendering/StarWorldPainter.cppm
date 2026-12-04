@@ -96,6 +96,8 @@ public:
 
     [[nodiscard]] std::expected<void, StarException>
     render_init(std::shared_ptr<Renderer> renderer);
+    // Effect reload replaces the renderer-owned texture and its cached contents.
+    void invalidate_lighting_texture();
 
     void set_camera_position(WorldGeometry const& worldGeometry, Vec2F const& position);
 
@@ -107,10 +109,10 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     render(WorldRenderData& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
-    [[nodiscard]] std::expected<void, StarException> adjust_lighting(WorldRenderData& renderData);
 private:
     explicit WorldPainter(Root& root);
     [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> setup_lighting_(WorldRenderData& renderData);
 
     struct ParticleDrawState {
         RectF viewport;
@@ -122,7 +124,8 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     render_particles_(List<Particle> const& particles, Particle::Layer layer,
                       ParticleDrawState const& state);
-    [[nodiscard]] std::expected<void, StarException> render_bars_(WorldRenderData& renderData);
+    [[nodiscard]] std::expected<void, StarException>
+    render_bars_(std::span<OverheadBar const> bars);
 
     [[nodiscard]] std::expected<void, StarException>
     draw_entity_layer_(List<Drawable> const& drawables, EntityHighlightEffect highlightEffect);
@@ -143,8 +146,12 @@ private:
     std::shared_ptr<DrawablePainter> drawablePainter_;
     std::shared_ptr<EnvironmentPainter> environmentPainter_;
     std::shared_ptr<TilePainter> tilePainter_;
+    std::optional<LightmapRevision> uploadedLightRevision_;
+    List<LightmapPreview> uploadedLightPreviews_;
+    bool neutralLightBound_ = false;
 
     Json highlightConfig_;
+    std::optional<float> maxHighlightLevel_;
     Map<EntityHighlightEffectType, std::pair<Directives, Directives>> highlightDirectives_;
     FrameLayers<EntityDrawableGroup> entityDrawableLayers_;
 

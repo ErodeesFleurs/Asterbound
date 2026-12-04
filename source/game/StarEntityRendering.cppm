@@ -79,6 +79,10 @@ public:
 
     [[nodiscard]] virtual std::expected<void, StarException>
     add_drawable(Drawable drawable, EntityRenderLayer renderLayer) = 0;
+    // Apply the local translation before submission. The default submits in
+    // order through add_drawable and stops at its first error.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    add_drawables(List<Drawable> drawables, EntityRenderLayer renderLayer, Vec2F translate = {});
     [[nodiscard]] virtual std::expected<void, StarException>
     add_light_source(LightSource lightSource) = 0;
     // A failed submission must leave the particle intact for a retry.
@@ -91,9 +95,6 @@ public:
 
     // Convenience non-virtuals
 
-    [[nodiscard]] std::expected<void, StarException> add_drawables(List<Drawable> drawables,
-                                                                   EntityRenderLayer renderLayer,
-                                                                   Vec2F translate = Vec2F());
     [[nodiscard]] std::expected<void, StarException>
     add_light_sources(std::span<LightSource const> lightSources, Vec2F translate = Vec2F());
     [[nodiscard]] std::expected<void, StarException> add_particles(List<Particle> particles,

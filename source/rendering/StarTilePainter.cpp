@@ -179,36 +179,63 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
     return painter;
 }
 
-std::expected<void, StarException> TilePainter::adjust_lighting(WorldRenderData& renderData) const {
-    RectI lightRange =
-        RectI::with_size(renderData.lightMinPosition, Vec2I(renderData.lightMap.size()));
-    return for_each_render_tile(renderData, lightRange,
-                                [&](Vec2I const& pos,
-                                    RenderTile const& tile) -> std::expected<void, StarException> {
-                                    // Only adjust lighting for tiles with liquid above the draw threshold
-                                    float drawLevel =
-                                        liquid_draw_level_(byte_to_float(tile.liquidLevel));
-                                    if (drawLevel == 0.0f)
-                                        return {};
+std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData& renderData) {
+    auto const& origin = renderData.lightMinPosition;
+    auto const size = renderData.lightMap.size();
+    auto const range = RectI::with_size(origin, Vec2I(size));
+    auto pixels = renderData.lightMap.span();
+    auto restore = make_scope_exit([&] {
+        // Several previews, and then liquid tint, can edit the same texel.
+        for (auto const& edit : lightEdits_ | std::views::reverse)
+            std::ranges::copy(edit.original, pixels.subspan(edit.channel, 3).begin());
+        lightEdits_.clear();
+    });
+    auto edit = [&](std::size_t channel, Vec3F const& original, Vec3F const& value) {
+        if (value != original) {
+            lightEdits_.push_back({channel, original});
+            std::ranges::copy(value, pixels.subspan(channel, 3).begin());
+        }
+    };
+    auto channel_at = [&](Vec2I const& index) {
+        return (std::size_t(index.y()) * size.x() + index.x()) * 3;
+    };
+    auto color_at = [&](std::size_t channel) {
+        return Vec3F(pixels[channel], pixels[channel + 1], pixels[channel + 2]);
+    };
+    for (auto const& preview : renderData.lightPreviews) {
+        if (!preview.color)
+            continue;
+        Vec2I index(renderData.geometry.pdiff(preview.position.x(), origin.x()),
+                    preview.position.y() - origin.y());
+        if (index.x() >= 0 && index.x() < static_cast<int>(size.x()) &&
+            index.y() >= 0 && index.y() < static_cast<int>(size.y())) {
+            auto channel = channel_at(index);
+            edit(channel, color_at(channel), Color::rgb_bytes_to_float(*preview.color));
+        }
+    }
 
-                                    auto lightIndex = Vec2U(pos - renderData.lightMinPosition);
-                                    auto lightValue =
-                                        renderData.lightMap.get(lightIndex.x(), lightIndex.y());
-                                    if (!lightValue)
-                                        return std::unexpected(std::move(lightValue.error()));
+    auto adjusted = for_each_render_tile(
+        renderData, range, [&](Vec2I const& pos, RenderTile const& tile)
+            -> std::expected<void, StarException> {
+            float drawLevel = liquid_draw_level_(byte_to_float(tile.liquidLevel));
+            if (drawLevel == 0.0f)
+                return {};
+            auto liquid = liquids_.at(tile.liquidId);
+            if (!liquid)
+                return std::unexpected(std::move(liquid.error()));
 
-                                    auto liquid = liquids_.at(tile.liquidId);
-                                    if (!liquid)
-                                        return std::unexpected(std::move(liquid.error()));
-                                    float darknessLevel =
-                                        (1.f - (lightValue->sum() / 3.0f)) * drawLevel;
-                                    auto adjusted = lightValue->piecewise_multiply(
-                                        Vec3F::filled(1.f - darknessLevel) +
-                                        liquid->get().bottomLightMix * darknessLevel);
-
-                                    return renderData.lightMap.set(lightIndex.x(), lightIndex.y(),
-                                                                   adjusted);
-                                });
+            auto channel = channel_at(pos - origin);
+            auto value = color_at(channel);
+            float darkness = (1.f - value.sum() / 3.0f) * drawLevel;
+            edit(channel, value, value.piecewise_multiply(
+                                     Vec3F::filled(1.f - darkness) +
+                                     liquid->get().bottomLightMix * darkness));
+            return {};
+        });
+    if (!adjusted)
+        return adjusted;
+    // Both native and threaded backends consume the ImageView before returning.
+    return renderer_->set_effect_texture("lightMap", renderData.lightMap);
 }
 
 std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
@@ -380,7 +407,8 @@ std::expected<void, StarException> TilePainter::render_terrain_chunks_(
 
 std::expected<std::shared_ptr<TilePainter::TerrainChunk const>, StarException>
 TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash) {
-    std::pair<Vec2I, ChunkHash> chunkKey = {chunkIndex, hash};
+    // Material and mod variants use wrapped X, independently of the tile hash.
+    TerrainChunkKey const chunkKey{chunkIndex, hash, renderData.geometry.width()};
     auto cached =
         terrainChunkCache_
             .get(chunkKey,

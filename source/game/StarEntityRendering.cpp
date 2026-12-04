@@ -42,11 +42,12 @@ std::optional<std::reference_wrapper<TileDrawer>> RenderCallback::tile_drawer() 
     return std::nullopt;
 }
 
-std::expected<void, StarException> RenderCallback::add_drawables(List<Drawable> drawables,
-                                                                 EntityRenderLayer renderLayer,
-                                                                 Vec2F translate) {
+std::expected<void, StarException>
+RenderCallback::add_drawables(List<Drawable> drawables, EntityRenderLayer renderLayer,
+                              Vec2F translate) {
+    bool const hasTranslation = translate != Vec2F();
     for (auto& drawable : drawables) {
-        if (translate != Vec2F())
+        if (hasTranslation)
             drawable.translate(translate);
         auto result = add_drawable(std::move(drawable), renderLayer);
         if (!result)

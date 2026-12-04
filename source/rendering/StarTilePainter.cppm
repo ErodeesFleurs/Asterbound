@@ -101,9 +101,8 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<TilePainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer);
 
-    // Adjusts lighting levels for liquids.
-    [[nodiscard]] std::expected<void, StarException>
-    adjust_lighting(WorldRenderData& renderData) const;
+    // Compose preview light and liquid tint for the upload without changing the retained base.
+    [[nodiscard]] std::expected<void, StarException> upload_lighting(WorldRenderData& renderData);
 
     // Sets up chunk data for every chunk that intersects the rendering region
     // and prepares it for rendering.  Do not call cleanup in between calling
@@ -185,13 +184,18 @@ private:
     ByteArray liquidHashBuffer_;
 
     List<LiquidInfo> liquids_;
+    struct LightEdit {
+        std::size_t channel;
+        Vec3F original;
+    };
+    List<LightEdit> lightEdits_;
 
     std::shared_ptr<Renderer> renderer_;
     std::shared_ptr<TextureGroup> textureGroup_;
 
     HashTtlCache<TextureKey, TexturePtr, TextureKeyHash> textureCache_;
-    HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<TerrainChunk const>>
-        terrainChunkCache_;
+    using TerrainChunkKey = std::tuple<Vec2I, ChunkHash, unsigned>;
+    HashTtlCache<TerrainChunkKey, std::shared_ptr<TerrainChunk const>> terrainChunkCache_;
     HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<LiquidChunk const>> liquidChunkCache_;
 
     List<std::shared_ptr<TerrainChunk const>> pendingTerrainChunks_;

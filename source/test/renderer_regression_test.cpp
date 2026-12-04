@@ -24,8 +24,10 @@ import star.vector;
 import star.rect;
 import star.matrix3;
 import star.color;
+import star.cellular_lighting;
 import star.drawable;
 import star.drawable_painter;
+import star.entity_rendering_types;
 import star.environment_painter;
 import star.game_types;
 import star.line;
@@ -674,7 +676,6 @@ public:
         settings.logLevel = LogLevel::Error;
         return checked(Root::create(std::move(settings)));
     }
-
 private:
     String directory_;
     String overlay_;
@@ -825,10 +826,10 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
     auto before = draw(*painter, transformation);
     auto overlap = sample(before, 14.5f);
     ASSERT_GT(overlap[0], 0);
-    ASSERT_GT(overlap[1], overlap[0]); // Green body is drawn over the preceding red edge.
+    ASSERT_GT(overlap[1], overlap[0]);  // Green body is drawn over the preceding red edge.
     ASSERT_NE(sample(before, 16.5f), overlap);
 
-    data.tiles(15, 8).foreground = 1; // Chunk zero's hash range starts at world x = -2.
+    data.tiles(15, 8).foreground = 1;  // Chunk zero's hash range starts at world x = -2.
     auto after = draw(*painter, transformation);
     EXPECT_EQ(sample(after, 16.5f), overlap);
     auto fresh = checked(TilePainter::create(*root, renderer));
@@ -851,6 +852,118 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
     auto panned = draw(*painter, TilePainter::tile_transformation(camera));
     EXPECT_GT(sample(panned, -0.5f)[1], 0);
     EXPECT_EQ(panned, draw(*painter, previous));
+}
+
+TEST_F(VulkanRendererRegression, TerrainChunkVariantsFollowWorldWidthAcrossSeam) {
+    TileTestAssets assets;
+    assets.write_asset("variants.material", R"({
+      "materialId":1, "materialName":"variants", "category":"test",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/variants.config", "renderParameters":{}
+    })");
+    assets.write_asset("variants.matmod", R"({
+      "modId":1, "modName":"variants",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/variants.config",
+      "renderParameters":{"matches":[["main",[{"matchAllPoints":[],"pieces":[["half",[4,0]]]}]]]}
+    })");
+    assets.write_asset("variants.config", R"({
+      "texture":"/variants.png", "representativePiece":"half", "rules":{},
+      "pieces":{"half":{"textureSize":[4,8],"texturePosition":[0,0],
+                        "variants":2,"variantStride":[4,0]}},
+      "matches":[["main",[{"matchAllPoints":[],"pieces":[["half",[0,0]]]}]]]
+    })");
+    auto atlas = Image::filled({8, 8}, {255, 0, 0, 255});
+    checked(atlas.fill_rect({4, 0}, {4, 8}, Vec4B(0, 255, 0, 255)));
+    assets.write_png(logger, "variants.png", atlas);
+    assets.write_asset("seam.liquid", R"({
+      "liquidId":1, "name":"seam", "tickDelta":1, "texture":"/seam.png",
+      "color":[0,0,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0
+    })");
+    assets.write_png(logger, "seam.png", Image::filled({8, 8}, {255, 255, 255, 255}));
+    auto root = assets.open_root();
+
+    WorldRenderData data;
+    data.tileMinPosition = {-24, 0};
+    checked(data.tiles.set_size({48, 24}));
+    RenderTile empty{};
+    empty.foreground = empty.background = EMPTY_MATERIAL_ID;
+    empty.foregroundMod = empty.backgroundMod = NO_MOD_ID;
+    data.tiles.fill(empty);
+    auto tile = [&](int x, int y) -> RenderTile& {
+        return data.tiles(static_cast<unsigned>(x - data.tileMinPosition.x()),
+                          static_cast<unsigned>(y - data.tileMinPosition.y()));
+    };
+    for (int x = -5; x < 0; ++x) {
+        for (int y = 6; y < 10; ++y) {
+            tile(x, y).foreground = 1;
+            tile(x, y).foregroundMod = 1;
+        }
+    }
+    tile(3, 8).liquidId = 1;
+    tile(3, 8).liquidLevel = 255;
+
+    WorldCamera camera;
+    camera.set_screen_size({WIDTH, HEIGHT});
+    auto setWidth = [&](unsigned width) {
+        data.geometry = WorldGeometry(width, 128);
+        camera.set_world_geometry(data.geometry);
+        camera.set_center_world_position({0, 8}, true);
+    };
+    auto draw = [&](TilePainter& painter, bool prepare = true) {
+        checked(renderer->start_frame());
+        select("internal");
+        if (prepare)
+            checked(painter.setup(camera, data));
+        auto const transform = TilePainter::tile_transformation(camera);
+        checked(painter.render_liquid(transform));
+        checked(painter.render_foreground(transform));
+        return pixels();
+    };
+    auto sample = [&](std::vector<Pixel> const& frame, Vec2F position) {
+        auto p = camera.world_to_screen(position);
+        return frame[static_cast<unsigned>(p.y()) * WIDTH + static_cast<unsigned>(p.x())];
+    };
+
+    auto reused = checked(TilePainter::create(*root, renderer));
+    setWidth(128);
+    auto narrow = draw(*reused);
+    setWidth(160);
+    tile(1, 8).foreground = 2;  // No such material in the fixture.
+    EXPECT_FALSE(reused->setup(camera, data));
+    EXPECT_EQ(narrow, draw(*reused, false));
+    tile(1, 8).foreground = EMPTY_MATERIAL_ID;
+    reused->cleanup();
+
+    // The chunk indices and sampled tile bytes are unchanged. Only wrapping the
+    // negative tile X for the random variant gives a different input.
+    auto fresh = checked(TilePainter::create(*root, renderer));
+    auto wide = draw(*fresh);
+    for (float offset : {0.25f, 0.75f}) {  // Independent material and mod halves.
+        SCOPED_TRACE(offset);
+        bool changed = false;
+        for (int x = -5; x < 0; ++x) {
+            for (int y = 6; y < 10; ++y) {
+                Vec2F position{x + offset, y + 0.5f};
+                auto before = sample(narrow, position);
+                auto after = sample(wide, position);
+                EXPECT_TRUE((before[0] == 255 && before[1] == 0) ||
+                            (before[0] == 0 && before[1] == 255));
+                EXPECT_TRUE((after[0] == 255 && after[1] == 0) ||
+                            (after[0] == 0 && after[1] == 255));
+                changed |= before != after;
+            }
+        }
+        ASSERT_TRUE(changed);
+    }
+    EXPECT_EQ(sample(narrow, {3.5f, 8.5f}), (Pixel{0, 0, 255, 255}));
+    EXPECT_EQ(sample(wide, {3.5f, 8.5f}), sample(narrow, {3.5f, 8.5f}));
+    EXPECT_EQ(wide, draw(*reused));
+    reused->cleanup();
+    EXPECT_EQ(wide, draw(*reused));
+    reused->cleanup();
+    setWidth(128);
+    EXPECT_EQ(narrow, draw(*reused));
 }
 
 TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {
@@ -1093,12 +1206,7 @@ auto const SKY_FIELD_REGISTRATION = [] {
                                [] { return std::make_unique<SkyFieldRegression>().release(); }));
 }();
 
-TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
-    RandomService random(0);
-    auto directory = checked(File::temporary_directory(random));
-    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
-    auto overlay = File::relative_to(directory, "assets");
-    checked(File::create_directory(overlay));
+void write_world_painter_assets(String const& overlay) {
     auto writeAsset = [&](String const& name, String const& text) {
         checked(File::write_file(text, File::relative_to(overlay, name)));
     };
@@ -1113,7 +1221,8 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     writeAsset("rendering.config", R"({
     "backgroundLayerColor":[255,255,255,255], "foregroundLayerColor":[255,255,255,255],
     "liquidDrawLevels":[0,1], "chunkCacheTimeout":600000, "textureTimeout":600000,
-    "entityBarOffset":[0,0], "entityBarSpacing":[0,0], "entityBarSize":[0,0], "entityBarIconOffset":[0,0],
+    "entityBarOffset":[0,0], "entityBarSpacing":[0,1], "entityBarSize":[2,1], "entityBarIconOffset":[0,1],
+    "lightMapMultiplier":1.0,
     "preloadTextureChance":0, "textParticleFontSize":10, "particleRenderWindowPadding":8
   })");
     writeAsset("liquids.config", R"({
@@ -1124,10 +1233,9 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
       "minimumLiquidLevel":0, "interactTransformationLevel":0
     }, "backgroundDrain":0
   })");
-    writeAsset("particle.frames", R"({"frameList":{"0":[0,0,8,4]}})");
-    Buffer png;
-    checked(Image::filled({8, 4}, {255, 255, 255, 255}).write_png(logger, png));
-    checked(File::write_file(png.take_data(), File::relative_to(overlay, "particle.png")));
+}
+
+std::unique_ptr<Root> world_painter_test_root(String const& directory, String const& overlay) {
     Root::Settings settings{};
     settings.assetSources = {overlay};
     settings.assetsSettings.assetTimeToLive = 600;
@@ -1135,7 +1243,181 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     settings.defaultConfiguration = JsonObject{};
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.logLevel = LogLevel::Error;
-    auto root = checked(Root::create(std::move(settings)));
+    return checked(Root::create(std::move(settings)));
+}
+
+TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNewBase) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_world_painter_assets(overlay);
+    checked(File::write_file(String(R"({
+      "liquidId":1,"name":"tint","tickDelta":1,"texture":"/tint.png","color":[255,255,255,0],
+      "bottomLightMix":[28,100,190],"textureMovementFactor":0
+    })"),
+                             File::relative_to(overlay, "tint.liquid")));
+    Buffer png;
+    checked(Image::filled({1, 1}, Vec4B::filled(255)).write_png(logger, png));
+    checked(File::write_file(png.take_data(), File::relative_to(overlay, "tint.png")));
+    auto root = world_painter_test_root(directory, overlay);
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect("interface", bundled_effect_config("interface"));
+
+    constexpr Vec2I A{-4, 24}, B{2, 24};
+    constexpr Vec2U LIGHT_SIZE{14, 10};
+    constexpr Vec3B PREVIEW_COLOR{191, 64, 155};
+    WorldRenderData frame;
+    frame.geometry = WorldGeometry(128, 128);
+    frame.tileMinPosition = {-24, 0};
+    checked(frame.tiles.set_size({48, 48}));
+    RenderTile air{};
+    air.foreground = air.background = EMPTY_MATERIAL_ID;
+    air.foregroundMod = air.backgroundMod = NO_MOD_ID;
+    frame.tiles.fill(air);
+    auto tile_at = [&](Vec2I position) -> RenderTile& {
+        auto index = position - frame.tileMinPosition;
+        return frame.tiles(index.x(), index.y());
+    };
+    tile_at(A).liquidId = 1;
+    tile_at(A).liquidLevel = 255;
+    frame.skyRenderData.dayLevel = frame.skyRenderData.skyAlpha = 1;
+    frame.skyRenderData.topRectColor = frame.skyRenderData.bottomRectColor = Color::PALETTE_BLACK;
+    frame.skyRenderData.flashColor = Color::PALETTE_CLEAR;
+    painter->camera().set_screen_size({WIDTH, HEIGHT});
+    painter->set_camera_position(frame.geometry, {0, 24});
+    for (auto site : {A, B}) {
+        Particle marker;
+        marker.type = Particle::Type::Ember;
+        marker.layer = Particle::Layer::Front;
+        marker.position = Vec2F(site) + Vec2F::filled(0.5f);
+        marker.size = 6;
+        frame.particles.push_back(std::move(marker));
+    }
+
+    auto base_color = [](int x, int y) {
+        return Vec3F(0.18f + x * 0.021f, 0.49f - x * 0.013f + y * 0.005f, 0.37f + y * 0.012f);
+    };
+    frame.lightMap = Lightmap(LIGHT_SIZE.x(), LIGHT_SIZE.y());
+    for (unsigned y = 0; y < LIGHT_SIZE.y(); ++y)
+        for (unsigned x = 0; x < LIGHT_SIZE.x(); ++x)
+            checked(frame.lightMap.set(x, y, base_color(x, y)));
+    frame.lightMinPosition = {-7, 19};
+    frame.lightMapRevision = LightmapRevision{1, 1};
+    std::vector<float> const pristine(std::from_range, frame.lightMap.span());
+
+    // Pixel centers are not texel centers. Evaluate separate cubic weights,
+    // including neighboring base texels, the full liquid tint, and the origin.
+    auto basis = [](double distance) {
+        double d = std::abs(distance);
+        if (d < 1.0)
+            return (4.0 - 6.0 * d * d + 3.0 * d * d * d) / 6.0;
+        return std::pow(std::max(2.0 - d, 0.0), 3.0) / 6.0;
+    };
+    auto expected_pixel = [&](Vec2U pixel, Vec2I origin, std::optional<Vec2I> preview,
+                              bool previewLiquid, bool lit) {
+        if (!lit)
+            return Pixel{255, 255, 255, 255};
+        auto screenOrigin = painter->camera().world_to_screen(Vec2F(origin));
+        double scale = TILE_PIXELS * painter->camera().pixel_ratio();
+        double x = (pixel.x() + 0.5 - screenOrigin.x()) / scale - 0.5;
+        double y = (pixel.y() + 0.5 - screenOrigin.y()) / scale - 0.5;
+        std::array<double, 3> rgb{};
+        int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+        constexpr std::array bottomMix{28.0 / 255, 100.0 / 255, 190.0 / 255};
+        for (int j = iy - 1; j <= iy + 2; ++j) {
+            for (int i = ix - 1; i <= ix + 2; ++i) {
+                auto index = Vec2I(std::clamp(i, 0, static_cast<int>(LIGHT_SIZE.x()) - 1),
+                                   std::clamp(j, 0, static_cast<int>(LIGHT_SIZE.y()) - 1));
+                auto site = origin + index;
+                auto base = base_color(index.x(), index.y());
+                std::array<double, 3> texel{base.x(), base.y(), base.z()};
+                if (preview == site)
+                    for (unsigned c = 0; c != rgb.size(); ++c)
+                        texel[c] = PREVIEW_COLOR[c] / 255.0;
+                auto mean = (texel[0] + texel[1] + texel[2]) / 3;
+                auto weight = basis(x - i) * basis(y - j);
+                for (unsigned c = 0; c != rgb.size(); ++c) {
+                    if (site == A || (site == B && previewLiquid))
+                        texel[c] *= mean + (1 - mean) * bottomMix[c];
+                    rgb[c] += texel[c] * weight;
+                }
+            }
+        }
+        return Pixel{quantize_byte(rgb[0]), quantize_byte(rgb[1]), quantize_byte(rgb[2]), 255};
+    };
+    auto draw = [&](std::string const& phase, bool fresh, bool lit,
+                    std::optional<Vec2I> preview = {}, bool previewLiquid = false) {
+        SCOPED_TRACE(phase);
+        checked(renderer->start_frame());
+        select("world");
+        checked(
+            painter->render(frame, [fresh] { return std::expected<bool, StarException>(fresh); }));
+        select("interface");  // Present the world effect's main framebuffer.
+        auto image = pixels();
+        std::string receipt;
+        for (auto site : {A, B}) {
+            auto pixel =
+                Vec2U(painter->camera().world_to_screen(Vec2F(site) + Vec2F::filled(0.5f)));
+            expect_pixel(image, WIDTH, pixel.x(), pixel.y(),
+                         expected_pixel(pixel, frame.lightMinPosition, preview, previewLiquid, lit),
+                         2);
+            auto value = image[pixel.y() * WIDTH + pixel.x()];
+            receipt += std::format("{:02x}{:02x}{:02x} ", value[0], value[1], value[2]);
+        }
+        RecordProperty(phase, receipt);
+        EXPECT_TRUE(std::ranges::equal(pristine, frame.lightMap.span()));
+    };
+
+    draw("base", true, true);
+    draw("same_generation_idle", false, true);
+    frame.lightPreviews.push_back({{A.x() + 128, A.y()}, PREVIEW_COLOR, 0});
+    draw("preview_a", false, true, A);
+    frame.lightPreviews.front() = {B, PREVIEW_COLOR, 1};
+    tile_at(B).liquidId = 1;
+    tile_at(B).liquidLevel = 255;
+    draw("preview_b", false, true, B, true);
+    draw("preview_b_idle", false, true, B, true);
+    frame.lightPreviews.front().color.reset();
+    draw("liquid_only", false, true, std::nullopt, true);
+    frame.lightPreviews.clear();
+    tile_at(B) = air;
+    draw("preview_withdrawn", false, true);
+
+    frame.isFullbright = true;
+    draw("fullbright", false, false);
+    frame.isFullbright = false;
+    frame.lightMapRevision.reset();  // Retire the generation, not its allocated pixels.
+    draw("exit_fullbright_pending", false, false);
+    frame.lightMapRevision = LightmapRevision{1, 2};
+    draw("relit_before_stop", true, true);
+    frame.lightMapRevision.reset();
+    draw("first_frame_after_stop", false, false);
+    frame.geometry = WorldGeometry(96, 128);
+    painter->set_camera_position(frame.geometry, {0, 24});
+    draw("replacement_before_first_publication", false, false);
+    frame.lightMinPosition = {-9, 18};
+    frame.lightMapRevision = LightmapRevision{2, 1};
+    draw("replacement_shifted_origin", true, true);
+}
+
+TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_world_painter_assets(overlay);
+    checked(File::write_file(String(R"({"frameList":{"0":[0,0,8,4]}})"),
+                             File::relative_to(overlay, "particle.frames")));
+    Buffer png;
+    checked(Image::filled({8, 4}, {255, 255, 255, 255}).write_png(logger, png));
+    checked(File::write_file(png.take_data(), File::relative_to(overlay, "particle.png")));
+    auto root = world_painter_test_root(directory, overlay);
     auto painter = checked(WorldPainter::create(*root));
     checked(painter->render_init(renderer));
 
@@ -1225,6 +1507,90 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
         else
             EXPECT_EQ(firstFrame, image);
     }
+}
+
+TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_world_painter_assets(overlay);
+    auto config = File::relative_to(overlay, "highlights.config");
+    checked(File::write_file(String(R"({"highlightDirectives":{
+        "interactive":{"underlay":"?multiply=0000ff","overlay":"?multiply=00ff00"},
+        "interesting":{"overlay":"?multiply=ff0000"}}})"),
+                             config));
+    Buffer png;
+    checked(Image::filled({8, 4}, {255, 255, 255, 255}).write_png(logger, png));
+    checked(File::write_file(png.take_data(), File::relative_to(overlay, "marker.png")));
+    auto root = world_painter_test_root(directory, overlay);
+    auto makePainter = [&] {
+        auto painter = checked(WorldPainter::create(*root));
+        checked(painter->render_init(renderer));
+        painter->camera().set_screen_size({WIDTH, HEIGHT});
+        painter->camera().set_pixel_ratio(1.0f);
+        painter->set_camera_position(WorldGeometry(128, 128), {32, 24});
+        return painter;
+    };
+    auto painter = makePainter();
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(128, 128);
+    frame.isFullbright = true;
+    frame.skyRenderData.dayLevel = frame.skyRenderData.skyAlpha = 1;
+    frame.skyRenderData.topRectColor = frame.skyRenderData.bottomRectColor = Color::PALETTE_BLACK;
+    frame.skyRenderData.flashColor = Color::PALETTE_CLEAR;
+    checked(renderer->load_config(json(R"({})")));
+    auto paint = [&] {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->render(frame, {}));
+        return pixels();
+    };
+    auto metadata = checked(root->image_metadata_database());
+    auto marker = [&](Vec2F pos) {
+        return checked(Drawable::make_image(*metadata, AssetPath("/marker.png"), 1.f / TILE_PIXELS,
+                                            false, pos));
+    };
+    frame.entityDrawables.resize(2);
+    frame.entityDrawables[0].highlightEffect = {EntityHighlightEffectType::Interactive, 1.f};
+    frame.entityDrawables[0].layers.append(RENDER_LAYER_PLAYER, marker({31, 24}));
+    frame.entityDrawables[1].highlightEffect = {EntityHighlightEffectType::Interesting, 1.f};
+    frame.entityDrawables[1].layers.append(RENDER_LAYER_PLAYER, marker({31.5f, 24}));
+    frame.entityDrawables[1].layers.append(RENDER_LAYER_OVERLAY,
+                                           Drawable::make_poly(PolyF(RectF(0, 0, .5f, 1)),
+                                                               Color::rgb(0, 0, 255), {30, 22}));
+    auto withoutBars = paint();
+    expect_pixel(withoutBars, WIDTH, 41, 33, {0, 255, 0, 255});
+    expect_pixel(withoutBars, WIDTH, 45, 33, {255, 0, 0, 255});
+    expect_pixel(withoutBars, WIDTH, 25, 17, {0, 0, 0, 255});
+    frame.overheadBars.emplace_back(std::nullopt, 1.f, Color::rgb(255, 128, 0), false);
+    frame.overheadBars.back().entityPosition = {29, 22};
+    frame.overheadBars.emplace_back(String("/marker.png"), 1.f, Color::rgb(255, 0, 255), false);
+    frame.overheadBars.back().entityPosition = {29, 22};
+    auto withBars = paint();
+    expect_pixel(withBars, WIDTH, 25, 17, {255, 128, 0, 255});
+    expect_pixel(withBars, WIDTH, 33, 17, {0, 0, 255, 255});  // Overlay covers the first bar.
+    expect_pixel(withBars, WIDTH, 25, 25, {255, 0, 255, 255});
+    expect_pixel(withBars, WIDTH, 16, 24, {255, 255, 255, 255});  // Second bar's icon.
+    frame.overheadBars.clear();
+    EXPECT_EQ(paint(), withoutBars);
+
+    // Even an ordinary entity group must surface an invalid multiplier, but an empty scene
+    // never needed that setting.
+    checked(File::write_file(String(R"({"maxHighlightLevel":false,"highlightDirectives":{}})"),
+                             config));
+    checked(root->assets())->hot_reload();
+    painter = makePainter();
+    frame.entityDrawables.clear();
+    auto empty = paint();
+    expect_pixel(empty, WIDTH, 45, 33, {0, 0, 0, 255});
+    frame.entityDrawables.resize(1);
+    frame.entityDrawables.front().layers.append(RENDER_LAYER_PLAYER, marker({31, 24}));
+    checked(renderer->start_frame());
+    select("internal");
+    EXPECT_FALSE(painter->render(frame, {}));
+    pixels();
 }
 
 TEST_F(VulkanRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntityOrder) {

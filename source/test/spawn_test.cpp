@@ -84,6 +84,10 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
     frame.entityDrawables.resize(2);
     FrameLayers<EntityDrawableGroup> routes;
     constexpr EntityRenderLayer SHARED_LAYER = 0;
+    Drawable firstMarker, nextMarker, secondMarker;
+    firstMarker.position = {1, 2};
+    nextMarker.position = {3, 4};
+    secondMarker.position = {5, 6};
     std::array<std::uintptr_t, 4> stableStorage{};
     std::array<std::array<std::uintptr_t, 4>, 2> vehicleStorage{};
     for (EntityRenderLayer i = 0; i < 1024; ++i) {
@@ -95,8 +99,8 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
         first.highlightEffect.level = 0.25f;
         second.highlightEffect.level = 0.75f;
         first.layers.append(vehicleLayer, {});
-        first.layers.append(SHARED_LAYER, {});
-        second.layers.append(SHARED_LAYER, {});
+        first.layers.append_range(SHARED_LAYER, {firstMarker, nextMarker});
+        second.layers.append_range(SHARED_LAYER, {secondMarker});
         route_entity_drawables(routes, frame.entityDrawables);
 
         auto const bucketCount = i < 16 ? 2 : 3;
@@ -113,6 +117,13 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
         EXPECT_EQ(shared.second[1].highlightEffect.level, 0.75f);
         EXPECT_EQ(&shared.second[0].drawables.get(), &first.layers.begin()->second);
         EXPECT_EQ(&shared.second[1].drawables.get(), &second.layers.begin()->second);
+        auto const& firstGroup = shared.second[0].drawables.get();
+        auto const& secondGroup = shared.second[1].drawables.get();
+        ASSERT_EQ(firstGroup.size(), 2u);
+        ASSERT_EQ(secondGroup.size(), 1u);
+        EXPECT_EQ(firstGroup[0].position, firstMarker.position);
+        EXPECT_EQ(firstGroup[1].position, nextMarker.position);
+        EXPECT_EQ(secondGroup.front().position, secondMarker.position);
         auto const& source = *std::prev(first.layers.end());
         ASSERT_EQ(source.first, vehicleLayer);
         EXPECT_EQ(&vehicle.second.front().drawables.get(), &source.second);
@@ -144,6 +155,35 @@ TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
     }
     EXPECT_TRUE(std::ranges::empty(routes));
     EXPECT_TRUE(std::ranges::empty(frame.entityDrawables[0].layers));
+}
+
+TEST(EntityFrameLayers, DefaultDrawableBatchStopsAtTheFirstSinkError) {
+    struct RejectSecondDrawable : NullRenderCallback {
+        std::expected<void, StarException> add_drawable(Drawable drawable,
+                                                        EntityRenderLayer layer) override {
+            positions.push_back(drawable.position);
+            layers.push_back(layer);
+            if (positions.size() == 2)
+                return std::unexpected(StarException("Rejected second drawable"));
+            return {};
+        }
+        List<Vec2F> positions;
+        List<EntityRenderLayer> layers;
+    } sink;
+    RenderCallback& callback = sink;
+    constexpr auto LAYER = RENDER_LAYER_NPC;
+    ASSERT_TRUE(callback.add_drawables({}, LAYER));
+    EXPECT_TRUE(sink.positions.empty());
+    Drawable first, second, third;
+    first.position = {1, 2};
+    second.position = {3, 4};
+    third.position = {5, 6};
+    auto result = callback.add_drawables({first, second, third}, LAYER, {8, -2});
+    ASSERT_FALSE(result);
+    EXPECT_NE(std::string_view(result.error().what()).find("Rejected second drawable"),
+              std::string_view::npos);
+    EXPECT_EQ(sink.positions, (List<Vec2F>{{9, 0}, {11, 2}}));
+    EXPECT_EQ(sink.layers, (List<EntityRenderLayer>{LAYER, LAYER}));
 }
 
 [[nodiscard]] std::expected<TestUniverse::ReadyWorld, StarException>
@@ -424,6 +464,36 @@ const GameTestRegistration CLIENT_LIQUID_PREDICTION(
             return;
         expectLiquid(second, WATER, 77);
         expectLiquid(placement, WATER, 99);
+
+        // Reuse a dirty snapshot through a pan, an equal-count reshape and growth.
+        // Each view includes the authoritative marker; the tall views also include
+        // rows outside the world. A freshly collected frame is the reference.
+        static_assert(std::has_unique_object_representations_v<RenderTile>);
+        for (auto const& view :
+             {RectI::with_size({9, 9}, {7, 7}), RectI::with_size({12, -8}, {1, 49}),
+              RectI::with_size({9, -8}, {7, 49})}) {
+            for (std::size_t x = 0; x < frame.tiles.extent(0); ++x)
+                for (std::size_t y = 0; y < frame.tiles.extent(1); ++y) {
+                    frame.tiles(x, y).foregroundHueShift = 255;
+                    frame.tiles(x, y).liquidLevel = 255;
+                }
+            world->set_client_window(view);
+            WorldRenderData fresh;
+            if (!renderFrame() ||
+                !checkResult(world->render(fresh, 0, std::nullopt, PresentationContext()),
+                             "collect reference viewport"))
+                return;
+            expectLiquid(placement, WATER, 99);
+            ASSERT_EQ(frame.tiles.extents(), fresh.tiles.extents());
+            ASSERT_EQ(frame.tiles.extent(0), static_cast<std::size_t>(view.width()));
+            ASSERT_EQ(frame.tiles.extent(1), static_cast<std::size_t>(view.height()));
+            for (std::size_t x = 0; x < frame.tiles.extent(0); ++x)
+                for (std::size_t y = 0; y < frame.tiles.extent(1); ++y)
+                    ASSERT_EQ(std::memcmp(&frame.tiles(x, y), &fresh.tiles(x, y),
+                                          sizeof(RenderTile)),
+                              0)
+                        << "different render tile at " << x << ',' << y;
+        }
     });
 
 namespace {
@@ -503,6 +573,33 @@ public:
     unsigned collections = 0;
     unsigned destructions = 0;
     unsigned uninitializations = 0;
+};
+
+class BatchPresentationEntity : public PresentationLifecycleEntity {
+public:
+    using PresentationLifecycleEntity::PresentationLifecycleEntity;
+    static constexpr EntityRenderLayer BATCH_LAYER = FIXTURE_LAYER + 1;
+    static constexpr EntityRenderLayer EMPTY_LAYER = FIXTURE_LAYER + 2;
+
+    std::expected<void, StarException> render(RenderCallback& renderer) override {
+        // Folding the two translations together or reversing them changes the
+        // displayed positions once the large local offset cancels.
+        constexpr float LOCAL_ORIGIN = 33554432.0f;
+        Drawable single, first, second, last;
+        single.position = {10, 1};
+        first.position = {LOCAL_ORIGIN, 2};
+        second.position = {LOCAL_ORIGIN + 4, 3};
+        last.position = {3, 5};
+        if (auto submitted = renderer.add_drawables({}, EMPTY_LAYER); !submitted)
+            return submitted;
+        if (auto submitted = renderer.add_drawable(std::move(single), BATCH_LAYER); !submitted)
+            return submitted;
+        if (auto submitted =
+                renderer.add_drawables({first, second}, BATCH_LAYER, {-LOCAL_ORIGIN, 4});
+            !submitted)
+            return submitted;
+        return renderer.add_drawables({last}, BATCH_LAYER);
+    }
 };
 
 }  // namespace
@@ -627,7 +724,7 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         EXPECT_EQ(dying->destructions, 1u);
         EXPECT_EQ(dying->uninitializations, 1u);
         EXPECT_FALSE(world->entity(dyingId));
-        auto emitter = std::make_shared<PresentationLifecycleEntity>(root);
+        auto emitter = std::make_shared<BatchPresentationEntity>(root);
         emitter->currentPosition[0] = static_cast<float>(world->geometry().width()) - 1;
         ASSERT_TRUE(world->add_entity(emitter));
         Particle newborn;
@@ -660,13 +757,26 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
             EXPECT_FLOAT_EQ(sampled->get().timeToLive, 2.0f);
         }
         EXPECT_EQ(emitter->lightCollections, 0u);
-        world->set_full_bright(false);
         emitter->nextPosition = Vec2F{1, emitter->currentPosition[1]};
         ASSERT_TRUE(world->update(DT));
         auto sample = world->sample_entity(*emitter, PresentationContext(0.25f));
         EXPECT_FLOAT_EQ(sample.context.interpolation(), 0.25f);
         EXPECT_FLOAT_EQ(sample.offset[0], -1.5f);
         EXPECT_FLOAT_EQ(sample.offset[1], 0.0f);
+
+        ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext(0.25f)));
+        List<Vec2F> submittedPositions;
+        for (auto const& entity : display.entityDrawables) {
+            for (auto const& [layer, drawables] : entity.layers) {
+                EXPECT_NE(layer, BatchPresentationEntity::EMPTY_LAYER);
+                if (layer == BatchPresentationEntity::BATCH_LAYER)
+                    for (auto const& drawable : drawables)
+                        submittedPositions.push_back(drawable.position);
+            }
+        }
+        EXPECT_EQ(submittedPositions, (List<Vec2F>{{8.5f, 1}, {-1.5f, 6}, {2.5f, 7}, {1.5f, 5}}));
+        world->set_full_bright(false);
+
         PresentationLifecycleEntity replacement(root);
         ASSERT_TRUE(replacement.init(*world, emitter->entity_id(), EntityMode::Slave));
         auto replaced = world->sample_entity(replacement, PresentationContext(0.25f));

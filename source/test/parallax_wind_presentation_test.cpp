@@ -310,9 +310,11 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
         current->reset();
         next->reset();
         frame.parallaxLayers.clear();
+        ASSERT_FALSE(frame.tiles.empty());
         ASSERT_TRUE(
             world.handle_incoming_packets({std::make_shared<WorldStopPacket>("fixture exit")}));
         ASSERT_TRUE(render(frame));
+        EXPECT_TRUE(frame.tiles.empty());
         EXPECT_TRUE(frame.parallaxLayers.samples().empty());
         EXPECT_EQ(sample_textures(archivedFrame), expectedTransition);
     });

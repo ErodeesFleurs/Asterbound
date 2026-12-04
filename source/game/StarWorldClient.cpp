@@ -1484,8 +1484,12 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     }
 
     renderData.prepare_frame();
+    renderData.isFullbright = fullBright_;
+    renderData.lightPreviews.clear();
+    lighting_.validate_display(renderData);
     float const interpolation = presentation.interpolation();
     if (!in_world()) {
+        renderData.tiles.clear();
         renderData.parallaxLayers.clear();
         renderData.entityDrawables.clear();
         renderData.particles.clear();
@@ -1773,6 +1777,12 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     }
 
     for (auto const& previewTile : previewTiles_) {
+        if (!fullBright_ && (previewTile.updateLight || previewTile.liqId != EMPTY_LIQUID_ID)) {
+            renderData.lightPreviews.push_back(
+                {previewTile.position,
+                 previewTile.updateLight ? std::optional(previewTile.light) : std::nullopt,
+                 previewTile.liqId});
+        }
         Vec2I tileArrayPos(geometry_.pdiff(previewTile.position[0], renderData.tileMinPosition[0]),
                            previewTile.position[1] - renderData.tileMinPosition[1]);
         if (tileArrayPos[0] >= 0 &&
@@ -1911,7 +1921,6 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         renderData.foregroundOverlays.push_back(std::move(*drawable));
     }
 
-    renderData.isFullbright = fullBright_;
     renderData.dimLevel = worldDimLevel_;
     renderData.dimColor = worldDimColor_;
     return {};
@@ -2010,7 +2019,10 @@ bool WorldClient::full_bright() const {
 }
 
 void WorldClient::set_full_bright(bool fullBright) {
-    fullBright_ = fullBright;
+    if (fullBright_ != fullBright) {
+        fullBright_ = fullBright;
+        lighting_.reset();
+    }
 }
 
 bool WorldClient::async_lighting() const {
@@ -3508,28 +3520,7 @@ std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const
 
 std::expected<bool, StarException>
 WorldClient::wait_for_lighting(std::optional<std::reference_wrapper<WorldRenderData>> renderData) {
-    auto fresh = lighting_.take(renderData);
-    if (!fresh || !*fresh)
-        return fresh;
-
-    // Apply current frame previews only after the owner has taken the map.
-    auto& display = renderData->get();
-    for (auto const& previewTile : previewTiles_) {
-        if (!previewTile.updateLight)
-            continue;
-        Vec2I lightArrayPos(geometry_.pdiff(previewTile.position[0], display.lightMinPosition[0]),
-                            previewTile.position[1] - display.lightMinPosition[1]);
-        if (lightArrayPos[0] >= 0 &&
-            lightArrayPos[0] < static_cast<int>(display.lightMap.width()) &&
-            lightArrayPos[1] >= 0 &&
-            lightArrayPos[1] < static_cast<int>(display.lightMap.height())) {
-            auto applied = display.lightMap.set(lightArrayPos[0], lightArrayPos[1],
-                                                Color::rgb_bytes_to_float(previewTile.light));
-            if (!applied)
-                return std::unexpected(std::move(applied.error()));
-        }
-    }
-    return true;
+    return lighting_.take(renderData);
 }
 
 WorldClient::BroadcastCallback& WorldClient::broadcast_callback() {
@@ -4048,18 +4039,35 @@ WorldClient::LightingPipeline::submit(LightingFrame& frame, bool asynchronous, L
     return {};
 }
 
+void WorldClient::LightingPipeline::validate_display(WorldRenderData& renderData) const {
+    // Generation changes and display consumption are both owner operations.
+    if (renderData.lightMapRevision && renderData.lightMapRevision->generation != generation_) {
+        renderData.lightMapRevision.reset();
+        renderData.lightPreviews.clear();
+    }
+}
+
 std::expected<bool, StarException> WorldClient::LightingPipeline::take(
     std::optional<std::reference_wrapper<WorldRenderData>> renderData) {
     std::lock_guard lock(mutex_);
     if (auto error = std::exchange(error_, {}))
         return std::unexpected(std::move(*error));
-    return renderData &&
-           completed_.take(renderData->get().lightMap, renderData->get().lightMinPosition);
+    if (!renderData)
+        return false;
+    auto& display = renderData->get();
+    validate_display(display);
+    if (!completed_.take(display.lightMap, display.lightMinPosition))
+        return false;
+    display.lightMapRevision = LightmapRevision{generation_, ++publication_};
+    return true;
 }
 
 void WorldClient::LightingPipeline::reset() {
+    // An identity shared across clients as well as across worlds of one client.
+    static std::atomic<std::uint64_t> nextGeneration{1};
     std::lock_guard lock(mutex_);
-    ++generation_;
+    generation_ = nextGeneration.fetch_add(1, std::memory_order_relaxed);
+    publication_ = 0;
     pendingReady_ = false;
     completed_.reset();
     error_.reset();
@@ -4873,6 +4881,26 @@ WorldClient::ClientRenderCallback::add_drawable(Drawable drawable, EntityRenderL
     if (positionOffset != Vec2F())
         drawable.translate(positionOffset);
     drawableTarget->get().append(renderLayer, std::move(drawable));
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::ClientRenderCallback::add_drawables(List<Drawable> drawables,
+                                                EntityRenderLayer renderLayer, Vec2F translate) {
+    if (!drawableTarget || drawables.empty())
+        return {};
+
+    bool const hasTranslation = translate != Vec2F();
+    bool const hasPositionOffset = positionOffset != Vec2F();
+    if (hasTranslation || hasPositionOffset) {
+        for (auto& drawable : drawables) {
+            if (hasTranslation)
+                drawable.translate(translate);
+            if (hasPositionOffset)
+                drawable.translate(positionOffset);
+        }
+    }
+    drawableTarget->get().append_range(renderLayer, std::move(drawables));
     return {};
 }
 

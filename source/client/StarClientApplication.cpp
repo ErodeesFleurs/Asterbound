@@ -1329,6 +1329,8 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto renderConfig = assets->json("/rendering/vulkan.config");
     if (!renderConfig)
         return std::unexpected(std::move(renderConfig.error()));
+    if (worldPainter_)
+        worldPainter_->invalidate_lighting_texture();
     auto loaded = renderer->load_config(*renderConfig);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));

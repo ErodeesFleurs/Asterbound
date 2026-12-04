@@ -525,6 +525,9 @@ private:
         [[nodiscard]] std::expected<void, StarException>
         add_drawable(Drawable drawable, EntityRenderLayer renderLayer) override;
         [[nodiscard]] std::expected<void, StarException>
+        add_drawables(List<Drawable> drawables, EntityRenderLayer renderLayer,
+                      Vec2F translate) override;
+        [[nodiscard]] std::expected<void, StarException>
         add_light_source(LightSource lightSource) override;
         [[nodiscard]] std::expected<void, StarException> add_particle(Particle&& particle) override;
         [[nodiscard]] std::expected<void, StarException>
@@ -621,6 +624,7 @@ private:
     public:
         [[nodiscard]] std::expected<void, StarException> submit(LightingFrame& frame,
                                                                 bool asynchronous, LogMap& log);
+        void validate_display(WorldRenderData& renderData) const;
         [[nodiscard]] std::expected<bool, StarException>
         take(std::optional<std::reference_wrapper<WorldRenderData>> renderData);
         [[nodiscard]] std::expected<void, StarException> stop();
@@ -635,6 +639,7 @@ private:
         bool pendingReady_ = false;
         bool stopping_ = false;
         std::uint64_t generation_ = 0;
+        std::uint64_t publication_ = 0;
         LightingFrame pending_;
         ClientLightingResult completed_;
         std::optional<StarException> error_;

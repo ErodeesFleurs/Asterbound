@@ -79,17 +79,12 @@ public:
     }
 
     void append(EntityRenderLayer key, T&& value) {
-        auto hint = layers_.lower_bound(key);
-        if (hint == layers_.end() || hint->first != key) {
-            if (spares_.empty()) {
-                hint = layers_.try_emplace(hint, key);
-            } else {
-                auto node = spares_.extract(spares_.begin());
-                node.key() = key;
-                hint = layers_.insert(hint, std::move(node));
-            }
-        }
-        hint->second.push_back(std::move(value));
+        list_for_(key).push_back(std::move(value));
+    }
+
+    void append_range(EntityRenderLayer key, List<T>&& values) {
+        if (!values.empty())
+            list_for_(key).append_range(std::move(values));
     }
 
     auto begin() {
@@ -105,6 +100,20 @@ public:
         return layers_.end();
     }
 private:
+    List<T>& list_for_(EntityRenderLayer key) {
+        auto hint = layers_.lower_bound(key);
+        if (hint == layers_.end() || hint->first != key) {
+            if (spares_.empty()) {
+                hint = layers_.try_emplace(hint, key);
+            } else {
+                auto node = spares_.extract(spares_.begin());
+                node.key() = key;
+                hint = layers_.insert(hint, std::move(node));
+            }
+        }
+        return hint->second;
+    }
+
     std::map<EntityRenderLayer, List<T>> layers_;
     std::map<EntityRenderLayer, List<T>> spares_;
 };
@@ -195,9 +204,22 @@ private:
     bool active_ = false;
 };
 
+struct LightmapRevision {
+    std::uint64_t generation;
+    std::uint64_t publication;
+    bool operator==(LightmapRevision const&) const = default;
+};
+
+struct LightmapPreview {
+    Vec2I position;
+    std::optional<Vec3B> color;
+    // The renderer reads the resulting tint from the tile snapshot.
+    LiquidId liquid = EMPTY_LIQUID_ID;
+    bool operator==(LightmapPreview const&) const = default;
+};
+
 struct WorldRenderData {
-    // Reset transient frame data while retaining entity and particle sample slots.
-    // WorldClient refills/truncates those slots before publishing the frame.
+    // The producer overwrites tiles and reuses entity and particle slots before publication.
     void prepare_frame();
 
     WorldGeometry geometry;
@@ -206,12 +228,14 @@ struct WorldRenderData {
     RenderTileArray tiles;
     Vec2I lightMinPosition;
     Lightmap lightMap;
+    // The allocation can be reused even when no base map belongs to this world.
+    std::optional<LightmapRevision> lightMapRevision;
+    List<LightmapPreview> lightPreviews;
 
     List<EntityDrawables> entityDrawables;
     List<Particle> particles;
 
     List<OverheadBar> overheadBars;
-    List<Drawable> nametags;
 
     List<Drawable> backgroundOverlays;
     List<Drawable> foregroundOverlays;
@@ -226,8 +250,6 @@ struct WorldRenderData {
 };
 
 inline void WorldRenderData::prepare_frame() {
-    tiles.clear();  // Retain storage for the next frame.
-
     for (auto& entity : entityDrawables) {
         entity.highlightEffect = {};
         entity.layers.prepare_frame();
@@ -235,7 +257,6 @@ inline void WorldRenderData::prepare_frame() {
     // ParticleManager overwrites numeric presentation state in retained slots;
     // destroying them here would discard cached immutable payload every frame.
     overheadBars.clear();
-    nametags.clear();
     backgroundOverlays.clear();
     foregroundOverlays.clear();
     parallaxLayers.prepare_frame();
@@ -252,5 +273,7 @@ using ::Star::route_entity_drawables;
 using ::Star::EntityDrawables;
 using ::Star::ParallaxLayerSample;
 using ::Star::ParallaxRenderLayers;
+using ::Star::LightmapPreview;
+using ::Star::LightmapRevision;
 using ::Star::WorldRenderData;
 }  // namespace Star

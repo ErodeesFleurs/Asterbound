@@ -1227,24 +1227,31 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
 
     auto origin = position();
     auto const& directives = presentationHumanoidDirectives_;
-    std::shared_ptr<ImageMetadataDatabase const> metadata;
-    for (auto& drawable : *drawables) {
-        drawable.translate(origin);
-        if (!directives.empty() && drawable.is_image()) {
-            if (!metadata) {
-                auto database = root().image_metadata_database();
-                if (!database)
-                    return std::unexpected(std::move(database.error()));
-                metadata = std::move(*database);
-            }
-            if (auto applied =
-                    drawable.image_part().add_directives_group(*metadata, directives, true);
-                !applied)
-                return std::unexpected(std::move(applied.error()));
-        }
-        if (auto submitted = renderCallback.add_drawable(std::move(drawable), renderLayer);
+    if (directives.empty()) {
+        if (auto submitted = renderCallback.add_drawables(std::move(*drawables), renderLayer,
+                                                          origin);
             !submitted)
             return submitted;
+    } else {
+        std::shared_ptr<ImageMetadataDatabase const> metadata;
+        for (auto& drawable : *drawables) {
+            drawable.translate(origin);
+            if (drawable.is_image()) {
+                if (!metadata) {
+                    auto database = root().image_metadata_database();
+                    if (!database)
+                        return std::unexpected(std::move(database.error()));
+                    metadata = std::move(*database);
+                }
+                if (auto applied =
+                        drawable.image_part().add_directives_group(*metadata, directives, true);
+                    !applied)
+                    return std::unexpected(std::move(applied.error()));
+            }
+            if (auto submitted = renderCallback.add_drawable(std::move(drawable), renderLayer);
+                !submitted)
+                return submitted;
+        }
     }
 
     auto statusDrawables = statusController_->drawables(interpolation);

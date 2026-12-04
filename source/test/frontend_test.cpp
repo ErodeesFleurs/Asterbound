@@ -78,6 +78,8 @@ import star.canvas_widget;
 import star.camera_lua_bindings;
 import star.widget_lua_bindings;
 import star.world_camera;
+import star.entity_rendering_types;
+import star.nameplate_painter;
 import star.poly;
 import star.json_extra;
 import star.main_thread_dispatcher;
@@ -833,6 +835,67 @@ make_creation_context(Root& root, Application const& application, Input& input) 
         return std::unexpected(std::move(initialized.error()));
     return context;
 }
+
+void exercise_world_nameplates(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    ASSERT_TRUE(File::write_file(String(R"([{"op":"replace","path":"/nametag/showMasterNames",
+                                             "value":true}])"),
+                                 File::relative_to(overlay, "interface.config.patch")));
+    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                             "nameplates.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto config = root.configuration();
+    ASSERT_TRUE(config);
+    ASSERT_TRUE((*config)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto tags = NameplatePainter::create(**context);
+    ASSERT_TRUE(tags) << tags.error().what();
+    auto universe = TestUniverse::create(root, {800, 600});
+    ASSERT_TRUE(universe) << universe.error().what();
+    auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+    auto player = (*universe)->client()->main_player();
+    player->log().set_intro_complete(true);
+    auto uuid = player->uuid();
+    ASSERT_TRUE(uuid);
+    ASSERT_TRUE((*universe)->warp_player(ClientShipWorldId(*uuid)));
+    for (int i = 0; i < 300 && player->is_teleporting(); ++i)
+        ASSERT_TRUE((*universe)->update());
+    ASSERT_FALSE(player->is_teleporting());
+    auto world = (*universe)->world_client();
+    auto& renderer = *application.renderer();
+    WorldCamera camera;
+    camera.set_screen_size(renderer.screen_size());
+    camera.set_world_geometry(world->geometry());
+    camera.set_center_world_position(player->position(), true);
+    auto glyphs = [&](String name, std::size_t& count) {
+        ASSERT_TRUE(player->set_nametag(std::move(name)));
+        ASSERT_TRUE((*tags)->update(1.f / 60, world, camera, true));
+        ASSERT_TRUE(renderer.flush());
+        auto rendered = (*tags)->render(*world, camera, PresentationContext());
+        ASSERT_TRUE(rendered) << rendered.error().what();
+        count = renderer.immediate_primitives().size();
+    };
+    std::size_t none{}, one{}, two{};
+    glyphs("", none);
+    glyphs("A", one);
+    glyphs("AA", two);
+    ASSERT_GT(one, none);
+    EXPECT_EQ(two - one, one - none);
+}
+
+const GameTestRegistration WORLD_NAMEPLATES("NameplatePainter", "DisplaysTheLivePlayerNameInTheHud",
+                                            [](GameTest& fixture) {
+                                                run_surface_scenario(fixture,
+                                                                     exercise_world_nameplates);
+                                            });
 
 std::expected<void, StarException> release_creation_button(CharCreationPane& pane,
                                                            String const& name) {
