@@ -1,4 +1,9 @@
 import std;
+import star.algorithm;
+import star.asset_path;
+import star.assets;
+import star.biome;
+import star.buffer;
 import star.byte_array;
 import star.celestial_coordinate;
 import star.celestial_database;
@@ -10,7 +15,11 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
 import star.list;
+import star.directives;
+import star.file;
+import star.image;
 import star.net_compatibility;
+import star.parallax;
 import star.sky;
 import star.sky_parameters;
 import star.sky_types;
@@ -28,6 +37,7 @@ import star.system_world;
 import star.system_world_server;
 import star.system_world_server_thread;
 import star.uuid;
+import star.world_layout;
 import star.world_parameters;
 
 #include "gtest/gtest.h"
@@ -114,6 +124,89 @@ const GameTestRegistration SKY_DERIVED_PARAMETERS(
         checkBarren(asteroids, asteroids->ambientLightLevel);
         checkBarren(dungeon, dungeon->ambientLightLevel);
         checkBarren({}, Color::PALETTE_BLACK);
+    });
+
+const GameTestRegistration FLOATING_DUNGEON_PARALLAX(
+    "SkyPresentationTest", "FloatingDungeonFadesParallaxWithItsBiomeSky", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        auto textures = File::relative_to(overlay, "parallax/images/layout-sky-fade/base");
+        ASSERT_TRUE(File::create_directories(textures));
+        auto writeConfig = [&](String const& path, Json const& config) {
+            return config.repr().and_then(
+                [&](String const& text) { return File::write_file(text, File::relative_to(overlay, path)); });
+        };
+        SkyColoring sky;
+        sky.mainColor = Color::rgba(255, 0, 255, 255);
+        ASSERT_TRUE(writeConfig("layout-sky-fade.biome",
+                               JsonObject{{"name", "layout-sky-fade"},
+                                          {"parallax", "layout-sky-fade.parallax"},
+                                          {"skyOptions", JsonArray{sky.to_json()}}}));
+        ASSERT_TRUE(writeConfig("layout-sky-invalid.biome",
+                               JsonObject{{"name", "layout-sky-invalid"},
+                                          {"parallax", "layout-sky-fade.parallax"},
+                                          {"skyOptions", JsonArray{JsonObject{{"mainColor", false}}}}}));
+        ASSERT_TRUE(writeConfig("layout-sky-fade.parallax",
+                               JsonObject{{"layers", JsonArray{JsonObject{
+                                   {"kind", "layout-sky-fade"}, {"parallax", 1},
+                                   {"noRandomOffset", true}, {"nohueshift", true},
+                                   {"fadePercent", 0.5}}}}}));
+        Image texture(1, 1, PixelFormat::RGBA32);
+        ASSERT_TRUE(texture.set(0, 0, Vec4B{0, 0, 0, 255}));
+        Buffer png;
+        ASSERT_TRUE(texture.write_png(fixture.root().logger(), png));
+        ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(textures, "1.png")));
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+
+        constexpr std::uint64_t SEED = 124;
+        FloatingDungeonWorldParameters parameters{};
+        parameters.worldSize = {96, 96};
+        parameters.dungeonSurfaceHeight = 48;
+        parameters.ambientLightLevel = Color::rgba(0, 255, 0, 255);
+        parameters.biome = "layout-sky-fade";
+        auto layout = WorldLayout::build_floating_dungeon_layout(**root, parameters, SEED);
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto weighting = layout->get_weighting(16, 48);
+        ASSERT_FALSE(weighting.empty());
+        auto biome = layout->get_biome(weighting[0].region.get().environmentBiomeIndex);
+        ASSERT_TRUE(biome && biome->get()->parallax);
+        auto const& layers = biome->get()->parallax->layers();
+        ASSERT_EQ(layers.size(), 1u);
+        ASSERT_EQ(layers[0].textures.size(), 1u);
+        auto image = (*assets)->image(
+            AssetPath::add_directives(layers[0].textures[0], layers[0].directives.string()));
+        ASSERT_TRUE(image) << image.error().what();
+        auto pixel = (*image)->get(0, 0);
+        ASSERT_TRUE(pixel) << pixel.error().what();
+        // Halfway from black to magenta in linear light, encoded to sRGB.
+        EXPECT_EQ(*pixel, Vec4B(188, 0, 188, 255));
+
+        parameters.biome.reset();
+        auto barren = WorldLayout::build_floating_dungeon_layout(**root, parameters, SEED);
+        ASSERT_TRUE(barren) << barren.error().what();
+        auto barrenWeighting = barren->get_weighting(16, 48);
+        ASSERT_FALSE(barrenWeighting.empty());
+        auto const& region = barrenWeighting[0].region.get();
+        EXPECT_EQ(region.blockBiomeIndex, NULL_BIOME_INDEX);
+        EXPECT_EQ(region.environmentBiomeIndex, NULL_BIOME_INDEX);
+
+        parameters.biome = "layout-sky-invalid";
+        auto invalid = WorldLayout::build_floating_dungeon_layout(**root, parameters, SEED);
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
     });
 
 const GameTestRegistration SKY_LOCATION_RETRY(

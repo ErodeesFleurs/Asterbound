@@ -1756,6 +1756,56 @@ const GameTestRegistration PLANT_FELLING(
 
 namespace {
 
+const GameTestRegistration ENVIRONMENT_EDIT(
+    "WorldLayout", "EnvironmentEditInvalidatesWarmBlocksAndRejectsNullBiome",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U{128, 128}, *file);
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto worldTemplate = (*world)->world_template();
+        Biome biome;
+        auto encoded = biome.to_json();
+        ASSERT_TRUE(encoded);
+        auto cell = [](BiomeIndex block) {
+            WorldRegion region;
+            region.regionLiquids = {};
+            region.blockBiomeIndex = block;
+            region.environmentBiomeIndex = 1;
+            return region.to_json();
+        };
+        auto layout =
+            WorldLayout::create(root,
+                                JsonObject{{"worldSize", JsonArray{128, 128}},
+                                           {"biomes", JsonArray{*encoded, *encoded}},
+                                           {"terrainSelectors", JsonArray{}},
+                                           {"layers",
+                                            JsonArray{JsonObject{{"yStart", 0},
+                                                                 {"boundaries", JsonArray{40, 80}},
+                                                                 {"cells",
+                                                                  JsonArray{cell(1), cell(2),
+                                                                            cell(0)}}},
+                                                      JsonObject{{"yStart", 64},
+                                                                 {"boundaries", JsonArray{}},
+                                                                 {"cells", JsonArray{cell(1)}}}}},
+                                           {"regionBlending", 1},
+                                           {"playerStartSearchRegions", JsonArray{}}});
+        ASSERT_TRUE(layout) << layout.error().what();
+        worldTemplate->set_world_layout(*layout);
+        ASSERT_EQ(worldTemplate->environment_biome_index(20, 20), 1);
+        ASSERT_TRUE((*world)->set_layer_environment_biome({60, 20}));
+        EXPECT_EQ(worldTemplate->environment_biome_index(20, 20), 2);
+        EXPECT_EQ(worldTemplate->environment_biome_index(20, 90), 1);
+        auto before = (*layout)->to_json();
+        ASSERT_TRUE(before);
+        EXPECT_FALSE((*world)->set_layer_environment_biome({100, 20}));
+        auto after = (*layout)->to_json();
+        ASSERT_TRUE(after);
+        EXPECT_EQ(*before, *after);
+    });
+
 const GameTestRegistration FINALIZE_BIOME_LAYERS(
     "WorldGeneration", "FinalizeKeepsPaintedCollisionAndUsesTheLocalGrassHue",
     [](GameTest& fixture) {
@@ -2635,9 +2685,9 @@ const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
                      "dungeonId":"settingsProbeDungeon","targetPosition":[7,11]}
                 ]}}
             ])"),
-            File::relative_to(validOverlay, "universeflags.config.patch")));
+                             File::relative_to(validOverlay, "universeflags.config.patch")));
         auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"),
-                                               validOverlay);
+                                                validOverlay);
         ASSERT_TRUE(root) << root.error().what();
         auto universe = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(universe));
@@ -3339,6 +3389,271 @@ const GameTestRegistration PLANT_PARTICLE_BUDGET(
             EXPECT_FALSE((*invalid)->collect_render_events(sink));
         }
         EXPECT_EQ(sink.accepted, "p");
+    });
+
+constexpr Vec2U TOPOLOGY_WORLD_SIZE{128, 128};
+
+Json topology_layer(int start, JsonArray boundaries, std::initializer_list<BiomeIndex> biomes) {
+    JsonArray cells;
+    for (auto biome : biomes) {
+        WorldRegion region;
+        region.blockBiomeIndex = biome;
+        region.environmentBiomeIndex = biome;
+        region.regionLiquids = {};
+        cells.push_back(region.to_json());
+    }
+    return JsonObject{{"yStart", start},
+                      {"boundaries", std::move(boundaries)},
+                      {"cells", std::move(cells)}};
+}
+
+std::expected<std::shared_ptr<WorldLayout>, StarException> topology_layout(Root& root,
+                                                                           JsonArray layers) {
+    auto biome = Biome{}.to_json();
+    if (!biome)
+        return std::unexpected(std::move(biome.error()));
+    return WorldLayout::create(root, JsonObject{{"worldSize", JsonArray{TOPOLOGY_WORLD_SIZE[0],
+                                                                        TOPOLOGY_WORLD_SIZE[1]}},
+                                                {"biomes", JsonArray{*biome, *biome}},
+                                                {"terrainSelectors", JsonArray{}},
+                                                {"layers", std::move(layers)},
+                                                {"regionBlending", 0},
+                                                {"playerStartSearchRegions", JsonArray{}}});
+}
+
+const GameTestRegistration LAYOUT_ADD_REGION(
+    "WorldLayoutTopology", "AddsAtWrappedCoordinatesAndTheExactLayerStart", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto layout = [&] {
+            return topology_layout(root, {topology_layer(16, {}, {2}),
+                                          topology_layer(64, {32, 32, 80}, {1, 1, 2, 1})});
+        };
+        auto parameters = std::make_shared<TerrestrialWorldParameters>();
+        parameters->worldSize = TOPOLOGY_WORLD_SIZE;
+        parameters->coreLayer.layerMinHeight = 16;
+        parameters->coreLayer.layerBaseHeight = 16;
+        parameters->subsurfaceLayer.layerMinHeight = 32;
+        parameters->surfaceLayer.layerMinHeight = 64;
+        parameters->surfaceLayer.layerBaseHeight = 64;
+        parameters->atmosphereLayer.layerMinHeight = 100;
+        parameters->spaceLayer.layerMinHeight = 116;
+        for (auto layer : {std::ref(parameters->coreLayer), std::ref(parameters->subsurfaceLayer),
+                           std::ref(parameters->surfaceLayer),
+                           std::ref(parameters->atmosphereLayer), std::ref(parameters->spaceLayer)})
+            layer.get().primaryRegion.biome = "garden";
+
+        std::optional<Json> canonical;
+        for (int x : {0, -128, 128}) {
+            SCOPED_TRACE(x);
+            auto worldLayout = layout();
+            ASSERT_TRUE(worldLayout) << worldLayout.error().what();
+            auto& regions = **worldLayout;
+            auto preview = regions.preview_add_biome_region({x, 64}, 9);
+            ASSERT_TRUE(preview) << preview.error().what();
+            EXPECT_EQ(*preview, (List<RectI>{RectI{-4, 64, 5, 128}}));
+            auto applied =
+                regions.add_biome_region(*parameters, 42, {x, 64}, "garden", "largeClumps", 9);
+            ASSERT_TRUE(applied) << applied.error().what();
+            auto stored = regions.to_json();
+            ASSERT_TRUE(stored) << stored.error().what();
+            auto layers = stored->get_array("layers");
+            ASSERT_TRUE(layers);
+            EXPECT_EQ((*layers)[0].get_array("boundaries").value(), JsonArray{});
+            EXPECT_EQ((*layers)[1].get_array("boundaries").value(),
+                      (JsonArray{5, 32, 32, 80, 124}));
+            for (int sample : {2, 126}) {
+                auto weighting = regions.get_weighting(sample, 64);
+                ASSERT_FALSE(weighting.empty());
+                EXPECT_EQ(weighting.front().region.get().blockBiomeIndex, 3);
+            }
+            if (canonical)
+                EXPECT_EQ(*stored, *canonical);
+            else
+                canonical = std::move(*stored);
+        }
+
+        // The selected X is an existing boundary and is followed by a zero-width cell.
+        auto oneColumn = layout();
+        ASSERT_TRUE(oneColumn);
+        auto& regions = **oneColumn;
+        auto preview = regions.preview_add_biome_region({32, 64}, 1);
+        ASSERT_TRUE(preview);
+        EXPECT_EQ(*preview, (List<RectI>{RectI{31, 64, 32, 128}}));
+        auto applied =
+            regions.add_biome_region(*parameters, 42, {32, 64}, "garden", "largeClumps", 1);
+        ASSERT_TRUE(applied) << applied.error().what();
+        for (auto [pos, index] : {std::pair{Vec2I{31, 64}, 1}, std::pair{Vec2I{32, 64}, 3},
+                                  std::pair{Vec2I{33, 64}, 2}, std::pair{Vec2I{32, 63}, 2}}) {
+            auto weighting = regions.get_weighting(pos[0], pos[1]);
+            ASSERT_FALSE(weighting.empty());
+            EXPECT_EQ(weighting.front().region.get().blockBiomeIndex, index);
+        }
+
+        auto before = regions.to_json();
+        ASSERT_TRUE(before);
+        auto noWidth = regions.preview_add_biome_region({32, 64}, 0);
+        ASSERT_TRUE(noWidth);
+        EXPECT_TRUE(noWidth->empty());
+        ASSERT_TRUE(regions.add_biome_region(*parameters, 42, {32, 64}, "not-a-biome", "", 0));
+        auto after = regions.to_json();
+        ASSERT_TRUE(after);
+        EXPECT_EQ(*after, *before);
+
+        auto worldTemplate = WorldTemplate::create(root, TOPOLOGY_WORLD_SIZE);
+        ASSERT_TRUE(worldTemplate);
+        auto configured = (*worldTemplate)->set_world_parameters(parameters);
+        ASSERT_TRUE(configured) << configured.error().what();
+        (*worldTemplate)->set_world_layout(*oneColumn);
+        EXPECT_TRUE((*worldTemplate)->in_surface_layer({-128, 64}));
+        EXPECT_FALSE((*worldTemplate)->in_surface_layer({128, 63}));
+        auto belowFirst = regions.preview_add_biome_region({32, -1}, 1);
+        ASSERT_TRUE(belowFirst);
+        EXPECT_EQ(*belowFirst, (List<RectI>{RectI{31, 16, 32, 64}}));
+
+        auto full = regions.preview_add_biome_region({32, 64}, 150);
+        ASSERT_TRUE(full);
+        EXPECT_EQ(*full, (List<RectI>{RectI{0, 64, 128, 128}}));
+        ASSERT_TRUE(
+            regions.add_biome_region(*parameters, 42, {32, 64}, "garden", "largeClumps", 150));
+        auto filled = regions.get_weighting(127, 64);
+        ASSERT_FALSE(filled.empty());
+        EXPECT_EQ(filled.front().region.get().blockBiomeIndex, 4);
+
+        auto empty = topology_layout(root, {});
+        ASSERT_TRUE(empty);
+        (*worldTemplate)->set_world_layout(*empty);
+        EXPECT_FALSE((*worldTemplate)->in_surface_layer({0, 64}));
+        auto emptyAdd = (*empty)->preview_add_biome_region({0, 64}, 9);
+        auto emptyExpand = (*empty)->preview_expand_biome_region({0, 64}, 9);
+        ASSERT_TRUE(emptyAdd && emptyExpand);
+        EXPECT_TRUE(emptyAdd->empty());
+        EXPECT_TRUE(emptyExpand->empty());
+    });
+
+const GameTestRegistration LAYOUT_INDEPENDENT_ENDS(
+    "WorldLayoutTopology", "LegacyEqualSeamEndsExpandIndependentlyAndCanFillTheLayer",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto legacy = topology_layout(root, {topology_layer(16, {}, {1}),
+                                             topology_layer(64, {20, 90}, {1, 2, 1})});
+        ASSERT_TRUE(legacy) << legacy.error().what();
+        // The two ends have identical stored fields, but neither legacy nor newly stored
+        // independent regions should be interpreted as sharing the whole wrapped span.
+        auto saved = (*legacy)->to_json();
+        ASSERT_TRUE(saved);
+        auto reloaded = WorldLayout::create(root, *saved);
+        ASSERT_TRUE(reloaded) << reloaded.error().what();
+
+        List<RectI> const leftAdded{RectI{20, 64, 30, 128}, RectI{-10, 64, 0, 128}};
+        List<RectI> const rightAdded{RectI{128, 64, 129, 128}, RectI{89, 64, 90, 128}};
+        for (auto const& layout : {*legacy, *reloaded}) {
+            auto left = layout->preview_expand_biome_region({5 - 128, 64}, 40);
+            auto right = layout->preview_expand_biome_region({100 + 128, 64}, 40);
+            ASSERT_TRUE(left && right);
+            EXPECT_EQ(*left, leftAdded);
+            EXPECT_EQ(*right, rightAdded);
+        }
+        ASSERT_TRUE((*legacy)->expand_biome_region({5 - 128, 64}, 40));
+        auto grown = (*legacy)->to_json();
+        ASSERT_TRUE(grown);
+        auto grownLayers = grown->get_array("layers");
+        ASSERT_TRUE(grownLayers);
+        EXPECT_EQ((*grownLayers)[1].get_array("boundaries").value(), (JsonArray{30, 90, 118}));
+
+        auto full = (*reloaded)->preview_expand_biome_region({50, 64}, 150);
+        ASSERT_TRUE(full);
+        EXPECT_EQ(*full, (List<RectI>{RectI{0, 64, 128, 128}}));
+        ASSERT_TRUE((*reloaded)->expand_biome_region({50, 64}, 150));
+        auto fullLayout = (*reloaded)->to_json();
+        ASSERT_TRUE(fullLayout);
+        auto layers = fullLayout->get_array("layers");
+        ASSERT_TRUE(layers);
+        EXPECT_EQ((*layers)[1].get_array("boundaries").value(), JsonArray{});
+        EXPECT_EQ((*layers)[1].get_array("cells").value().size(), 1);
+        for (int x : {0, 50, 127}) {
+            auto weighting = (*reloaded)->get_weighting(x, 64);
+            ASSERT_FALSE(weighting.empty());
+            EXPECT_EQ(weighting.front().region.get().blockBiomeIndex, 2);
+        }
+        auto unchanged = (*reloaded)->preview_expand_biome_region({0, 64}, 128);
+        ASSERT_TRUE(unchanged);
+        EXPECT_TRUE(unchanged->empty());
+    });
+
+const GameTestRegistration LAYOUT_SHARED_SEAM_RELOAD(
+    "WorldLayoutTopology", "GeneratedSeamRegionExpandsIdenticallyAfterReload",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        constexpr std::uint64_t SEED = 0x9841;
+        auto parameters = generate_terrestrial_world_parameters(root, "garden", "small", SEED);
+        ASSERT_TRUE(parameters) << parameters.error().what();
+        auto original = WorldLayout::build_terrestrial_layout(root, **parameters, SEED);
+        ASSERT_TRUE(original) << original.error().what();
+        auto stored = original->to_json();
+        ASSERT_TRUE(stored) << stored.error().what();
+        auto layers = stored->get_array("layers");
+        ASSERT_TRUE(layers);
+
+        int worldWidth = static_cast<int>((*parameters)->worldSize[0]);
+        std::size_t index = 0;
+        int y = 0;
+        int top = 0;
+        int first = 0;
+        int last = 0;
+        constexpr int GROWTH = 8;
+        for (; index < layers->size(); ++index) {
+            auto const& layer = (*layers)[index];
+            auto boundaries = layer.get_array("boundaries");
+            ASSERT_TRUE(boundaries);
+            if (boundaries->empty())
+                continue;
+            first = boundaries->front().to_int().value();
+            last = boundaries->back().to_int().value();
+            y = layer.get_int("yStart").value();
+            top = index + 1 < layers->size() ? (*layers)[index + 1].get_int("yStart").value()
+                                             : static_cast<int>((*parameters)->worldSize[1]);
+            if (first > 0 && last < worldWidth - 1 && last - first > GROWTH && top > y + 1)
+                break;
+        }
+        ASSERT_LT(index, layers->size());
+        ++y;
+        int width = first + (worldWidth - last) + GROWTH;
+        List<RectI> const expected{RectI{first, y - 1, first + GROWTH / 2, top},
+                                   RectI{last - GROWTH / 2, y - 1, last, top}};
+        for (int x : {-worldWidth, 2 * worldWidth - 1}) {
+            SCOPED_TRACE(x);
+            auto generated = *original;
+            auto loaded = WorldLayout::create(root, *stored);
+            ASSERT_TRUE(loaded) << loaded.error().what();
+            auto beforeReloadedEdit = (*loaded)->to_json();
+            ASSERT_TRUE(beforeReloadedEdit);
+            for (auto& layout : {std::ref(generated), std::ref(**loaded)}) {
+                auto preview = layout.get().preview_expand_biome_region({x, y}, width);
+                ASSERT_TRUE(preview) << preview.error().what();
+                EXPECT_EQ(*preview, expected);
+                ASSERT_TRUE(layout.get().expand_biome_region({x, y}, width));
+            }
+            auto generatedStore = generated.to_json();
+            auto loadedStore = (*loaded)->to_json();
+            ASSERT_TRUE(generatedStore && loadedStore);
+            auto generatedLayers = generatedStore->get("layers");
+            ASSERT_TRUE(generatedLayers);
+            // Biome catalogues contain sets: loading them need not retain JSON array order.
+            // Both edits must produce identical layers and leave their own catalogue unchanged.
+            auto expectedGenerated = stored->set("layers", *generatedLayers);
+            auto expectedReloaded = beforeReloadedEdit->set("layers", *generatedLayers);
+            ASSERT_TRUE(expectedGenerated && expectedReloaded);
+            EXPECT_EQ(*generatedStore, *expectedGenerated);
+            EXPECT_EQ(*loadedStore, *expectedReloaded);
+            auto expandedLayers = loadedStore->get_array("layers");
+            ASSERT_TRUE(expandedLayers);
+            auto expanded = (*expandedLayers)[index].get_array("boundaries");
+            ASSERT_TRUE(expanded && !expanded->empty());
+            EXPECT_EQ(expanded->front().to_int().value(), first + GROWTH / 2);
+            EXPECT_EQ(expanded->back().to_int().value(), last - GROWTH / 2);
+            EXPECT_EQ((*loaded)->find_layer_and_cell(first + 1, y).second, 0);
+            EXPECT_EQ((*loaded)->find_layer_and_cell(last - 1, y).second, expanded->size());
+        }
     });
 
 }  // namespace

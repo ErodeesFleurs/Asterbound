@@ -266,6 +266,8 @@ public:
                      int width);
     [[nodiscard]] std::expected<void, StarException> expand_biome_region(Vec2I const& position,
                                                                          int newWidth);
+    [[nodiscard]] std::expected<void, StarException>
+    set_layer_environment_biome(Vec2I const& position);
 
     [[nodiscard]] std::expected<List<Dungeon>, StarException> dungeons() const;
 

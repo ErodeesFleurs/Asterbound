@@ -13,6 +13,7 @@ import star.game_test;
 import star.game_types;
 import star.image;
 import star.json;
+import star.list;
 import star.map;
 import star.material_database;
 import star.material_types;
@@ -27,6 +28,7 @@ import star.vector;
 import star.world;
 import star.world_generation;
 import star.world_layout;
+import star.world_parameters;
 import star.world_server;
 import star.world_template;
 import star.world_tiles;
@@ -256,6 +258,207 @@ const GameTestRegistration STORED_IDS(
             ASSERT_TRUE(overflow);
             EXPECT_FALSE(BiomePlaceables::create(**assets, *overflow));
         }
+    });
+
+Json layout_record(JsonArray layers, JsonArray biomes = {}) {
+    return JsonObject{{"worldSize", JsonArray{64, 64}},
+                      {"biomes", std::move(biomes)},
+                      {"terrainSelectors", JsonArray{}},
+                      {"layers", std::move(layers)},
+                      {"regionBlending", 1},
+                      {"playerStartSearchRegions", JsonArray{}}};
+}
+
+Json layer_record(int yStart, JsonArray boundaries, JsonArray cells) {
+    return JsonObject{{"yStart", yStart},
+                      {"boundaries", std::move(boundaries)},
+                      {"cells", std::move(cells)}};
+}
+
+const GameTestRegistration LAYOUT_GEOMETRY(
+    "BiomePlacement", "WorldLayoutRejectsInvalidGeometryAndKeepsLegacyCells",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto cell = WorldRegion().to_json();
+        JsonArray legacyLayers{
+            layer_record(0, JsonArray{0, 32, 32, 64}, JsonArray{cell, cell, cell, cell, cell}),
+            layer_record(64, {}, JsonArray{cell}),
+            layer_record(64, {}, JsonArray{cell})};
+        auto stored = layout_record(legacyLayers);
+        auto legacy = WorldLayout::create(root, stored);
+        ASSERT_TRUE(legacy) << legacy.error().what();
+        auto saved = (*legacy)->to_json();
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->get("layers"), Json(legacyLayers));
+        EXPECT_TRUE(WorldLayout::create(root, layout_record({})));
+
+        for (Json badSize : {JsonArray{64}, JsonArray{64, 64, 64}, JsonArray{0, 64},
+                             JsonArray{64, -1}, JsonArray{64.5, 64}, JsonArray{4294967360LL, 64}}) {
+            auto invalid = stored.set("worldSize", std::move(badSize));
+            ASSERT_TRUE(invalid);
+            EXPECT_FALSE(WorldLayout::create(root, *invalid));
+        }
+        for (auto const& badLayers : {
+                 JsonArray{layer_record(0, {}, {})},
+                 JsonArray{layer_record(0, JsonArray{12}, JsonArray{cell})},
+                 JsonArray{layer_record(0, {}, JsonArray{cell, cell})},
+                 JsonArray{layer_record(0, JsonArray{-1}, JsonArray{cell, cell})},
+                 JsonArray{layer_record(0, JsonArray{65}, JsonArray{cell, cell})},
+                 JsonArray{layer_record(0, JsonArray{4294967296LL}, JsonArray{cell, cell})},
+                 JsonArray{layer_record(0, JsonArray{12.5}, JsonArray{cell, cell})},
+                 JsonArray{layer_record(0, JsonArray{32, 31}, JsonArray{cell, cell, cell})},
+                 JsonArray{layer_record(1, {}, JsonArray{cell}),
+                           layer_record(0, {}, JsonArray{cell})},
+                 JsonArray{layer_record(-1, {}, JsonArray{cell})},
+                 JsonArray{layer_record(65, {}, JsonArray{cell})}}) {
+            EXPECT_FALSE(WorldLayout::create(root, layout_record(badLayers)));
+        }
+
+        auto distinct = cell.set("oceanLiquidLevel", -1);
+        ASSERT_TRUE(distinct);
+        auto split = layer_record(0, JsonArray{32}, JsonArray{cell, *distinct});
+        auto mismatchedMarker = split.set("wrapsSharedRegion", true);
+        ASSERT_TRUE(mismatchedMarker);
+        EXPECT_TRUE(WorldLayout::create(root, layout_record(JsonArray{split})));
+        EXPECT_FALSE(WorldLayout::create(root, layout_record(JsonArray{*mismatchedMarker})));
+        auto oneCellMarker = layer_record(0, {}, JsonArray{cell}).set("wrapsSharedRegion", true);
+        ASSERT_TRUE(oneCellMarker);
+        EXPECT_FALSE(WorldLayout::create(root, layout_record(JsonArray{*oneCellMarker})));
+        auto nullMarker = split.set("wrapsSharedRegion", Json());
+        ASSERT_TRUE(nullMarker);
+        EXPECT_FALSE(WorldLayout::create(root, layout_record(JsonArray{*nullMarker})));
+    });
+
+const GameTestRegistration LAYOUT_IDS(
+    "BiomePlacement", "WorldLayoutRejectsNarrowedAndOutOfCatalogIds", [](GameTest& fixture) {
+        WorldRegion initial;
+        initial.subBlockSelectorIndexes.push_back(0);
+        initial.foregroundOreSelectorIndexes.push_back(0);
+        initial.backgroundOreSelectorIndexes.push_back(0);
+        auto cell = initial.to_json();
+        auto load = [&](Json const& encoded) {
+            return WorldLayout::create(
+                fixture.root(), layout_record(JsonArray{layer_record(0, {}, JsonArray{encoded})}));
+        };
+        auto zero = load(cell);
+        ASSERT_TRUE(zero) << zero.error().what();
+        auto weighting = (*zero)->get_weighting(32, 32);
+        ASSERT_FALSE(weighting.empty());
+        auto const& region = weighting[0].region.get();
+        EXPECT_EQ(region.blockBiomeIndex, NULL_BIOME_INDEX);
+        EXPECT_EQ(region.terrainSelectorIndex, NULL_TERRAIN_SELECTOR_INDEX);
+        EXPECT_EQ(region.subBlockSelectorIndexes, List<TerrainSelectorIndex>{0});
+
+        struct IdField {
+            std::string_view name;
+            std::int64_t max;
+            bool array = false;
+            bool catalog = true;
+        };
+        constexpr std::int64_t SELECTOR_MAX = std::numeric_limits<TerrainSelectorIndex>::max();
+        for (auto field : {IdField{"blockBiomeIndex", 255}, IdField{"environmentBiomeIndex", 255},
+                           IdField{"terrainSelectorIndex", SELECTOR_MAX},
+                           IdField{"foregroundCaveSelectorIndex", SELECTOR_MAX},
+                           IdField{"backgroundCaveSelectorIndex", SELECTOR_MAX},
+                           IdField{"subBlockSelectorIndexes", SELECTOR_MAX, true},
+                           IdField{"foregroundOreSelectorIndexes", SELECTOR_MAX, true},
+                           IdField{"backgroundOreSelectorIndexes", SELECTOR_MAX, true},
+                           IdField{"caveLiquid", 255, false, false},
+                           IdField{"oceanLiquid", 255, false, false}}) {
+            SCOPED_TRACE(field.name);
+            auto encode = [&](Json id) -> Json {
+                if (field.array)
+                    return JsonArray{std::move(id)};
+                return id;
+            };
+            auto upper = cell.set(field.name, encode(field.max));
+            ASSERT_TRUE(upper);
+            auto decoded = WorldRegion::create(*upper);
+            ASSERT_TRUE(decoded) << decoded.error().what();
+            EXPECT_EQ(decoded->to_json().get(field.name), encode(field.max));
+            for (auto invalid : std::array<Json, 3>{-1, 0.5, field.max + 1}) {
+                auto narrowed = cell.set(field.name, encode(std::move(invalid)));
+                ASSERT_TRUE(narrowed);
+                EXPECT_FALSE(WorldRegion::create(*narrowed));
+            }
+            if (field.catalog) {
+                auto missing = cell.set(field.name, encode(1));
+                ASSERT_TRUE(missing);
+                EXPECT_FALSE(load(*missing));
+            }
+        }
+    });
+
+const GameTestRegistration LAYOUT_BIOME_CAPACITY(
+    "BiomePlacement", "WorldLayoutRegistersLastBiomeWithoutLeakingRejectedAdd",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"({"name":"layout-codec-biome","mainBlock":"dirt","subBlocks":["dirt"]})"),
+            File::relative_to(overlay, "layout-codec.biome")));
+        ASSERT_TRUE(File::write_file(
+            String(R"({"name":"layout-codec-flat","type":"flatSurface"})"),
+            File::relative_to(overlay, "layout-codec.terrain")));
+
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+
+        constexpr BiomeIndex LAST_ID = std::numeric_limits<BiomeIndex>::max();
+        auto base = Biome().to_json();
+        ASSERT_TRUE(base) << base.error().what();
+        WorldRegion region;
+        region.blockBiomeIndex = LAST_ID - 1;
+        auto initial = layout_record(JsonArray{layer_record(0, {}, JsonArray{region.to_json()})},
+                                     JsonArray(LAST_ID - 1, *base));
+        auto layout = WorldLayout::create(**root, initial);
+        ASSERT_TRUE(layout) << layout.error().what();
+
+        TerrestrialWorldParameters parameters;
+        parameters.worldSize = Vec2U{64, 64};
+        auto inserted = (*layout)->add_biome_region(parameters, 42, {16, 16}, "layout-codec-biome",
+                                                    "layout-codec-flat", 7);
+        ASSERT_TRUE(inserted) << inserted.error().what();
+        auto sample = (*layout)->get_weighting(16, 16);
+        ASSERT_FALSE(sample.empty());
+        auto const& insertedRegion = sample[0].region.get();
+        EXPECT_EQ(insertedRegion.blockBiomeIndex, LAST_ID);
+        EXPECT_EQ(insertedRegion.environmentBiomeIndex, NULL_BIOME_INDEX);
+        ASSERT_EQ(insertedRegion.subBlockSelectorIndexes.size(), 1u);
+        EXPECT_EQ(insertedRegion.subBlockSelectorIndexes[0], 1u);
+        auto beforeFailure = (*layout)->to_json();
+        ASSERT_TRUE(beforeFailure) << beforeFailure.error().what();
+        auto lastBiome = (*layout)->get_biome(LAST_ID);
+        ASSERT_TRUE(lastBiome) << lastBiome.error().what();
+        EXPECT_EQ(lastBiome->get()->baseName, "layout-codec-biome");
+
+        EXPECT_FALSE((*layout)->add_biome_region(parameters, 42, {48, 16}, "layout-codec-biome",
+                                                "layout-codec-flat", 7));
+        auto afterFailure = (*layout)->to_json();
+        ASSERT_TRUE(afterFailure) << afterFailure.error().what();
+        EXPECT_EQ(*afterFailure, *beforeFailure);
+
+        auto reloaded = WorldLayout::create(**root, *beforeFailure);
+        ASSERT_TRUE(reloaded) << reloaded.error().what();
+        auto lastReloaded = (*reloaded)->get_biome(LAST_ID);
+        auto restoredSample = (*reloaded)->get_weighting(16, 16);
+        ASSERT_FALSE(restoredSample.empty());
+        EXPECT_EQ(restoredSample[0].region.get().blockBiomeIndex, LAST_ID);
+        ASSERT_TRUE(lastReloaded) << lastReloaded.error().what();
+        EXPECT_EQ(lastReloaded->get()->baseName, "layout-codec-biome");
+        auto oversized = beforeFailure->set("biomes", JsonArray(std::size_t(LAST_ID) + 1, *base));
+        ASSERT_TRUE(oversized);
+        EXPECT_FALSE(WorldLayout::create(**root, *oversized));
     });
 
 const GameTestRegistration REJECTED_NAMES(

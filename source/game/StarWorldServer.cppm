@@ -655,6 +655,10 @@ private:
     gravity_from_tile_(ServerTile const& tile) const;
 
     bool is_floating_dungeon_world_() const;
+    [[nodiscard]] std::expected<void, StarException>
+    trigger_terraform_regions_(List<RectI> const& regions);
+    [[nodiscard]] std::expected<bool, StarException>
+    signal_biome_regions_(List<RectI> const& regions);
 
     [[nodiscard]] std::expected<void, StarException> setup_force_regions_();
     struct WeatherDomains {

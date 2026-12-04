@@ -182,14 +182,18 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     Color caveColor = Color::rgb(128, 0, 0);
     Color blankColor = Color::rgb(0, 0, 0);
 
+    bool drawWeighting = options.switches.contains("weighting");
+    bool useWeightingBlockNoise = drawWeighting && options.switches.contains("weightingblocknoise");
+    bool drawTransition = !drawWeighting && options.switches.contains("transition");
+    auto const layout = drawWeighting ? worldTemplate.world_layout() : nullptr;
+
     for (std::size_t x = 0; x < size[0]; ++x) {
         for (std::size_t y = 0; y < size[1]; ++y) {
-            if (options.switches.contains("weighting")) {
-                auto layout = worldTemplate.world_layout();
+            if (drawWeighting) {
                 Color color = Color::PALETTE_BLACK;
                 Vec2I pos(x, y);
-                if (options.switches.contains("weightingblocknoise")) {
-                    if (auto blockNoise = layout->block_noise()) {
+                if (useWeightingBlockNoise) {
+                    if (auto const& blockNoise = layout->block_noise()) {
                         auto adjusted = blockNoise->apply(pos, size);
                         if (!adjusted)
                             return std::unexpected(std::move(adjusted.error()));
@@ -197,9 +201,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     }
                 }
                 auto weightings = layout->get_weighting(pos[0], pos[1]);
-                if (!weightings)
-                    return std::unexpected(std::move(weightings.error()));
-                for (auto const& weighting : *weightings) {
+                for (auto const& weighting : weightings) {
                     Color mixColor = Color::rgb(128, 0, 0);
                     mixColor.set_hue(static_random_float(
                         reinterpret_cast<std::uintptr_t>(std::addressof(weighting.region.get()))));
@@ -209,7 +211,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                 auto written = outputImage->set(x, y, color.to_rgb());
                 if (!written)
                     return std::unexpected(std::move(written.error()));
-            } else if (options.switches.contains("transition")) {
+            } else if (drawTransition) {
                 auto block = worldTemplate.block_info(x, y);
                 if (!block)
                     return std::unexpected(std::move(block.error()));

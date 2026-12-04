@@ -2677,133 +2677,78 @@ std::expected<bool, StarException> WorldServer::place_dungeon(String const& dung
     return true;
 }
 
+std::expected<void, StarException>
+WorldServer::trigger_terraform_regions_(List<RectI> const& regions) {
+    for (auto const& region : regions) {
+        auto sectors = worldStorage_->sectors_for_region(region);
+        if (!sectors)
+            return std::unexpected(std::move(sectors.error()));
+        for (auto sector : *sectors) {
+            auto marked = worldStorage_->trigger_terraform_sector(sector);
+            if (!marked)
+                return marked;
+        }
+    }
+    return {};
+}
+
+std::expected<bool, StarException> WorldServer::signal_biome_regions_(List<RectI> const& regions) {
+    for (auto const& region : regions) {
+        auto ready = signal_region(region);
+        if (!ready || !*ready)
+            return ready;
+    }
+    return true;
+}
+
 std::expected<void, StarException> WorldServer::add_biome_region(Vec2I const& position,
                                                                  String const& biomeName,
                                                                  String const& subBlockSelector,
                                                                  int width) {
-    width = std::min(width, static_cast<int>(worldTemplate_->size()[0]));
-
-    auto result265 = worldTemplate_->preview_add_biome_region(position, width);
-    if (!result265)
-        return std::unexpected(std::move(result265.error()));
-    auto regions = std::move(*result265);
-
-    if (regions.empty()) {
-        auto result266 =
-            this->root().logger().info("Aborting addBiomeRegion as it would have no result!");
-        if (!result266)
-            return std::unexpected(std::move(result266.error()));
-        return {};
-    }
-
-    for (auto const& region : regions) {
-        auto result267 = worldStorage_->sectors_for_region(region);
-        if (!result267)
-            return std::unexpected(std::move(result267.error()));
-        for (auto sector : std::move(*result267)) {
-            auto result268 = worldStorage_->trigger_terraform_sector(sector);
-            if (!result268)
-                return std::unexpected(std::move(result268.error()));
-        }
-    }
-
-    auto result269 = worldTemplate_->add_biome_region(position, biomeName, subBlockSelector, width);
-    if (!result269)
-        return std::unexpected(std::move(result269.error()));
-    return {};
+    auto regions = worldTemplate_->preview_add_biome_region(position, width);
+    if (!regions)
+        return std::unexpected(std::move(regions.error()));
+    if (regions->empty())
+        return root().logger().info("Aborting addBiomeRegion as it would have no result!");
+    if (auto marked = trigger_terraform_regions_(*regions); !marked)
+        return marked;
+    return worldTemplate_->add_biome_region(position, biomeName, subBlockSelector, width);
 }
 
 std::expected<void, StarException> WorldServer::expand_biome_region(Vec2I const& position,
                                                                     int newWidth) {
-    newWidth = std::min(newWidth, static_cast<int>(worldTemplate_->size()[0]));
-
-    auto result270 = worldTemplate_->preview_expand_biome_region(position, newWidth);
-    if (!result270)
-        return std::unexpected(std::move(result270.error()));
-    auto regions = std::move(*result270);
-
-    if (regions.empty()) {
-        auto result271 =
-            this->root().logger().info("Aborting expandBiomeRegion as it would have no result!");
-        if (!result271)
-            return std::unexpected(std::move(result271.error()));
-        return {};
-    }
-
-    for (auto const& region : regions) {
-        auto result272 = worldStorage_->sectors_for_region(region);
-        if (!result272)
-            return std::unexpected(std::move(result272.error()));
-        for (auto sector : std::move(*result272)) {
-            auto result273 = worldStorage_->trigger_terraform_sector(sector);
-            if (!result273)
-                return std::unexpected(std::move(result273.error()));
-        }
-    }
-
-    auto result274 = worldTemplate_->expand_biome_region(position, newWidth);
-    if (!result274)
-        return std::unexpected(std::move(result274.error()));
-    return {};
+    auto regions = worldTemplate_->preview_expand_biome_region(position, newWidth);
+    if (!regions)
+        return std::unexpected(std::move(regions.error()));
+    if (regions->empty())
+        return root().logger().info("Aborting expandBiomeRegion as it would have no result!");
+    if (auto marked = trigger_terraform_regions_(*regions); !marked)
+        return marked;
+    return worldTemplate_->expand_biome_region(position, newWidth);
 }
 
 std::expected<bool, StarException> WorldServer::pregenerate_add_biome(Vec2I const& position,
                                                                       int width) {
-    auto result275 = worldTemplate_->preview_add_biome_region(position, width);
-    if (!result275)
-        return std::unexpected(std::move(result275.error()));
-    auto regions = std::move(*result275);
-
-    bool generationComplete = true;
-    for (auto const& region : regions) {
-        bool condition277 = static_cast<bool>(generationComplete);
-        if (condition277) {
-            auto result276 = signal_region(region);
-            if (!result276)
-                return std::unexpected(std::move(result276.error()));
-            condition277 = static_cast<bool>(std::move(*result276));
-        }
-        generationComplete = condition277;
-    }
-
-    return generationComplete;
+    return worldTemplate_->preview_add_biome_region(position, width)
+        .and_then([this](auto const& regions) { return signal_biome_regions_(regions); });
 }
 
 std::expected<bool, StarException> WorldServer::pregenerate_expand_biome(Vec2I const& position,
                                                                          int newWidth) {
-    auto result278 = worldTemplate_->preview_expand_biome_region(position, newWidth);
-    if (!result278)
-        return std::unexpected(std::move(result278.error()));
-    auto regions = std::move(*result278);
-
-    bool generationComplete = true;
-    for (auto const& region : regions) {
-        bool condition280 = static_cast<bool>(generationComplete);
-        if (condition280) {
-            auto result279 = signal_region(region);
-            if (!result279)
-                return std::unexpected(std::move(result279.error()));
-            condition280 = static_cast<bool>(std::move(*result279));
-        }
-        generationComplete = condition280;
-    }
-
-    return generationComplete;
+    return worldTemplate_->preview_expand_biome_region(position, newWidth)
+        .and_then([this](auto const& regions) { return signal_biome_regions_(regions); });
 }
 
 std::expected<void, StarException> WorldServer::set_layer_environment_biome(Vec2I const& position) {
-    auto result281 = worldTemplate_->world_layout()->set_layer_environment_biome(position);
-    if (!result281)
-        return std::unexpected(std::move(result281.error()));
-    auto biomeName = std::move(*result281);
+    auto changed = worldTemplate_->set_layer_environment_biome(position);
+    if (!changed)
+        return std::unexpected(std::move(changed.error()));
 
-    auto result282 = worldTemplate_->world_layout()->to_json();
-    if (!result282)
-        return std::unexpected(std::move(result282.error()));
-    auto layoutJson = std::move(*result282);
-    for (auto const& pair : clientInfo_)
-        pair.second->outgoingPackets.push_back(
-            std::make_shared<WorldLayoutUpdatePacket>(layoutJson));
+    auto layout = worldTemplate_->world_layout()->to_json();
+    if (!layout)
+        return std::unexpected(std::move(layout.error()));
+    for (auto const& [id, client] : clientInfo_)
+        client->outgoingPackets.push_back(std::make_shared<WorldLayoutUpdatePacket>(*layout));
     return {};
 }
 

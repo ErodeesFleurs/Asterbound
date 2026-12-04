@@ -1069,6 +1069,203 @@ const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
         }
     });
 
+Json weighting_layer(int yStart, JsonArray cells, JsonArray boundaries = {}) {
+    return JsonObject{{"yStart", yStart},
+                      {"boundaries", std::move(boundaries)},
+                      {"cells", std::move(cells)}};
+}
+
+JsonObject weighting_layout_store(Vec2U const& size, float blending, JsonArray layers,
+                                  JsonArray biomes = {}, JsonArray selectors = {}) {
+    return JsonObject{{"worldSize", json_from_vec2u(size)},
+                      {"biomes", std::move(biomes)},
+                      {"terrainSelectors", std::move(selectors)},
+                      {"layers", std::move(layers)},
+                      {"regionBlending", blending},
+                      {"playerStartSearchRegions", JsonArray{}}};
+}
+
+Json weighting_selector(Vec2U const& size, String type, JsonObject config, int height = 0) {
+    return JsonObject{{"type", std::move(type)},
+                      {"config", std::move(config)},
+                      {"parameters", JsonObject{{"worldWidth", size[0]},
+                                                {"baseHeight", height},
+                                                {"seed", 42},
+                                                {"commonality", 1}}}};
+}
+
+const GameTestRegistration HARD_WEIGHTING_BOUNDARIES(
+    "WorldLayout", "HardWeightingOwnsBoundaries", [](GameTest& fixture) {
+        auto region = [](int oceanLevel) {
+            WorldRegion value;
+            value.regionLiquids = {};
+            value.regionLiquids.oceanLiquidLevel = oceanLevel;
+            return value.to_json();
+        };
+        auto layout = WorldLayout::create(
+            fixture.root(), weighting_layout_store(Vec2U(16, 16), 0,
+                JsonArray{weighting_layer(0, {region(1), region(2)}, {7}),
+                          weighting_layer(8, {region(3)})}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        EXPECT_TRUE((*layout)->get_weighting(0, -1).empty());
+
+        constexpr std::array rows{std::array{0, 0, 0, 1}, std::array{7, 7, 7, 1},
+                                  std::array{8, 7, 8, 2}, std::array{-1, 7, 15, 2},
+                                  std::array{0, 8, 0, 3}, std::array{16, 8, 0, 3},
+                                  std::array{-16, 8, 0, 3}};
+        for (auto [x, y, expectedX, oceanLevel] : rows) {
+            SCOPED_TRACE(::testing::Message() << x << "," << y);
+            auto weighting = (*layout)->get_weighting(x, y);
+            ASSERT_EQ(weighting.size(), 1u);
+            EXPECT_EQ(weighting[0].xValue, expectedX);
+            EXPECT_EQ(weighting[0].weight, 1.0f);
+            EXPECT_EQ(weighting[0].region.get().regionLiquids.oceanLiquidLevel, oceanLevel);
+        }
+    });
+
+const GameTestRegistration BLENDED_SEAM_REGION_IMAGES(
+    "WorldLayout", "BlendedSeamKeepsOrderedRegionImages", [](GameTest& fixture) {
+        Vec2U const size(16, 16);
+        WorldRegion region;
+        region.regionLiquids = {};
+        region.terrainSelectorIndex = 1;
+        auto lower = region.to_json();
+        region.regionLiquids.oceanLiquidLevel = 1;
+        auto upper = region.to_json();
+        // With a quarter turn, the flat surface becomes a function of X. At the seam,
+        // x=0 alone is air, but retaining the +width and -width samples makes terrain.
+        auto selector = weighting_selector(size, "rotate",
+            {{"rotation", std::numbers::pi_v<float> / 2},
+             {"source", JsonObject{{"type", "flatSurface"}, {"flip", true}}}}, -3);
+        auto layout = WorldLayout::create(
+            fixture.root(), weighting_layout_store(size, 40,
+                JsonArray{weighting_layer(0, {lower}), weighting_layer(8, {upper})},
+                {}, JsonArray{std::move(selector)}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto weighting = (*layout)->get_weighting(16, 8);
+        ASSERT_EQ(weighting.size(), 6u);
+        constexpr std::array xValues{0, 16, 0, 16, -16, -16};
+        constexpr std::array oceanLevels{1, 1, 0, 0, 1, 0};
+        constexpr float outer = 0.5f - 16.0f / 40.0f;
+        constexpr float scale = 0.5f / (0.5f + 0.5f + outer);
+        for (std::size_t i = 0; i < weighting.size(); ++i) {
+            EXPECT_EQ(weighting[i].xValue, xValues[i]);
+            EXPECT_EQ(weighting[i].region.get().regionLiquids.oceanLiquidLevel, oceanLevels[i]);
+            EXPECT_FLOAT_EQ(weighting[i].weight, (i < 4 ? 0.5f : outer) * scale);
+        }
+        EXPECT_EQ(std::addressof(weighting[0].region.get()),
+                  std::addressof(weighting[1].region.get()));
+        EXPECT_EQ(std::addressof(weighting[0].region.get()),
+                  std::addressof(weighting[4].region.get()));
+        EXPECT_EQ(std::addressof(weighting[2].region.get()),
+                  std::addressof(weighting[3].region.get()));
+        EXPECT_EQ(std::addressof(weighting[2].region.get()),
+                  std::addressof(weighting[5].region.get()));
+
+        auto world = WorldTemplate::create(fixture.root(), size);
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->set_world_layout(*layout);
+        auto block = (*world)->block_info(16, 8);
+        ASSERT_TRUE(block) << block.error().what();
+        EXPECT_TRUE(block->terrain);
+        EXPECT_EQ(block->oceanLiquidLevel, 1);
+    });
+
+const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
+    "WorldTemplate", "SharedWeightingSamplesPreserveNoiseAndBiomes", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size(32, 16);
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        auto sand = (*materials)->material_id("sand");
+        ASSERT_TRUE(dirt && stone && sand);
+
+        Biome leftBiome;
+        leftBiome.mainBlock = *dirt;
+        Biome rightBiome;
+        rightBiome.mainBlock = *stone;
+        rightBiome.subBlocks.push_back(*sand);
+        auto leftStore = leftBiome.to_json();
+        auto rightStore = rightBiome.to_json();
+        ASSERT_TRUE(leftStore && rightStore);
+
+        WorldRegion region;
+        region.regionLiquids = {};
+        region.terrainSelectorIndex = 1;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        auto left = region.to_json();
+        region.blockBiomeIndex = region.environmentBiomeIndex = 2;
+        region.subBlockSelectorIndexes.push_back(2);
+        auto right = region.to_json();
+        auto store = weighting_layout_store(size, 8, {weighting_layer(1, {left, right}, {16})},
+            {*leftStore, *rightStore},
+            {weighting_selector(size, "constant", {{"value", 1000}}),
+             weighting_selector(size, "rotate",
+                 {{"rotation", std::numbers::pi_v<float> / 2},
+                  {"source", JsonObject{{"type", "flatSurface"}}}}, 2)});
+        auto noise = [](float bias) -> Json {
+            return JsonObject{{"type", "perlin"}, {"seed", 42}, {"amplitude", 0}, {"bias", bias}};
+        };
+        auto blockNoise = [&](Json horizontal) -> Json {
+            return JsonObject{{"horizontalNoise", std::move(horizontal)}, {"verticalNoise", noise(0)},
+                              {"xNoise", noise(0)}, {"yNoise", noise(0)}};
+        };
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto config = (*assets)->json("/world_template.config");
+        ASSERT_TRUE(config) << config.error().what();
+        auto threshold = config->get_float("biomeTransitionThreshold", 0);
+        ASSERT_TRUE(threshold) << threshold.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world) << world.error().what();
+
+        struct Case {
+            Json blockNoise;
+            Json blendNoise;
+            BiomeIndex blockBiome;
+            MaterialId material;
+            float transitionWeight;
+        };
+        for (auto const& sample : std::array{
+                 Case{{}, {}, 1, *dirt, 1.0f},
+                 Case{{}, noise(7), 1, *dirt, 1.0f}, // No block noise: all three positions coincide.
+                 Case{blockNoise(noise(7)), noise(0.75f), 2, *stone, 0.875f},
+                 Case{blockNoise(noise(0)), noise(7), 2, *sand, 1.0f},
+                 Case{blockNoise(noise(7)), noise(-7), 1, *dirt, 0.875f},
+                 Case{blockNoise(noise(4)), noise(4), 2, *sand, 0.5f},
+             }) {
+            store["blockNoise"] = sample.blockNoise;
+            store["blendNoise"] = sample.blendNoise;
+            auto layout = WorldLayout::create(root, store);
+            ASSERT_TRUE(layout) << layout.error().what();
+            (*world)->set_world_layout(std::move(*layout));
+            for (auto const& info : {(*world)->block_info(12, 6), (*world)->block_biome_info(12, 6)}) {
+                ASSERT_TRUE(info) << info.error().what();
+                EXPECT_EQ(info->environmentBiomeIndex, 1);
+                EXPECT_EQ(info->blockBiomeIndex, sample.blockBiome);
+                EXPECT_EQ(info->foreground, sample.material);
+                EXPECT_EQ(info->background, sample.material);
+                EXPECT_EQ(info->biomeTransition, sample.transitionWeight < *threshold);
+            }
+        }
+
+        Json invalid = JsonObject{{"type", "uninitialized"}, {"seed", 0}};
+        for (bool invalidBlend : {true, false}) {
+            store["blockNoise"] = invalidBlend ? Json{} : blockNoise(invalid);
+            store["blendNoise"] = invalidBlend ? invalid : noise(0);
+            auto layout = WorldLayout::create(root, store);
+            ASSERT_TRUE(layout) << layout.error().what();
+            (*world)->set_world_layout(std::move(*layout));
+            // Do not skip invalid noise even when flat weighting below the first layer is empty.
+            for (auto const& info : {(*world)->block_info(12, 0), (*world)->block_biome_info(12, 0)}) {
+                ASSERT_FALSE(info);
+                EXPECT_TRUE(info.error().is<PerlinException>());
+            }
+        }
+    });
+
 const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(
     "WorldTemplate", "CompactCandidatesRetainNamesAcrossSourceReplacement", [](GameTest& fixture) {
         auto& root = fixture.root();

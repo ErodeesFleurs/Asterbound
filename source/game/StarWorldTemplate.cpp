@@ -359,14 +359,11 @@ float WorldTemplate::underground_level() const {
 }
 
 bool WorldTemplate::in_surface_layer(Vec2I const& position) const {
-    if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
-        auto posLayerAndCell = layout_->find_layer_and_cell(position[0], position[1]);
-        auto surfaceLayerAndCell =
-            layout_->find_layer_and_cell(position[0],
-                                         terrestrialParameters->surfaceLayer.layerBaseHeight);
-        return posLayerAndCell.first == surfaceLayerAndCell.first;
-    }
-    return false;
+    auto terrestrial = as<TerrestrialWorldParameters>(worldParameters_);
+    if (!terrestrial || !layout_)
+        return false;
+    auto layer = layout_->find_layer(position[1]);
+    return layer && layer == layout_->find_layer(terrestrial->surfaceLayer.layerBaseHeight);
 }
 
 std::expected<std::optional<Vec2I>, StarException>
@@ -497,6 +494,17 @@ std::expected<void, StarException> WorldTemplate::expand_biome_region(Vec2I cons
     return this->get_root_().logger().error("Cannot expand biome region on non-terrestrial world!");
 }
 
+std::expected<void, StarException>
+WorldTemplate::set_layer_environment_biome(Vec2I const& position) {
+    if (!layout_)
+        return std::unexpected(StarException("Cannot set an environment biome without a layout"));
+    auto changed = layout_->set_layer_environment_biome(position);
+    if (!changed)
+        return std::unexpected(std::move(changed.error()));
+    blockCache_.clear();
+    return {};
+}
+
 std::expected<List<WorldTemplate::Dungeon>, StarException> WorldTemplate::dungeons() const {
     List<Dungeon> dungeonList;
 
@@ -571,49 +579,86 @@ std::expected<WorldTemplate::BlockInfo, StarException> WorldTemplate::block_info
     return get_block_info_(geometry_.xwrap(x), y);
 }
 
+namespace {
+
+class BlockWeightingSamples {
+    enum Sample { Flat, Blended, Displaced };
+
+    Sample block_;
+    Sample transition_;
+    std::array<WorldLayout::RegionWeightings, 3> samples_;
+
+public:
+    BlockWeightingSamples(WorldLayout const& layout, Vec2I flatPos, Vec2I blockPos,
+                          Vec2I blendedPos, int blendNoiseOffset)
+        : block_(blendedPos == flatPos ? Flat : Blended),
+          transition_(blockPos == flatPos ? Flat : blockPos == blendedPos ? block_ : Displaced),
+          samples_{layout.get_weighting(flatPos[0], flatPos[1]),
+                   block_ == Blended ? layout.get_weighting(blendedPos[0], blendedPos[1])
+                                     : WorldLayout::RegionWeightings{},
+                   transition_ == Displaced ? layout.get_weighting(blockPos[0], blockPos[1])
+                                            : WorldLayout::RegionWeightings{}},
+          blockPos(blockPos),
+          blendNoiseOffset(blendNoiseOffset) {}
+
+    // Blend noise uses the original coordinate type; cached queries supply unsigned tiles.
+    template <typename Coordinate>
+    [[nodiscard]] static std::expected<BlockWeightingSamples, StarException>
+    sample(WorldLayout const& layout, Coordinate x, Coordinate y, Vec2U const& worldSize) {
+        int blendNoiseOffset = 0;
+        if (auto const& blendNoise = layout.blend_noise()) {
+            auto noise = blendNoise->get(x, y);
+            if (!noise)
+                return std::unexpected(std::move(noise.error()));
+            blendNoiseOffset = static_cast<int>(*noise);
+        }
+
+        Vec2I flatPos(x, y);
+        auto blockPos = flatPos;
+        auto blendedPos = flatPos;
+        if (auto const& blockNoise = layout.block_noise()) {
+            auto position = blockNoise->apply(flatPos, worldSize);
+            if (!position)
+                return std::unexpected(std::move(position.error()));
+            blockPos = *position;
+            blendedPos = Vec2I(blockPos[0] + blendNoiseOffset, blockPos[1]);
+        }
+
+        return std::expected<BlockWeightingSamples, StarException>(
+            std::in_place, layout, flatPos, blockPos, blendedPos, blendNoiseOffset);
+    }
+
+    WorldLayout::RegionWeightings const& flat() const {
+        return samples_[Flat];
+    }
+    WorldLayout::RegionWeightings const& block() const {
+        return samples_[block_];
+    }
+    WorldLayout::RegionWeightings const& transition() const {
+        return samples_[transition_];
+    }
+
+    Vec2I blockPos;
+    int blendNoiseOffset;
+};
+
+}  // namespace
+
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::block_biome_info(int x, int y) const {
     BlockInfo blockInfo;
     if (!layout_)
         return blockInfo;
-    auto flatWeighting = layout_->get_weighting(x, y);
-    if (!flatWeighting)
-        return std::unexpected(std::move(flatWeighting.error()));
-    int blendNoiseOffset = 0;
-    if (auto const& blendNoise = layout_->blend_noise()) {
-        auto noise = blendNoise->get(x, y);
-        if (!noise)
-            return std::unexpected(std::move(noise.error()));
-        blendNoiseOffset = static_cast<int>(*noise);
-    }
-    Vec2I blockPos;
-    List<WorldLayout::RegionWeighting> blockWeighting;
-    List<WorldLayout::RegionWeighting> transitionWeighting;
-    if (auto const& blockNoise = layout_->block_noise()) {
-        auto position = blockNoise->apply(Vec2I(x, y), geometry_.size());
-        if (!position)
-            return std::unexpected(std::move(position.error()));
-        blockPos = *position;
-        auto weighting = layout_->get_weighting(blockPos[0] + blendNoiseOffset, blockPos[1]);
-        if (!weighting)
-            return std::unexpected(std::move(weighting.error()));
-        blockWeighting = std::move(*weighting);
-        weighting = layout_->get_weighting(blockPos[0], blockPos[1]);
-        if (!weighting)
-            return std::unexpected(std::move(weighting.error()));
-        transitionWeighting = std::move(*weighting);
-    } else {
-        blockPos = Vec2I(x, y);
-        blockWeighting = *flatWeighting;
-        transitionWeighting = *flatWeighting;
-    }
-    if (flatWeighting->empty() || blockWeighting.empty())
+    auto samples = BlockWeightingSamples::sample(*layout_, x, y, geometry_.size());
+    if (!samples)
+        return std::unexpected(std::move(samples.error()));
+    if (samples->flat().empty() || samples->block().empty())
         return blockInfo;
-    auto const& primaryFlatWeighting = (*flatWeighting)[0];
-    auto const& primaryBlockWeighting = blockWeighting[0];
+    auto const& primaryFlatWeighting = samples->flat()[0];
+    auto const& primaryBlockWeighting = samples->block()[0];
     blockInfo.blockBiomeIndex = primaryBlockWeighting.region.get().blockBiomeIndex;
     blockInfo.environmentBiomeIndex = primaryFlatWeighting.region.get().environmentBiomeIndex;
-    auto transition = transitionWeighting.first();
+    auto transition = samples->transition().first();
     if (!transition)
         return std::unexpected(std::move(transition.error()));
     auto threshold = templateConfig_.get_float("biomeTransitionThreshold", 0);
@@ -638,8 +683,9 @@ WorldTemplate::block_biome_info(int x, int y) const {
                 auto selector = layout_->get_terrain_selector(index->get());
                 if (!selector)
                     return std::unexpected(std::move(selector.error()));
-                auto value = selector->get()->get(primaryBlockWeighting.xValue - blendNoiseOffset,
-                                                  blockPos[1]);
+                auto value = selector->get()->get(
+                    primaryBlockWeighting.xValue - samples->blendNoiseOffset,
+                    samples->blockPos[1]);
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 if (*value > 0.0f) {
@@ -1220,50 +1266,12 @@ WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
                      if (!worldTemplate.layout_)
                          return blockInfo;
 
-                     // The environment biome is calculated with weighting based on the flat coordinates.
-                     auto flatWeightingResult = worldTemplate.layout_->get_weighting(x, y);
-                     if (!flatWeightingResult)
-                         return std::unexpected(std::move(flatWeightingResult.error()));
-                     auto const& flatWeighting = *flatWeightingResult;
-
-                     // The block biome is calculated optionally with higher frequency noise
-                     // added to prevent straight lines appearing on the boundaries of
-                     // regions.
-
-                     int blendNoiseOffset = 0;
-                     if (auto const& blendNoise = worldTemplate.layout_->blend_noise()) {
-                         auto noise = blendNoise->get(x, y);
-                         if (!noise)
-                             return std::unexpected(std::move(noise.error()));
-                         blendNoiseOffset = static_cast<int>(*noise);
-                     }
-
-                     Vec2I blockPos;
-                     List<WorldLayout::RegionWeighting> blockWeighting;
-                     List<WorldLayout::RegionWeighting> transitionWeighting;
-                     if (auto const& blockNoise = worldTemplate.layout_->block_noise()) {
-                         auto position =
-                             blockNoise->apply(Vec2I(x, y), worldTemplate.geometry_.size());
-                         if (!position)
-                             return std::unexpected(std::move(position.error()));
-                         blockPos = *position;
-                         auto blockWeightingResult =
-                             worldTemplate.layout_->get_weighting(blockPos[0] + blendNoiseOffset,
-                                                                  blockPos[1]);
-                         if (!blockWeightingResult)
-                             return std::unexpected(std::move(blockWeightingResult.error()));
-                         blockWeighting = std::move(*blockWeightingResult);
-                         auto transitionWeightingResult =
-                             worldTemplate.layout_->get_weighting(blockPos[0], blockPos[1]);
-                         if (!transitionWeightingResult)
-                             return std::unexpected(std::move(transitionWeightingResult.error()));
-                         transitionWeighting = std::move(*transitionWeightingResult);
-                     } else {
-                         blockPos = Vec2I(x, y);
-                         blockWeighting = flatWeighting;
-                         transitionWeighting = flatWeighting;
-                     }
-
+                     auto samples = BlockWeightingSamples::sample(*worldTemplate.layout_, x, y,
+                                                                  worldTemplate.geometry_.size());
+                     if (!samples)
+                         return std::unexpected(std::move(samples.error()));
+                     auto const& flatWeighting = samples->flat();
+                     auto const& blockWeighting = samples->block();
                      if (flatWeighting.empty() || blockWeighting.empty())
                          return blockInfo;
 
@@ -1274,7 +1282,7 @@ WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
                      blockInfo.environmentBiomeIndex =
                          primaryFlatWeighting.region.get().environmentBiomeIndex;
 
-                     auto transition = transitionWeighting.first();
+                     auto transition = samples->transition().first();
                      if (!transition)
                          return std::unexpected(std::move(transition.error()));
                      auto threshold =
@@ -1429,8 +1437,8 @@ WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
                                          return std::unexpected(std::move(selectorResult.error()));
                                      auto const& selector = selectorResult->get();
                                      auto select = selector->get(primaryBlockWeighting.xValue -
-                                                                     blendNoiseOffset,
-                                                                 blockPos[1]);
+                                                                     samples->blendNoiseOffset,
+                                                                 samples->blockPos[1]);
                                      if (!select)
                                          return std::unexpected(std::move(select.error()));
                                      if (*select > 0.0f) {
