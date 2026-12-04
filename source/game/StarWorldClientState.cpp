@@ -1,35 +1,21 @@
-import star.format;
-import star.json;
-import star.rect;
-import star.vector;
-import star.game_types;
-import star.data_stream_extra;
-import star.ordered_map;
-import star.bi_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
 
-import star.asset_source;
+import star.algorithm;
 import star.assets;
-
-import star.configuration;
+import star.byte_array;
+import star.entity;
+import star.entity_map;
+import star.format;
+import star.game_types;
+import star.json;
+import star.list;
+import star.net_compatibility;
+import star.net_element;
+import star.rect;
 import star.root;
-
+import star.vector;
 import star.world_client_state;
 
-import star.net_compatibility;
-import star.byte_array;
 namespace Star {
 
 std::expected<std::shared_ptr<WorldClientState>, StarException>
@@ -58,22 +44,16 @@ WorldClientState::create_from_config_(Json const& clientConfig) {
     auto state = std::shared_ptr<WorldClientState>(new WorldClientState());
     state->windowMonitoringBorder_ = *windowBorder;
     state->presenceEntityMonitoringBorder_ = *presenceBorder;
-    auto registered = state->netGroup_.add_net_element(state->windowXMin_);
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered = state->netGroup_.add_net_element(state->windowYMin_);
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered = state->netGroup_.add_net_element(state->windowWidth_);
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered = state->netGroup_.add_net_element(state->windowHeight_);
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered = state->netGroup_.add_net_element(state->playerId_);
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered = state->netGroup_.add_net_element(state->clientPresenceEntities_);
+    auto registered = std::apply(
+        [&](auto&... fields) -> std::expected<void, StarException> {
+            for (auto element : {std::ref<NetElement>(fields)...}) {
+                auto added = state->netGroup_.add_net_element(element.get());
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+            return {};
+        },
+        state->fields_());
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     return state;
@@ -81,8 +61,6 @@ WorldClientState::create_from_config_(Json const& clientConfig) {
 
 WorldClientState::WorldClientState() {
     playerId_.set(NULL_ENTITY_ID);
-
-    netVersion_ = 0;
 }
 
 RectI WorldClientState::window() const {
@@ -106,35 +84,33 @@ EntityId WorldClientState::player_id() const {
 }
 
 void WorldClientState::set_player(EntityId playerId) {
-    return playerId_.set(playerId);
-}
-
-List<EntityId> const& WorldClientState::client_presence_entities() const {
-    return clientPresenceEntities_.get();
+    playerId_.set(playerId);
 }
 
 void WorldClientState::set_client_presence_entities(List<EntityId> entities) {
-    clientPresenceEntities_.set(std::move(entities));
+    if (clientPresenceEntities_.get() != entities)
+        clientPresenceEntities_.push(std::move(entities));
 }
 
-List<RectI> WorldClientState::monitoring_regions(
-    std::function<std::optional<RectI>(EntityId)> entityBounds) const {
+List<RectI> WorldClientState::monitoring_regions(EntityMap const& entityMap) const {
     List<RectI> regions;
 
-    auto windowRegion = window().padded(windowMonitoringBorder_);
-
-    if (window() != RectI())
+    auto const visible = window();
+    auto const windowRegion = visible.padded(windowMonitoringBorder_);
+    if (visible != RectI())
         regions.push_back(windowRegion);
 
-    if (auto playerBounds = entityBounds(playerId_.get())) {
-        // add an extra region the size of the window centered on the player's position to prevent nearby sectors
-        // being unloaded due to camera panning or centering on other entities
-        regions.push_back(RectI::with_center(playerBounds->center(), windowRegion.size()));
+    auto entity_bounds = [](Entity const& entity) {
+        return RectI::integral(entity.meta_bound_box().translated(entity.position()));
+    };
+    if (auto player = entityMap.entity(playerId_.get())) {
+        // Keep the player's surroundings loaded even while the camera pans away.
+        regions.push_back(RectI::with_center(entity_bounds(*player).center(), windowRegion.size()));
     }
 
     for (auto entityId : clientPresenceEntities_.get()) {
-        if (auto bounds = entityBounds(entityId))
-            regions.push_back(bounds->padded(presenceEntityMonitoringBorder_));
+        if (auto entity = entityMap.entity(entityId))
+            regions.push_back(entity_bounds(*entity).padded(presenceEntityMonitoringBorder_));
     }
 
     return regions;
@@ -149,7 +125,16 @@ std::expected<ByteArray, StarException> WorldClientState::write_delta() {
 }
 
 std::expected<void, StarException> WorldClientState::read_delta(ByteArray const& delta) {
-    return netGroup_.read_net_state(delta, 0.0f, netCompatibilityRules_);
+    if (delta.empty())
+        return {};
+
+    bool publish = false;
+    auto finish = make_scope_exit([&] {
+        std::apply([&](auto&... fields) { (fields.finish_read(publish), ...); }, fields_());
+    });
+    auto result = netGroup_.read_net_state(delta, 0.0f, netCompatibilityRules_);
+    publish = result.has_value();
+    return result;
 }
 
 void WorldClientState::set_net_compatibility_rules(NetCompatibilityRules netCompatibilityRules) {
@@ -160,7 +145,9 @@ NetCompatibilityRules WorldClientState::net_compatibility_rules() const {
     return netCompatibilityRules_;
 }
 
-void WorldClientState::reset() {
+void WorldClientState::reset_for_world_change() {
+    set_player(NULL_ENTITY_ID);
+    set_client_presence_entities({});
     netVersion_ = 0;
 }
 

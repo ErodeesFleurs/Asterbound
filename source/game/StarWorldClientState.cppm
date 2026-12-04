@@ -9,14 +9,17 @@ import star.net_compatibility;
 import star.game_types;
 import star.format;
 
+import star.data_stream;
+import star.net_element_group;
+import star.net_element_top;
 import star.byte_array;
 import star.net_element_basic_fields;
-import star.net_element_system;
 
 namespace Star {
+class EntityMap;
 class Root;
 
-// Class to aid in network syncronization of client state such as viewing area
+// Class to aid in network synchronization of client state such as viewing area
 // and player entity id.
 class WorldClientState {
 public:
@@ -39,13 +42,10 @@ public:
     void set_player(EntityId playerId);
 
     // Entities that should contribute to the monitoring regions of the client.
-    List<EntityId> const& client_presence_entities() const;
     void set_client_presence_entities(List<EntityId> entities);
 
-    // All areas of the server monitored by the client, takes a function to
-    // resolve an entity id to its bound box.
-    List<RectI>
-    monitoring_regions(std::function<std::optional<RectI>(EntityId)> entityBounds) const;
+    // All areas of the server monitored by the client, using current entity bounds.
+    List<RectI> monitoring_regions(EntityMap const& entityMap) const;
 
     [[nodiscard]]
     std::expected<ByteArray, StarException> write_delta();
@@ -55,7 +55,7 @@ public:
     void set_net_compatibility_rules(NetCompatibilityRules netCompatibilityRules);
     NetCompatibilityRules net_compatibility_rules() const;
 
-    void reset();
+    void reset_for_world_change();
 private:
     friend class WorldClient;
 
@@ -65,19 +65,53 @@ private:
 
     WorldClientState();
 
+    // Reuse the existing field codecs, but only publish after the entire group read succeeds.
+    template <typename Field>
+    class StagedField final : public Field {
+        using Value = std::remove_cvref_t<decltype(std::declval<Field const&>().get())>;
+    public:
+        [[nodiscard]] std::expected<void, StarException>
+        net_load(DataStream& ds, NetCompatibilityRules rules) override {
+            if (!this->check_with_rules(rules))
+                return {};
+            return this->read_data(ds, pending_.emplace());
+        }
+
+        [[nodiscard]] std::expected<void, StarException>
+        read_net_delta(DataStream& ds, float, NetCompatibilityRules rules) override {
+            return net_load(ds, rules);
+        }
+
+        void finish_read(bool publish) {
+            if (pending_) {
+                // Even an equal received value belongs to the receiver's current version.
+                if (publish)
+                    this->push(std::move(*pending_));
+                pending_.reset();
+            }
+        }
+    private:
+        std::optional<Value> pending_;
+    };
+
+    auto fields_() {
+        // Registration order fixes both the full record layout and the delta field indices.
+        return std::tie(windowXMin_, windowYMin_, windowWidth_, windowHeight_, playerId_,
+                        clientPresenceEntities_);
+    }
+
     int windowMonitoringBorder_;
     int presenceEntityMonitoringBorder_;
 
-    NetElementTopGroup netGroup_;
-    std::uint64_t netVersion_;
+    StagedField<NetElementInt> windowXMin_;
+    StagedField<NetElementInt> windowYMin_;
+    StagedField<NetElementInt> windowWidth_;
+    StagedField<NetElementInt> windowHeight_;
+    StagedField<NetElementInt> playerId_;
+    StagedField<NetElementData<List<EntityId>>> clientPresenceEntities_;
 
-    NetElementInt windowXMin_;
-    NetElementInt windowYMin_;
-    NetElementInt windowWidth_;
-    NetElementInt windowHeight_;
-
-    NetElementInt playerId_;
-    NetElementData<List<EntityId>> clientPresenceEntities_;
+    NetElementTop<NetElementGroup> netGroup_;
+    std::uint64_t netVersion_{0};
 
     NetCompatibilityRules netCompatibilityRules_;
 };

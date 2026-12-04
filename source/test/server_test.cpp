@@ -365,6 +365,89 @@ TEST(TileEditWire, ReplacementKeepsPlacementTagAndVersionedDamageFlag) {
     }
 }
 
+const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_FULL(
+    "WorldClientState", "FailedFullReadLeavesStateIntactAndCanRetry", [](GameTest& fixture) {
+        auto previous = WorldClientState::create(fixture.root());
+        auto replacement = WorldClientState::create(fixture.root());
+        auto receiver = WorldClientState::create(fixture.root());
+        ASSERT_TRUE(previous);
+        ASSERT_TRUE(replacement);
+        ASSERT_TRUE(receiver);
+        for (auto const& state : {*previous, *replacement, *receiver})
+            state->set_net_compatibility_rules({LEGACY_VERSION});
+
+        (*previous)->set_window(RectI::with_size({5, 7}, {11, 13}));
+        (*previous)->set_player(31);
+        (*previous)->set_client_presence_entities({37, 41});
+        auto baseline = (*previous)->write_delta();
+        ASSERT_TRUE(baseline);
+        ASSERT_TRUE((*receiver)->read_delta(*baseline));
+
+        auto set_replacement = [](WorldClientState& state) {
+            state.set_window(RectI::with_size({17, 19}, {23, 29}));
+            state.set_player(43);
+            state.set_client_presence_entities({47, 53});
+        };
+        set_replacement(**replacement);
+        auto full = (*replacement)->write_delta();
+        ASSERT_TRUE(full && !full->empty());
+        // Drop the last byte of the last presence ID, after decoding all scalar fields.
+        auto truncated = ByteArray(full->span().first(full->size() - 1));
+        ASSERT_FALSE((*receiver)->read_delta(truncated));
+        auto preserved = (*receiver)->write_delta();
+        ASSERT_TRUE(preserved);
+        EXPECT_EQ(*preserved, *baseline);
+
+        ASSERT_TRUE((*receiver)->read_delta(*full));
+        set_replacement(**previous);
+        auto expectedDelta = (*previous)->write_delta();
+        auto forwarded = (*receiver)->write_delta();
+        ASSERT_TRUE(expectedDelta && !expectedDelta->empty());
+        ASSERT_TRUE(forwarded);
+        EXPECT_EQ(*forwarded, *expectedDelta);
+    });
+
+const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_DELTA(
+    "WorldClientState", "FailedDeltaReadLeavesStateIntactAndCanRetry", [](GameTest& fixture) {
+        auto sender = WorldClientState::create(fixture.root());
+        auto receiver = WorldClientState::create(fixture.root());
+        ASSERT_TRUE(sender);
+        ASSERT_TRUE(receiver);
+
+        auto const initialWindow = RectI::with_size({5, 7}, {11, 13});
+        (*sender)->set_window(initialWindow);
+        (*sender)->set_player(31);
+        (*sender)->set_client_presence_entities({37, 41});
+        auto baseline = (*sender)->write_delta();
+        ASSERT_TRUE(baseline);
+        ASSERT_TRUE((*receiver)->read_delta(*baseline));
+        auto initialPublication = (*receiver)->write_delta();
+        ASSERT_TRUE(initialPublication);
+        EXPECT_EQ(*initialPublication, *baseline);
+
+        auto const nextWindow = RectI::with_size({5, 7}, {23, 29});
+        (*sender)->set_window(nextWindow);
+        (*sender)->set_player(43);
+        (*sender)->set_client_presence_entities({47, 53});
+        auto delta = (*sender)->write_delta();
+        ASSERT_TRUE(delta && !delta->empty());
+        // Drop only the group terminator: every changed field's payload is valid.
+        auto truncated = ByteArray(delta->span().first(delta->size() - 1));
+        ASSERT_FALSE((*receiver)->read_delta(truncated));
+        EXPECT_EQ((*receiver)->window(), initialWindow);
+        EXPECT_EQ((*receiver)->player_id(), 31);
+        auto preserved = (*receiver)->write_delta();
+        ASSERT_TRUE(preserved);
+        EXPECT_TRUE(preserved->empty());
+
+        ASSERT_TRUE((*receiver)->read_delta(*delta));
+        EXPECT_EQ((*receiver)->window(), nextWindow);
+        EXPECT_EQ((*receiver)->player_id(), 43);
+        auto forwarded = (*receiver)->write_delta();
+        ASSERT_TRUE(forwarded);
+        EXPECT_EQ(*forwarded, *delta);
+    });
+
 const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
     "WorldServerTileEdits", "ReturnsApplicationFailuresBeforeInvalidIds", [](GameTest& fixture) {
         auto created = create_scheduling_world(fixture.root());

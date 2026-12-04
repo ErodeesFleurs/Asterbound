@@ -549,9 +549,6 @@ private:
         create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
         ClientInfo(ConnectionId clientId, InterpolationTracker const& tracker);
 
-        [[nodiscard]] std::expected<List<RectI>, StarException>
-        monitoring_regions(std::shared_ptr<EntityMap> const& entityMap) const;
-
         bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
 
         ConnectionId clientId;
@@ -598,6 +595,7 @@ private:
     // the elapsed tick count when this step matches its interval and offset.
     [[nodiscard]] std::expected<std::optional<unsigned>, StarException>
     should_run_this_step_(UpdateTiming timingConfiguration);
+    bool timing_matches_step_(Vec2U const& timing) const;
     [[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
     processing_limit_(ProcessingLimit limitConfiguration);
 

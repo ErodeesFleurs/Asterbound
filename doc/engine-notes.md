@@ -303,6 +303,19 @@ not substitute an empty chunk for unreadable data.
 
 `entityUpdateDelta`, `stepLead`, and `stepMaxDistance` are in legacy 60 Hz steps, regardless of simulation or display rate. Disabling interpolation disables clock tracking and extrapolation, not entity update transmission. A new tracker returns zero lead until its first heartbeat has been followed by a logic update. Once synchronized, a heartbeat changes the lead used by subsequent packets immediately; smoothing and distance limiting run on the next logic update.
 
+### Client monitoring regions
+
+`worldClientStateUpdateDelta` is a positive interval in simulation ticks,
+checked when an active world first prepares its outgoing state. Changing the
+main player sends state without waiting for the interval. The periodic packet
+is sent even when its delta is empty: the server resolves the player and
+presence entities again so a moving entity can bring new tile sectors into
+view without a camera or entity-ID change.
+
+An incomplete state update keeps the last successfully received window, player
+and presence list together. Switching worlds clears those entity IDs but
+retains the camera window and negotiated protocol for the next full state.
+
 ### Buffer and snapshot ownership
 
 Entity creation encoders transfer completed buffers instead of copying them. Read-only RPC and monster/NPC variant decoders borrow their input only during decoding; decoded fields remain owned. Network formats and compatibility versions are unchanged. Frame data owns reusable entity collections and particle snapshots; painters borrow them only during submission. Typed spatial queries collect a single owned result list without changing traversal order, wrapping, deduplication or insertion-safe candidate snapshots.

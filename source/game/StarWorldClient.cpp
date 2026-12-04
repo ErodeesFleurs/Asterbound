@@ -1451,8 +1451,9 @@ WorldClient::highlight_settings_(std::shared_ptr<Assets const> const& assets,
         auto field = config->query(keys[i]);
         if (!field) {
             // Match the former asset subpath lookup's error for missing fields.
-            auto error = AssetException(
-                Star::format("Could not read JSON value {}:{}", path, keys[i]), field.error());
+            auto error =
+                AssetException(Star::format("Could not read JSON value {}:{}", path, keys[i]),
+                               field.error());
             auto summary = *error.diagnostic_summary();
             summary.kind = ExceptionSummaryKind::Resource;
             summary.asset = path.utf8();
@@ -2923,8 +2924,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
 
     RectI particleRegion;
     if (!headless_) {
-        sky_->set_altitude(clientState_->window_center()[1]);
-        auto clientWindow = clientState_->window();
+        auto const clientWindow = clientState_->window();
+        auto const center = RectF(clientWindow).center();
+        sky_->set_altitude(center[1]);
         auto result161 = clientConfig_.get_int("particleRegionPadding");
         if (!result161)
             return std::unexpected(std::move(result161.error()));
@@ -2934,8 +2936,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         // client region.
         RectI weatherParticleRegion;
         if (!clientWindow.is_empty()) {
-            auto layer =
-                worldTemplate_->weather_layer_at(Vec2I::floor(clientState_->window_center()));
+            auto layer = worldTemplate_->weather_layer_at(Vec2I::floor(center));
             if (!layer)
                 return std::unexpected(std::move(layer.error()));
             if (*layer && (*layer)->get().domain == weatherDomain_) {
@@ -3232,14 +3233,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
 
     // Remove active sectors that are outside of the current monitoring region
     Set<ClientTileSectorArray::Sector> neededSectors;
-    auto monitoredRegions = clientState_->monitoring_regions(
-        [&self = *this](EntityId entityId) -> std::optional<RectI> {
-            if (auto entity = self.entity(entityId)) {
-                return RectI::integral(entity->meta_bound_box().translated(entity->position()));
-            }
-            return {};
-        });
-    for (auto const& monitoredRegion : monitoredRegions) {
+    for (auto const& monitoredRegion : clientState_->monitoring_regions(*entityMap_)) {
         if (auto result =
                 tileArray_->append_valid_sectors(monitoredRegion.padded(WORLD_SECTOR_SIZE),
                                                  neededSectors);
@@ -3530,7 +3524,7 @@ WorldClient::wait_for_lighting(std::optional<std::reference_wrapper<WorldRenderD
             lightArrayPos[1] >= 0 &&
             lightArrayPos[1] < static_cast<int>(display.lightMap.height())) {
             auto applied = display.lightMap.set(lightArrayPos[0], lightArrayPos[1],
-                                                 Color::rgb_bytes_to_float(previewTile.light));
+                                                Color::rgb_bytes_to_float(previewTile.light));
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
         }
@@ -3562,18 +3556,22 @@ void WorldClient::set_tile_protection_(DungeonId dungeonId, bool isProtected) {
 std::expected<void, StarException> WorldClient::queue_update_packets_(bool sendEntityUpdates) {
     outgoingPackets_.push_back(std::make_shared<StepUpdatePacket>(currentTime_));
 
-    {
-        auto result205 = clientConfig_.get_int("worldClientStateUpdateDelta");
-        if (!result205)
-            return std::unexpected(std::move(result205.error()));
-        if (mainPlayerStatePending_ || currentStep_ % *result205 == 0) {
-            auto result206 = clientState_->write_delta();
-            if (!result206)
-                return std::unexpected(std::move(result206.error()));
-            outgoingPackets_.push_back(
-                std::make_shared<WorldClientStateUpdatePacket>((std::move(*result206))));
-            mainPlayerStatePending_ = false;
-        }
+    if (!clientStateUpdatePeriod_) {
+        auto period = clientConfig_.get_int("worldClientStateUpdateDelta");
+        if (!period)
+            return std::unexpected(std::move(period.error()));
+        if (*period <= 0)
+            return std::unexpected(
+                WorldClientException("worldClientStateUpdateDelta must be positive"));
+        clientStateUpdatePeriod_ = static_cast<std::uint64_t>(*period);
+    }
+    if (mainPlayerStatePending_ || currentStep_ % clientStateUpdatePeriod_ == 0) {
+        auto delta = clientState_->write_delta();
+        if (!delta)
+            return std::unexpected(std::move(delta.error()));
+        outgoingPackets_.push_back(
+            std::make_shared<WorldClientStateUpdatePacket>(std::move(*delta)));
+        mainPlayerStatePending_ = false;
     }
 
     std::shared_ptr<EntityFactory const> entityFactory;
@@ -3823,12 +3821,12 @@ std::expected<void, StarException> WorldClient::spark_damaged_blocks_() {
         else
             ++it;
 
-        if (auto spark = sparkLayer(pos, tile.foreground, tile.foregroundHueShift,
-                                    tile.foregroundDamage);
+        if (auto spark =
+                sparkLayer(pos, tile.foreground, tile.foregroundHueShift, tile.foregroundDamage);
             !spark)
             return spark;
-        if (auto spark = sparkLayer(pos, tile.background, tile.backgroundHueShift,
-                                    tile.backgroundDamage);
+        if (auto spark =
+                sparkLayer(pos, tile.background, tile.backgroundHueShift, tile.backgroundDamage);
             !spark)
             return spark;
     }
@@ -3946,8 +3944,8 @@ std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
     if (!workers)
         return std::unexpected(std::move(workers.error()));
     auto gathered = gather_client_lighting_tiles(gatherLighting_.calculator, *tileArray_,
-                                                  workers->get(), **materials, **liquidsDatabase,
-                                                  environmentLight, undergroundLevel);
+                                                 workers->get(), **materials, **liquidsDatabase,
+                                                 environmentLight, undergroundLevel);
     if (!gathered)
         return gathered;
     log_lighting_time(this->root().log_map(), "client_render_world_async_light_gather",
@@ -3955,8 +3953,8 @@ std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
     return {};
 }
 
-std::expected<void, StarException>
-WorldClient::prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights) {
+std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& lightRange,
+                                                                  List<LightSource> const& lights) {
     auto const prepStart = LightingClock::now();
     auto& root = this->root();
     auto configuration = root.configuration();
@@ -4432,11 +4430,8 @@ std::expected<void, StarException> WorldClient::clear_world_() {
         remember(weather_->clear());
     parallaxFadeTimer_.set_done();
 
-    if (clientState_) {
-        clientState_->set_player(NULL_ENTITY_ID);
-        clientState_->set_client_presence_entities({});
-        clientState_->reset();
-    }
+    if (clientState_)
+        clientState_->reset_for_world_change();
     mainPlayerStatePending_ = false;
     requestedDrops_.clear();
     ambientSounds_.cancel_all();

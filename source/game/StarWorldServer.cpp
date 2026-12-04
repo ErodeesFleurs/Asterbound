@@ -1004,10 +1004,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             HashSet<ServerTileSectorArray::Sector> oldSectors =
                 std::exchange(clientInfo->activeSectors, {});
 
-            auto result70 = clientInfo->monitoring_regions(entityMap_);
-            if (!result70)
-                return std::unexpected(std::move(result70.error()));
-            for (auto const& monitoredRegion : std::move(*result70)) {
+            for (auto const& monitoredRegion : clientInfo->clientState->monitoring_regions(*entityMap_)) {
                 if (auto result = tileArray_->append_valid_sectors(monitoredRegion,
                                                                    clientInfo->activeSectors);
                     !result)
@@ -1759,6 +1756,12 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     if (!result167)
         return std::unexpected(std::move(result167.error()));
 
+    // On a cache miss, preserve the pre-weather region collection and defer
+    // fallible timing configuration to its original position after weather.
+    auto const& liquidTiming = updateTimings_[static_cast<std::size_t>(UpdateTiming::Liquid)];
+    bool const liquidTimingCached = liquidTiming.has_value();
+    bool runLiquid = !liquidTimingCached || timing_matches_step_(*liquidTiming);
+
     StringMap<List<RectI>> weatherClientWindows;
     List<RectI> clientMonitoringRegions;
     for (auto const& pair : clientInfo_) {
@@ -1778,10 +1781,9 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                 }
             }
         }
-        auto result169 = pair.second->monitoring_regions(entityMap_);
-        if (!result169)
-            return std::unexpected(std::move(result169.error()));
-        for (auto const& region : std::move(*result169)) {
+        if (!runLiquid)
+            continue;
+        for (auto const& region : pair.second->clientState->monitoring_regions(*entityMap_)) {
             auto result170 = geometry_.split_rect(region);
             if (!result170)
                 return std::unexpected(std::move(result170.error()));
@@ -1801,10 +1803,13 @@ std::expected<void, StarException> WorldServer::update(float dt) {
         }
     }
 
-    auto result173 = should_run_this_step_(UpdateTiming::Liquid);
-    if (!result173)
-        return std::unexpected(std::move(result173.error()));
-    if (std::move(*result173)) {
+    if (!liquidTimingCached) {
+        auto result173 = should_run_this_step_(UpdateTiming::Liquid);
+        if (!result173)
+            return std::unexpected(std::move(result173.error()));
+        runLiquid = result173->has_value();
+    }
+    if (runLiquid) {
         auto result174 = processing_limit_(ProcessingLimit::Liquid);
         if (!result174)
             return std::unexpected(std::move(result174.error()));
@@ -1901,12 +1906,10 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     SectorSnapshotCache sectorSnapshots;
     std::shared_ptr<EntityFactory const> entityFactory;
     for (auto const& pair : clientInfo_) {
-        auto result190 = pair.second->monitoring_regions(entityMap_);
-        if (!result190)
-            return std::unexpected(std::move(result190.error()));
+        auto monitoringRegions = pair.second->clientState->monitoring_regions(*entityMap_);
         // Simulation, sector generation and entity removal have finished. Keep
         // this client's regions through the final activation/snapshot phase only.
-        for (auto const& monitoredRegion : *result190) {
+        for (auto const& monitoredRegion : monitoringRegions) {
             if (!activeRegionPad) {
                 auto result191 = serverConfig_.get("playerActiveRegionPad");
                 if (!result191)
@@ -1924,7 +1927,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
         // only queues future generation and refreshes sector TTLs.
         if (generatingDungeon_)
             sectorSnapshots.clear();
-        auto result194 = queue_update_packets_(pair.first, sendRemoteUpdates, *result190,
+        auto result194 = queue_update_packets_(pair.first, sendRemoteUpdates, monitoringRegions,
                                                sectorSnapshots, entityFactory);
         if (!result194)
             return std::unexpected(std::move(result194.error()));
@@ -3264,9 +3267,13 @@ WorldServer::should_run_this_step_(UpdateTiming timingConfiguration) {
             return std::unexpected(std::move(timing.error()));
         cached = std::move(*timing);
     }
-    if ((currentStep_ + (*cached)[1]) % (*cached)[0] == 0)
+    if (timing_matches_step_(*cached))
         return (*cached)[0];
     return {};
+}
+
+bool WorldServer::timing_matches_step_(Vec2U const& timing) const {
+    return (currentStep_ + timing[1]) % timing[0] == 0;
 }
 
 std::expected<std::optional<std::uint64_t>, StarException>
@@ -4969,10 +4976,7 @@ std::expected<void, StarException> WorldServer::write_metadata_() {
 
 std::expected<bool, StarException> WorldServer::is_visible_to_player(RectF const& region) const {
     for (auto const& p : clientInfo_) {
-        auto result510 = p.second->monitoring_regions(entityMap_);
-        if (!result510)
-            return std::unexpected(std::move(result510.error()));
-        for (auto const& playerRegion : std::move(*result510)) {
+        for (auto const& playerRegion : p.second->clientState->monitoring_regions(*entityMap_)) {
             auto result511 = geometry_.rect_intersects_rect(RectF(playerRegion), region);
             if (!result511)
                 return std::unexpected(std::move(result511.error()));
@@ -5003,15 +5007,6 @@ WorldServer::ClientInfo::create(Root& root, ConnectionId clientId,
     auto info = std::make_shared<ClientInfo>(clientId, tracker);
     info->clientState = std::move(*state);
     return info;
-}
-
-std::expected<List<RectI>, StarException>
-WorldServer::ClientInfo::monitoring_regions(std::shared_ptr<EntityMap> const& entityMap) const {
-    return clientState->monitoring_regions([entityMap](EntityId entityId) -> std::optional<RectI> {
-        if (auto entity = entityMap->entity(entityId))
-            return RectI::integral(entity->meta_bound_box().translated(entity->position()));
-        return {};
-    });
 }
 
 bool WorldServer::ClientInfo::needs_damage_notification(RemoteDamageNotification const& rdn) const {

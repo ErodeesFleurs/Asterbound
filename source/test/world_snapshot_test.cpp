@@ -2429,6 +2429,136 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
         }
     });
 
+const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(
+    "WorldSnapshot", "EmptyDeltaRefreshesMovingPresenceSectors", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        world->set_spawning_enabled(false);
+        ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::High));
+
+        auto const sectorSize = Vec2I::filled(WORLD_SECTOR_SIZE);
+        auto const originSector = RectI::with_size(Vec2I(1024, 1024), sectorSize);
+        auto const destinationSector = RectI::with_size(Vec2I(1536, 1024), sectorSize);
+        auto const markerOffset = sectorSize / 2;
+        auto const marker = destinationSector.min() + markerOffset;
+        constexpr DungeonId MARKER_DUNGEON_ID = 23;
+        ASSERT_TRUE(world->generate_region(originSector.padded(WORLD_SECTOR_SIZE)));
+        ASSERT_TRUE(world->generate_region(destinationSector.padded(WORLD_SECTOR_SIZE)));
+        ASSERT_TRUE(world->set_dungeon_id(RectI::with_size(marker, Vec2I(1, 1)), MARKER_DUNGEON_ID));
+
+        auto database = root.projectile_database();
+        ASSERT_TRUE(database) << database.error().what();
+        auto parameters = Json::parse(R"({
+    "timeToLive":3600,"power":0,"onlyHitTerrain":true,
+    "scripts":[],"periodicActions":[],"actionOnCollide":[],
+    "actionOnReap":[],"actionOnHit":[],"actionOnTimeout":[],
+    "movementSettings":{"collisionEnabled":false,"gravityEnabled":false}
+  })");
+        ASSERT_TRUE(parameters) << parameters.error().what();
+        auto anchor = (*database)->create_projectile("grenade", *parameters);
+        ASSERT_TRUE(anchor) << anchor.error().what();
+        (*anchor)->set_initial_position(Vec2F(originSector.min() + markerOffset));
+        (*anchor)->set_initial_velocity(Vec2F());
+        ASSERT_TRUE(world->add_entity(*anchor));
+        auto const anchorId = (*anchor)->entity_id();
+
+        std::array const rules{NetCompatibilityRules(OPEN_PROTOCOL_VERSION),
+                               NetCompatibilityRules(LEGACY_VERSION)};
+        std::array<std::shared_ptr<WorldClientState>, rules.size()> states;
+        auto sendState = [&](unsigned client, bool expectEmpty) {
+            SCOPED_TRACE(rules[client].version());
+            auto delta = states[client]->write_delta();
+            ASSERT_TRUE(delta) << delta.error().what();
+            ASSERT_EQ(delta->empty(), expectEmpty);
+
+            DataStreamBuffer wire;
+            wire.set_stream_compatibility_version(rules[client]);
+            ASSERT_TRUE(WorldClientStateUpdatePacket(std::move(*delta)).write(wire));
+            ASSERT_TRUE(wire.seek(0));
+            auto decoded = std::make_shared<WorldClientStateUpdatePacket>();
+            ASSERT_TRUE(decoded->read(wire));
+            ASSERT_EQ(decoded->worldClientStateDelta.empty(), expectEmpty);
+            ASSERT_TRUE(world->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID + client,
+                                                       {std::move(decoded)}));
+        };
+        auto checkSnapshots = [&](bool expectOrigin, bool expectDestination) {
+            for (unsigned client = 0; client < rules.size(); ++client) {
+                SCOPED_TRACE(rules[client].version());
+                auto packets = world->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID + client);
+                ASSERT_TRUE(packets) << packets.error().what();
+                bool originSeen = false;
+                bool destinationSeen = false;
+                for (auto const& packet : *packets) {
+                    auto snapshot = as<TileArrayUpdatePacket>(packet);
+                    if (!snapshot)
+                        continue;
+                    originSeen |= snapshot->min == originSector.min();
+                    if (snapshot->min != destinationSector.min())
+                        continue;
+
+                    DataStreamBuffer wire;
+                    wire.set_stream_compatibility_version(rules[client]);
+                    ASSERT_TRUE(snapshot->write(wire));
+                    ASSERT_TRUE(wire.seek(0));
+                    TileArrayUpdatePacket decoded;
+                    ASSERT_TRUE(decoded.read(wire));
+                    ASSERT_EQ(decoded.min, destinationSector.min());
+                    ASSERT_EQ(decoded.array.extent(0), WORLD_SECTOR_SIZE);
+                    ASSERT_EQ(decoded.array.extent(1), WORLD_SECTOR_SIZE);
+                    EXPECT_EQ(decoded.array(markerOffset[0], markerOffset[1]).dungeonId,
+                              MARKER_DUNGEON_ID);
+                    destinationSeen = true;
+                }
+                EXPECT_EQ(originSeen, expectOrigin);
+                EXPECT_EQ(destinationSeen, expectDestination);
+            }
+        };
+
+        RectI const window(488, 1000, 536, 1048);
+        for (unsigned client = 0; client < rules.size(); ++client) {
+            auto state = WorldClientState::create(root);
+            ASSERT_TRUE(state) << state.error().what();
+            states[client] = std::move(*state);
+            states[client]->set_net_compatibility_rules(rules[client]);
+            states[client]->set_window(window);
+            states[client]->set_client_presence_entities({anchorId});
+            auto added = world->add_client(MIN_CLIENT_CONNECTION_ID + client,
+                                           SpawnTargetPosition(Vec2F(window.center())), true,
+                                           false, rules[client]);
+            ASSERT_TRUE(added) << added.error().what();
+            ASSERT_TRUE(*added);
+            ASSERT_TRUE(world->handle_incoming_packets(
+                MIN_CLIENT_CONNECTION_ID + client,
+                {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_NO_FATAL_FAILURE(sendState(client, false));
+        }
+        constexpr float DT = 1.0f / 60.0f;
+        ASSERT_TRUE(world->update(DT));
+        ASSERT_NO_FATAL_FAILURE(checkSnapshots(true, false));
+
+        // Moving the same entity can activate its new location, but it cannot
+        // deliver the sector until the server recomputes the client's active set.
+        auto const destination = Vec2F(marker);
+        (*anchor)->set_initial_position(destination);
+        ASSERT_TRUE(world->update(DT));
+        ASSERT_EQ(world->entity(anchorId), *anchor);
+        ASSERT_EQ((*anchor)->position(), destination);
+        auto active = world->region_active(destinationSector);
+        ASSERT_TRUE(active) << active.error().what();
+        ASSERT_TRUE(*active);
+        ASSERT_NO_FATAL_FAILURE(checkSnapshots(false, false));
+
+        for (unsigned client = 0; client < rules.size(); ++client)
+            ASSERT_NO_FATAL_FAILURE(sendState(client, true));
+        ASSERT_TRUE(world->update(DT));
+        ASSERT_NO_FATAL_FAILURE(checkSnapshots(false, true));
+    });
+
 const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
     "WorldSnapshot", "EntityUpdateSetBorrowsSharedPacketAndForwardsEmptyUpdate",
     [](GameTest& fixture) {

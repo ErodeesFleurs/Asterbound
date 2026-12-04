@@ -485,8 +485,9 @@ const GameTestRegistration SYSTEM_SHIP_DISPATCH(
         auto& client = **world;
         Uuid const local(root.random()), remote(root.random());
         SystemLocation const origin{Vec2F{}}, destination{Vec2F{2, 3}};
-        auto start = std::make_shared<SystemWorldStartPacket>(
-            Vec3I{7, 3, 1}, List<ByteArray>{}, List<ByteArray>{}, std::pair{local, origin});
+        auto start =
+            std::make_shared<SystemWorldStartPacket>(Vec3I{7, 3, 1}, List<ByteArray>{},
+                                                     List<ByteArray>{}, std::pair{local, origin});
         ASSERT_EQ(client.handle_incoming_packet(start), true);
         auto state = SystemClientShip::create(client, remote, destination);
         ASSERT_TRUE(state);
@@ -499,13 +500,17 @@ const GameTestRegistration SYSTEM_SHIP_DISPATCH(
             auto store = (*replica)->net_store();
             ASSERT_TRUE(store);
             ASSERT_EQ(client.handle_incoming_packet(
-                          std::make_shared<SystemShipCreatePacket>(std::move(*store))), true);
+                          std::make_shared<SystemShipCreatePacket>(std::move(*store))),
+                      true);
         }
         std::shared_ptr<Packet> miss = std::make_shared<WorldStopPacket>();
         EXPECT_EQ(client.handle_incoming_packet(miss), false);
-        std::shared_ptr<Packet> hit = std::make_shared<SystemWorldUpdatePacket>(
-            HashMap<Uuid, ByteArray>{},
-            HashMap<Uuid, ByteArray>{{local, snapshot->first}, {remote, snapshot->first}});
+        std::shared_ptr<Packet> hit =
+            std::make_shared<SystemWorldUpdatePacket>(HashMap<Uuid, ByteArray>{},
+                                                      HashMap<Uuid, ByteArray>{{local,
+                                                                                snapshot->first},
+                                                                               {remote,
+                                                                                snapshot->first}});
         ASSERT_EQ(client.handle_incoming_packet(hit), true);
         auto duplicate = client.get_ship(local);
         auto other = client.get_ship(remote);
@@ -532,7 +537,8 @@ const GameTestRegistration WORLD_CLIENT_CONFIG(
         auto patchPath = File::relative_to(overlay, "client.config.patch");
         ASSERT_TRUE(File::write_file(String(R"([
             {"op":"add","path":"/modifiedTilePredictionTimeout","value":"obsolete"}
-        ])"), patchPath));
+        ])"),
+                                     patchPath));
 
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
@@ -542,8 +548,8 @@ const GameTestRegistration WORLD_CLIENT_CONFIG(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto universe = UniverseClient::create(**root, {}, {},
-                                               File::relative_to(*directory, "client"));
+        auto universe =
+            UniverseClient::create(**root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
         auto factory = (*root)->player_factory();
         ASSERT_TRUE(factory) << factory.error().what();
@@ -572,7 +578,8 @@ const GameTestRegistration WORLD_CLIENT_CONFIG(
         ASSERT_TRUE(File::write_file(String(R"([
             {"op":"add","path":"/modifiedTilePredictionTimeout","value":"obsolete"},
             {"op":"remove","path":"/worldDimTime"}
-        ])"), patchPath));
+        ])"),
+                                     patchPath));
         ASSERT_TRUE((*root)->hot_reload());
         auto main = createMain();
         ASSERT_FALSE(main);
@@ -580,6 +587,67 @@ const GameTestRegistration WORLD_CLIENT_CONFIG(
         auto headless = createHeadless();
         ASSERT_TRUE(headless) << headless.error().what();
         EXPECT_TRUE((*headless)->close());
+    });
+
+const GameTestRegistration WORLD_CLIENT_STATE_UPDATE_PERIOD(
+    "WorldClientTest", "ChecksStatePeriodAtFirstUpdateAndSendsEmptyHeartbeats",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto patch = File::relative_to(overlay, "client.config.patch");
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logFile.reset();
+        settings.includeUGC = false;
+        for (int period : {3, 0, -1}) {
+            SCOPED_TRACE(period);
+            ASSERT_TRUE(File::write_file(
+                String(Star::format(
+                    R"([{{"op":"add","path":"/worldClientStateUpdateDelta","value":{}}}])",
+                    period)),
+                patch));
+            auto root = Root::create(settings);
+            ASSERT_TRUE(root) << root.error().what();
+            auto universe =
+                UniverseClient::create(**root, {}, {}, File::relative_to(*directory, "client"));
+            ASSERT_TRUE(universe) << universe.error().what();
+            auto client = WorldClient::create(**root, MIN_CLIENT_SUB_WORLD_ID, **universe);
+            ASSERT_TRUE(client) << client.error().what();
+            auto close = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+            auto worldTemplate = WorldTemplate::create(**root, Vec2U{32, 32});
+            ASSERT_TRUE(worldTemplate) << worldTemplate.error().what();
+            auto data = (*worldTemplate)->store();
+            ASSERT_TRUE(data) << data.error().what();
+            auto start = std::make_shared<WorldStartPacket>();
+            start->clientId = MIN_CLIENT_CONNECTION_ID;
+            start->respawnInWorld = false;
+            start->templateData = std::move(*data);
+            ASSERT_TRUE((*client)->handle_incoming_packets({start}));
+            (void)(*client)->get_outgoing_packets();
+            for (int step = 1; step <= 6; ++step) {
+                auto updated = (*client)->update((*root)->timing().timeStep);
+                if (period <= 0) {
+                    ASSERT_FALSE(updated);
+                    EXPECT_TRUE(std::string_view(updated.error().what())
+                                    .contains("worldClientStateUpdateDelta"));
+                    break;
+                }
+                ASSERT_TRUE(updated) << updated.error().what();
+                unsigned statePackets = 0;
+                for (auto const& packet : (*client)->get_outgoing_packets()) {
+                    if (auto state = as<WorldClientStateUpdatePacket>(packet)) {
+                        ++statePackets;
+                        EXPECT_EQ(state->worldClientStateDelta.empty(), step == 6);
+                    }
+                }
+                EXPECT_EQ(statePackets, step % period == 0 ? 1u : 0u);
+            }
+        }
     });
 
 const GameTestRegistration WORLD_PACKET_DATABASES(
@@ -599,8 +667,8 @@ const GameTestRegistration WORLD_PACKET_DATABASES(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto universe = UniverseClient::create(**root, {}, {},
-                                               File::relative_to(*directory, "client"));
+        auto universe =
+            UniverseClient::create(**root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
         auto world = WorldClient::create(**root, MIN_CLIENT_SUB_WORLD_ID, **universe);
         ASSERT_TRUE(world) << world.error().what();
@@ -625,12 +693,14 @@ const GameTestRegistration WORLD_PACKET_DATABASES(
         patch->min = {1, 1};
         ASSERT_TRUE(patch->array.set_size({1, 1}));
         auto setProperty = [](int value) {
-            return std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"packet-order", value}});
+            return std::make_shared<UpdateWorldPropertiesPacket>(
+                JsonObject{{"packet-order", value}});
         };
         std::array<std::shared_ptr<Packet>, 3> const packets{setProperty(1), patch, setProperty(2)};
         auto received = (*world)->handle_incoming_packets(std::span{packets});
         ASSERT_FALSE(received);
-        EXPECT_TRUE(std::string_view(received.error().what()).contains("packet-test-broken.material"));
+        EXPECT_TRUE(
+            std::string_view(received.error().what()).contains("packet-test-broken.material"));
         EXPECT_EQ((*world)->get_property("packet-order"), Json(1));
     });
 
@@ -665,8 +735,9 @@ const GameTestRegistration VEHICLE_CONTROL_PACKETS(
             "movementSettings":{"collisionPoly":[[-1,-1],[1,-1],[1,1],[-1,1]]}
         })");
         ASSERT_TRUE(config) << config.error().what();
-        auto vehicle = Vehicle::create(root, *config, "/",
-                                       JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().timeStep}});
+        auto vehicle =
+            Vehicle::create(root, *config, "/",
+                            JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().timeStep}});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
         constexpr EntityId ID = 217;
         (*vehicle)->set_position({12, 12});

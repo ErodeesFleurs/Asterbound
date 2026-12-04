@@ -139,10 +139,9 @@ class LiquidsDatabase;
 // Wrapped tile images are retained even when the calculation spans a full world.
 [[nodiscard]] std::expected<void, StarException>
 gather_client_lighting_tiles(CellularLightingCalculator& calculator,
-                             ClientTileSectorArray const& tiles,
-                             WorkerPool& workers, MaterialDatabase const& materials,
-                             LiquidsDatabase const& liquids, Vec3F const& environmentLight,
-                             float undergroundLevel);
+                             ClientTileSectorArray const& tiles, WorkerPool& workers,
+                             MaterialDatabase const& materials, LiquidsDatabase const& liquids,
+                             Vec3F const& environmentLight, float undergroundLevel);
 
 struct WorldClientExceptionTag {
     static constexpr std::string_view name() {
@@ -620,8 +619,8 @@ private:
     // and has no access to the live world, even while a world is being retired.
     class LightingPipeline {
     public:
-        [[nodiscard]] std::expected<void, StarException>
-        submit(LightingFrame& frame, bool asynchronous, LogMap& log);
+        [[nodiscard]] std::expected<void, StarException> submit(LightingFrame& frame,
+                                                                bool asynchronous, LogMap& log);
         [[nodiscard]] std::expected<bool, StarException>
         take(std::optional<std::reference_wrapper<WorldRenderData>> renderData);
         [[nodiscard]] std::expected<void, StarException> stop();
@@ -752,6 +751,7 @@ private:
     CollisionGenerator collisionGenerator_;
 
     std::shared_ptr<WorldClientState> clientState_;
+    std::uint64_t clientStateUpdatePeriod_ = 0;  // Validated on first send.
     bool mainPlayerStatePending_ = false;
     std::optional<ConnectionId> clientId_;
 
