@@ -45,6 +45,7 @@ namespace Star {
 class WorldClient;
 class WorldPainter;
 class Player;
+class WireEntity;
 
 class WirePane : public Pane, public WireConnector {
 public:
@@ -74,6 +75,12 @@ private:
     WirePane(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
              std::shared_ptr<Player> player, std::shared_ptr<WorldPainter> worldPainter);
     [[nodiscard]] std::expected<void, StarException> initialize_();
+    struct Connector {
+        WireConnection endpoint;
+        WireDirection direction;
+    };
+    [[nodiscard]] std::expected<std::shared_ptr<WireEntity>, StarException>
+    resolve_pending_source_();
     [[nodiscard]] std::expected<void, StarException> render_wire_(Vec2F from, Vec2F to,
                                                                   Color baseColor);
 
@@ -83,12 +90,8 @@ private:
     // Retain the painter until a terminal detach protocol prevents further rendering.
     std::shared_ptr<WorldPainter> worldPainter_;
     Vec2I mousePos_;
-    bool connecting_;
-    WireDirection sourceDirection_;
-    WireConnection sourceConnector_;
+    std::optional<Connector> pending_;
 
-    Vec2F inSize_;
-    Vec2F outSize_;
     Vec2F nodeSize_;
 
     float beamWidthDev_;

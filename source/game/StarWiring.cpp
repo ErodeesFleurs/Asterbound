@@ -13,23 +13,20 @@ WireDirection other_wire_direction(WireDirection direction) {
     return direction == WireDirection::Input ? WireDirection::Output : WireDirection::Input;
 }
 
-bool WireConnection::operator==(WireConnection const& wireConnection) const {
-    return std::tie(entityLocation, nodeIndex) ==
-           std::tie(wireConnection.entityLocation, wireConnection.nodeIndex);
-}
-
 std::size_t ValueHash<WireConnection>::operator()(WireConnection const& wireConnection) const {
     return hash_of(wireConnection.entityLocation, wireConnection.nodeIndex);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, WireConnection& wireConnection) {
-    if (auto r = ds.viread(wireConnection.entityLocation[0]); !r)
+    WireConnection decoded;
+    if (auto r = ds.viread(decoded.entityLocation[0]); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.viread(wireConnection.entityLocation[1]); !r)
+    if (auto r = ds.viread(decoded.entityLocation[1]); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.vuread(wireConnection.nodeIndex); !r)
+    if (auto r = ds.vuread(decoded.nodeIndex); !r)
         return std::unexpected(std::move(r.error()));
+    wireConnection = decoded;
     return std::ref(ds);
 }
 
@@ -46,10 +43,12 @@ operator<<(DataStream& ds, WireConnection const& wireConnection) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             WireNode& wireNode) {
-    if (auto r = ds.read(wireNode.direction); !r)
+    WireNode decoded;
+    if (auto r = ds.read(decoded.direction); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.vuread(wireNode.nodeIndex); !r)
+    if (auto r = ds.vuread(decoded.nodeIndex); !r)
         return std::unexpected(std::move(r.error()));
+    wireNode = decoded;
     return std::ref(ds);
 }
 

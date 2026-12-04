@@ -134,6 +134,17 @@ notifications. Loading a connected sector can reveal a separate network that
 must also be processed in the same pass. Endpoints in already loaded sectors
 contribute their TTL even if the endpoint is missing or was visited before.
 
+The wiring overlay draws each directed connection once, even when only the
+output is visible. The reverse connection is a separate wire. Endpoint
+lookups follow occupied tile spaces, not just object anchors. A successful
+connection keeps the selected source for consecutive links; the preview and
+update both discard it when no object at its position has that node.
+
+Client packets and server-side `world.wire` use the same edit order: register
+the input first, then the output, with the usual object notifications between
+them. These edits are not transactions. In contrast, a truncated connection
+or disconnection packet leaves its decoded destination unchanged.
+
 The server records a replica as known to a client only after its creation
 packet is ready. Failed serialization leaves creation eligible for retry,
 not for a delta. If a client receives a duplicate entity ID, it decodes the

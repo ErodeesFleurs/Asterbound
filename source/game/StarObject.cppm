@@ -222,6 +222,8 @@ public:
     node_position(WireNode wireNode) const override;
     [[nodiscard]] std::expected<List<WireConnection>, StarException>
     connections_for_node(WireNode wireNode) const override;
+    [[nodiscard]] std::expected<bool, StarException>
+    node_connected(WireNode wireNode) const override;
     [[nodiscard]] std::expected<bool, StarException> node_state(WireNode wireNode) const override;
 
     [[nodiscard]] std::expected<String, StarException> node_icon(WireNode wireNode) const override;
@@ -301,7 +303,6 @@ private:
     node_(WireNode wireNode);
     [[nodiscard]] std::expected<std::reference_wrapper<Node const>, StarException>
     node_(WireNode wireNode) const;
-    [[nodiscard]] std::expected<bool, StarException> node_connected_(WireNode wireNode) const;
     [[nodiscard]] std::expected<LuaTable, StarException> node_ids_(LuaEngine& engine,
                                                                    WireNode wireNode) const;
 

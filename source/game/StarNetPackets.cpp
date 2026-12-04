@@ -1190,7 +1190,13 @@ ConnectWirePacket::ConnectWirePacket(WireConnection outputConnection,
       inputConnection(inputConnection) {}
 
 std::expected<void, StarException> ConnectWirePacket::read(DataStream& ds) {
-    return read_packet_fields(ds, outputConnection, inputConnection);
+    WireConnection output;
+    WireConnection input;
+    if (auto result = read_packet_fields(ds, output, input); !result)
+        return std::unexpected(std::move(result.error()));
+    outputConnection = output;
+    inputConnection = input;
+    return {};
 }
 
 std::expected<void, StarException> ConnectWirePacket::write(DataStream& ds) const {
@@ -1204,11 +1210,17 @@ DisconnectAllWiresPacket::DisconnectAllWiresPacket(Vec2I entityPosition, WireNod
       wireNode(wireNode) {}
 
 std::expected<void, StarException> DisconnectAllWiresPacket::read(DataStream& ds) {
-    if (auto result = ds.viread(entityPosition[0]); !result)
+    Vec2I position;
+    WireNode node;
+    if (auto result = ds.viread(position[0]); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = ds.viread(entityPosition[1]); !result)
+    if (auto result = ds.viread(position[1]); !result)
         return std::unexpected(std::move(result.error()));
-    return ds.read(wireNode);
+    if (auto result = ds.read(node); !result)
+        return std::unexpected(std::move(result.error()));
+    entityPosition = position;
+    wireNode = node;
+    return {};
 }
 
 std::expected<void, StarException> DisconnectAllWiresPacket::write(DataStream& ds) const {

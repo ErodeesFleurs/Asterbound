@@ -1335,32 +1335,13 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 }
             }
         } else if (auto connectWire = as<ConnectWirePacket>(packet)) {
-            auto result111 = at_tile<WireEntity>(connectWire->inputConnection.entityLocation);
-            if (!result111)
-                return std::unexpected(std::move(result111.error()));
-            for (auto const& source : std::move(*result111)) {
-                auto result112 = at_tile<WireEntity>(connectWire->outputConnection.entityLocation);
-                if (!result112)
-                    return std::unexpected(std::move(result112.error()));
-                for (auto const& target : std::move(*result112)) {
-                    auto result113 =
-                        source->add_node_connection(WireNode{.direction = WireDirection::Input,
-                                                             .nodeIndex =
-                                                                 connectWire->inputConnection
-                                                                     .nodeIndex},
-                                                    connectWire->outputConnection);
-                    if (!result113)
-                        return std::unexpected(std::move(result113.error()));
-                    auto result114 =
-                        target->add_node_connection(WireNode{.direction = WireDirection::Output,
-                                                             .nodeIndex =
-                                                                 connectWire->outputConnection
-                                                                     .nodeIndex},
-                                                    connectWire->inputConnection);
-                    if (!result114)
-                        return std::unexpected(std::move(result114.error()));
-                }
-            }
+            auto const& output = connectWire->outputConnection;
+            auto const& input = connectWire->inputConnection;
+            if (auto connected =
+                    wire(output.entityLocation, output.nodeIndex, input.entityLocation,
+                         input.nodeIndex);
+                !connected)
+                return connected;
         } else if (auto findUniqueEntity = as<FindUniqueEntityPacket>(packet)) {
             auto result115 = worldStorage_->find_unique_entity(findUniqueEntity->uniqueEntityId);
             if (!result115)
@@ -5123,27 +5104,25 @@ std::expected<void, StarException> WorldServer::wire(Vec2I const& outputPosition
                                                      std::size_t outputIndex,
                                                      Vec2I const& inputPosition,
                                                      std::size_t inputIndex) {
-    WireConnection output = {.entityLocation = outputPosition, .nodeIndex = outputIndex};
-    WireConnection input = {.entityLocation = inputPosition, .nodeIndex = inputIndex};
-    auto result520 = at_tile<WireEntity>(input.entityLocation);
-    if (!result520)
-        return std::unexpected(std::move(result520.error()));
-    for (auto const& source : std::move(*result520)) {
-        auto result521 = at_tile<WireEntity>(output.entityLocation);
-        if (!result521)
-            return std::unexpected(std::move(result521.error()));
-        for (auto const& target : std::move(*result521)) {
-            auto result522 = source->add_node_connection(WireNode{.direction = WireDirection::Input,
-                                                                  .nodeIndex = input.nodeIndex},
-                                                         output);
-            if (!result522)
-                return std::unexpected(std::move(result522.error()));
-            auto result523 =
-                target->add_node_connection(WireNode{.direction = WireDirection::Output,
-                                                     .nodeIndex = output.nodeIndex},
-                                            input);
-            if (!result523)
-                return std::unexpected(std::move(result523.error()));
+    WireConnection const output{outputPosition, outputIndex};
+    WireConnection const input{inputPosition, inputIndex};
+    auto inputs = at_tile<WireEntity>(inputPosition);
+    if (!inputs)
+        return std::unexpected(std::move(inputs.error()));
+    for (auto const& inputEntity : *inputs) {
+        // Callbacks from one input can change which entities the next input finds.
+        auto outputs = at_tile<WireEntity>(outputPosition);
+        if (!outputs)
+            return std::unexpected(std::move(outputs.error()));
+        for (auto const& outputEntity : *outputs) {
+            if (auto added = inputEntity->add_node_connection({WireDirection::Input, inputIndex},
+                                                              output);
+                !added)
+                return added;
+            if (auto added = outputEntity->add_node_connection({WireDirection::Output, outputIndex},
+                                                               input);
+                !added)
+                return added;
         }
     }
     return {};

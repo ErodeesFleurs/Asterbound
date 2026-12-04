@@ -1722,7 +1722,7 @@ std::expected<Color, StarException> Object::node_color(WireNode wireNode) const 
         [](std::reference_wrapper<Node const> entry) { return entry.get().color; });
 }
 
-std::expected<bool, StarException> Object::node_connected_(WireNode wireNode) const {
+std::expected<bool, StarException> Object::node_connected(WireNode wireNode) const {
     return node_(wireNode).transform([](std::reference_wrapper<Node const> entry) {
         return !entry.get().connections.get().empty();
     });
@@ -2046,7 +2046,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     if (!operation27)
         return std::unexpected(std::move(operation27.error()));
     auto operation28 = callbacks.register_callback("isInputNodeConnected", [this](std::size_t i) {
-        return node_connected_({WireDirection::Input, i});
+        return node_connected({WireDirection::Input, i});
     });
     if (!operation28)
         return std::unexpected(std::move(operation28.error()));
@@ -2067,7 +2067,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     if (!operation31)
         return std::unexpected(std::move(operation31.error()));
     auto operation32 = callbacks.register_callback("isOutputNodeConnected", [this](std::size_t i) {
-        return node_connected_({WireDirection::Output, i});
+        return node_connected({WireDirection::Output, i});
     });
     if (!operation32)
         return std::unexpected(std::move(operation32.error()));

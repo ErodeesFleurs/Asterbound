@@ -56,6 +56,8 @@ public:
     [[nodiscard]] virtual std::expected<List<WireConnection>, StarException>
     connections_for_node(WireNode wireNode) const = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
+    node_connected(WireNode wireNode) const = 0;
+    [[nodiscard]] virtual std::expected<bool, StarException>
     node_state(WireNode wireNode) const = 0;
 
     [[nodiscard]] virtual std::expected<Color, StarException>

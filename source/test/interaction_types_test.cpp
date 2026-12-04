@@ -13,6 +13,7 @@ import star.string_view;
 import star.unicode;
 import star.uuid;
 import star.vector;
+import star.wiring;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -210,5 +211,90 @@ const GameTestRegistration RESULT_WIRE("InteractionTypes", "ResultWire", [](Game
               std::ranges::equal(forwarded.span(), UNKNOWN),
           "unknown wire action survives decode and forwarding");
 });
+
+template <typename Value>
+void expect_same_wire_value(Value const& actual, Value const& expected) {
+    EXPECT_EQ(actual, expected);
+}
+
+void expect_same_wire_value(ConnectWirePacket const& actual, ConnectWirePacket const& expected) {
+    EXPECT_EQ(actual.outputConnection, expected.outputConnection);
+    EXPECT_EQ(actual.inputConnection, expected.inputConnection);
+}
+
+void expect_same_wire_value(DisconnectAllWiresPacket const& actual,
+                            DisconnectAllWiresPacket const& expected) {
+    EXPECT_EQ(actual.entityPosition, expected.entityPosition);
+    EXPECT_EQ(actual.wireNode, expected.wireNode);
+}
+
+template <typename Value>
+void expect_wire_codec(std::string_view fixture, Value const& sent, Value const& sentinel) {
+    std::span<char const> bytes(fixture);
+    auto read = [](DataStream& stream, Value& target) {
+        if constexpr (std::derived_from<Value, Packet>)
+            return target.read(stream);
+        else
+            return stream.read(target);
+    };
+    for (unsigned version : {4, 5}) {
+        SCOPED_TRACE(version);
+        DataStreamBuffer encoded;
+        encoded.set_stream_compatibility_version(version);
+        if constexpr (std::derived_from<Value, Packet>) {
+            ASSERT_TRUE(sent.write(encoded));
+        } else {
+            ASSERT_TRUE(encoded.write(sent));
+        }
+        EXPECT_TRUE(std::ranges::equal(encoded.span(), bytes));
+
+        auto target = sentinel;
+        for (std::size_t n = 0; n < bytes.size(); ++n) {
+            SCOPED_TRACE(n);
+            target = sentinel;
+            DataStreamExternalBuffer truncated(bytes.first(n));
+            truncated.set_stream_compatibility_version(version);
+            EXPECT_FALSE(read(truncated, target));
+            expect_same_wire_value(target, sentinel);
+        }
+
+        DataStreamExternalBuffer input(bytes);
+        input.set_stream_compatibility_version(version);
+        ASSERT_TRUE(read(input, target));
+        EXPECT_EQ(input.remaining(), 0u);
+        expect_same_wire_value(target, sent);
+    }
+}
+
+TEST(WireCodec, StandaloneConnection) {
+    // Zig-zag VLQ coordinates, then an unsigned VLQ index.
+    expect_wire_codec("\x84\x57\x82\x2c\x81\x80\x00"sv, WireConnection{{-300, 150}, 16384},
+                      WireConnection{{-7, 11}, 23});
+}
+
+TEST(WireCodec, StandaloneNode) {
+    // A big-endian signed 32-bit direction followed by an unsigned VLQ index.
+    WireNode const sentinel{static_cast<WireDirection>(7), 29};
+    expect_wire_codec("\x00\x00\x00\x00\x81\x02"sv, WireNode{WireDirection::Input, 130}, sentinel);
+    expect_wire_codec("\x00\x00\x00\x01\x81\x02"sv, WireNode{WireDirection::Output, 130}, sentinel);
+    expect_wire_codec("\xfe\xdc\xba\x99\x81\x02"sv,
+                      WireNode{static_cast<WireDirection>(-0x01234567), 130}, sentinel);
+}
+
+TEST(WireCodec, ConnectPacket) {
+    // Output precedes input. Failing in the input must also leave the old output untouched.
+    constexpr auto FIXTURE = "\x84\x57\x82\x2c\x81\x80\x00"
+                             "\x81\x02\x81\x80\x01\x81\x01"sv;
+    expect_wire_codec(FIXTURE, ConnectWirePacket({{-300, 150}, 16384}, {{65, -8193}, 129}),
+                      ConnectWirePacket({{5, -6}, 7}, {{-8, 9}, 10}));
+}
+
+TEST(WireCodec, DisconnectPacket) {
+    // Two zig-zag coordinates precede the complete node, including unknown directions.
+    expect_wire_codec("\x84\x58\x82\x2d\xfe\xdc\xba\x99\x81\x02"sv,
+                      DisconnectAllWiresPacket({300, -151},
+                                               {static_cast<WireDirection>(-0x01234567), 130}),
+                      DisconnectAllWiresPacket({3, 5}, {WireDirection::Output, 17}));
+}
 
 }  // namespace

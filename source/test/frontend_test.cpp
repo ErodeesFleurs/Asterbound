@@ -143,6 +143,11 @@ import star.humanoid;
 import star.portrait_widget;
 import star.armors;
 import star.item_tooltip;
+import star.net_packets;
+import star.wire_entity;
+import star.wire_interface;
+import star.wiring;
+import star.world_geometry;
 #endif
 #include "gtest/gtest.h"
 #include "gtest/gtest-spi.h"
@@ -1441,6 +1446,413 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
 const GameTestRegistration TELEPORT_REPLACEMENT(
     "TeleportDialog", "RejectedRequestKeepsOldPaneAndNextActionOpens",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_teleport_replacement); });
+
+constexpr WireNode WIRE_IN{WireDirection::Input, 0};
+constexpr WireNode WIRE_OUT{WireDirection::Output, 0};
+
+struct WireStripe {
+    Vec2F begin;
+    Vec2F end;
+    Vec4B color;
+};
+
+class WireSurface {
+public:
+    explicit WireSurface(Renderer& renderer) : renderer(renderer) {}
+
+    ~WireSurface() {
+        pane.reset();
+        if (world)
+            EXPECT_TRUE(world->close());
+        world.reset();
+        universe_.reset();
+        painter_.reset();
+        context_.reset();
+        input_.reset();
+        root_.reset();
+        if (!directory_.empty())
+            EXPECT_TRUE(File::remove_all(directory_));
+    }
+
+    static std::expected<std::unique_ptr<WireSurface>, StarException>
+    create(GameTest& fixture, Application const& application) {
+        auto surface = std::make_unique<WireSurface>(*application.renderer());
+        auto directory = File::temporary_directory(fixture.root().random());
+        if (!directory)
+            return std::unexpected(std::move(directory.error()));
+        surface->directory_ = std::move(*directory);
+        auto overlay = File::relative_to(surface->directory_, "assets");
+        if (auto created = File::create_directory(overlay); !created)
+            return std::unexpected(std::move(created.error()));
+        if (auto written = File::write_file(String(R"({
+                "objectName":"wire-surface-object", "hasObjectItem":false,
+                "clientEntityMode":"ClientMasterAllowed",
+                "orientations":[{"imageLayers":[], "spaces":[[0,0]], "anchors":[]}]
+            })"),
+                                            File::relative_to(overlay, "wire-surface.object"));
+            !written)
+            return std::unexpected(std::move(written.error()));
+        auto root = create_private_overlay_root(fixture.root_settings(), surface->directory_,
+                                               overlay, "wire-surface.config");
+        if (!root)
+            return std::unexpected(std::move(root.error()));
+        surface->root_ = std::move(*root);
+        auto& game = *surface->root_;
+        auto config = game.configuration();
+        if (!config)
+            return std::unexpected(std::move(config.error()));
+        if (auto configured = (*config)->set("bindings", JsonObject{}); !configured)
+            return std::unexpected(std::move(configured.error()));
+        auto input = Input::create(game);
+        if (!input)
+            return std::unexpected(std::move(input.error()));
+        surface->input_ = std::move(*input);
+        auto context = make_creation_context(game, application, *surface->input_);
+        if (!context)
+            return std::unexpected(std::move(context.error()));
+        surface->context_ = std::move(*context);
+        auto universe =
+            UniverseClient::create(game, {}, {}, File::relative_to(surface->directory_, "client"));
+        if (!universe)
+            return std::unexpected(std::move(universe.error()));
+        surface->universe_ = std::move(*universe);
+
+        // The blank server supplies the real WorldStart. Do not tick it: the
+        // surface intentionally displays stale wire records before reconciliation.
+        auto storage = File::ephemeral_file(game.random());
+        if (!storage)
+            return std::unexpected(std::move(storage.error()));
+        auto server = WorldServer::create(game, {512, 512}, *storage);
+        if (!server)
+            return std::unexpected(std::move(server.error()));
+        auto closeServer = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto client = WorldClient::create(game, MAIN_CLIENT_WORLD_ID, *surface->universe_);
+        if (!client)
+            return std::unexpected(std::move(client.error()));
+        surface->world = std::move(*client);
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(surface->origin)), true);
+        if (!accepted)
+            return std::unexpected(std::move(accepted.error()));
+        if (!*accepted)
+            return std::unexpected(StarException("Wire surface client did not join the world"));
+        auto start = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+        if (!start)
+            return std::unexpected(std::move(start.error()));
+        if (auto started = surface->world->handle_incoming_packets(*start); !started)
+            return std::unexpected(std::move(started.error()));
+        if (auto acknowledged = (*server)->handle_incoming_packets(
+                MIN_CLIENT_CONNECTION_ID, surface->world->get_outgoing_packets());
+            !acknowledged)
+            return std::unexpected(std::move(acknowledged.error()));
+
+        auto players = game.player_factory();
+        if (!players)
+            return std::unexpected(std::move(players.error()));
+        auto player = (*players)->create();
+        if (!player)
+            return std::unexpected(std::move(player.error()));
+        auto painter = WorldPainter::create(game);
+        if (!painter)
+            return std::unexpected(std::move(painter.error()));
+        surface->painter_ = std::move(*painter);
+        surface->painter_->camera().set_world_geometry(surface->world->geometry());
+        surface->painter_->camera().set_screen_size(surface->renderer.screen_size());
+        auto pane = WirePane::create(*surface->context_, surface->world, *player, surface->painter_);
+        if (!pane)
+            return std::unexpected(std::move(pane.error()));
+        surface->pane = std::move(*pane);
+        if (auto displayed = surface->pane->displayed(); !displayed)
+            return std::unexpected(std::move(displayed.error()));
+        surface->show({-20, -12, 20, 12});
+        return surface;
+    }
+
+    std::expected<std::shared_ptr<Object>, StarException>
+    add_object(Vec2I offset, std::optional<Vec2I> input = Vec2I{0, 1},
+               std::optional<Vec2I> output = Vec2I{0, 0}) {
+        auto objects = root_->object_database();
+        if (!objects)
+            return std::unexpected(std::move(objects.error()));
+        // Load the same orientation even on an occupied tile, just as stored
+        // objects can overlap. Keep the actual Object node/state implementation.
+        auto object = (*objects)->disk_load_object(JsonObject{
+            {"name", "wire-surface-object"},
+            {"tilePosition", json_from_vec2i(origin + offset)},
+            {"orientationIndex", 0},
+            {"direction", "left"},
+            {"parameters",
+             JsonObject{{"inputNodes", input ? JsonArray{json_from_vec2i(*input)} : JsonArray{}},
+                        {"outputNodes", output ? JsonArray{json_from_vec2i(*output)} : JsonArray{}},
+                        {"inputNodesConfig",
+                         JsonArray{JsonObject{{"color", JsonArray{0, 0, 255}}}}},
+                        {"outputNodesConfig",
+                         JsonArray{JsonObject{{"color", JsonArray{0, 255, 0}}}}}}},
+            {"inputWireNodes", JsonArray{}},
+            {"outputWireNodes",
+             JsonArray{JsonObject{{"connections", JsonArray{}}, {"state", true}}}}});
+        if (!object)
+            return std::unexpected(std::move(object.error()));
+        if (auto added = world->add_entity(*object); !added)
+            return std::unexpected(std::move(added.error()));
+        return object;
+    }
+
+    void show(RectI offsets) {
+        auto& camera = painter_->camera();
+        camera.set_pixel_ratio(static_cast<float>(renderer.screen_size()[0]) /
+                               (TILE_PIXELS * offsets.width()));
+        camera.set_center_world_position(Vec2F(origin) + RectF(offsets).center(), true);
+        world->set_client_window(offsets.translated(origin));
+    }
+
+    Vec2F screen(Vec2I offset) const {
+        return painter_->camera().world_to_screen(center_of_tile(origin + offset));
+    }
+
+    std::expected<WireConnector::SwingResult, StarException>
+    swing_at(Vec2F worldPosition, FireMode mode) {
+        auto const button = mode == FireMode::Primary ? MouseButton::Left : MouseButton::Right;
+        auto event = pane->send_event(
+            MouseButtonDownEvent{button, painter_->camera().world_to_screen(worldPosition)});
+        if (!event)
+            return std::unexpected(std::move(event.error()));
+        return pane->swing(world->geometry(), worldPosition, mode);
+    }
+
+    std::expected<std::vector<WireStripe>, StarException> capture_wires() {
+        if (auto flushed = renderer.flush(); !flushed)
+            return std::unexpected(std::move(flushed.error()));
+        auto size = context_->window_interface_size();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        if (auto rendered = pane->render(RectI(Vec2I{}, Vec2I(*size))); !rendered)
+            return std::unexpected(std::move(rendered.error()));
+        std::vector<WireStripe> stripes;
+        for (auto const& primitive : renderer.immediate_primitives()) {
+            // Node icons are textured. Each beam stripe is a flat screen quad;
+            // the midpoints of its short sides recover the wire's endpoints.
+            if (auto quad = std::get_if<RenderQuad>(&primitive); quad && !quad->texture)
+                stripes.push_back({(quad->a.screenCoordinate + quad->b.screenCoordinate) / 2,
+                                   (quad->c.screenCoordinate + quad->d.screenCoordinate) / 2,
+                                   quad->a.color});
+        }
+        if (auto flushed = renderer.flush(); !flushed)
+            return std::unexpected(std::move(flushed.error()));
+        return stripes;
+    }
+
+    Renderer& renderer;
+    Vec2I const origin{256, 256};
+    std::shared_ptr<WorldClient> world;
+    std::shared_ptr<WirePane> pane;
+private:
+    String directory_;
+    std::unique_ptr<Root> root_;
+    std::shared_ptr<Input> input_;
+    std::shared_ptr<GuiContext> context_;
+    std::shared_ptr<UniverseClient> universe_;
+    std::shared_ptr<WorldPainter> painter_;
+};
+
+std::expected<void, StarException> connect_wire_objects(Object& output, Object& input) {
+    if (auto connected = output.add_node_connection(WIRE_OUT, {input.tile_position(), 0});
+        !connected)
+        return connected;
+    return input.add_node_connection(WIRE_IN, {output.tile_position(), 0});
+}
+
+bool matches_wire(WireStripe const& stripe, Vec2F first, Vec2F second) {
+    auto samePoint = [](Vec2F a, Vec2F b) { return (a - b).magnitude_squared() < 0.0001f; };
+    return (samePoint(stripe.begin, first) && samePoint(stripe.end, second)) ||
+           (samePoint(stripe.begin, second) && samePoint(stripe.end, first));
+}
+
+void exercise_wire_direction(GameTest& fixture, Application const& application) {
+    auto created = WireSurface::create(fixture, application);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& surface = **created;
+    ASSERT_TRUE(surface.add_object({-8, 0}));
+    ASSERT_TRUE(surface.add_object({8, 0}));
+    // Use the world's actual traversal order, not an assumption about the
+    // spatial index. Reverse only the edge to exercise both visit orders.
+    auto visible = surface.world->query<WireEntity>(RectF(surface.world->client_window()));
+    ASSERT_TRUE(visible) << visible.error().what();
+    ASSERT_EQ(visible->size(), 2u);
+    auto first = as<Object>((*visible)[0]);
+    auto second = as<Object>((*visible)[1]);
+    ASSERT_TRUE(first && second);
+    auto countStripes = [&](std::vector<WireStripe> const& stripes, Object const& output,
+                            Object const& input) {
+        auto begin = surface.screen(output.tile_position() - surface.origin);
+        auto end = surface.screen(input.tile_position() - surface.origin + Vec2I{0, 1});
+        return std::ranges::count_if(stripes,
+                                     [&](auto const& stripe) { return matches_wire(stripe, begin, end); });
+    };
+    ASSERT_TRUE(connect_wire_objects(*first, *second));
+    auto outputFirst = surface.capture_wires();
+    ASSERT_TRUE(outputFirst) << outputFirst.error().what();
+    EXPECT_EQ(outputFirst->size(), 3u);
+    EXPECT_EQ(countStripes(*outputFirst, *first, *second), 3);
+
+    ASSERT_TRUE(first->remove_node_connection(WIRE_OUT, {second->tile_position(), 0}));
+    ASSERT_TRUE(second->remove_node_connection(WIRE_IN, {first->tile_position(), 0}));
+    ASSERT_TRUE(connect_wire_objects(*second, *first));
+    auto inputFirst = surface.capture_wires();
+    ASSERT_TRUE(inputFirst) << inputFirst.error().what();
+    EXPECT_EQ(inputFirst->size(), 3u);
+    EXPECT_EQ(countStripes(*inputFirst, *second, *first), 3);
+
+    // Same pair of anchors and node indices, opposite directed edge.
+    ASSERT_TRUE(connect_wire_objects(*first, *second));
+    auto reciprocal = surface.capture_wires();
+    ASSERT_TRUE(reciprocal) << reciprocal.error().what();
+    EXPECT_EQ(reciprocal->size(), 6u);
+    EXPECT_EQ(countStripes(*reciprocal, *first, *second), 3);
+    EXPECT_EQ(countStripes(*reciprocal, *second, *first), 3);
+}
+
+void exercise_wire_offscreen(GameTest& fixture, Application const& application) {
+    auto created = WireSurface::create(fixture, application);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& surface = **created;
+    auto output = surface.add_object({0, 0});
+    auto bad = surface.add_object({24, -3});
+    auto good = surface.add_object({24, 4}, Vec2I{0, 2});
+    ASSERT_TRUE(output && bad && good);
+    auto visible = surface.world->query<WireEntity>(RectF(surface.world->client_window()));
+    ASSERT_TRUE(visible) << visible.error().what();
+    ASSERT_EQ(visible->size(), 1u);
+    ASSERT_EQ(visible->front()->entity_id(), (*output)->entity_id());
+    ASSERT_GT(surface.screen({24, 6})[0], surface.renderer.screen_size()[0]);
+
+    // The first record targets a real object with a bad node index. The very
+    // next record on the same output must use its own valid source color.
+    ASSERT_TRUE((*output)->add_node_connection(WIRE_OUT, {(*bad)->tile_position(), 9}));
+    ASSERT_TRUE(connect_wire_objects(**output, **good));
+    auto stripes = surface.capture_wires();
+    ASSERT_TRUE(stripes) << stripes.error().what();
+    ASSERT_EQ(stripes->size(), 6u);
+    for (std::size_t i = 0; i != 3; ++i) {
+        EXPECT_TRUE(matches_wire((*stripes)[i], surface.screen({0, 0}), surface.screen({24, -3})));
+        EXPECT_TRUE(matches_wire((*stripes)[3 + i], surface.screen({0, 0}), surface.screen({24, 6})));
+    }
+    EXPECT_GT((*stripes)[0].color[0], 0);
+    EXPECT_EQ((*stripes)[0].color[1], 0);
+    EXPECT_EQ((*stripes)[0].color[2], 0);
+    EXPECT_EQ((*stripes)[3].color[0], 0);
+    EXPECT_EQ((*stripes)[3].color[1], 255);
+    EXPECT_EQ((*stripes)[3].color[2], 0);
+}
+
+void exercise_wire_overlap(GameTest& fixture, Application const& application) {
+    auto created = WireSurface::create(fixture, application);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& surface = **created;
+    Vec2I inputOffset{0, 2};
+    Vec2I outputOffset{2, 0};
+    auto input = surface.add_object({}, inputOffset, std::nullopt);
+    auto output = surface.add_object({}, std::nullopt, outputOffset);
+    ASSERT_TRUE(input && output);
+    auto overlapping = surface.world->at_tile<WireEntity>(surface.origin);
+    ASSERT_TRUE(overlapping) << overlapping.error().what();
+    ASSERT_EQ(overlapping->size(), 2u);
+    // Whichever entity the tile lookup returns second supplies the selected
+    // node, so update and render must both skip the same first candidate.
+    auto inputSecond = overlapping->back()->entity_id() == (*input)->entity_id();
+    auto direction = inputSecond ? WireDirection::Input : WireDirection::Output;
+    auto offset = inputSecond ? inputOffset : outputOffset;
+    ASSERT_EQ(overlapping->front()->node_count(direction), 0u);
+    ASSERT_EQ(overlapping->back()->node_count(direction), 1u);
+
+    ASSERT_EQ(surface.swing_at(center_of_tile(surface.origin + offset), FireMode::Primary),
+              WireConnector::Connect);
+    auto scale = surface.pane->context().interface_scale();
+    Vec2F cursor = Vec2F{120, 80} * scale;
+    ASSERT_TRUE(surface.pane->send_event(MouseMoveEvent{{}, cursor}));
+    ASSERT_TRUE(surface.pane->update(0));
+    ASSERT_TRUE(surface.pane->connecting());
+    auto preview = surface.capture_wires();
+    ASSERT_TRUE(preview) << preview.error().what();
+    ASSERT_EQ(preview->size(), 3u);
+    for (auto const& stripe : *preview)
+        EXPECT_TRUE(matches_wire(stripe, surface.screen(offset), cursor));
+
+    ASSERT_TRUE(surface.world->remove_entity(overlapping->back()->entity_id(), false));
+    ASSERT_TRUE(surface.pane->update(0));
+    EXPECT_FALSE(surface.pane->connecting());
+    auto canceled = surface.capture_wires();
+    ASSERT_TRUE(canceled) << canceled.error().what();
+    EXPECT_TRUE(canceled->empty());
+}
+
+void exercise_wire_chaining(GameTest& fixture, Application const& application) {
+    auto created = WireSurface::create(fixture, application);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& surface = **created;
+    auto output = surface.add_object({0, 0});
+    auto left = surface.add_object({-6, 0});
+    auto right = surface.add_object({6, 0});
+    ASSERT_TRUE(output && left && right);
+    surface.world->get_outgoing_packets();  // Drain local object creation, not swing results.
+    auto swing = [&](Vec2I offset, FireMode mode = FireMode::Primary) {
+        return surface.swing_at(center_of_tile(surface.origin + offset), mode);
+    };
+    ASSERT_EQ(swing({0, 0}), WireConnector::Connect);
+    EXPECT_EQ(swing({0, 1}), WireConnector::Mismatch);  // Same entity, opposite direction.
+    EXPECT_EQ(swing({-6, 0}), WireConnector::Mismatch);  // Different entity, same direction.
+    EXPECT_TRUE(surface.pane->connecting());
+    ASSERT_EQ(swing({-6, 1}), WireConnector::Connect);
+    ASSERT_TRUE(surface.pane->update(0));
+    ASSERT_TRUE(surface.pane->connecting());
+    ASSERT_EQ(swing({6, 1}), WireConnector::Connect);
+    ASSERT_TRUE(surface.pane->connecting());
+    auto packets = surface.world->get_outgoing_packets();
+    ASSERT_EQ(packets.size(), 2u);
+    std::array<Vec2I, 2> destinations{(*left)->tile_position(), (*right)->tile_position()};
+    for (std::size_t i = 0; i != destinations.size(); ++i) {
+        auto packet = as<ConnectWirePacket>(packets[i]);
+        ASSERT_TRUE(packet);
+        EXPECT_EQ(packet->outputConnection, (WireConnection{(*output)->tile_position(), 0}));
+        EXPECT_EQ(packet->inputConnection, (WireConnection{destinations[i], 0}));
+    }
+
+    ASSERT_TRUE(connect_wire_objects(**output, **left));
+    ASSERT_TRUE(connect_wire_objects(**output, **right));
+    // A right-click in the overlap of the two hit boxes is nearer the
+    // unconnected input, but must disconnect the connected output.
+    auto alternative = surface.swing_at(Vec2F(surface.origin) + Vec2F{0.5f, 1.25f}, FireMode::Alt);
+    ASSERT_EQ(alternative, WireConnector::Connect);
+    EXPECT_FALSE(surface.pane->connecting());
+    packets = surface.world->get_outgoing_packets();
+    ASSERT_EQ(packets.size(), 1u);
+    auto disconnect = as<DisconnectAllWiresPacket>(packets.front());
+    ASSERT_TRUE(disconnect);
+    EXPECT_EQ(disconnect->entityPosition, (*output)->tile_position());
+    EXPECT_EQ(disconnect->wireNode.direction, WireDirection::Output);
+    EXPECT_EQ(disconnect->wireNode.nodeIndex, 0u);
+
+    ASSERT_EQ(swing({0, 0}), WireConnector::Connect);
+    ASSERT_EQ(swing({0, 6}, FireMode::Alt), WireConnector::Nothing);
+    EXPECT_FALSE(surface.pane->connecting());
+    EXPECT_TRUE(surface.world->get_outgoing_packets().empty());
+    auto stripes = surface.capture_wires();
+    ASSERT_TRUE(stripes) << stripes.error().what();
+    EXPECT_EQ(stripes->size(), 6u);  // Existing wires only; no lingering preview.
+}
+
+const GameTestRegistration WIRE_DIRECTION(
+    "WirePane", "DrawsBothVisitOrdersAndReciprocalWires",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_direction); });
+const GameTestRegistration WIRE_OFFSCREEN(
+    "WirePane", "DrawsOutputOnlyWithIndependentEdgeColors",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_offscreen); });
+const GameTestRegistration WIRE_OVERLAP(
+    "WirePane", "ResolvesTheSameOverlappingPendingSourceForUpdateAndRender",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_overlap); });
+const GameTestRegistration WIRE_CHAINING(
+    "WirePane", "KeepsTheOriginalSourceUntilRightClick",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_chaining); });
 
 void exercise_character_focus_handoff(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();

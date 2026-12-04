@@ -14,14 +14,17 @@ import star.list;
 import star.logging;
 import star.lua;
 import star.material_types;
+import star.net_packets;
 import star.object;
 import star.object_database;
 import star.rect;
 import star.root;
 import star.string;
 import star.vector;
+import star.warping;
 import star.wire_processor;
 import star.wiring;
+import star.world;
 import star.world_generation;
 import star.world_server;
 import star.world_storage;
@@ -170,6 +173,126 @@ const GameTestRegistration WIRE_CHAIN("WireProcessor",
 const GameTestRegistration WIRE_CYCLE("WireProcessor",
                                       "RealWorldCycleTerminatesAndPrunesMissingEndpoints",
                                       [](GameTest& fixture) { exercise_network(fixture, true); });
+
+const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
+    "WireProcessor", "PacketAndNativeEditsKeepOrderedNotificationsAndReciprocalLinks",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        Vec2I const outputPosition{1000, 1024}, inputPosition{1040, 1024};
+        auto background = prepare_background(world, RectI(992, 992, 1120, 1056));
+        ASSERT_TRUE(background) << background.error().what();
+        auto database = root.object_database();
+        ASSERT_TRUE(database) << database.error().what();
+        auto name = wired_object_name(**database, world, outputPosition);
+        ASSERT_TRUE(name) << name.error().what();
+        SCOPED_TRACE(name->utf8());
+
+        String const traceScript = R"(
+            function onNodeConnectionChange()
+                local trace = world.getProperty("wireEditTrace", "")
+                local input = object.isInputNodeConnected(0) and "i" or "-"
+                local output = object.isOutputNodeConnected(0) and "o" or "-"
+                world.setProperty("wireEditTrace", trace .. entity.id() .. input .. output .. ";")
+            end
+        )";
+        for (auto const& position : {outputPosition, inputPosition}) {
+            auto object = (*database)->create_for_placement(
+                world, *name, position, Direction::Left,
+                JsonObject{{"unbreakable", true}, {"scripts", JsonArray{}}});
+            ASSERT_TRUE(object) << object.error().what();
+            ASSERT_TRUE(*object);
+            ASSERT_TRUE(world.add_entity(*object));
+
+            // A restored object already has an orientation. Fresh placement on the same
+            // tile would fail the occupancy check in Object::init and have no tile spaces.
+            auto stored = (*object)->disk_store();
+            ASSERT_TRUE(stored) << stored.error().what();
+            auto overlapping = (*database)->disk_load_object(*stored);
+            ASSERT_TRUE(overlapping) << overlapping.error().what();
+            ASSERT_TRUE(*overlapping);
+            ASSERT_TRUE(world.add_entity(*overlapping));
+            for (auto endpoint : {std::ref(**object), std::ref(**overlapping)}) {
+                auto script = endpoint.get().eval_script(traceScript);
+                ASSERT_TRUE(script) << script.error().what();
+            }
+        }
+        auto outputs = world.at_tile<Object>(outputPosition);
+        auto inputs = world.at_tile<Object>(inputPosition);
+        ASSERT_TRUE(outputs) << outputs.error().what();
+        ASSERT_TRUE(inputs) << inputs.error().what();
+        ASSERT_EQ(outputs->size(), 2u);
+        ASSERT_EQ(inputs->size(), 2u);
+
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        auto joined = world.add_client(CLIENT, SpawnTargetPosition(Vec2F(outputPosition)), true);
+        ASSERT_TRUE(joined) << joined.error().what();
+        ASSERT_TRUE(*joined);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+
+        std::string connectedTrace;
+        for (auto const& input : *inputs) {
+            for (auto const& output : *outputs) {
+                connectedTrace += Star::format("{}i-;{}-o;", input->entity_id(),
+                                               output->entity_id());
+            }
+        }
+        WireConnection const output{outputPosition, 0}, input{inputPosition, 0};
+        auto checkLinks = [&](bool connected) {
+            for (auto const direction : {WireDirection::Input, WireDirection::Output}) {
+                auto const receiving = direction == WireDirection::Input;
+                auto const& endpoints = receiving ? *inputs : *outputs;
+                auto const& peer = receiving ? output : input;
+                List<WireConnection> const expected =
+                    connected ? List<WireConnection>{peer} : List<WireConnection>{};
+                for (auto const& endpoint : endpoints) {
+                    auto links = endpoint->connections_for_node({direction, 0});
+                    ASSERT_TRUE(links) << links.error().what();
+                    EXPECT_EQ(*links, expected);
+                }
+            }
+        };
+        auto packet = std::make_shared<ConnectWirePacket>(output, input);
+        for (bool viaPacket : {true, false}) {
+            SCOPED_TRACE(viaPacket ? "packet" : "native");
+            for (bool duplicate : {false, true}) {
+                SCOPED_TRACE(duplicate ? "duplicate" : "first connection");
+                ASSERT_TRUE(world.set_property("wireEditTrace", ""));
+                auto connected = viaPacket
+                                     ? world.handle_incoming_packets(CLIENT, {packet})
+                                     : world.wire(outputPosition, 0, inputPosition, 0);
+                ASSERT_TRUE(connected) << connected.error().what();
+                EXPECT_EQ(world.get_property("wireEditTrace"), Json(connectedTrace));
+                ASSERT_NO_FATAL_FAILURE(checkLinks(true));
+            }
+
+            // Clear from one direction each time: each anchor has one stored edge but each
+            // removal still visits every overlapping peer, even after it has lost the edge.
+            auto const& endpoints = viaPacket ? *inputs : *outputs;
+            auto const& peers = viaPacket ? *outputs : *inputs;
+            auto const& position = viaPacket ? inputPosition : outputPosition;
+            auto const direction = viaPacket ? WireDirection::Input : WireDirection::Output;
+            std::string disconnectedTrace;
+            for (auto const& endpoint : endpoints) {
+                disconnectedTrace += Star::format("{}--;", endpoint->entity_id());
+                for (auto const& peer : peers)
+                    disconnectedTrace += Star::format("{}--;", peer->entity_id());
+            }
+            ASSERT_TRUE(world.set_property("wireEditTrace", ""));
+            ASSERT_TRUE(world.handle_incoming_packets(
+                CLIENT, {std::make_shared<DisconnectAllWiresPacket>(position,
+                                                                   WireNode{direction, 0})}));
+            EXPECT_EQ(world.get_property("wireEditTrace"), Json(disconnectedTrace));
+            ASSERT_NO_FATAL_FAILURE(checkLinks(false));
+        }
+    });
 
 class ObservedWireGenerator : public WorldGenerator {
 public:

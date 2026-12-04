@@ -23,6 +23,8 @@ struct WireNode {
     operator<<(DataStream& ds, WireNode const& value);
     WireDirection direction;
     std::size_t nodeIndex;
+
+    bool operator==(WireNode const&) const = default;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -40,7 +42,7 @@ struct WireConnection {
     Vec2I entityLocation;
     std::size_t nodeIndex;
 
-    bool operator==(WireConnection const& wireConnection) const;
+    bool operator==(WireConnection const&) const = default;
 };
 
 template <>
