@@ -126,6 +126,10 @@ let
   # Optional prebuilt Steam/Discord SDKs, vendored under lib/linux in the
   # repository.  They are unfree redistribution-wise and x86_64 only, hence the
   # asserts below; they need patchelf'ing because they are prebuilt binaries.
+  sdkInput = relative: builtins.path {
+    path = "${src}/lib/linux/${relative}";
+    name = baseNameOf relative;
+  };
   sdks = stdenvNoCC.mkDerivation {
     pname = "openstarbound-sdks";
     inherit version;
@@ -142,12 +146,12 @@ let
       mkdir -p "$out/lib"
     ''
     + lib.optionalString steamSupport ''
-      install -m755 ${src}/lib/linux/libsteam_api${sdkExtension} "$out/lib/"
+      install -m755 ${sdkInput "libsteam_api${sdkExtension}"} "$out/lib/libsteam_api${sdkExtension}"
       mkdir -p "$out/include"
-      cp -r ${src}/lib/linux/include/steam "$out/include/"
+      cp -r ${sdkInput "include/steam"} "$out/include/steam"
     ''
     + lib.optionalString discordSupport ''
-      install -m755 ${src}/lib/linux/libdiscord_game_sdk${sdkExtension} "$out/lib/"
+      install -m755 ${sdkInput "libdiscord_game_sdk${sdkExtension}"} "$out/lib/libdiscord_game_sdk${sdkExtension}"
     ''
     + ''
       runHook postInstall
