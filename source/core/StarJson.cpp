@@ -343,10 +343,17 @@ std::expected<std::uint64_t, StarException> Json::to_uint() const {
   return std::unexpected(JsonException::format("Improper conversion to unsigned int from {}", type_name()));
 }
 
-std::expected<String, StarException> Json::to_string() const {
+std::expected<std::reference_wrapper<String const>, StarException> Json::string_ref() const& {
   if (type() != Type::String)
     return std::unexpected(JsonException::format("Cannot convert from {} to string", type_name()));
-  return *std::get<std::shared_ptr<String const>>(m_data);
+  return std::cref(*std::get<std::shared_ptr<String const>>(m_data));
+}
+
+std::expected<String, StarException> Json::to_string() const {
+  auto text = string_ref();
+  if (!text)
+    return std::unexpected(std::move(text.error()));
+  return text->get();
 }
 
 std::expected<std::shared_ptr<String const>, StarException> Json::string_ptr() const {

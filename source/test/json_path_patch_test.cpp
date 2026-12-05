@@ -269,3 +269,20 @@ TEST(JsonPathPatchTest, SearchValidationKeepsValueAndTraversalErrorPrecedence) {
   ASSERT_TRUE(null_value);
   EXPECT_EQ(*null_value, base);
 }
+
+TEST(JsonPathPatchTest, TransferChecksPathThenFromBeforeTraversal) {
+  Json const base = JsonArray{1};
+  for (std::string_view operation : std::array<std::string_view, 2>{"move", "copy"}) {
+    auto missingPath = JsonPatching::apply_operation(base, JsonObject{{"op", Json(operation)}, {"from", Json()}});
+    ASSERT_FALSE(missingPath);
+    EXPECT_TRUE(missingPath.error().is<JsonPatchException>());
+    EXPECT_NE(std::string_view(missingPath.error().what()).find("No such key in Json::get(\"path\")"),
+              std::string_view::npos);
+    auto invalidFrom = JsonPatching::apply_operation(
+      base, JsonObject{{"op", Json(operation)}, {"path", "/~2"}, {"from", Json()}, {"search", 2}});
+    ASSERT_FALSE(invalidFrom);
+    EXPECT_TRUE(invalidFrom.error().is<JsonPatchException>());
+    EXPECT_NE(std::string_view(invalidFrom.error().what()).find("Cannot convert from null to string"),
+              std::string_view::npos);
+  }
+}

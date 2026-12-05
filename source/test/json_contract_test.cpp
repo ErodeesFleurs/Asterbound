@@ -22,6 +22,15 @@ concept borrows_temporary_json = requires(Owner&& owner) { std::move(owner).find
 static_assert(!borrows_temporary_json<Json>);
 static_assert(!borrows_temporary_json<Json const>);
 
+template <typename Owner>
+concept can_borrow_string = requires(Owner&& owner) { std::forward<Owner>(owner).string_ref(); };
+template <typename Owner>
+concept can_borrow_array = requires(Owner&& owner) { std::forward<Owner>(owner).array_ref(); };
+static_assert(can_borrow_string<Json&> && can_borrow_string<Json const&>);
+static_assert(!can_borrow_string<Json> && !can_borrow_string<Json const>);
+static_assert(can_borrow_array<Json&> && can_borrow_array<Json const&>);
+static_assert(!can_borrow_array<Json> && !can_borrow_array<Json const>);
+
 void expect_equivalent_key_lookup(Json const& stored, Json const& equivalent) {
   ASSERT_EQ(stored, equivalent);
   EXPECT_EQ(Star::ValueHash<Json>()(stored), Star::ValueHash<Json>()(equivalent));
@@ -159,6 +168,29 @@ TEST(JsonContractTest, ObjectHashFastPathsPreserveHistoricalStreamAndEquivalentK
     EXPECT_EQ(Star::ValueHash<Json>()(entry.equivalent), historical.digest());
 
   }
+}
+
+TEST(JsonContractTest, CheckedBorrowsPreserveSnapshotsAndConversionErrors) {
+  Json const original = JsonArray{"old"};
+  auto items = original.array_ref();
+  ASSERT_TRUE(items);
+  ASSERT_EQ(items->get().size(), 1u);
+  auto text = items->get()[0].string_ref();
+  ASSERT_TRUE(text);
+  auto changed = original.set(0, "new");
+  ASSERT_TRUE(changed);
+  EXPECT_EQ(*changed, Json(JsonArray{"new"}));
+  EXPECT_EQ(text->get(), String("old"));
+  auto wrongString = original.string_ref();
+  ASSERT_FALSE(wrongString);
+  EXPECT_TRUE(wrongString.error().is<JsonException>());
+  EXPECT_NE(std::string_view(wrongString.error().what()).find("Cannot convert from array to string"),
+            std::string_view::npos);
+  auto wrongArray = items->get()[0].array_ref();
+  ASSERT_FALSE(wrongArray);
+  EXPECT_TRUE(wrongArray.error().is<JsonException>());
+  EXPECT_NE(std::string_view(wrongArray.error().what()).find("Improper conversion to JsonArray from string"),
+            std::string_view::npos);
 }
 
 TEST(JsonContractTest, BorrowedLookupDistinguishesMissingNullAndWrongContainer) {

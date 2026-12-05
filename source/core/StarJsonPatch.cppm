@@ -57,11 +57,11 @@ std::expected<std::reference_wrapper<Json const>, StarException> require_field(J
   return **value;
 }
 
-std::expected<std::shared_ptr<String const>, StarException> string_field(Json const& op, String const& key) {
+std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const& op, String const& key) {
   auto value = require_field(op, key);
   if (!value)
     return std::unexpected(std::move(value.error()));
-  return value->get().string_ptr();
+  return value->get().string_ref();
 }
 
 std::expected<std::optional<std::size_t>, StarException> find_match(Json const& searchable, Json const& value,
@@ -69,11 +69,12 @@ std::expected<std::optional<std::size_t>, StarException> find_match(Json const& 
   if (!searchable.is_type(Json::Type::Array))
     return std::unexpected(
       JsonPatchException(Star::format("Search operation failure, value at '{}' is not an array.", path), false));
-  auto array = searchable.array_ptr();
+  auto array = searchable.array_ref();
   if (!array)
     return std::unexpected(std::move(array.error()));
-  for (std::size_t index = 0; index < (*array)->size(); ++index)
-    if (json_partial_match((**array)[index], value))
+  auto const& items = array->get();
+  for (std::size_t index = 0; index < items.size(); ++index)
+    if (json_partial_match(items[index], value))
       return index;
   return std::nullopt;
 }
@@ -118,11 +119,11 @@ std::expected<Json, StarException> apply_test(Json const& base, Json const& op) 
     if (!search)
       return std::unexpected(std::move(search.error()));
     if (*search) {
-      auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **path);
+      auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, path->get());
       if (!searchable)
         return std::unexpected(std::move(searchable.error()));
       auto const& value = (**search).get();
-      auto found = find_match(searchable->get(), value, **path);
+      auto found = find_match(searchable->get(), value, path->get());
       if (!found)
         return std::unexpected(std::move(found.error()));
       if (found->has_value() == *inverse) {
@@ -140,13 +141,13 @@ std::expected<Json, StarException> apply_test(Json const& base, Json const& op) 
     auto value = op.find("value");
     if (!value)
       return std::unexpected(std::move(value.error()));
-    auto actual = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **path);
+    auto actual = JsonPath::path_get_ref(base, JsonPath::parse_pointer, path->get());
     if (!actual)
       return std::unexpected(std::move(actual.error()));
     if (!*value || (**value).get().is_null()) {
       if (*inverse)
         return std::unexpected(
-          JsonPatchTestFail(Star::format("Test operation failure, expected {} to be missing.", **path), false));
+          JsonPatchTestFail(Star::format("Test operation failure, expected {} to be missing.", path->get()), false));
       return base;
     }
     if (((**value).get() == actual->get()) != *inverse)
@@ -176,8 +177,8 @@ std::expected<Json, StarException> apply_remove(Json const& base, Json const& op
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (!*search)
-    return JsonPath::path_remove(base, JsonPath::parse_pointer, **path);
-  return update_search(base, **path, (**search).get(),
+    return JsonPath::path_remove(base, JsonPath::parse_pointer, path->get());
+  return update_search(base, path->get(), (**search).get(),
                        [](Json const& searchable, std::size_t index) { return searchable.erase(index); });
 }
 
@@ -192,8 +193,8 @@ std::expected<Json, StarException> apply_add(Json const& base, Json const& op) {
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (!*search)
-    return JsonPath::path_add(base, JsonPath::parse_pointer, **path, value->get());
-  return update_search(base, **path, (**search).get(), [&](Json const& searchable, std::size_t index) {
+    return JsonPath::path_add(base, JsonPath::parse_pointer, path->get(), value->get());
+  return update_search(base, path->get(), (**search).get(), [&](Json const& searchable, std::size_t index) {
     return searchable.insert(index, value->get());
   });
 }
@@ -209,11 +210,11 @@ std::expected<Json, StarException> apply_replace(Json const& base, Json const& o
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (*search)
-    return update_search(base, **path, (**search).get(), [&](Json const& searchable, std::size_t index) {
+    return update_search(base, path->get(), (**search).get(), [&](Json const& searchable, std::size_t index) {
       return searchable.set(index, value->get());
     });
   return JsonPath::path_apply<Json>(
-    base, JsonPath::parse_pointer, **path,
+    base, JsonPath::parse_pointer, path->get(),
     [&](Json const&) -> std::expected<Json, StarException> { return value->get(); },
     [&](Json const& object, String const& key) -> std::expected<Json, StarException> {
       auto present = object.find(key);
@@ -241,10 +242,10 @@ std::expected<Json, StarException> apply_move(Json const& base, Json const& op) 
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (*search) {
-    auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **from);
+    auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, from->get());
     if (!searchable)
       return std::unexpected(std::move(searchable.error()));
-    auto index = find_match(searchable->get(), (**search).get(), **from);
+    auto index = find_match(searchable->get(), (**search).get(), from->get());
     if (!index)
       return std::unexpected(std::move(index.error()));
     if (!*index)
@@ -254,21 +255,21 @@ std::expected<Json, StarException> apply_move(Json const& base, Json const& op) 
       return std::unexpected(std::move(value.error()));
     // Search moves add first, then add the rewritten original source array.
     // Overlapping paths deliberately retain these non-RFC insertion semantics.
-    auto added = JsonPath::path_add(base, JsonPath::parse_pointer, **path, (**value).get());
+    auto added = JsonPath::path_add(base, JsonPath::parse_pointer, path->get(), (**value).get());
     if (!added)
       return std::unexpected(std::move(added.error()));
     auto changed = searchable->get().erase(**index);
     if (!changed)
       return std::unexpected(std::move(changed.error()));
-    return JsonPath::path_add(*added, JsonPath::parse_pointer, **from, *changed);
+    return JsonPath::path_add(*added, JsonPath::parse_pointer, from->get(), *changed);
   }
-  auto value = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **from);
+  auto value = JsonPath::path_get_ref(base, JsonPath::parse_pointer, from->get());
   if (!value)
     return std::unexpected(std::move(value.error()));
-  auto removed = JsonPath::path_remove(base, JsonPath::parse_pointer, **from);
+  auto removed = JsonPath::path_remove(base, JsonPath::parse_pointer, from->get());
   if (!removed)
     return std::unexpected(std::move(removed.error()));
-  return JsonPath::path_add(*removed, JsonPath::parse_pointer, **path, value->get());
+  return JsonPath::path_add(*removed, JsonPath::parse_pointer, path->get(), value->get());
 }
 
 std::expected<Json, StarException> apply_copy(Json const& base, Json const& op) {
@@ -282,10 +283,10 @@ std::expected<Json, StarException> apply_copy(Json const& base, Json const& op) 
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (*search) {
-    auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **from);
+    auto searchable = JsonPath::path_get_ref(base, JsonPath::parse_pointer, from->get());
     if (!searchable)
       return std::unexpected(std::move(searchable.error()));
-    auto index = find_match(searchable->get(), (**search).get(), **from);
+    auto index = find_match(searchable->get(), (**search).get(), from->get());
     if (!index)
       return std::unexpected(std::move(index.error()));
     if (!*index)
@@ -293,12 +294,12 @@ std::expected<Json, StarException> apply_copy(Json const& base, Json const& op) 
     auto value = searchable->get().find(**index);
     if (!value)
       return std::unexpected(std::move(value.error()));
-    return JsonPath::path_add(base, JsonPath::parse_pointer, **path, (**value).get());
+    return JsonPath::path_add(base, JsonPath::parse_pointer, path->get(), (**value).get());
   }
-  auto value = JsonPath::path_get_ref(base, JsonPath::parse_pointer, **from);
+  auto value = JsonPath::path_get_ref(base, JsonPath::parse_pointer, from->get());
   if (!value)
     return std::unexpected(std::move(value.error()));
-  return JsonPath::path_add(base, JsonPath::parse_pointer, **path, value->get());
+  return JsonPath::path_add(base, JsonPath::parse_pointer, path->get(), value->get());
 }
 }// namespace
 
@@ -310,7 +311,7 @@ std::expected<Json, StarException> apply_merge(Json const& base, Json const& op)
   if (!search)
     return std::unexpected(std::move(search.error()));
   if (*search)
-    return update_search(base, **path, (**search).get(),
+    return update_search(base, path->get(), (**search).get(),
                          [&](Json const& searchable, std::size_t index) -> std::expected<Json, StarException> {
                            auto old_value = searchable.find(index);
                            if (!old_value)
@@ -327,7 +328,7 @@ std::expected<Json, StarException> apply_merge(Json const& base, Json const& op)
     return json_merge(target, value->get());
   };
   return JsonPath::path_apply<Json>(
-    base, JsonPath::parse_pointer, **path, merge,
+    base, JsonPath::parse_pointer, path->get(), merge,
     [&](Json const& object, String const& key) -> std::expected<Json, StarException> {
       auto target = object.find(key);
       if (!target)
@@ -370,9 +371,9 @@ std::expected<Json, StarException> apply_operation(Json const& base, Json const&
   auto operation = string_field(op, "op");
   if (!operation)
     return std::unexpected(patch_failure(std::move(operation.error()), "Could not apply operation to base."));
-  auto function = std::ranges::find(operations, (*operation)->utf8(), &OperationEntry::first);
+  auto function = std::ranges::find(operations, operation->get().utf8(), &OperationEntry::first);
   if (function == operations.end())
-    return std::unexpected(JsonPatchException(Star::format("Invalid operation: {}", **operation), false));
+    return std::unexpected(JsonPatchException(Star::format("Invalid operation: {}", operation->get()), false));
   return function->second(base, op).transform_error(
     [](StarException error) { return patch_failure(std::move(error), "Could not apply operation to base."); });
 }

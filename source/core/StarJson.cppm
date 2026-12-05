@@ -119,6 +119,12 @@ public:
   std::expected<JsonArray, StarException> to_array() const;
   std::expected<JsonObject, StarException> to_object() const;
 
+  // Borrow immutable storage without retaining it. Keep the Json lvalue unchanged while using the reference.
+  [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException> string_ref() const&;
+  std::expected<std::reference_wrapper<String const>, StarException> string_ref() const&& = delete;
+  [[nodiscard]] std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&;
+  std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&& = delete;
+
   // Internally, String, JsonArray, and JsonObject are shared via shared_ptr
   // since this class is immutable.  Use these methods to get at this pointer
   // without causing a copy.
@@ -309,7 +315,6 @@ private:
   friend bool json_partial_match(Json const& base, Json const& compare);
 
   JsonObject merged_object_members(Json const& merger) const;
-  std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&;
 
   std::variant<std::monostate, double, bool, std::int64_t, std::shared_ptr<String const>,
                std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>
