@@ -62,9 +62,10 @@ std::size_t const VersionedJson::MagicStringSize = 6;
 VersionNumber const VersionedJson::SubVersioning = 1;
 
 std::expected<VersionedJson, StarException> VersionedJson::read_file(String const& filename) {
-  auto file = File::open(filename, IOMode::Read);
-  if (!file) return std::unexpected(std::move(file.error()));
-  DataStreamIODevice ds(**file);
+  File file{filename};
+  if (auto opened = file.open(IOMode::Read); !opened)
+    return std::unexpected(std::move(opened.error()));
+  DataStreamIODevice ds(file);
   auto magic = ds.read_bytes(MagicStringSize);
   if (!magic) return std::unexpected(std::move(magic.error()));
   if (*magic != ByteArray(std::span<char const>(Magic)))
