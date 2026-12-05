@@ -99,7 +99,7 @@ constexpr std::size_t btree_seed_value_size = 12288;
 struct BTreeFixture {
   Star::Logger logger;
   Star::String path;
-  std::shared_ptr<Star::File> device;
+  std::optional<Star::File> device;
   std::unique_ptr<Star::BTreeDatabase> database;
   Star::ByteArray seed_file;
   std::array<Star::ByteArray, btree_key_count> keys;
@@ -109,13 +109,13 @@ struct BTreeFixture {
   std::array<bool, btree_key_count * 2> overwrite_results{};
 
   std::expected<void, Star::StarException> open_database() {
-    device = std::make_shared<Star::File>(path);
+    device.emplace(path);
     database = std::make_unique<Star::BTreeDatabase>(logger, "FileBenchmark", 4);
     if (auto result = database->set_auto_commit(false); !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = database->set_block_size(btree_block_size); !result)
       return std::unexpected(std::move(result.error()));
-    if (auto result = database->set_io_device(device); !result)
+    if (auto result = database->borrow_io_device(*device); !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = database->open(); !result)
       return std::unexpected(std::move(result.error()));

@@ -240,7 +240,7 @@ const GameTestRegistration farm_immersion("FarmableObject", "ImmersionSampleThre
 
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
+  auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto config = unanchored_physics_config();
@@ -273,7 +273,7 @@ const GameTestRegistration typed_tile_queries("EntityMap", "TypedLinesAndMutable
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
   Vec2U size(128, 128);
-  auto world = WorldServer::create(fixture.root(), size, *storage);
+  auto world = WorldServer::create(fixture.root(), size, std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto config = unanchored_physics_config();
@@ -318,7 +318,7 @@ const GameTestRegistration typed_tile_queries("EntityMap", "TypedLinesAndMutable
 const GameTestRegistration preferred_orientation("ObjectDatabase", "PreferredOrientationFallback", [](GameTest& fixture) {
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(fixture.root(), Vec2U(128, 128), *storage);
+  auto world = WorldServer::create(fixture.root(), Vec2U(128, 128), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   ObjectConfig config{};
@@ -422,7 +422,7 @@ const GameTestRegistration object_animation_clock("Object", "SamplesBeforeAdvanc
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
+  auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto config = unanchored_physics_config();
@@ -466,7 +466,7 @@ const GameTestRegistration
     Vec2U worldSize(32768, 32768);
     auto storage = File::ephemeral_file(fixture.root().random());
     ASSERT_TRUE(storage) << storage.error().what();
-    auto created = WorldServer::create(fixture.root(), worldSize, *storage);
+    auto created = WorldServer::create(fixture.root(), worldSize, std::move(*storage));
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -655,7 +655,7 @@ const GameTestRegistration entity_id_range("EntityMap", "InclusiveIdReservation"
   Vec2U world_size(128, 128);
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(fixture.root(), world_size, *storage);
+  auto world = WorldServer::create(fixture.root(), world_size, std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   EntityMap pair(world_size, 7, 8);
@@ -710,7 +710,7 @@ const GameTestRegistration entity_query_geometry("EntityMap", "InteractionRadius
   Vec2U world_size(128, 128);
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(fixture.root(), world_size, *storage);
+  auto world = WorldServer::create(fixture.root(), world_size, std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   EntityMap entities(world_size, 1, 2);
@@ -754,7 +754,7 @@ const GameTestRegistration entity_query_geometry("EntityMap", "InteractionRadius
 const GameTestRegistration moving_collision_filter("MovementController", "MovingPlatformAcrossSeam", [](GameTest& fixture) {
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(created) << created.error().what();
   auto world = *created;
   auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -808,7 +808,7 @@ const GameTestRegistration moving_platform_detachment("MovementController", "Mov
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   if (!fixture.check(bool(storage), "create ephemeral platform world storage")) return;
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!fixture.check(bool(world), "create platform world")) return;
   auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close platform world"); });
   if (!fixture.check(bool((*world)->generateRegion(RectI(1008, 1008, 1040, 1040))), "generate platform region")) return;
@@ -872,7 +872,7 @@ const GameTestRegistration moving_platform_detachment("MovementController", "Mov
 const GameTestRegistration force_narrow_phase("MovementController", "ForceRegionNarrowPhaseAndOrder", [](GameTest& fixture) {
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto config = Json::parse(R"({
@@ -945,7 +945,7 @@ const GameTestRegistration force_narrow_phase("MovementController", "ForceRegion
 const GameTestRegistration force_path_reset("MovementController", "ForceRegionResetsOnlyAnAffectedPath", [](GameTest& fixture) {
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   ASSERT_TRUE((*world)->generateRegion(RectI(1008, 1008, 1040, 1040)));

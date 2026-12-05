@@ -319,7 +319,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<ByteArray const>, StarException> bytes(String const& path, bool allow_remote = false) const;
 
   // Bypass asset caching and open an asset file directly.
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> open_file(String const& base_path) const;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> open_file(String const& base_path) const;
 
   // Clear all cached assets that are not queued, persistent, or broken.
   void clear_cache();
@@ -376,7 +376,7 @@ private:
   void clear_frame_catalog_cache() const;
   [[nodiscard]] std::expected<void, StarException> invalidate_frame_file(String const& path) const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> open(String const& base_path) const;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> open(String const& base_path) const;
   [[nodiscard]] std::expected<ByteArray, StarException> read(String const& base_path) const;
   [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException> read_image(String const& path) const;
   [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException> apply_image_patches(std::shared_ptr<Image const> image, String const& path, List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;

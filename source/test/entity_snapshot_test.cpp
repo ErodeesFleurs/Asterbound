@@ -54,7 +54,7 @@ struct SnapshotWorld {
     auto file = File::ephemeral_file(root.random());
     if (!file)
       return std::unexpected(std::move(file.error()));
-    auto created = WorldServer::create(root, Vec2U(2048, 2048), *file);
+    auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
     if (!created)
       return std::unexpected(std::move(created.error()));
     world = std::move(*created);

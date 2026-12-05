@@ -308,7 +308,7 @@ struct AudioFixture {
 std::expected<AudioFixture, StarException> prepare_audio(Root& root, bool ogg, std::size_t frames) {
   std::expected<Audio, StarException> audio = [&]() -> std::expected<Audio, StarException> {
     if (!ogg)
-      return Audio::create(std::make_shared<Buffer>(make_wave(frames)), "ownership-generated-pcm.wav");
+      return Audio::create(std::make_unique<Buffer>(make_wave(frames)), "ownership-generated-pcm.wav");
     auto assets = root.assets();
     if (!assets)
       return std::unexpected(std::move(assets.error()));
@@ -460,7 +460,7 @@ void audio_resample(benchmark::State& state, BenchmarkSession& session) {
   constexpr std::size_t source_frames = 4096;
   auto bytes = make_wave(source_frames, source_channels, source_rate);
   auto fixture_checksum = hashBytes(bytes);
-  auto source = Audio::create(std::make_shared<Buffer>(std::move(bytes)), "ownership-resample.wav");
+  auto source = Audio::create(std::make_unique<Buffer>(std::move(bytes)), "ownership-resample.wav");
   if (!source) {
     session.fail(state, source.error());
     return;
@@ -546,7 +546,7 @@ void audio_mix(benchmark::State& state, BenchmarkSession& session) {
   std::vector<std::weak_ptr<AudioInstance>> weak_voices;
   {
     auto source =
-      Audio::create(std::make_shared<Buffer>(make_wave(frames, channels, sample_rate)), "ownership-mix.wav");
+      Audio::create(std::make_unique<Buffer>(make_wave(frames, channels, sample_rate)), "ownership-mix.wav");
     if (!source) {
       session.fail(state, source.error());
       return;

@@ -50,7 +50,7 @@ const GameTestRegistration entity_scripts("InteractionEntities", "ObjectNpcAndMo
   auto& root = fixture.root();
   auto file = File::ephemeral_file(root.random());
   ASSERT_TRUE(file);
-  auto world = WorldServer::create(root, {128, 128}, *file);
+  auto world = WorldServer::create(root, {128, 128}, std::move(*file));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
 
@@ -95,7 +95,7 @@ const GameTestRegistration vehicle_seats("InteractionEntities", "VehicleEnabledS
   auto& root = fixture.root();
   auto file = File::ephemeral_file(root.random());
   ASSERT_TRUE(file);
-  auto world = WorldServer::create(root, {128, 128}, *file);
+  auto world = WorldServer::create(root, {128, 128}, std::move(*file));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto config = Json::parse(R"({

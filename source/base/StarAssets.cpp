@@ -1458,7 +1458,7 @@ std::expected<std::shared_ptr<ByteArray const>, StarException> Assets::bytes(Str
   return cached_data_ref<BytesData>(**data)->get().bytes;
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> Assets::open_file(String const& path) const {
+std::expected<std::unique_ptr<IODevice>, StarException> Assets::open_file(String const& path) const {
   return open(path);
 }
 
@@ -1955,12 +1955,12 @@ std::expected<std::shared_ptr<FramesSpecification const>, StarException> Assets:
   }
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> Assets::open(String const& path) const {
+std::expected<std::unique_ptr<IODevice>, StarException> Assets::open(String const& path) const {
   if (AssetPath::is_embedded(path)) {
     auto data = read_embedded(path, m_settings.allow_remote_assets, DecodeMode::RawBytes);
     if (!data)
       return std::unexpected(std::move(data.error()));
-    return std::make_shared<Buffer>(std::move(data->bytes));
+    return std::make_unique<Buffer>(std::move(data->bytes));
   }
   auto key = CaseInsensitiveStringView::create(path);
   if (!key)
@@ -2566,7 +2566,7 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException> Assets::load_im
 
 std::expected<std::shared_ptr<Assets::AssetData>, StarException> Assets::load_audio(AssetPath const& path) const {
   return unlock_during([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-    auto device = [&]() -> std::expected<std::shared_ptr<IODevice>, StarException> {
+    auto device = [&]() -> std::expected<std::unique_ptr<IODevice>, StarException> {
       if (!AssetPath::is_embedded(path.base_path))
         return open(path.base_path);
       auto embedded = read_embedded(path.base_path, m_settings.allow_remote_assets);
@@ -2574,7 +2574,7 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException> Assets::load_au
         return std::unexpected(std::move(embedded.error()));
       if (embedded->type != EmbeddedAssetType::Binary)
         return std::unexpected(AssetException("Embedded audio requires binary data"));
-      return std::make_shared<Buffer>(std::move(embedded->bytes));
+      return std::make_unique<Buffer>(std::move(embedded->bytes));
     }();
     if (!device)
       return std::unexpected(std::move(device.error()));
@@ -2632,11 +2632,9 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException> Assets::post_pr
     return std::unexpected(std::move(duration.error()));
   if (*duration >= m_settings.audio_decompress_limit)
     return task.original;
-  auto audio = audio_data->get().audio->clone();
+  auto audio = audio_data->get().audio->uncompressed_copy();
   if (!audio)
     return std::unexpected(std::move(audio.error()));
-  if (auto decompressed = audio->uncompress(); !decompressed)
-    return std::unexpected(std::move(decompressed.error()));
   auto data = std::make_shared<AudioData>();
   data->audio = std::make_shared<Audio>(std::move(*audio));
   return data;

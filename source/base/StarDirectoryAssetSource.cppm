@@ -35,7 +35,7 @@ public:
   [[nodiscard]] std::expected<StreamOffset, StarException> file_size(String const& path) override;
   std::optional<String> missing_file_path(String const& path) const override;
 
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> open(String const& path) override;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> open(String const& path) override;
   [[nodiscard]] std::expected<ByteArray, StarException> read(String const& path) override;
 
   // Converts an asset path to the path on the filesystem

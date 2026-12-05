@@ -54,7 +54,7 @@ void expectConnection(Object const& object, WireDirection direction, WireConnect
 void exerciseNetwork(GameTest& fixture, bool cycle) {
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(created) << created.error().what();
   auto world = *created;
   auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });

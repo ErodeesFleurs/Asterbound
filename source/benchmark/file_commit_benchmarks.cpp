@@ -105,7 +105,7 @@ Star::ByteArray diagnostic_payload(std::size_t size, std::size_t key, unsigned g
 struct CommitDiagnosticFixture {
   Star::Logger logger;
   Star::String path;
-  std::shared_ptr<CommitDiagnosticFile> device;
+  std::optional<CommitDiagnosticFile> device;
   std::unique_ptr<Star::BTreeDatabase> database;
   Star::ByteArray seed_file;
   std::array<Star::ByteArray, 64> keys;
@@ -126,13 +126,13 @@ struct CommitDiagnosticFixture {
   }
 
   std::expected<void, Star::StarException> open() {
-    device = std::make_shared<CommitDiagnosticFile>(path);
+    device.emplace(path);
     database = std::make_unique<Star::BTreeDatabase>(logger, "FileBenchmark", 4);
     if (auto result = database->set_auto_commit(false); !result)
       return result;
     if (auto result = database->set_block_size(4096); !result)
       return result;
-    if (auto result = database->set_io_device(device); !result)
+    if (auto result = database->borrow_io_device(*device); !result)
       return result;
     auto result = database->open();
     if (!result)

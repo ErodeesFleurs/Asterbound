@@ -260,14 +260,10 @@ std::expected<void, StarException> Songbook::playback() {
       if (!sample)
         return std::unexpected(std::move(sample.error()));
       if ((*sample)->compressed()) {
-        auto cloned = (*sample)->clone();
-        if (!cloned)
-          return std::unexpected(std::move(cloned.error()));
-        auto copy = std::make_shared<Audio>(std::move(*cloned));
-        auto uncompressed = copy->uncompress();
-        if (!uncompressed)
-          return std::unexpected(std::move(uncompressed.error()));
-        m_uncompressedSamples[note.file] = std::move(copy);
+        auto pcm = (*sample)->uncompressed_copy();
+        if (!pcm)
+          return std::unexpected(std::move(pcm.error()));
+        m_uncompressedSamples[note.file] = std::make_shared<Audio>(std::move(*pcm));
       } else {
         m_uncompressedSamples[note.file] = std::move(*sample);
       }

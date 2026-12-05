@@ -206,7 +206,7 @@ std::expected<std::shared_ptr<WorldServer>, StarException> createSchedulingWorld
   auto storage = File::ephemeral_file(root.random());
   if (!storage)
     return std::unexpected(std::move(storage.error()));
-  return WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  return WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
 }
 
 class BreakCountingChair : public Object {
@@ -489,7 +489,7 @@ const GameTestRegistration micro_dungeon_retry("MicroDungeonPlacement", "DrawAnd
 
   auto file = File::ephemeral_file(root.random());
   if (!checked(file, "create sector storage")) return;
-  auto world_result = WorldServer::create(root, Vec2U{128, 128}, *file);
+  auto world_result = WorldServer::create(root, Vec2U{128, 128}, std::move(*file));
   if (!checked(world_result, "create blank world")) return;
   auto& world = **world_result;
   auto close = make_scope_exit([&] { checked(world.close(), "close world"); });

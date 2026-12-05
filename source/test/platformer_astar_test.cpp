@@ -41,7 +41,7 @@ template <platform_world_callback Callback> void with_platform_world(GameTest& f
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(created) << created.error().what();
   auto world = *created;
   auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });

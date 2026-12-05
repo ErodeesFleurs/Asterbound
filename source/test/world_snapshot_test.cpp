@@ -231,7 +231,7 @@ const GameTestRegistration plant_geometry(
     ASSERT_TRUE(assets) << assets.error().what();
     auto storage = File::ephemeral_file((*root)->random());
     ASSERT_TRUE(storage) << storage.error().what();
-    auto created = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
+    auto created = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
     auto close_world = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -683,7 +683,7 @@ const GameTestRegistration worldTimersPreserveOrderAndDeferReentrantActions(
   "WorldTimers", "PreserveOrderAndDeferReentrantActions", [](GameTest& fixture) {
     auto storage = File::ephemeral_file(fixture.root().random());
     ASSERT_TRUE(storage) << storage.error().what();
-    auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+    auto created = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -923,7 +923,7 @@ const GameTestRegistration fixedCoordinateGenerationIsDeterministic(
       auto storage = File::ephemeral_file(fixture.root().random());
       if (!storage)
         return std::unexpected(std::move(storage.error()));
-      return WorldServer::create(fixture.root(), *worldTemplate, *storage);
+      return WorldServer::create(fixture.root(), *worldTemplate, std::move(*storage));
     };
     auto firstWorld = makeWorld();
     ASSERT_TRUE(firstWorld) << firstWorld.error().what();
@@ -971,7 +971,7 @@ const GameTestRegistration shipWorldIsDeterministic("WorldSnapshot", "ShipWorldI
     auto storage = File::ephemeral_file(fixture.root().random());
     if (!storage)
       return std::unexpected(std::move(storage.error()));
-    auto world = WorldServer::create(fixture.root(), worldSize, *storage);
+    auto world = WorldServer::create(fixture.root(), worldSize, std::move(*storage));
     if (!world)
       return std::unexpected(std::move(world.error()));
     auto structureSet = (*world)->setCentralStructure(*shipStructure);
@@ -1020,13 +1020,10 @@ const GameTestRegistration stoppedWorldRetainsClientsAndExportsRecoverableChunks
   "WorldSnapshot", "StoppedWorldRetainsClientsAndExportsRecoverableChunks", [](GameTest& fixture) {
     auto storageResult = File::temporary_file(fixture.root().random());
     ASSERT_TRUE(storageResult) << storageResult.error().what();
-    auto storage = *storageResult;
-    auto path = storage->file_name();
-    auto cleanup = make_scope_exit([&]() {
-      EXPECT_TRUE(storage->close());
-      EXPECT_TRUE(File::remove(path));
-    });
-    auto worldResult = WorldServer::create(fixture.root(), Vec2U(2048, 2048), storage);
+    File const& storage = **storageResult;
+    auto path = storage.file_name();
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+    auto worldResult = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storageResult));
     ASSERT_TRUE(worldResult) << worldResult.error().what();
     auto world = *worldResult;
     auto closeWorld = make_scope_exit([&]() { EXPECT_TRUE(world->close()); });
@@ -1070,7 +1067,7 @@ const GameTestRegistration stoppedWorldRetainsClientsAndExportsRecoverableChunks
     ASSERT_TRUE(waitingChunks) << waitingChunks.error().what();
     ASSERT_FALSE(waitingChunks->empty());
     ASSERT_TRUE(thread.hasClient(min_client_connection_id));
-    ASSERT_TRUE(storage->is_open());
+    ASSERT_TRUE(storage.is_open());
 
     // Ship/custom-world snapshots are exported after stop, before final close.
     ASSERT_TRUE(thread.unloadAll(true));
@@ -1100,7 +1097,7 @@ const GameTestRegistration stoppedWorldRetainsClientsAndExportsRecoverableChunks
 
     auto reopened = File::open(path, IOMode::ReadWrite);
     ASSERT_TRUE(reopened) << reopened.error().what();
-    auto fromFile = WorldServer::create(fixture.root(), *reopened);
+    auto fromFile = WorldServer::create(fixture.root(), std::move(*reopened));
     ASSERT_TRUE(fromFile) << fromFile.error().what();
     EXPECT_EQ((*fromFile)->getProperty("stopSaveRegression", Json()), Json(42));
     EXPECT_TRUE((*fromFile)->close());
@@ -1110,7 +1107,7 @@ const GameTestRegistration delayedExplosionOutlivesProjectile("ProjectileActions
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto worldResult = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto worldResult = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(worldResult) << worldResult.error().what();
   auto world = *worldResult;
   auto closeWorld = make_scope_exit([&]() { EXPECT_TRUE(world->close()); });
@@ -1164,7 +1161,7 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce("ProjectileAc
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(created) << created.error().what();
   auto world = *created;
   auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -1272,7 +1269,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
     auto& root = fixture.root();
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage) << storage.error().what();
-    auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
     auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -1505,7 +1502,7 @@ const GameTestRegistration entity_update_set_borrows_packet(
     auto storage = File::ephemeral_file(root.random());
     if (!fixture.check(storage.has_value(), "create ephemeral server storage"))
       return;
-    auto server = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto server = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     if (!fixture.check(server.has_value(), server ? "create world server" : server.error().what()))
       return;
     auto close_server = make_scope_exit([&] { fixture.check((*server)->close().has_value(), "close world server"); });

@@ -151,11 +151,11 @@ public:
 
   // Create a new world with the given template, writing new storage file.
   // Failure discards uncommitted storage; only fully initialized worlds escape.
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate, std::shared_ptr<IODevice> storage);
+  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate, std::unique_ptr<IODevice> storage);
   // Creates the default world template for the given size.
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage);
+  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, Vec2U const& size, std::unique_ptr<IODevice> storage);
   // Load an existing world from the given storage files
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, std::shared_ptr<IODevice> const& storage);
+  [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, std::unique_ptr<IODevice> storage);
   // Load an existing world from the given in-memory chunks
   [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(Root& root, WorldChunks const& chunks);
   ~WorldServer() override;

@@ -134,8 +134,7 @@ struct PlayerWorldContext {
     auto opened = File::ephemeral_file(root.random());
     if (!opened)
       return std::unexpected(std::move(opened.error()));
-    storage = std::move(*opened);
-    auto created = WorldServer::create(root, Vec2U(2048, 2048), storage);
+    auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*opened));
     if (!created)
       return std::unexpected(std::move(created.error()));
     world = std::move(*created);
@@ -168,7 +167,6 @@ struct PlayerWorldContext {
     return player->refresh_humanoid();
   }
 
-  std::shared_ptr<File> storage;
   std::shared_ptr<WorldServer> world;
   std::shared_ptr<PlayerFactory const> factory;
   std::shared_ptr<ClientContext> client;

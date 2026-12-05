@@ -149,7 +149,7 @@ const GameTestRegistration world_membership("ContextTransport", "WorldHandlerNee
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world);
   auto settings = UniverseSettings::create(root);
   ASSERT_TRUE(settings);

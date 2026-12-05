@@ -184,16 +184,23 @@ operator>>(DataStream& ds, std::pair<First, Second>& pair) {
 }
 
 template <typename Element>
-  requires(stream_writable<std::remove_cv_t<Element>>)
+  requires requires(DataStream& ds, std::shared_ptr<Element> const& ptr) { ds.pwrite(ptr); }
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, std::shared_ptr<Element> const& ptr) {
   return ds.pwrite(ptr).transform([&ds] { return std::ref(ds); });
 }
 
-template <typename Element>
-  requires(stream_readable<std::remove_cv_t<Element>>)
+template <typename Element, typename Deleter>
+  requires requires(DataStream& ds, std::unique_ptr<Element, Deleter> const& ptr) { ds.pwrite(ptr); }
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, std::shared_ptr<Element>& ptr) {
+operator<<(DataStream& ds, std::unique_ptr<Element, Deleter> const& ptr) {
+  return ds.pwrite(ptr).transform([&ds] { return std::ref(ds); });
+}
+
+template <stream_pointer_target Pointer>
+  requires requires(DataStream& ds, Pointer& ptr) { ds.pread(ptr); }
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, Pointer& ptr) {
   return ds.pread(ptr).transform([&ds] { return std::ref(ds); });
 }
 

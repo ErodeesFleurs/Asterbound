@@ -43,7 +43,7 @@ ByteArray make_wav(std::span<std::int16_t const> samples, unsigned channels, uns
 
 std::expected<Audio, StarException> make_audio(std::span<std::int16_t const> samples, unsigned channels = 1,
                                                unsigned sampleRate = 8) {
-  return Audio::create(std::make_shared<Buffer>(make_wav(samples, channels, sampleRate)), "audio-regression.wav");
+  return Audio::create(std::make_unique<Buffer>(make_wav(samples, channels, sampleRate)), "audio-regression.wav");
 }
 }// namespace
 
@@ -71,7 +71,7 @@ TEST(AudioTest, PartialStereoReadAndCloneRetainScalarCursor) {
     SCOPED_TRACE(static_cast<int>(mode));
     std::optional<Audio> survivor;
     {
-      auto audio = Audio::create(std::make_shared<Buffer>(make_wav(input, 2, 8)), "stereo.wav", mode);
+      auto audio = Audio::create(std::make_unique<Buffer>(make_wav(input, 2, 8)), "stereo.wav", mode);
       ASSERT_TRUE(audio);
       std::array<std::int16_t, 3> first{};
       ASSERT_EQ(audio->read(first), first.size());
@@ -93,6 +93,36 @@ TEST(AudioTest, PartialStereoReadAndCloneRetainScalarCursor) {
   }
 }
 
+TEST(AudioTest, StreamedVorbisFromUnnamedFileSurvivesFailedCopies) {
+  auto bytes = File::read_file(STAR_TEST_STEREO_OGG);
+  ASSERT_TRUE(bytes);
+  auto random = RandomService::create();
+  ASSERT_TRUE(random);
+  auto file = File::ephemeral_file(**random);
+  ASSERT_TRUE(file);
+  ASSERT_TRUE((*file)->write_full(bytes->span()));
+  auto audio = Audio::create(std::move(*file), "unnamed.ogg", AudioReadMode::Stream);
+  ASSERT_TRUE(audio);
+  auto frames = audio->total_samples();
+  ASSERT_TRUE(frames);
+  auto frame = *frames / 3;
+  ASSERT_TRUE(audio->seek_sample(frame));
+  std::array<std::int16_t, 64> reference{};
+  ASSERT_EQ(audio->read(reference), reference.size());
+  ASSERT_TRUE(audio->seek_sample(frame));
+  auto clone = audio->clone();
+  ASSERT_FALSE(clone);
+  EXPECT_TRUE(clone.error().is<IOException>());
+  auto pcm = audio->uncompressed_copy();
+  ASSERT_FALSE(pcm);
+  EXPECT_TRUE(pcm.error().is<IOException>());
+  EXPECT_TRUE(audio->compressed());
+  EXPECT_EQ(audio->current_sample(), frame);
+  std::array<std::int16_t, 64> actual{};
+  ASSERT_EQ(audio->read(actual), actual.size());
+  EXPECT_EQ(actual, reference);
+}
+
 TEST(AudioTest, DecompressedVorbisCloneOwnsPcmAndRetainsPartialFrame) {
   for (auto mode : {AudioReadMode::Buffered, AudioReadMode::Stream}) {
     SCOPED_TRACE(static_cast<int>(mode));
@@ -111,16 +141,21 @@ TEST(AudioTest, DecompressedVorbisCloneOwnsPcmAndRetainsPartialFrame) {
       ASSERT_TRUE(audio->seek_sample(frame));
       ASSERT_EQ(audio->read(reference), reference.size());
       ASSERT_TRUE(audio->seek_sample(frame));
-      ASSERT_TRUE(audio->uncompress());
-      EXPECT_FALSE(audio->compressed());
+      auto pcm = audio->uncompressed_copy();
+      ASSERT_TRUE(pcm);
+      EXPECT_TRUE(audio->compressed());
       EXPECT_EQ(audio->current_sample(), frame);
+      EXPECT_FALSE(pcm->compressed());
+      EXPECT_EQ(pcm->name(), audio->name());
+      EXPECT_EQ(pcm->current_sample(), frame);
       std::array<std::int16_t, 1> first{};
-      ASSERT_EQ(audio->read(first), 1u);
+      ASSERT_EQ(pcm->read(first), 1u);
       EXPECT_EQ(first.front(), reference.front());
-      auto cloned = audio->clone();
+      auto cloned = pcm->uncompressed_copy();
       ASSERT_TRUE(cloned);
       survivor.emplace(std::move(*cloned));
-      ASSERT_TRUE(audio->seek_sample(0));
+      ASSERT_TRUE(pcm->seek_sample(0));
+      EXPECT_EQ(audio->current_sample(), frame);
       EXPECT_EQ(survivor->current_sample(), frame);
     }
     std::array<std::int16_t, 63> tail{};

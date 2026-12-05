@@ -73,7 +73,7 @@ const GameTestRegistration sub_world_handles("ContextSession", "NullAndClearEras
 
   auto storage = File::ephemeral_file(fixture.root().random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto thread = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
   ASSERT_TRUE(thread) << thread.error().what();

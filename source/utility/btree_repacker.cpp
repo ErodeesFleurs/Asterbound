@@ -72,12 +72,12 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
   });
 
   BTreeDatabase destination(logger, db.content_identifier(), db.key_size());
+  if (auto attached = destination.set_io_device(std::move(*stage)); !attached)
+    return std::unexpected(std::move(attached.error()));
   if (auto configured = destination.set_block_size(db.block_size()); !configured)
     return std::unexpected(std::move(configured.error()));
   if (auto configured = destination.set_auto_commit(false); !configured)
     return std::unexpected(std::move(configured.error()));
-  if (auto attached = destination.set_io_device(std::move(*stage)); !attached)
-    return std::unexpected(std::move(attached.error()));
   if (auto opened = destination.open(); !opened)
     return std::unexpected(std::move(opened.error()));
   if (auto written = Star::print("Repacking {}...\n", b_tree_path); !written)

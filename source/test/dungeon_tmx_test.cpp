@@ -157,7 +157,7 @@ const GameTestRegistration surface_layers("DungeonTmxTest", "PaintAndResolveSurf
   ASSERT_TRUE(dirt && sand && grass);
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
+  auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   ASSERT_TRUE((*world)->generateRegion(RectI::with_size({120, 12}, {10, 6})));
@@ -346,7 +346,7 @@ const GameTestRegistration micro_dungeon_anchor("DungeonTmxTest", "MicroDungeonA
   if (!checked(root, "load root with microdungeon fixture")) return;
   auto storage = File::ephemeral_file((*root)->random());
   if (!checked(storage, "create temporary world storage")) return;
-  auto world = WorldServer::create(**root, Vec2U{128, 128}, *storage);
+  auto world = WorldServer::create(**root, Vec2U{128, 128}, std::move(*storage));
   if (!checked(world, "create empty test world")) return;
   auto close_world = make_scope_exit([&] { checked((*world)->close(), "close microdungeon test world"); });
   if (!checked((*world)->generateRegion(RectI::with_size({126, 16}, {6, 12})), "generate tiles across the seam"))

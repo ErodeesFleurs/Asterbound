@@ -79,7 +79,7 @@ private:
 std::expected<std::shared_ptr<WorldServer>, StarException> damage_world(Root& root) {
   auto file = File::ephemeral_file(root.random());
   if (!file) return std::unexpected(std::move(file.error()));
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *file);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
   if (world) (*world)->setSpawningEnabled(false);
   return world;
 }

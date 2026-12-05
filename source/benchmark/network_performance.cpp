@@ -311,7 +311,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
   auto deterministicTemplate = WorldTemplate::create(root, *seededTemplate);
   if (!deterministicTemplate)
     return std::unexpected(std::move(deterministicTemplate.error()));
-  auto world = WorldServer::create(root, *deterministicTemplate, *storage);
+  auto world = WorldServer::create(root, *deterministicTemplate, std::move(*storage));
   if (!world)
     return std::unexpected(std::move(world.error()));
   fixture.world = std::move(*world);

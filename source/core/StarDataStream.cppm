@@ -49,13 +49,33 @@ concept stream_callback = requires(Function& function, DataStream& stream, Args.
   { function(stream, args...) } -> stream_result;
 };
 template <typename Pointer>
-concept stream_pointer = requires(Pointer& pointer, typename Pointer::element_type& element) {
-  typename Pointer::element_type;
-  { static_cast<bool>(pointer) } -> std::same_as<bool>;
-  *pointer;
-  pointer.reset();
-  pointer.reset(std::addressof(element));
+concept stream_pointer_source = requires(Pointer const& pointer) {
+  static_cast<bool>(pointer);
+  { std::as_const(*pointer) } -> std::same_as<typename Pointer::element_type const&>;
 };
+template <typename Pointer>
+concept stream_pointer_target = stream_pointer_source<Pointer> && !std::is_array_v<typename Pointer::element_type>
+  && (std::same_as<Pointer, std::unique_ptr<typename Pointer::element_type>>
+      || std::same_as<Pointer, std::shared_ptr<typename Pointer::element_type>>);
+
+namespace detail {
+template <typename Pointer>
+using StreamElement = std::remove_cv_t<typename Pointer::element_type>;
+
+template <typename Element>
+concept stream_decodable_pointee = stream_readable<Element>
+  && (std::is_default_constructible_v<Element>
+      || (stream_read_factory<Element> && std::is_constructible_v<Element, Element&&>));
+
+template <stream_pointer_target Pointer, typename... Args>
+auto make_stream_owner(Args&&... args) {
+  using Element = StreamElement<Pointer>;
+  if constexpr (std::same_as<Pointer, std::shared_ptr<typename Pointer::element_type>>)
+    return std::make_shared<Element>(std::forward<Args>(args)...);
+  else
+    return std::make_unique<Element>(std::forward<Args>(args)...);
+}
+} // namespace detail
 template <typename Container>
 concept stream_range = std::ranges::input_range<Container const> && requires(Container const& container) {
   { container.size() } -> std::convertible_to<std::uint64_t>;
@@ -178,19 +198,18 @@ public:
   [[nodiscard]] std::expected<void, StarException> vfread(FloatType& data, FloatType base);
   template <std::floating_point FloatType>
   [[nodiscard]] std::expected<void, StarException> vfwrite(FloatType const& data, FloatType base);
-  template <typename PointerType, typename ReadFunction>
-    requires(stream_pointer<PointerType>
-             && std::default_initializable<std::remove_cv_t<typename PointerType::element_type>>
-             && stream_callback<ReadFunction, std::remove_cv_t<typename PointerType::element_type>&>)
-  [[nodiscard]] std::expected<void, StarException> pread(PointerType& pointer, ReadFunction function);
-  template <typename PointerType, typename WriteFunction>
-    requires(stream_pointer<PointerType> && stream_callback<WriteFunction, typename PointerType::element_type&>)
-  [[nodiscard]] std::expected<void, StarException> pwrite(PointerType const& pointer, WriteFunction function);
-  template <typename PointerType>
-    requires(stream_pointer<PointerType> && stream_readable<std::remove_cv_t<typename PointerType::element_type>>)
+  template <stream_pointer_target PointerType, typename ReadFunction>
+    requires(std::is_default_constructible_v<detail::StreamElement<PointerType>>
+             && stream_callback<ReadFunction, detail::StreamElement<PointerType>&>)
+  [[nodiscard]] std::expected<void, StarException> pread(PointerType& pointer, ReadFunction&& function);
+  template <stream_pointer_source PointerType, typename WriteFunction>
+    requires stream_callback<WriteFunction, typename PointerType::element_type const&>
+  [[nodiscard]] std::expected<void, StarException> pwrite(PointerType const& pointer, WriteFunction&& function);
+  template <stream_pointer_target PointerType>
+    requires detail::stream_decodable_pointee<detail::StreamElement<PointerType>>
   [[nodiscard]] std::expected<void, StarException> pread(PointerType& pointer);
-  template <typename PointerType>
-    requires(stream_pointer<PointerType> && stream_writable<std::remove_cv_t<typename PointerType::element_type>>)
+  template <stream_pointer_source PointerType>
+    requires stream_writable<typename PointerType::element_type>
   [[nodiscard]] std::expected<void, StarException> pwrite(PointerType const& pointer);
 
   // Callbacks return expected results with StarException errors. Decoding commits only fully
@@ -383,45 +402,47 @@ template <std::floating_point FloatType>
     return std::unexpected(DataStreamException("Fixed-point stream value is outside signed 64-bit range"));
   return viwrite(static_cast<std::int64_t>(rounded));
 }
-template <typename PointerType, typename ReadFunction>
-  requires(stream_pointer<PointerType>
-           && std::default_initializable<std::remove_cv_t<typename PointerType::element_type>>
-           && stream_callback<ReadFunction, std::remove_cv_t<typename PointerType::element_type>&>)
-[[nodiscard]] std::expected<void, StarException> DataStream::pread(PointerType& pointer, ReadFunction function) {
+template <stream_pointer_target PointerType, typename ReadFunction>
+  requires(std::is_default_constructible_v<detail::StreamElement<PointerType>>
+           && stream_callback<ReadFunction, detail::StreamElement<PointerType>&>)
+[[nodiscard]] std::expected<void, StarException> DataStream::pread(PointerType& pointer, ReadFunction&& function) {
   auto initialized = read<bool>();
   if (!initialized) return std::unexpected(std::move(initialized.error()));
   if (*initialized) {
-    if constexpr (requires { static_cast<bool>(function); }) {
-      if (!function) return std::unexpected(DataStreamException("No pointer read callback supplied"));
+    if constexpr (!std::is_function_v<std::remove_reference_t<ReadFunction>>
+                  && requires { { function == nullptr } -> std::convertible_to<bool>; }) {
+      if (function == nullptr) return std::unexpected(DataStreamException("No pointer read callback supplied"));
     }
-    auto element = std::make_unique<std::remove_cv_t<typename PointerType::element_type>>();
+    auto element = detail::make_stream_owner<PointerType>();
     auto result = function(*this, *element);
     if (!result) return std::unexpected(std::move(result.error()));
-    pointer.reset(element.release());
+    pointer = std::move(element);
   } else {
     pointer.reset();
   }
   return {};
 }
-template <typename PointerType, typename WriteFunction>
-  requires(stream_pointer<PointerType> && stream_callback<WriteFunction, typename PointerType::element_type&>)
+template <stream_pointer_source PointerType, typename WriteFunction>
+  requires stream_callback<WriteFunction, typename PointerType::element_type const&>
 [[nodiscard]] std::expected<void, StarException> DataStream::pwrite(PointerType const& pointer,
-                                                                    WriteFunction function) {
-  auto result = write((bool)pointer);
+                                                                    WriteFunction&& function) {
+  bool const present = static_cast<bool>(pointer);
+  auto result = write(present);
   if (!result) return std::unexpected(std::move(result.error()));
-  if (pointer) {
-    if constexpr (requires { static_cast<bool>(function); }) {
-      if (!function) return std::unexpected(DataStreamException("No pointer write callback supplied"));
+  if (present) {
+    if constexpr (!std::is_function_v<std::remove_reference_t<WriteFunction>>
+                  && requires { { function == nullptr } -> std::convertible_to<bool>; }) {
+      if (function == nullptr) return std::unexpected(DataStreamException("No pointer write callback supplied"));
     }
-    auto payload = function(*this, *pointer);
+    auto payload = function(*this, std::as_const(*pointer));
     if (!payload) return std::unexpected(std::move(payload.error()));
   }
   return {};
 }
-template <typename PointerType>
-  requires(stream_pointer<PointerType> && stream_readable<std::remove_cv_t<typename PointerType::element_type>>)
+template <stream_pointer_target PointerType>
+  requires detail::stream_decodable_pointee<detail::StreamElement<PointerType>>
 [[nodiscard]] std::expected<void, StarException> DataStream::pread(PointerType& pointer) {
-  using Element = std::remove_cv_t<typename PointerType::element_type>;
+  using Element = detail::StreamElement<PointerType>;
   if constexpr (std::is_default_constructible_v<Element>) {
     return pread(pointer, [](DataStream& ds, Element& value) { return ds.read(value); });
   } else {
@@ -430,18 +451,17 @@ template <typename PointerType>
     if (*initialized) {
       auto value = read<Element>();
       if (!value) return std::unexpected(std::move(value.error()));
-      auto element = std::make_unique<Element>(std::move(*value));
-      pointer.reset(element.release());
+      pointer = detail::make_stream_owner<PointerType>(std::move(*value));
     } else {
       pointer.reset();
     }
     return {};
   }
 }
-template <typename PointerType>
-  requires(stream_pointer<PointerType> && stream_writable<std::remove_cv_t<typename PointerType::element_type>>)
+template <stream_pointer_source PointerType>
+  requires stream_writable<typename PointerType::element_type>
 [[nodiscard]] std::expected<void, StarException> DataStream::pwrite(PointerType const& pointer) {
-  return pwrite(pointer, [](DataStream& ds, std::remove_cv_t<typename PointerType::element_type> const& value) { return ds.write(value); });
+  return pwrite(pointer, [](DataStream& ds, auto const& value) { return ds.write(value); });
 }
 template <typename Container, typename WriteFunction>
   requires(stream_range<Container> && stream_callback<WriteFunction, typename Container::value_type const&>)
@@ -568,7 +588,8 @@ using ::Star::stream_callback;
 using ::Star::stream_enum;
 using ::Star::stream_integer;
 using ::Star::stream_map;
-using ::Star::stream_pointer;
+using ::Star::stream_pointer_source;
+using ::Star::stream_pointer_target;
 using ::Star::stream_range;
 using ::Star::stream_readable;
 using ::Star::stream_read_factory;

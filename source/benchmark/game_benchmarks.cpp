@@ -283,7 +283,7 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
     session.fail(state, storage.error());
     return;
   }
-  auto world = WorldServer::create(session.root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(session.root, Vec2U(2048, 2048), std::move(*storage));
   if (!world) {
     session.fail(state, world.error());
     return;

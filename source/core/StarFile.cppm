@@ -59,10 +59,10 @@ public:
 
   // Creates and opens a new ReadWrite temporary file with a real path that can
   // be closed and re-opened.  Will not be removed automatically.
-  [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> temporary_file(RandomService& random);
+  [[nodiscard]] static std::expected<std::unique_ptr<File>, StarException> temporary_file(RandomService& random);
 
   // Creates an unnamed ReadWrite file that is removed on close.
-  [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> ephemeral_file(RandomService& random);
+  [[nodiscard]] static std::expected<std::unique_ptr<File>, StarException> ephemeral_file(RandomService& random);
 
   // Creates a new temporary directory and returns the path. Will not be
   // removed automatically.
@@ -128,10 +128,10 @@ public:
   [[nodiscard]] static std::expected<void, StarException>
   backup_file_in_sequence(String const& target_file, unsigned maximum_backups, String const& backup_extension_prefix = ".");
 
-  [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> open(String const& filename, IOMode mode);
+  [[nodiscard]] static std::expected<std::unique_ptr<File>, StarException> open(String const& filename, IOMode mode);
 
   // Creates a new, named read/write file. Never opens or truncates an existing path.
-  [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> create_new_read_write(String filename);
+  [[nodiscard]] static std::expected<std::unique_ptr<File>, StarException> create_new_read_write(String filename);
 
   File();
   File(String filename);

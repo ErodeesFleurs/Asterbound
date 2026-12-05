@@ -4261,7 +4261,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       auto storage = File::ephemeral_file(m_root.random());
       if (!storage)
         return std::unexpected(std::move(storage.error()));
-      auto created = WorldServer::create(m_root, size, *storage);
+      auto created = WorldServer::create(m_root, size, std::move(*storage));
       if (!created)
         return std::unexpected(std::move(created.error()));
       ship = std::move(*created);
@@ -4353,7 +4353,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         auto file = File::open(path, IOMode::ReadWrite);
         if (!file)
           return std::unexpected(std::move(file.error()));
-        return WorldServer::create(m_root, *file);
+        return WorldServer::create(m_root, std::move(*file));
       }();
       if (loaded)
         world = std::move(*loaded);
@@ -4376,7 +4376,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
       if (!file)
         return std::unexpected(std::move(file.error()));
-      auto created = WorldServer::create(m_root, *worldTemplate, *file);
+      auto created = WorldServer::create(m_root, *worldTemplate, std::move(*file));
       if (!created)
         return std::unexpected(std::move(created.error()));
       world = std::move(*created);
@@ -4521,7 +4521,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
           auto file = File::open(path, IOMode::ReadWrite);
           if (!file)
             return std::unexpected(std::move(file.error()));
-          return WorldServer::create(m_root, *file);
+          return WorldServer::create(m_root, std::move(*file));
         }();
         if (loaded) {
           world = std::move(*loaded);
@@ -4543,7 +4543,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
         if (!file)
           return std::unexpected(std::move(file.error()));
-        auto created = WorldServer::create(m_root, *worldTemplate, *file);
+        auto created = WorldServer::create(m_root, *worldTemplate, std::move(*file));
         if (!created)
           return std::unexpected(std::move(created.error()));
         world = std::move(*created);
@@ -4571,7 +4571,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
           if (*size > 0) {
             if (auto logged = m_root.logger().info("UniverseServer: Loading temporary instance world {} from storage", *worldName); !logged)
               return std::unexpected(std::move(logged.error()));
-            auto loaded = WorldServer::create(m_root, *file);
+            auto loaded = WorldServer::create(m_root, std::move(*file));
             if (loaded) {
               world = std::move(*loaded);
               existed = true;
@@ -4593,7 +4593,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         auto file = File::open(path, IOMode::ReadWrite);
         if (!file)
           return std::unexpected(std::move(file.error()));
-        auto created = WorldServer::create(m_root, *worldTemplate, *file);
+        auto created = WorldServer::create(m_root, *worldTemplate, std::move(*file));
         if (!created)
           return std::unexpected(std::move(created.error()));
         world = std::move(*created);
@@ -4654,7 +4654,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       auto file = File::open(path, IOMode::ReadWrite);
       if (!file)
         return std::unexpected(std::move(file.error()));
-      auto loaded = WorldServer::create(m_root, *file);
+      auto loaded = WorldServer::create(m_root, std::move(*file));
       if (!loaded)
         return std::unexpected(std::move(loaded.error()));
       world = std::move(*loaded);
@@ -4664,7 +4664,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
       if (!file)
         return std::unexpected(std::move(file.error()));
-      auto created = WorldServer::create(m_root, *worldTemplate, *file);
+      auto created = WorldServer::create(m_root, *worldTemplate, std::move(*file));
       if (!created)
         return std::unexpected(std::move(created.error()));
       world = std::move(*created);
@@ -4723,7 +4723,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         auto file = File::ephemeral_file(m_root.random());
         if (!file)
           return std::unexpected(std::move(file.error()));
-        auto created = WorldServer::create(m_root, *worldTemplate, *file);
+        auto created = WorldServer::create(m_root, *worldTemplate, std::move(*file));
         if (!created)
           return std::unexpected(std::move(created.error()));
         world = std::move(*created);

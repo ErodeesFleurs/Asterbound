@@ -101,14 +101,11 @@ std::optional<String> DirectoryAssetSource::missing_file_path(String const& path
   return {};
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> DirectoryAssetSource::open(String const& path) {
+std::expected<std::unique_ptr<IODevice>, StarException> DirectoryAssetSource::open(String const& path) {
   auto filesystem = to_filesystem(path);
   if (!filesystem)
     return std::unexpected(std::move(filesystem.error()));
-  auto file = File::open(*filesystem, IOMode::Read);
-  if (!file)
-    return std::unexpected(std::move(file.error()));
-  return std::shared_ptr<IODevice>(std::move(*file));
+  return File::open(*filesystem, IOMode::Read);
 }
 
 std::expected<ByteArray, StarException> DirectoryAssetSource::read(String const& path) {

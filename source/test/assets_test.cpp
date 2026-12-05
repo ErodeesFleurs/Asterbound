@@ -954,7 +954,7 @@ const GameTestRegistration objectCursorPreviewRandomIsolation(
 
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage) << storage.error().what();
-    auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(world) << world.error().what();
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     (*world)->setSpawningEnabled(false);
@@ -1011,7 +1011,7 @@ const GameTestRegistration object_effective_orientation("ObjectDatabase", "Custo
   ASSERT_TRUE(database) << database.error().what();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
+  auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   Vec2I position(64, 64);
@@ -1137,7 +1137,7 @@ const GameTestRegistration object_signed_emission_cooldown("ObjectRenderTest", "
   ASSERT_EQ(variance, 0.5f);
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, {128, 128}, *storage);
+  auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
 
@@ -2804,7 +2804,7 @@ const GameTestRegistration object_event_retry("ObjectRenderTest", "RetriesReject
   ASSERT_TRUE(universe) << universe.error().what();
   auto storage = File::ephemeral_file(game.random());
   ASSERT_TRUE(storage);
-  auto server = WorldServer::create(game, {128, 128}, *storage);
+  auto server = WorldServer::create(game, {128, 128}, std::move(*storage));
   ASSERT_TRUE(server) << server.error().what();
   auto close_server = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
   auto client = WorldClient::create(game, main_client_world_id, **universe);
@@ -2962,8 +2962,8 @@ const GameTestRegistration effect_audio_repair("EffectSourceTest", "AudioRepairR
 
 const GameTestRegistration assetsWavSignaturesAndPcmSamples("AssetsTest", "WavSignaturesAndPcmSamples", [](GameTest&) {
   auto bytes = pcm_test_wave;
-  auto device = [&]() -> std::expected<std::shared_ptr<Buffer>, StarException> {
-    auto buffer = std::make_shared<Buffer>();
+  auto device = [&]() -> std::expected<std::unique_ptr<Buffer>, StarException> {
+    auto buffer = std::make_unique<Buffer>();
     auto written = buffer->write_full({reinterpret_cast<char const*>(bytes.data()), bytes.size()});
     if (!written)
       return std::unexpected(std::move(written.error()));
@@ -2974,7 +2974,7 @@ const GameTestRegistration assetsWavSignaturesAndPcmSamples("AssetsTest", "WavSi
   };
   auto input = device();
   ASSERT_TRUE(input);
-  auto audio = Audio::create(*input, "signature-regression.wav");
+  auto audio = Audio::create(std::move(*input), "signature-regression.wav");
   ASSERT_TRUE(audio);
   EXPECT_FALSE(audio->compressed());
   EXPECT_EQ(audio->channels(), 1u);
@@ -3008,14 +3008,14 @@ const GameTestRegistration assetsWavSignaturesAndPcmSamples("AssetsTest", "WavSi
   bytes[12] = 0xff;
   auto invalidFmtInput = device();
   ASSERT_TRUE(invalidFmtInput);
-  auto invalidFmt = Audio::create(*invalidFmtInput, "invalid-fmt.wav");
+  auto invalidFmt = Audio::create(std::move(*invalidFmtInput), "invalid-fmt.wav");
   ASSERT_FALSE(invalidFmt);
   EXPECT_TRUE(invalidFmt.error().is<AudioException>());
   bytes[12] = 'f';
   bytes[36] = 0x80;
   auto invalidDataInput = device();
   ASSERT_TRUE(invalidDataInput);
-  auto invalidData = Audio::create(*invalidDataInput, "invalid-data.wav");
+  auto invalidData = Audio::create(std::move(*invalidDataInput), "invalid-data.wav");
   ASSERT_FALSE(invalidData);
   EXPECT_TRUE(invalidData.error().is<AudioException>());
 });
@@ -3025,7 +3025,7 @@ const GameTestRegistration audioMixerGroupBindings("AssetsTest", "AudioMixerGrou
   ASSERT_TRUE(assets);
   auto input = (*assets)->open_file("/sfx/interface/voice_on.ogg");
   ASSERT_TRUE(input);
-  auto audio = Audio::create(*input, "mixer-group.ogg");
+  auto audio = Audio::create(std::move(*input), "mixer-group.ogg");
   ASSERT_TRUE(audio);
   auto instance = AudioInstance::create(*audio);
   ASSERT_TRUE(instance);
@@ -3930,9 +3930,9 @@ const GameTestRegistration memory_reader_lifetime(
     auto const original = ByteArray::from_string(std::string_view("A\0\x80\xff" "xy", 6));
     for (bool use_image : {false, true}) {
       SCOPED_TRACE(use_image ? "image" : "bytes");
-      std::shared_ptr<IODevice> reader;
+      std::unique_ptr<IODevice> reader;
       std::unique_ptr<IODevice> clone;
-      std::shared_ptr<IODevice> latest;
+      std::unique_ptr<IODevice> latest;
       auto const replacement = use_image ? ByteArray::from_string("new") : ByteArray(3, 0);
       {
         MemoryAssetSource source("pinned");

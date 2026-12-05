@@ -227,7 +227,7 @@ const GameTestRegistration persistentStorage("LuaComponentLifecycle", "Persisten
                                                auto storage = File::ephemeral_file(fixture.root().random());
                                                ASSERT_TRUE(storage) << storage.error().what();
                                                auto created =
-                                                 WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+                                                 WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
                                                ASSERT_TRUE(created) << created.error().what();
                                                auto world = *created;
                                                auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
@@ -615,7 +615,7 @@ std::expected<NpcRecoveryWorld, StarException> npcRecoveryWorld(Root& root, std:
   auto storage = File::ephemeral_file(root.random());
   if (!storage)
     return std::unexpected(std::move(storage.error()));
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!world)
     return std::unexpected(std::move(world.error()));
   auto database = root.npc_database();
@@ -1034,7 +1034,7 @@ void expect_entity_message_origins(GameTest& fixture) {
   auto storage = File::ephemeral_file(root.random());
   if (!fixture.check(bool(storage), "create isolated world storage"))
     return;
-  auto server = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto server = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!fixture.check(bool(server), "create isolated world server"))
     return;
   auto close_server = make_scope_exit([&] { close_origin_server(fixture, **server); });
@@ -1154,7 +1154,7 @@ const GameTestRegistration
                         [](GameTest& fixture) {
                           auto storage = File::ephemeral_file(fixture.root().random());
                           ASSERT_TRUE(storage);
-                          auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+                          auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
                           ASSERT_TRUE(world);
                           auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
                           LuaStoredEntityScript component(fixture.root());
@@ -1341,7 +1341,7 @@ const GameTestRegistration
                         ASSERT_TRUE(controller) << controller.error().what();
                         auto storage = File::ephemeral_file(fixture.root().random());
                         ASSERT_TRUE(storage);
-                        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+                        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
                         ASSERT_TRUE(world);
                         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
                         (*controller)->init(**world);
@@ -1695,7 +1695,7 @@ const GameTestRegistration luaEntityIdentifiers(
   "LuaEntityBindings", "EmbeddedNullIdentifiersSurviveFreshAndRestartedEngines", [](GameTest& fixture) {
     auto storage = File::ephemeral_file(fixture.root().random());
     ASSERT_TRUE(storage);
-    auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+    auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(world);
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     auto database = fixture.root().npc_database();
@@ -2164,7 +2164,7 @@ const GameTestRegistration scopedPathFinder("LuaComponentBindings",
                                               auto storage = File::ephemeral_file(fixture.root().random());
                                               ASSERT_TRUE(storage);
                                               auto world =
-                                                WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
+                                                WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
                                               ASSERT_TRUE(world);
                                               auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
                                               LuaStoredEntityScript component(fixture.root());

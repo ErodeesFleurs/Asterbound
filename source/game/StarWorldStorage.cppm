@@ -167,9 +167,9 @@ public:
   [[nodiscard]] static std::expected<WorldChunks, StarException> getWorldChunksFromFile(Logger& logger, String const& file);
 
   // Create a new world of the given size.
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException> create(Root& root, Vec2U const& worldSize, std::shared_ptr<IODevice> const& device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
+  [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException> create(Root& root, Vec2U const& worldSize, std::unique_ptr<IODevice> device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
   // Read an existing world.
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException> create(Root& root, std::shared_ptr<IODevice> const& device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
+  [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException> create(Root& root, std::unique_ptr<IODevice> device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
   // Read an in-memory world.
   [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException> create(Root& root, WorldChunks const& chunks, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
   ~WorldStorage();
@@ -315,7 +315,7 @@ private:
   [[nodiscard]] static std::expected<SectorUniqueStore, StarException> readSectorUniqueStore(ByteArray const& data);
   [[nodiscard]] static std::expected<ByteArray, StarException> writeSectorUniqueStore(SectorUniqueStore const& store);
 
-  [[nodiscard]] static std::expected<void, StarException> open_database(BTreeDatabase& db, std::shared_ptr<IODevice> device);
+  [[nodiscard]] static std::expected<void, StarException> open_database(BTreeDatabase& db, std::unique_ptr<IODevice> device);
 
   WorldStorage(Root& root);
   [[nodiscard]] std::expected<void, StarException> initialize();

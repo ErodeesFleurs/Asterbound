@@ -104,8 +104,8 @@ public:
     return sizes;
   }
 
-  // Open the given path in this source and return an IODevicePtr to it.
-  [[nodiscard]] virtual std::expected<std::shared_ptr<IODevice>, StarException> open(String const& path) = 0;
+  // Each open returns an independent, exclusively owned read cursor.
+  [[nodiscard]] virtual std::expected<std::unique_ptr<IODevice>, StarException> open(String const& path) = 0;
 
   // Read the entirety of the given path into a buffer.
   [[nodiscard]] virtual std::expected<ByteArray, StarException> read(String const& path) = 0;

@@ -39,7 +39,7 @@ public:
   [[nodiscard]] std::expected<StreamOffset, StarException> file_size(String const& path) override;
   [[nodiscard]] std::vector<std::expected<StreamOffset, StarException>>
   file_sizes(std::span<std::reference_wrapper<String const> const> paths) override;
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> open(String const& path) override;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> open(String const& path) override;
   [[nodiscard]] std::expected<ByteArray, StarException> read(String const& path) override;
 
 private:
@@ -158,10 +158,10 @@ std::expected<void, StarException> PackedAssetSource::build(DirectoryAssetSource
 }
 
 std::expected<std::shared_ptr<PackedAssetSource>, StarException> PackedAssetSource::create(String const& filename) {
-  auto opened = File::open(filename, IOMode::Read);
-  if (!opened)
+  auto file = std::make_shared<File>(filename);
+  if (auto opened = file->open(IOMode::Read); !opened)
     return std::unexpected(std::move(opened.error()));
-  auto source = std::make_shared<PackedAssetSource>(ConstructionKey{}, std::move(*opened));
+  auto source = std::make_shared<PackedAssetSource>(ConstructionKey{}, std::move(file));
   DataStreamIODevice stream(*source->m_packed_file);
   std::array<char, packed_magic.size()> magic;
   if (auto result = stream.read_data(magic); !result)
@@ -237,7 +237,7 @@ PackedAssetSource::file_sizes(std::span<std::reference_wrapper<String const> con
   return sizes;
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> PackedAssetSource::open(String const& path) {
+std::expected<std::unique_ptr<IODevice>, StarException> PackedAssetSource::open(String const& path) {
   struct AssetReader : public IODevice {
     AssetReader(std::shared_ptr<File> file, String path, StreamOffset offset, BoundedReadCursor cursor)
       : file(std::move(file)), path(std::move(path)), offset(offset), cursor(cursor) {
@@ -277,7 +277,7 @@ std::expected<std::shared_ptr<IODevice>, StarException> PackedAssetSource::open(
   auto extent = checked_extent(path);
   if (!extent)
     return std::unexpected(std::move(extent.error()));
-  return std::make_shared<AssetReader>(m_packed_file, path, extent->offset, BoundedReadCursor(extent->size));
+  return std::make_unique<AssetReader>(m_packed_file, path, extent->offset, BoundedReadCursor(extent->size));
 }
 
 std::expected<ByteArray, StarException> PackedAssetSource::read(String const& path) {

@@ -332,7 +332,7 @@ const GameTestRegistration scripted_container_recipes("ItemTest", "ScriptedConta
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   if (!succeeded(storage, "create private world storage")) return;
-  auto world = WorldServer::create(root, {128, 128}, *storage);
+  auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
   if (!succeeded(world, "create world")) return;
   auto close = make_scope_exit([&] { succeeded((*world)->close(), "close world"); });
   auto objects = root.object_database();
@@ -805,7 +805,7 @@ const GameTestRegistration item_drop_merge("ItemTest", "MergeTransfersOneWholeSt
   auto database = (*root)->itemDatabase();
   auto storage = File::ephemeral_file((*root)->random());
   if (!fixture.check(database && storage, "open drop catalog and world storage")) return;
-  auto created = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
   if (!fixture.check(bool(created), "create drop test world")) return;
   auto world = std::move(*created);
   auto close = make_scope_exit([&] { fixture.check(bool(world->close()), "close drop test world"); });
@@ -1458,7 +1458,7 @@ const GameTestRegistration object_placement_transaction("ItemTest", "ObjectPlace
   ASSERT_TRUE(root) << root.error().what();
   auto storage = File::ephemeral_file((*root)->random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(**root, {2048, 2048}, *storage);
+  auto world = WorldServer::create(**root, {2048, 2048}, std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   (*world)->setTileProtectionEnabled(false);
@@ -1608,7 +1608,7 @@ const GameTestRegistration liquid_collection_overflow("ItemTest", "LiquidCollect
   auto storage = File::ephemeral_file((*root)->random());
   if (!fixture.check(bool(storage), "create ephemeral world storage")) return;
   constexpr Vec2U world_size(2048, 2048);
-  auto created = WorldServer::create(**root, world_size, *storage);
+  auto created = WorldServer::create(**root, world_size, std::move(*storage));
   if (!fixture.check(bool(created), created ? "create world" : created.error().what())) return;
   auto world = *created;
   auto close = make_scope_exit([&] { fixture.check(bool(world->close()), "close ephemeral world"); });
@@ -1690,7 +1690,7 @@ const GameTestRegistration crafting_batch_accounting("ItemTest", "CraftingBatchA
   ASSERT_TRUE(player.finalize_creation());
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world);
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto uuid = player.uuid();
@@ -2192,7 +2192,7 @@ const GameTestRegistration inventory_delta_visibility(
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world);
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto factory = root.playerFactory();
@@ -2609,7 +2609,7 @@ const GameTestRegistration
     auto& root = **createdRoot;
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage);
-    auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(world) << world.error().what();
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     (*world)->setSpawningEnabled(false);
@@ -2806,7 +2806,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script, std::invo
   auto& root = **created_root;
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage);
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   (*world)->setSpawningEnabled(false);
@@ -3110,7 +3110,7 @@ const GameTestRegistration codex_item_messages(
     auto& root = **created_root;
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage);
-    auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(world);
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     auto factory = root.playerFactory();
@@ -3865,7 +3865,7 @@ const GameTestRegistration item_drop_aging_replacement("ItemTest", "DropAgingKee
   auto config = root.configuration();
   auto storage = File::ephemeral_file(root.random());
   if (!fixture.check(database && config && storage, "open item database, configuration and world storage")) return;
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!fixture.check(bool(world), "create an isolated world")) return;
   auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close isolated world"); });
 
@@ -3930,7 +3930,7 @@ const GameTestRegistration item_drop_replica_replacement("ItemTest", "DropReplic
   auto database = root.itemDatabase();
   auto storage = File::ephemeral_file(root.random());
   if (!fixture.check(database && storage, "open native item database and ephemeral world storage")) return;
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!fixture.check(bool(world), "create replica test world")) return;
   auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close replica test world"); });
   auto material = inventory_test_item(**database, "dirtmaterial", 4);

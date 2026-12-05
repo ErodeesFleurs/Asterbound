@@ -184,7 +184,7 @@ const GameTestRegistration splash_world_cases("EntitySplashTest", "WorldSensorsP
   auto& root = fixture.root();
   auto file = File::ephemeral_file(root.random());
   ASSERT_TRUE(file);
-  auto created = WorldServer::create(root, Vec2U(2048, 2048), *file);
+  auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
   ASSERT_TRUE(created) << created.error().what();
   auto& world = **created;
   auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });

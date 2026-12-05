@@ -119,17 +119,26 @@ namespace Star {
     return {};
   }
 
-  std::shared_ptr<IODevice> BTreeDatabase::io_device() const {
-    std::shared_lock read_lock(m_lock);
-    return m_device;
-  }
-
-  [[nodiscard]] std::expected<void, StarException> BTreeDatabase::set_io_device(std::shared_ptr<IODevice> device) {
+  [[nodiscard]] std::expected<void, StarException> BTreeDatabase::set_io_device(std::unique_ptr<IODevice> device) {
     std::unique_lock write_lock(m_lock);
     if (auto state_checked = check_if_open("set_io_device", false); !state_checked)
       return std::unexpected(std::move(state_checked.error()));
 
-    m_device = std::move(device);
+    ownedDevice_ = std::move(device);
+    if (ownedDevice_)
+      deviceRef_.emplace(*ownedDevice_);
+    else
+      deviceRef_.reset();
+    return {};
+  }
+
+  [[nodiscard]] std::expected<void, StarException> BTreeDatabase::borrow_io_device(IODevice& device) {
+    std::unique_lock write_lock(m_lock);
+    if (auto state_checked = check_if_open("borrow_io_device", false); !state_checked)
+      return std::unexpected(std::move(state_checked.error()));
+
+    ownedDevice_.reset();
+    deviceRef_.emplace(device);
     return {};
   }
 
@@ -143,28 +152,27 @@ namespace Star {
     if (m_open) {
       return false;
     }
+    if (!deviceRef_)
+      return std::unexpected(DBException("BlockStorage::open called with no IODevice set"));
+    auto& device = device_();
     auto old_block_size = m_block_size;
     auto old_key_size = m_key_size;
     auto old_identifier = m_content_identifier;
-    bool opened_device = m_device && !m_device->is_open();
+    bool opened_device = !device.is_open();
     std::optional<StreamOffset> initial_device_size;
     auto initialize = [&]() -> std::expected<bool, StarException> {
 
-      if (!m_device) {
-        return std::unexpected(DBException("BlockStorage::open called with no IODevice set"));
-      }
-
-      if (!m_device->is_open()) {
-        if (auto opened = m_device->open(IOMode::ReadWrite); !opened)
+      if (!device.is_open()) {
+        if (auto opened = device.open(IOMode::ReadWrite); !opened)
           return std::unexpected(std::move(opened.error()));
       }
 
-      auto device_size = m_device->size();
+      auto device_size = device.size();
       if (!device_size) return std::unexpected(std::move(device_size.error()));
       initial_device_size = *device_size;
       if ((*device_size) > 0) {
 
-        DataStreamIODevice ds(*m_device);
+        DataStreamIODevice ds(device);
         if (auto positioned = ds.seek(0); !positioned)
           return std::unexpected(std::move(positioned.error()));
 
@@ -196,8 +204,8 @@ namespace Star {
         if (auto root_read = read_root(); !root_read)
           return std::unexpected(std::move(root_read.error()));
 
-        if (m_device->is_writable()) {
-          if (auto resized = m_device->resize(m_device_size); !resized)
+        if (device.is_writable()) {
+          if (auto resized = device.resize(m_device_size); !resized)
             return std::unexpected(std::move(resized.error()));
         }
 
@@ -214,12 +222,12 @@ namespace Star {
           return std::unexpected(DBException("Invalid key or block size opening a new BTreeDatabase"));
         }
         m_device_size = header_size;
-        if (auto resized = m_device->resize(m_device_size); !resized)
+        if (auto resized = device.resize(m_device_size); !resized)
           return std::unexpected(std::move(resized.error()));
 
         m_head_free_index_block = invalid_block_index;
 
-        DataStreamIODevice ds(*m_device);
+        DataStreamIODevice ds(device);
         if (auto positioned = ds.seek(0); !positioned)
           return std::unexpected(std::move(positioned.error()));
 
@@ -249,8 +257,8 @@ namespace Star {
     if (!initialized) {
 
       auto failure = std::move(initialized.error());
-      if (initial_device_size == 0 && m_device && m_device->is_open() && m_device->is_writable()) {
-        auto truncated = m_device->resize(0);
+      if (initial_device_size == 0 && device.is_open() && device.is_writable()) {
+        auto truncated = device.resize(0);
         if (!truncated)
           failure = DBException(Star::format("Opening database failed; removing the partial new database also failed: {}", truncated.error().what()), ExceptionDiagnostic(failure));
       }
@@ -267,8 +275,8 @@ namespace Star {
       m_uncommitted.clear();
       m_uncommitted_writes.clear();
       m_index_cache.clear();
-      if (opened_device && m_device->is_open()) {
-        auto closed = m_device->close();
+      if (opened_device && device.is_open()) {
+        auto closed = device.close();
         if (!closed)
           failure = DBException(Star::format("Opening database failed; closing its device also failed: {}", closed.error().what()), ExceptionDiagnostic(failure));
       }
@@ -408,7 +416,7 @@ namespace Star {
     if (auto state_checked = check_if_open("total_block_count", true); !state_checked)
       return std::unexpected(std::move(state_checked.error()));
 
-    auto device_size = m_device->size();
+    auto device_size = device_().size();
     if (!device_size) return std::unexpected(std::move(device_size.error()));
     return ((*device_size) - header_size) / m_block_size;
   }
@@ -434,7 +442,7 @@ namespace Star {
     count += m_available_blocks.size();
 
     // Include untracked blocks at the end of the file in the free count.
-    auto device_size = m_device->size();
+    auto device_size = device_().size();
     if (!device_size) return std::unexpected(std::move(device_size.error()));
     count += ((*device_size) - m_device_size) / m_block_size;
 
@@ -498,8 +506,8 @@ namespace Star {
     if (auto root_read = read_root(); !root_read)
       return std::unexpected(std::move(root_read.error()));
 
-    if (m_device->is_writable())
-      return m_device->resize(m_device_size);
+    if (device_().is_writable())
+      return device_().resize(m_device_size);
     return {};
   }
 
@@ -517,8 +525,8 @@ namespace Star {
       m_index_cache.clear();
 
       m_open = false;
-      if (close_device && m_device && m_device->is_open())
-        return m_device->close();
+      if (close_device && device_().is_open())
+        return device_().close();
     }
     return {};
   }
@@ -1250,7 +1258,7 @@ namespace Star {
     if (auto buffer = m_uncommitted_writes.find_ref(block_index)) {
       buffer->get().copy_to(block, block_offset);
     } else {
-      return m_device->read_full_absolute(
+      return device_().read_full_absolute(
         header_size + block_index * static_cast<StreamOffset>(m_block_size) + block_offset, block);
     }
     return {};
@@ -1280,7 +1288,7 @@ namespace Star {
     StreamOffset block_start = header_size + block_index * static_cast<StreamOffset>(m_block_size);
     auto buffer = m_uncommitted_writes.find(block_index);
     if (buffer == m_uncommitted_writes.end()) {
-      auto original_block = m_device->read_bytes_absolute(block_start, m_block_size);
+      auto original_block = device_().read_bytes_absolute(block_start, m_block_size);
       if (!original_block) return std::unexpected(std::move(original_block.error()));
       buffer = m_uncommitted_writes.emplace(block_index, std::move(*original_block)).first;
     }
@@ -1410,7 +1418,7 @@ namespace Star {
 
   [[nodiscard]] auto BTreeDatabase::make_end_block() -> std::expected<BlockIndex, StarException> {
     BlockIndex block_count = (m_device_size - header_size) / m_block_size;
-    if (auto resized = m_device->resize(m_device_size + m_block_size); !resized)
+    if (auto resized = device_().resize(m_device_size + m_block_size); !resized)
       return std::unexpected(std::move(resized.error()));
 
     m_device_size += m_block_size;
@@ -1418,7 +1426,7 @@ namespace Star {
   }
 
   [[nodiscard]] std::expected<void, StarException> BTreeDatabase::write_root() {
-    DataStreamIODevice ds(*m_device);
+    DataStreamIODevice ds(device_());
     // commit_writes() has already synchronized staged blocks. Serialize only the
     // inactive root's 4 + 8 + 4 + 1 bytes; the other root and reserved header
     // padding must not be rewritten. Keep the existing DataStream encodings.
@@ -1453,7 +1461,7 @@ namespace Star {
       return std::unexpected(std::move(root_written.error()));
 
     // Barrier 2: the complete inactive root must be durable before selecting it.
-    if (auto changes_synced = m_device->sync(); !changes_synced)
+    if (auto changes_synced = device_().sync(); !changes_synced)
       return std::unexpected(std::move(changes_synced.error()));
 
     // Then switch headers by writing the single bit that switches them
@@ -1468,11 +1476,11 @@ namespace Star {
 
     // Barrier 3: acknowledge the selector only after its own synchronization.
     // Preserve the selector update even on sync failure: durability is uncertain.
-    return m_device->sync();
+    return device_().sync();
   }
 
   [[nodiscard]] std::expected<void, StarException> BTreeDatabase::read_root() {
-    DataStreamIODevice ds(*m_device);
+    DataStreamIODevice ds(device_());
     if (auto selector_positioned = ds.seek(btree_root_selector_bit); !selector_positioned)
       return std::unexpected(std::move(selector_positioned.error()));
 
@@ -1494,7 +1502,7 @@ namespace Star {
     auto leaf_flag = ds.read<bool>();
     if (!leaf_flag) return std::unexpected(std::move(leaf_flag.error()));
     auto root_is_leaf = std::move(*leaf_flag);
-    auto device_size = m_device->size();
+    auto device_size = device_().size();
     if (!device_size) return std::unexpected(std::move(device_size.error()));
     auto physical_size = std::move(*device_size);
     if (size < header_size || size > physical_size || (size - header_size) % m_block_size != 0) {
@@ -1559,7 +1567,7 @@ namespace Star {
 
   [[nodiscard]] std::expected<void, StarException> BTreeDatabase::commit_writes() {
     for (auto& write : m_uncommitted_writes) {
-      if (auto written = m_device->write_full_absolute(header_size + write.first * static_cast<StreamOffset>(m_block_size),
+      if (auto written = device_().write_full_absolute(header_size + write.first * static_cast<StreamOffset>(m_block_size),
                                                      write.second.span().first(m_block_size)); !written)
         return std::unexpected(std::move(written.error()));
 
@@ -1567,7 +1575,7 @@ namespace Star {
 
     // Barrier 1: keep staged bytes until every block write and this sync succeed.
     // Root publication must not cross this barrier, even on a retry.
-    if (auto synced = m_device->sync(); !synced)
+    if (auto synced = device_().sync(); !synced)
       return std::unexpected(std::move(synced.error()));
 
     m_uncommitted_writes.clear();
@@ -1575,7 +1583,7 @@ namespace Star {
   }
 
   [[nodiscard]] std::expected<bool, StarException> BTreeDatabase::try_flatten() {
-    if (m_head_free_index_block == invalid_block_index || m_root_is_leaf || !m_device->is_writable()) {
+    if (m_head_free_index_block == invalid_block_index || m_root_is_leaf || !device_().is_writable()) {
       return false;
     }
 
@@ -1596,7 +1604,7 @@ namespace Star {
       return false;
     }
 
-    auto initial_device_name = m_device->device_name();
+    auto initial_device_name = device_().device_name();
     if (!initial_device_name) return std::unexpected(std::move(initial_device_name.error()));
     auto flatten_logged = m_logger.info("[BTreeDatabase] File '{}' is {:.2f}% free space, flattening", *initial_device_name, free * 100.f);
     if (!flatten_logged) return std::unexpected(std::move(flatten_logged.error()));
@@ -1652,10 +1660,10 @@ namespace Star {
 
     m_uncommitted.clear();
 
-    if (auto resized = m_device->resize(flattened_size); !resized)
+    if (auto resized = device_().resize(flattened_size); !resized)
       return std::unexpected(std::move(resized.error()));
 
-    auto finished_device_name = m_device->device_name();
+    auto finished_device_name = device_().device_name();
     if (!finished_device_name) return std::unexpected(std::move(finished_device_name.error()));
     auto finished_logged = m_logger.info("[BTreeDatabase] Finished flattening '{}' in {:.2f} milliseconds", *finished_device_name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     if (!finished_logged) return std::unexpected(std::move(finished_logged.error()));

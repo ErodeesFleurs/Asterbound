@@ -2300,7 +2300,7 @@ const GameTestRegistration entity_reply_routes(
   auto storage = File::ephemeral_file(root.random());
   if (!check_route_result(storage))
     return;
-  auto created = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   if (!check_route_result(created))
     return;
   auto& world = **created;

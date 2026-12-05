@@ -125,7 +125,7 @@ std::expected<void, StarException> WorldStorage::applyWorldChunksUpdateToFile(Lo
   BTreeDatabase db(logger);
   auto operationResult1 = File::open(file, IOMode::ReadWrite);
   if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  auto operationResult2 = open_database(db, (*operationResult1));
+  auto operationResult2 = open_database(db, std::move(*operationResult1));
   if (!operationResult2) return std::unexpected(std::move(operationResult2.error()));
   for (auto const& pair : update) {
     if (pair.second) {
@@ -143,7 +143,7 @@ std::expected<WorldChunks, StarException> WorldStorage::getWorldChunksFromFile(L
   BTreeDatabase db(logger);
   auto operationResult1 = File::open(file, IOMode::Read);
   if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  auto operationResult2 = open_database(db, (*operationResult1));
+  auto operationResult2 = open_database(db, std::move(*operationResult1));
   if (!operationResult2) return std::unexpected(std::move(operationResult2.error()));
   WorldChunks chunks;
   auto read = db.for_all([&chunks](ByteArray const& key, ByteArray const& value) -> std::expected<void, StarException> {
@@ -157,7 +157,7 @@ std::expected<WorldChunks, StarException> WorldStorage::getWorldChunksFromFile(L
   return chunks;
 }
 
-std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create(Root& root, Vec2U const& worldSize, std::shared_ptr<IODevice> const& device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
+std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create(Root& root, Vec2U const& worldSize, std::unique_ptr<IODevice> device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
   auto result = std::shared_ptr<WorldStorage>(new WorldStorage(root));
   auto initialized = result->initialize();
   if (!initialized) return std::unexpected(std::move(initialized.error()));
@@ -167,11 +167,13 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   result->m_generatorFacade = generatorFacade;
   result->m_floatingDungeonWorld = false;
   {
+    if (!device)
+      return std::unexpected(WorldStorageException("Cannot create a world without a storage device"));
     auto operationResult1 = device->resize(0);
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
   }
   {
-    auto operationResult1 = open_database(db, device);
+    auto operationResult1 = open_database(db, std::move(device));
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
   }
   {
@@ -193,7 +195,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   return result;
 }
 
-std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create(Root& root, std::shared_ptr<IODevice> const& device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
+std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create(Root& root, std::unique_ptr<IODevice> device, std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
   auto result = std::shared_ptr<WorldStorage>(new WorldStorage(root));
   auto initialized = result->initialize();
   if (!initialized) return std::unexpected(std::move(initialized.error()));
@@ -201,7 +203,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
   result->m_generatorFacade = generatorFacade;
   result->m_floatingDungeonWorld = false;
   {
-    auto operationResult1 = open_database(db, device);
+    auto operationResult1 = open_database(db, std::move(device));
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
   }
   auto autofoundResult1 = metadataKey();
@@ -230,7 +232,7 @@ std::expected<std::shared_ptr<WorldStorage>, StarException> WorldStorage::create
     auto storage_file = File::ephemeral_file(root.random());
     if (!storage_file)
       return std::unexpected(std::move(storage_file.error()));
-    auto database_opened = open_database(db, (*storage_file));
+    auto database_opened = open_database(db, std::move(*storage_file));
     if (!database_opened)
       return std::unexpected(std::move(database_opened.error()));
   }
@@ -1013,7 +1015,7 @@ std::expected<ByteArray, StarException> WorldStorage::writeSectorUniqueStore(Sec
   return compress(serialized);
 }
 
-std::expected<void, StarException> WorldStorage::open_database(BTreeDatabase& db, std::shared_ptr<IODevice> device) {
+std::expected<void, StarException> WorldStorage::open_database(BTreeDatabase& db, std::unique_ptr<IODevice> device) {
   {
     auto operationResult1 = db.set_content_identifier("World4");
     if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));

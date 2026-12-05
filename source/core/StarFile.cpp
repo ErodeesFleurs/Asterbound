@@ -24,8 +24,8 @@ std::expected<std::filesystem::path, StarException> File::filesystem_path(String
 
 namespace {
 
-std::expected<std::shared_ptr<File>, StarException> make_shared_temporary(RandomService& random, File::TemporaryKind kind) {
-  auto file = std::make_shared<File>();
+std::expected<std::unique_ptr<File>, StarException> make_temporary(RandomService& random, File::TemporaryKind kind) {
+  auto file = std::make_unique<File>();
   if (auto opened = file->open_temporary(random, kind); !opened)
     return std::unexpected(std::move(opened.error()));
   return file;
@@ -243,24 +243,24 @@ std::expected<void, StarException> File::copy(String const& source, String const
   return {};
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomService& random) {
-  return make_shared_temporary(random, TemporaryKind::Named);
+std::expected<std::unique_ptr<File>, StarException> File::temporary_file(RandomService& random) {
+  return make_temporary(random, TemporaryKind::Named);
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomService& random) {
-  return make_shared_temporary(random, TemporaryKind::Ephemeral);
+std::expected<std::unique_ptr<File>, StarException> File::ephemeral_file(RandomService& random) {
+  return make_temporary(random, TemporaryKind::Ephemeral);
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::open(String const& filename, IOMode mode) {
-  auto file = std::make_shared<File>(filename);
+std::expected<std::unique_ptr<File>, StarException> File::open(String const& filename, IOMode mode) {
+  auto file = std::make_unique<File>(filename);
   auto opened = file->open(mode);
   if (!opened)
     return std::unexpected(std::move(opened.error()));
   return file;
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::create_new_read_write(String filename) {
-  auto file = std::make_shared<File>(std::move(filename));
+std::expected<std::unique_ptr<File>, StarException> File::create_new_read_write(String filename) {
+  auto file = std::make_unique<File>(std::move(filename));
   auto handle = NativeFileHandle::open(file->m_filename, IOMode::ReadWrite, true, true);
   if (!handle)
     return std::unexpected(std::move(handle.error()));

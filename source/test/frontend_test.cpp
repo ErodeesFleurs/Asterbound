@@ -5448,7 +5448,7 @@ const GameTestRegistration questLogPresentation(
     {
       auto storage = File::ephemeral_file(root.random());
       ASSERT_TRUE(storage) << storage.error().what();
-      auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+      auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
       ASSERT_TRUE(world) << world.error().what();
       auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
       ASSERT_TRUE((*lockedQuest)->init(**player, **world, {}));
@@ -5751,7 +5751,7 @@ const GameTestRegistration
     ASSERT_TRUE(domain->diskLoad(JsonObject{{"quests", initial}}));
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage);
-    auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+    auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     ASSERT_TRUE(world) << world.error().what();
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     ASSERT_TRUE(domain->init(**player, **world));
@@ -6203,7 +6203,7 @@ const GameTestRegistration
       auto storage = File::ephemeral_file(root.random());
       if (!storage)
         return std::unexpected(std::move(storage.error()));
-      return WorldServer::create(root, std::move(worldTemplate), *storage);
+      return WorldServer::create(root, std::move(worldTemplate), std::move(*storage));
     };
     auto worldA = makeWorld(*templateA);
     auto worldB = makeWorld(*templateB);
@@ -6546,7 +6546,7 @@ const GameTestRegistration
       'R', 'I', 'F', 'F', 40, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1,    0,    1,    0,
       8,   0,   0,   0,   16, 0, 0, 0, 2,   0,   16,  0,   'd', 'a', 't', 'a', 4,  0, 0, 0, 0xe0, 0x2e, 0xe0, 0x2e};
     auto wav_bytes = std::bit_cast<std::array<char, 48>>(encoded);
-    auto audio = Audio::create(std::make_shared<Buffer>(ByteArray(std::span(wav_bytes))), "main-mixer-volume.wav");
+    auto audio = Audio::create(std::make_unique<Buffer>(ByteArray(std::span(wav_bytes))), "main-mixer-volume.wav");
     ASSERT_TRUE(audio);
     auto instance = AudioInstance::create(*audio);
     ASSERT_TRUE(instance);

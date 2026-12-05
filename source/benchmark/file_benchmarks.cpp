@@ -34,7 +34,7 @@ struct FileFixture {
   String directory;
   String path;
   std::vector<char> bytes;
-  std::shared_ptr<File> handle;
+  std::unique_ptr<File> handle;
 
   explicit FileFixture(benchmark::State& benchmark_state) : state(benchmark_state) {}
 

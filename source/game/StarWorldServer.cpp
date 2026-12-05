@@ -215,7 +215,7 @@ extern std::expected<EnumMap<WorldServerFidelity>, StarException> const WorldSer
 
 WorldServer::WorldServer(Root& root) : World(root) {}
 
-std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate, std::shared_ptr<IODevice> storage) {
+std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate, std::unique_ptr<IODevice> storage) {
   auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
   auto spawner = Spawner::create(root);
   if (!spawner)
@@ -241,20 +241,20 @@ std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(R
   return world;
 }
 
-std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, Vec2U const& size, std::shared_ptr<IODevice> storage) {
+std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, Vec2U const& size, std::unique_ptr<IODevice> storage) {
   auto worldTemplate = WorldTemplate::create(root, size);
   if (!worldTemplate)
     return std::unexpected(std::move(worldTemplate.error()));
   return create(root, *worldTemplate, std::move(storage));
 }
 
-std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, std::shared_ptr<IODevice> const& storage) {
+std::expected<std::shared_ptr<WorldServer>, StarException> WorldServer::create(Root& root, std::unique_ptr<IODevice> storage) {
   auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
   auto spawner = Spawner::create(root);
   if (!spawner)
     return std::unexpected(std::move(spawner.error()));
   world->m_spawner = std::move(*spawner);
-  auto worldStorage = WorldStorage::create(root, storage, std::make_shared<WorldGenerator>(*world));
+  auto worldStorage = WorldStorage::create(root, std::move(storage), std::make_shared<WorldGenerator>(*world));
   if (!worldStorage)
     return std::unexpected(std::move(worldStorage.error()));
   world->m_worldStorage = std::move(*worldStorage);

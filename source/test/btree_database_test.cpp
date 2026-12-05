@@ -246,7 +246,7 @@ namespace {
 
     db.set_index_cache_size(0);
     ASSERT_TRUE(db.set_block_size(block_size));
-    ASSERT_TRUE(db.set_io_device(tmpFile));
+    ASSERT_TRUE(db.borrow_io_device(*tmpFile));
     ASSERT_TRUE(db.open());
 
     // record writes/reads repeated writeRepeat times randomly each cycle
@@ -343,7 +343,7 @@ TEST(BTreeDatabaseTest, Threading) {
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
   ASSERT_TRUE(db.set_block_size(256));
-  ASSERT_TRUE(db.set_io_device(tmpFile));
+  ASSERT_TRUE(db.borrow_io_device(*tmpFile));
   ASSERT_TRUE(db.open());
 
   List<std::uint32_t> writeKeySet;
@@ -444,39 +444,39 @@ TEST(BTreeDatabaseTest, Threading) {
 TEST(BTreeDatabaseTest, FullBlockReplacementDoesNotReadDiscardedPayload) {
   auto random_result = RandomService::create();
   ASSERT_TRUE(random_result);
-  auto device = std::make_shared<ReadBudgetFile>();
-  ASSERT_TRUE(device->open_temporary(**random_result));
-  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
+  ReadBudgetFile device;
+  ASSERT_TRUE(device.open_temporary(**random_result));
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device.remove()); });
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
-  ASSERT_TRUE(db.set_block_size(device->block_size));
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.set_block_size(device.block_size));
+  ASSERT_TRUE(db.borrow_io_device(device));
 
   // Creating the empty root fully replaces its newly allocated block.
-  device->remaining_full_reads = 0;
+  device.remaining_full_reads = 0;
   auto opened = db.open();
   ASSERT_TRUE(opened) << opened.error().what();
-  EXPECT_EQ(device->full_block_reads, 0u);
+  EXPECT_EQ(device.full_block_reads, 0u);
 
   // Loading the committed leaf is necessary. Reading its old payload again
   // merely to stage its complete replacement is not.
-  device->remaining_full_reads = 1;
+  device.remaining_full_reads = 1;
   auto inserted = db.insert(key_bytes(1), ByteArray(20, 'a'));
   ASSERT_TRUE(inserted) << inserted.error().what();
-  EXPECT_EQ(device->full_block_reads, 1u);
+  EXPECT_EQ(device.full_block_reads, 1u);
 
   // Both the next leaf load and its replacement use the staged overlay.
-  device->remaining_full_reads = 0;
+  device.remaining_full_reads = 0;
   inserted = db.insert(key_bytes(2), ByteArray(30, 'b'));
   ASSERT_TRUE(inserted) << inserted.error().what();
   inserted = db.insert(key_bytes(1), ByteArray(40, 'c'));
   ASSERT_TRUE(inserted) << inserted.error().what();
-  EXPECT_EQ(device->full_block_reads, 1u);
+  EXPECT_EQ(device.full_block_reads, 1u);
   ASSERT_TRUE(db.commit());
   ASSERT_TRUE(db.close());
 
-  device->remaining_full_reads.reset();
+  device.remaining_full_reads.reset();
   ASSERT_TRUE(db.open());
   auto first = db.find(key_bytes(1));
   ASSERT_TRUE(first) << first.error().what();
@@ -495,14 +495,14 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
   File temporary;
   ASSERT_TRUE(temporary.open_temporary(**random_result));
   auto cleanup = make_scope_exit([&] { EXPECT_TRUE(temporary.remove()); });
-  auto device = std::make_shared<ReadBudgetFile>(temporary.file_name());
+  ReadBudgetFile device{temporary.file_name()};
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
-  ASSERT_TRUE(db.set_block_size(device->block_size));
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.set_block_size(device.block_size));
+  ASSERT_TRUE(db.borrow_io_device(device));
   ASSERT_TRUE(db.open());
-  ByteArray large_value(3 * device->block_size, 'x');
+  ByteArray large_value(3 * device.block_size, 'x');
   ByteArray small_value(20, 's');
   ByteArray other_value(30, 'o');
   ASSERT_TRUE(db.insert(key_bytes(1), large_value));
@@ -528,17 +528,17 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
 
   // Shrinking the leaf frees tail blocks. Staging the whole free-index block
   // acquires the old payload once and preserves every untouched padding byte.
-  device->full_block_reads = 0;
-  device->remaining_full_reads = 1;
+  device.full_block_reads = 0;
+  device.remaining_full_reads = 1;
   auto committed = db.commit();
   ASSERT_TRUE(committed) << committed.error().what();
-  EXPECT_EQ(device->full_block_reads, 1u);
-  device->remaining_full_reads.reset();
+  EXPECT_EQ(device.full_block_reads, 1u);
+  device.remaining_full_reads.reset();
   auto after = temporary.read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
   ASSERT_TRUE(after) << after.error().what();
   unsigned free_index_blocks = 0;
-  for (std::size_t offset = 512; offset < after->size(); offset += device->block_size) {
-    auto block = after->span().subspan(offset, device->block_size);
+  for (std::size_t offset = 512; offset < after->size(); offset += device.block_size) {
+    auto block = after->span().subspan(offset, device.block_size);
     if (block[0] != 'F' || block[1] != 'F')
       continue;
     ++free_index_blocks;
@@ -546,11 +546,11 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
     auto count = fields.read<std::uint32_t>();
     ASSERT_TRUE(count) << count.error().what();
     auto untouched_offset = 10 + sizeof(std::uint32_t) * *count;
-    ASSERT_LT(untouched_offset, device->block_size);
+    ASSERT_LT(untouched_offset, device.block_size);
     auto untouched = block.subspan(untouched_offset);
     EXPECT_TRUE(std::ranges::contains(untouched, 'x'));
     EXPECT_EQ(ByteArray(untouched),
-              ByteArray(before->span().subspan(offset + untouched_offset, device->block_size - untouched_offset)));
+              ByteArray(before->span().subspan(offset + untouched_offset, device.block_size - untouched_offset)));
   }
   EXPECT_EQ(free_index_blocks, 1u);
 
@@ -574,19 +574,19 @@ TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRoll
   for (unsigned successful_reads : {0u, 1u, 2u}) {
     for (bool retry : {false, true}) {
       SCOPED_TRACE(::testing::Message() << "prior FF blocks=" << successful_reads << " retry=" << retry);
-      auto device = std::make_shared<ReadBudgetFile>();
-      ASSERT_TRUE(device->open_temporary(**random));
-      auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
-      device->block_size = 64;
+      ReadBudgetFile device;
+      ASSERT_TRUE(device.open_temporary(**random));
+      auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device.remove()); });
+      device.block_size = 64;
       Logger logger;
       BTreeDatabase db(logger, "TestDB", 4);
       ASSERT_TRUE(db.set_auto_commit(false));
-      ASSERT_TRUE(db.set_block_size(device->block_size));
-      ASSERT_TRUE(db.set_io_device(device));
+      ASSERT_TRUE(db.set_block_size(device.block_size));
+      ASSERT_TRUE(db.borrow_io_device(device));
       ASSERT_TRUE(db.open());
 
       auto key = key_bytes(1);
-      ByteArray large(20 * device->block_size, 'x');
+      ByteArray large(20 * device.block_size, 'x');
       ByteArray small(8, 's');
       ASSERT_TRUE(db.insert(key, large));
       ASSERT_TRUE(db.commit());
@@ -602,13 +602,13 @@ TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRoll
       auto pending_free = db.free_block_count();
       ASSERT_TRUE(pending_free);
       ASSERT_EQ(*pending_free, *total - 1);
-      device->full_block_reads = 0;
-      device->remaining_full_reads = successful_reads;
+      device.full_block_reads = 0;
+      device.remaining_full_reads = successful_reads;
       auto failed = db.commit();
       ASSERT_FALSE(failed);
       EXPECT_TRUE(failed.error().is<IOException>());
-      EXPECT_EQ(device->full_block_reads, successful_reads + 1);
-      device->remaining_full_reads.reset();
+      EXPECT_EQ(device.full_block_reads, successful_reads + 1);
+      device.remaining_full_reads.reset();
       auto after_failure = db.free_block_count();
       ASSERT_TRUE(after_failure) << after_failure.error().what();
       EXPECT_EQ(*after_failure, *pending_free);
@@ -669,11 +669,11 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
       File temporary;
       ASSERT_TRUE(temporary.open_temporary(**random_result));
       auto cleanup = make_scope_exit([&] { EXPECT_TRUE(temporary.remove()); });
-      auto device = std::make_shared<CommitFaultFile>(temporary.file_name());
+      CommitFaultFile device{temporary.file_name()};
       Logger logger;
       BTreeDatabase db(logger, "TestDB", 4);
       ASSERT_TRUE(db.set_auto_commit(false));
-      ASSERT_TRUE(db.set_io_device(device));
+      ASSERT_TRUE(db.borrow_io_device(device));
       ASSERT_TRUE(db.open());
       ByteArray original(20, 'o');
       ByteArray changed(24, 'c');
@@ -693,11 +693,11 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
       ASSERT_TRUE(before) << before.error().what();
       ASSERT_TRUE(db.insert(key_bytes(0), changed));
       ASSERT_TRUE(db.insert(key_bytes(2), added));
-      device->arm(fault.phase, fault.write, fault.partial_root);
+      device.arm(fault.phase, fault.write, fault.partial_root);
       auto committed = db.commit();
       ASSERT_FALSE(committed);
       EXPECT_TRUE(committed.error().is<IOException>());
-      EXPECT_FALSE(device->armed);
+      EXPECT_FALSE(device.armed);
       EXPECT_TRUE(db.is_open());
       auto pending = db.find(key_bytes(0));
       ASSERT_TRUE(pending) << pending.error().what();
@@ -762,32 +762,32 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
 
 TEST(BTreeDatabaseTest, FailedCommitIsReportedWithoutDestructorRetry) {
   Logger logger;
-  auto device = std::make_shared<FailingSyncBuffer>();
+  FailingSyncBuffer device;
   auto db = std::make_unique<BTreeDatabase>(logger, "TestDB", 4);
   ASSERT_TRUE(db->set_auto_commit(false));
-  ASSERT_TRUE(db->set_io_device(device));
+  ASSERT_TRUE(db->borrow_io_device(device));
   ASSERT_TRUE(db->open());
   ASSERT_TRUE(db->insert(key_bytes(0), make_block(0)));
   ASSERT_TRUE(db->commit());
   ASSERT_TRUE(db->insert(key_bytes(1), make_block(1)));
-  device->failSync = true;
+  device.failSync = true;
 
   auto committedResult = db->commit();
   ASSERT_FALSE(committedResult);
   EXPECT_TRUE(committedResult.error().is<IOException>());
   EXPECT_TRUE(db->is_open());
-  unsigned callsAfterFailure = device->syncCalls;
+  unsigned callsAfterFailure = device.syncCalls;
   db.reset();
-  EXPECT_EQ(device->syncCalls, callsAfterFailure);
+  EXPECT_EQ(device.syncCalls, callsAfterFailure);
 
   // sync() failure reports uncertain durability, not an undo of writes that
   // already reached the device.  The existing allocator may reuse a freed
   // leaf block before write_root(), so even the old root selector can expose
   // the new complete leaf.  Require a consistent, usable recovery, not a
   // particular visibility outcome for the failed transaction.
-  device->failSync = false;
+  device.failSync = false;
   BTreeDatabase recovered(logger);
-  ASSERT_TRUE(recovered.set_io_device(device));
+  ASSERT_TRUE(recovered.borrow_io_device(device));
   ASSERT_TRUE(recovered.open());
   auto committed = recovered.find(key_bytes(0));
   ASSERT_TRUE(committed) << committed.error().what();
@@ -818,52 +818,52 @@ TEST(BTreeDatabaseTest, FailedCommitIsReportedWithoutDestructorRetry) {
 
 TEST(BTreeDatabaseTest, FailedCloseIsReportedWithoutDestructorRetry) {
   Logger logger;
-  auto device = std::make_shared<FailingSyncBuffer>();
+  FailingSyncBuffer device;
   auto db = std::make_unique<BTreeDatabase>(logger, "TestDB", 4);
   ASSERT_TRUE(db->set_auto_commit(false));
-  ASSERT_TRUE(db->set_io_device(device));
+  ASSERT_TRUE(db->borrow_io_device(device));
   ASSERT_TRUE(db->open());
   ASSERT_TRUE(db->insert(key_bytes(1), make_block(1)));
-  device->failSync = true;
+  device.failSync = true;
 
   auto closed = db->close(true);
   ASSERT_FALSE(closed);
   EXPECT_TRUE(closed.error().is<IOException>());
   EXPECT_TRUE(db->is_open());
-  EXPECT_TRUE(device->is_open());
-  unsigned callsAfterFailure = device->syncCalls;
+  EXPECT_TRUE(device.is_open());
+  unsigned callsAfterFailure = device.syncCalls;
   db.reset();
-  EXPECT_EQ(device->syncCalls, callsAfterFailure);
+  EXPECT_EQ(device.syncCalls, callsAfterFailure);
 }
 
 TEST(BTreeDatabaseTest, FailedDeviceCloseIsConsumedOnce) {
   Logger logger;
-  auto device = std::make_shared<FailingCloseBuffer>();
+  FailingCloseBuffer device;
   BTreeDatabase db(logger, "TestDB", 4);
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.borrow_io_device(device));
   ASSERT_TRUE(db.open());
 
   auto closed = db.close(true);
   ASSERT_FALSE(closed);
   EXPECT_TRUE(closed.error().is<IOException>());
   EXPECT_FALSE(db.is_open());
-  EXPECT_FALSE(device->is_open());
+  EXPECT_FALSE(device.is_open());
   EXPECT_TRUE(db.close(true));
-  EXPECT_EQ(device->closeCalls, 1u);
+  EXPECT_EQ(device.closeCalls, 1u);
 }
 
 TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
   auto random_result = RandomService::create();
   ASSERT_TRUE(random_result);
-  auto device = std::make_shared<ReadBudgetFile>();
-  ASSERT_TRUE(device->open_temporary(**random_result));
-  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
-  device->block_size = 64;
+  ReadBudgetFile device;
+  ASSERT_TRUE(device.open_temporary(**random_result));
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device.remove()); });
+  device.block_size = 64;
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
-  ASSERT_TRUE(db.set_block_size(device->block_size));
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.set_block_size(device.block_size));
+  ASSERT_TRUE(db.borrow_io_device(device));
   db.set_index_cache_size(0);
   EXPECT_EQ(db.index_cache_size(), 1u);
   ASSERT_TRUE(db.open());
@@ -876,21 +876,21 @@ TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
 
   // The last written path cannot remain entirely cached at capacity one.
   // Count real disk reads, not private cache state or implementation hooks.
-  device->full_block_reads = 0;
+  device.full_block_reads = 0;
   auto found = db.find(key_bytes(511));
   ASSERT_TRUE(found) << found.error().what();
   ASSERT_TRUE(*found);
   EXPECT_EQ(**found, ByteArray(8, 'v'));
-  auto bounded_reads = device->full_block_reads;
+  auto bounded_reads = device.full_block_reads;
 
   db.set_index_cache_size(4096);
   ASSERT_TRUE(db.find(key_bytes(511)));
-  device->full_block_reads = 0;
+  device.full_block_reads = 0;
   found = db.find(key_bytes(511));
   ASSERT_TRUE(found) << found.error().what();
   ASSERT_TRUE(*found);
   // Leaf overflow blocks are deliberately unchanged by the cache policy.
-  EXPECT_LT(device->full_block_reads, bounded_reads);
+  EXPECT_LT(device.full_block_reads, bounded_reads);
   ASSERT_TRUE(db.close());
   ASSERT_TRUE(db.open());
   found = db.find(key_bytes(511));
@@ -902,11 +902,10 @@ TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
 
 TEST(BTreeDatabaseTest, BorrowedVisitorsEmptyValuesAndRangeErase) {
   Logger logger;
-  auto device = std::make_shared<Buffer>();
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
   ASSERT_TRUE(db.set_block_size(128));
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.set_io_device(std::make_unique<Buffer>()));
   ASSERT_TRUE(db.open());
   List<std::pair<ByteArray, ByteArray>> expected;
   for (std::uint32_t i = 0; i < 48; ++i) {
@@ -987,13 +986,13 @@ TEST(BTreeDatabaseTest, BorrowedVisitorsEmptyValuesAndRangeErase) {
 
 TEST(BTreeDatabaseTest, RangeEraseRetainsPerKeyCommitFailures) {
   Logger logger;
-  auto device = std::make_shared<FailingSyncBuffer>();
+  FailingSyncBuffer device;
   BTreeDatabase db(logger, "TestDB", 4);
-  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.borrow_io_device(device));
   ASSERT_TRUE(db.open());
   for (std::uint32_t i = 0; i < 3; ++i)
     ASSERT_TRUE(db.insert(key_bytes(i), ByteArray()));
-  device->failSync = true;
+  device.failSync = true;
   auto erased = db.erase(key_bytes(0), key_bytes(3));
   ASSERT_FALSE(erased);
   EXPECT_TRUE(erased.error().is<IOException>());
@@ -1007,7 +1006,7 @@ TEST(BTreeDatabaseTest, RangeEraseRetainsPerKeyCommitFailures) {
     ASSERT_TRUE(*remaining);
     EXPECT_TRUE((**remaining).empty());
   }
-  device->failSync = false;
+  device.failSync = false;
   ASSERT_TRUE(db.commit());
   ASSERT_TRUE(db.close());
   ASSERT_TRUE(db.open());
@@ -1018,4 +1017,38 @@ TEST(BTreeDatabaseTest, RangeEraseRetainsPerKeyCommitFailures) {
   ASSERT_TRUE(count) << count.error().what();
   EXPECT_EQ(*count, 2u);
   EXPECT_TRUE(db.close());
+}
+
+TEST(BTreeDatabaseTest, RebindingClosedStoragePreservesBorrowedRecords) {
+  Logger logger;
+  Buffer external;
+  BTreeDatabase db(logger, "TestDB", 4);
+  auto key = key_bytes(1);
+  auto firstValue = make_block(1);
+  auto secondValue = make_block(2);
+
+  ASSERT_TRUE(db.borrow_io_device(external));
+  ASSERT_TRUE(db.open());
+  ASSERT_FALSE(db.set_io_device(std::make_unique<Buffer>()));
+  ASSERT_TRUE(db.insert(key, firstValue));
+  ASSERT_TRUE(db.close());
+  ASSERT_TRUE(external.is_open());
+
+  ASSERT_TRUE(db.set_io_device(std::make_unique<Buffer>()));
+  ASSERT_TRUE(db.open());
+  ASSERT_FALSE(db.borrow_io_device(external));
+  auto inserted = db.insert(key, secondValue);
+  ASSERT_TRUE(inserted);
+  EXPECT_FALSE(*inserted);
+  ASSERT_TRUE(db.close(true));
+
+  ASSERT_TRUE(db.set_io_device({}));
+  EXPECT_FALSE(db.open());
+  ASSERT_TRUE(db.borrow_io_device(external));
+  ASSERT_TRUE(db.open());
+  auto restored = db.find(key);
+  ASSERT_TRUE(restored && *restored);
+  EXPECT_EQ(**restored, firstValue);
+  ASSERT_TRUE(db.close(true));
+  EXPECT_FALSE(external.is_open());
 }

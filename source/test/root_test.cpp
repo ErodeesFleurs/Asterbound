@@ -1996,7 +1996,7 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   ASSERT_TRUE(root) << root.error().what();
   auto storage = File::ephemeral_file((*root)->random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto npcs = (*root)->npc_database();
@@ -3465,7 +3465,7 @@ const GameTestRegistration monster_damage_sources("RootTest", "MonsterDamageSour
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   Vec2I origin(1024, 1024);
@@ -3904,13 +3904,13 @@ const GameTestRegistration simultaneousWorldMaterials("RootTest", "SimultaneousW
   rootB->logger().add_sink(std::make_shared<RootIsolationErrorSink>());
   auto storageA = File::ephemeral_file(rootA->random());
   ASSERT_TRUE(storageA) << storageA.error().what();
-  auto createdWorldA = WorldServer::create(*rootA, Vec2U(2048, 2048), *storageA);
+  auto createdWorldA = WorldServer::create(*rootA, Vec2U(2048, 2048), std::move(*storageA));
   ASSERT_TRUE(createdWorldA) << createdWorldA.error().what();
   auto worldA = std::move(*createdWorldA);
   auto closeWorldA = make_scope_exit([&] { if (worldA) EXPECT_TRUE(worldA->close()); });
   auto storageB = File::ephemeral_file(rootB->random());
   ASSERT_TRUE(storageB) << storageB.error().what();
-  auto createdWorldB = WorldServer::create(*rootB, Vec2U(2048, 2048), *storageB);
+  auto createdWorldB = WorldServer::create(*rootB, Vec2U(2048, 2048), std::move(*storageB));
   ASSERT_TRUE(createdWorldB) << createdWorldB.error().what();
   auto worldB = std::move(*createdWorldB);
   auto closeWorldB = make_scope_exit([&] { EXPECT_TRUE(worldB->close()); });
@@ -4487,7 +4487,7 @@ const GameTestRegistration hudWorldViews("HudDomainTest", "WorldPortraitDeltasFo
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());
   ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   auto database = root.npc_database();

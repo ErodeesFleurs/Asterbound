@@ -58,8 +58,10 @@ public:
   bool auto_commit() const;
   [[nodiscard]] std::expected<void, StarException> set_auto_commit(bool auto_commit);
 
-  std::shared_ptr<IODevice> io_device() const;
-  [[nodiscard]] std::expected<void, StarException> set_io_device(std::shared_ptr<IODevice> device);
+  // A null owner detaches the current device. A borrowed device must outlive
+  // its binding, including while the database is closed between opens.
+  [[nodiscard]] std::expected<void, StarException> set_io_device(std::unique_ptr<IODevice> device);
+  [[nodiscard]] std::expected<void, StarException> borrow_io_device(IODevice& device);
 
   // If an existing database is opened, this will update the key size, block
   // size, and content identifier with those from the opened database.
@@ -284,7 +286,9 @@ private:
 
   BTree<BTreeImpl> m_impl;
 
-  std::shared_ptr<IODevice> m_device;
+  std::unique_ptr<IODevice> ownedDevice_;
+  std::optional<std::reference_wrapper<IODevice>> deviceRef_;
+  IODevice& device_() const { return *deviceRef_; }
   bool m_open;
 
   std::uint32_t m_block_size;
@@ -349,7 +353,7 @@ public:
   using BTreeDatabase::set_index_cache_size;
   using BTreeDatabase::auto_commit;
   using BTreeDatabase::set_auto_commit;
-  using BTreeDatabase::io_device;
+  using BTreeDatabase::borrow_io_device;
   using BTreeDatabase::set_io_device;
   using BTreeDatabase::open;
   using BTreeDatabase::is_open;

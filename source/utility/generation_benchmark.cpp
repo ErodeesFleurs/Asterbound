@@ -205,7 +205,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto storage = File::ephemeral_file(root->random());
     if (!storage)
       return std::unexpected(std::move(storage.error()));
-    auto server = WorldServer::create(*root, std::move(worldTemplate), *storage);
+    auto server = WorldServer::create(*root, std::move(worldTemplate), std::move(*storage));
     if (!server)
       return std::unexpected(std::move(server.error()));
     auto& worldServer = **server;

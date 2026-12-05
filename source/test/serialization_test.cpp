@@ -72,6 +72,12 @@ static_assert(callback_optional_readable<StagedOptionalPayload, OptionalProbeRea
 static_assert(!callback_optional_readable<Uuid, OptionalProbeReader>);
 static_assert(!callback_optional_readable<ImmobileOptionalPayload, OptionalProbeReader>);
 static_assert(!callback_optional_readable<int, decltype([](DataStream&, int&) { return 1; })>);
+
+struct ByteDeleter : std::default_delete<std::uint8_t> {};
+using CustomOwner = std::unique_ptr<std::uint8_t, ByteDeleter>;
+static_assert(stream_pointer_source<CustomOwner> && !stream_pointer_target<CustomOwner>);
+static_assert(stream_writable<CustomOwner> && !stream_readable<CustomOwner>);
+static_assert(!stream_readable<std::unique_ptr<NonDefaultMatrixScalar>>);
 }
 
 TEST(DataStreamTest, MatrixRowMajorWireBytesAndDefaultReadFactory) {
@@ -211,6 +217,60 @@ TEST(DataStreamTest, TupleFailureRetainsDecodedPrefixAndSkipsRemainingFields) {
   auto position = stream.pos();
   ASSERT_TRUE(position);
   EXPECT_EQ(*position, 3u);
+}
+
+TEST(DataStreamTest, PointerOwnersShareWireBytesAndCommitOnlyCompletePayloads) {
+  auto check = [](auto pointer) {
+    DataStreamBuffer output;
+    ASSERT_TRUE(output << pointer << decltype(pointer){} << std::uint8_t{0x7e});
+    EXPECT_EQ(output.data(), ByteArray({"\x01\x12\x34\x56\x78\x00\x7e", 7}));
+
+    ByteArray truncated({"\x01\xaa\xbb", 3});
+    for (std::size_t length : {0u, 3u}) {
+      DataStreamReader reader(truncated.span().first(length));
+      auto result = reader >> pointer;
+      ASSERT_FALSE(result);
+      EXPECT_TRUE(result.error().template is<EofException>());
+      ASSERT_TRUE(pointer);
+      EXPECT_EQ(*pointer, 0x12345678u);
+      EXPECT_EQ(reader.pos(), length);
+    }
+
+    pointer.reset();
+    DataStreamReader reader(output.data().span());
+    ASSERT_TRUE(reader >> pointer);
+    ASSERT_TRUE(pointer);
+    EXPECT_EQ(*pointer, 0x12345678u);
+    ASSERT_TRUE(reader >> pointer);
+    EXPECT_FALSE(pointer);
+    EXPECT_EQ(reader.read<std::uint8_t>(), 0x7e);
+  };
+  check(std::make_unique<std::uint32_t const>(0x12345678u));
+  check(std::make_shared<std::uint32_t const>(0x12345678u));
+}
+
+TEST(DataStreamTest, PointerCallbackPublishesANewOwnerWithoutChangingAliases) {
+  auto pointer = std::make_shared<std::uint8_t>(0x7f);
+  auto previous = pointer;
+  ByteArray bytes({"\x01\xff\x01\x22", 4});
+  DataStreamReader reader(bytes.span());
+  auto decode = [](DataStream& source, std::uint8_t& value) -> std::expected<void, StarException> {
+    auto read = source.read(value);
+    if (!read) return read;
+    if (value == 0xff) return std::unexpected(DataStreamException("Rejected payload"));
+    return {};
+  };
+
+  auto rejected = reader.pread(pointer, decode);
+  ASSERT_FALSE(rejected);
+  EXPECT_TRUE(rejected.error().is<DataStreamException>());
+  EXPECT_TRUE(pointer == previous);
+  EXPECT_EQ(*previous, 0x7f);
+  ASSERT_TRUE(reader.pread(pointer, decode));
+  ASSERT_TRUE(pointer);
+  EXPECT_NE(pointer, previous);
+  EXPECT_EQ(*pointer, 0x22);
+  EXPECT_EQ(*previous, 0x7f);
 }
 
 TEST(DataStreamTest, OptionalAndVariantCommitOnlyCompletePayloads) {
@@ -624,12 +684,22 @@ TEST(DataStreamTest, NonDefaultUuidPayloadsDecodeThroughContainersPointersAndOpt
   EXPECT_EQ(*decodedMap, map);
   DataStreamBuffer stream;
   ASSERT_TRUE(stream.write(std::make_shared<Uuid>(*identity)));
+  ASSERT_TRUE(stream.write(std::make_unique<Uuid const>(*identity)));
   ASSERT_TRUE(stream.write(std::optional<Uuid>(*identity)));
   ASSERT_TRUE(stream.seek(0));
   auto pointer = stream.read<std::shared_ptr<Uuid>>();
   ASSERT_TRUE(pointer);
   ASSERT_TRUE(*pointer);
   EXPECT_EQ(**pointer, *identity);
+  auto unique = stream.read<std::unique_ptr<Uuid const>>();
+  ASSERT_TRUE(unique);
+  ASSERT_TRUE(*unique);
+  EXPECT_EQ(**unique, *identity);
+  ByteArray truncated({"\x01\xaa", 2});
+  DataStreamReader shortInput(truncated.span());
+  ASSERT_FALSE(shortInput >> *unique);
+  ASSERT_TRUE(*unique);
+  EXPECT_EQ(**unique, *identity);
   auto optional = stream.read<std::optional<Uuid>>();
   ASSERT_TRUE(optional);
   ASSERT_TRUE(*optional);

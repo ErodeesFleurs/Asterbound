@@ -24,7 +24,7 @@ public:
   [[nodiscard]] std::expected<StreamOffset, StarException> file_size(String const& path) override;
 
   // Each reader pins the entry as opened, independently of later edits or source destruction.
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> open(String const& path) override;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> open(String const& path) override;
 
   bool empty() const;
   bool contains(String const& path) const override;
@@ -108,7 +108,7 @@ std::expected<StreamOffset, StarException> MemoryAssetSource::file_size(String c
   return static_cast<StreamOffset>(view->bytes.size());
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> MemoryAssetSource::open(String const& path) {
+std::expected<std::unique_ptr<IODevice>, StarException> MemoryAssetSource::open(String const& path) {
   class AssetReader final : public IODevice {
   public:
     AssetReader(FileView view, String const& name)
@@ -151,7 +151,7 @@ std::expected<std::shared_ptr<IODevice>, StarException> MemoryAssetSource::open(
   auto view = checked_view(path);
   if (!view)
     return std::unexpected(std::move(view.error()));
-  return std::make_shared<AssetReader>(*view, path);
+  return std::make_unique<AssetReader>(*view, path);
 }
 
 bool MemoryAssetSource::empty() const {

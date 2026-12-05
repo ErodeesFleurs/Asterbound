@@ -32,15 +32,17 @@ using AudioException = StarError<AudioExceptionTag, StarException>;
 // independent cursor while sharing immutable audio bytes.
 class Audio {
 public:
-  [[nodiscard]] static std::expected<Audio, StarException> create(std::shared_ptr<IODevice> device, String name = "");
-  // Streamed WAV retains its input device; cloning the audio requires a cloneable device.
-  [[nodiscard]] static std::expected<Audio, StarException> create(std::shared_ptr<IODevice> device, String name, AudioReadMode mode);
+  [[nodiscard]] static std::expected<Audio, StarException> create(std::unique_ptr<IODevice> device, String name = "");
+  // Streaming retains the input cursor; only subsequent clones require a cloneable device.
+  [[nodiscard]] static std::expected<Audio, StarException> create(std::unique_ptr<IODevice> device, String name, AudioReadMode mode);
   Audio(Audio const&) = delete;
   Audio& operator=(Audio const&) = delete;
   Audio(Audio&& audio) noexcept;
   Audio& operator=(Audio&& audio) noexcept;
   ~Audio();
   [[nodiscard]] std::expected<Audio, StarException> clone() const;
+  // Independent PCM cursor at the current position; leaves the source untouched.
+  [[nodiscard]] std::expected<Audio, StarException> uncompressed_copy() const;
 
   // This function returns the number of channels that this file has.  Channels
   // are static throughout file.
