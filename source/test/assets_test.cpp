@@ -3927,7 +3927,7 @@ const GameTestRegistration memory_reader_lifetime(
     for (bool use_image : {false, true}) {
       SCOPED_TRACE(use_image ? "image" : "bytes");
       std::shared_ptr<IODevice> reader;
-      std::shared_ptr<IODevice> clone;
+      std::unique_ptr<IODevice> clone;
       std::shared_ptr<IODevice> latest;
       auto const replacement = use_image ? ByteArray::from_string("new") : ByteArray(3, 0);
       {

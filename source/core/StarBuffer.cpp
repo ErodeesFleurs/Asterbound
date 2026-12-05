@@ -274,15 +274,15 @@ void ExternalBuffer::reset(std::span<char const> external_data) {
   m_bytes = external_data;
 }
 
-[[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> Buffer::clone() {
-  auto cloned = std::make_shared<Buffer>(*this);
+[[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> Buffer::clone() {
+  auto cloned = std::make_unique<Buffer>(*this);
   // Reset position to 0 while preserving mode and data.
   cloned->m_pos = 0;
   return cloned;
 }
 
-[[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> ExternalBuffer::clone() {
-  return std::make_shared<ExternalBuffer>(*this);
+[[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> ExternalBuffer::clone() {
+  return std::make_unique<ExternalBuffer>(*this);
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> ExternalBuffer::do_read(std::size_t pos, std::span<char> data) {

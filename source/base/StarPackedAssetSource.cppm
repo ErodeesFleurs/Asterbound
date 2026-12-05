@@ -266,8 +266,8 @@ std::expected<std::shared_ptr<IODevice>, StarException> PackedAssetSource::open(
     [[nodiscard]] std::expected<void, StarException> seek(StreamOffset p, IOSeek mode) override {
       return cursor.seek(p, mode);
     }
-    [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> clone() override {
-      return std::make_shared<AssetReader>(file, path, offset, cursor);
+    [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override {
+      return std::make_unique<AssetReader>(file, path, offset, cursor);
     }
     std::shared_ptr<File> file;
     String path;

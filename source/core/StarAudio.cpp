@@ -307,7 +307,7 @@ public:
   }
 
 private:
-  IODevice& device() const {
+  IODevice& device() {
 #ifdef STAR_STREAM_AUDIO
     return *m_device;
 #else
@@ -352,11 +352,11 @@ private:
   }
 
 #ifdef STAR_STREAM_AUDIO
-  std::shared_ptr<IODevice> m_device;
+  std::unique_ptr<IODevice> m_device;
 #else
-  mutable ExternalBuffer m_device;
-#endif
   std::shared_ptr<ByteArray const> m_bytes;
+  ExternalBuffer m_device;
+#endif
   mutable std::optional<IODeviceCallbacks> m_callbacks;
   mutable OggVorbis_File m_file{};
   bool m_open = false;

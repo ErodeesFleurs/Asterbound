@@ -129,7 +129,9 @@ namespace {
                                                                            std::span<char const>) override {
       return std::numeric_limits<std::size_t>::max();
     }
-    [[nodiscard]] std::expected<std::shared_ptr<::Star::IODevice>, StarException> clone() override { return std::make_shared<OverlongReadDevice>(); }
+    [[nodiscard]] std::expected<std::unique_ptr<::Star::IODevice>, StarException> clone() override {
+      return std::make_unique<OverlongReadDevice>();
+    }
   };
 }
 
