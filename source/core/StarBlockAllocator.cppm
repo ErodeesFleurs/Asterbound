@@ -14,7 +14,9 @@ template <std::size_t size>
 concept allocator_block_size = size > 0;
 
 namespace block_allocator_detail {
-struct PoolBase {};
+struct PoolBase {
+  virtual ~PoolBase() = default;
+};
 }
 
 // Copies and rebinds share a non-thread-safe family, with one pool per type.
@@ -170,7 +172,7 @@ private:
     std::vector<std::unique_ptr<Block>> blocks;
     std::optional<std::reference_wrapper<Block>> available;
   };
-  using family_type = std::unordered_map<TypeKey, std::shared_ptr<block_allocator_detail::PoolBase>, TypeKey::Hash>;
+  using family_type = std::unordered_map<TypeKey, std::unique_ptr<block_allocator_detail::PoolBase>, TypeKey::Hash>;
 
   [[gnu::noinline]] void find_available(PoolData& data) {
     auto found = std::ranges::find_if(data.blocks, [](std::unique_ptr<Block> const& owner) { return !owner->full(); });
@@ -197,7 +199,7 @@ private:
   [[gnu::noinline]] void initialize_data() {
     auto& owner = (*get_family())[type_key<PoolData>()];
     if (!owner)
-      owner = std::make_shared<PoolData>();
+      owner = std::make_unique<PoolData>();
     // The family owns this type-erased state; the cached handle only borrows.
     m_data = std::ref(static_cast<PoolData&>(*owner));
   }
