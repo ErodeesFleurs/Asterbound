@@ -724,10 +724,10 @@ const GameTestRegistration detached_plant_impact("PlantDrop", "FinalSparseImpact
   for (unsigned y = 0; y < tile_pixels; ++y)
     for (unsigned x = 0; x < width_in_tiles * tile_pixels; ++x)
       ASSERT_TRUE(sparse.set(x, y, Vec4B(255, 255, 255, x < tile_pixels ? 255 : 0)));
-  auto png = std::make_shared<Buffer>();
+  Buffer png;
   ASSERT_TRUE(sparse.write_png(fixture.root().logger(), png));
   constexpr auto image_path = "/plant-retired-sparse.png";
-  ASSERT_TRUE(File::write_file(png->take_data(), File::relative_to(overlay, "plant-retired-sparse.png")));
+  ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, "plant-retired-sparse.png")));
 
   auto settings = fixture.rootSettings();
   settings.assetSources.push_back(overlay);

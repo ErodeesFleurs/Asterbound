@@ -83,9 +83,9 @@ const GameTestRegistration authored_block_keys("WorldStructureMaterialInput", "B
   if (!check(write("preload.config", "[]") && write("metamaterials.config", "[]") &&
           write("client.config", R"({"defaultFootstepSound":"/unused.ogg"})"), "write minimal catalog settings"))
     return;
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   if (!check(Image::filled({1, 1}, {13, 17, 19, 255}).write_png(fixture.root().logger(), buffer) &&
-          File::write_file(buffer->take_data(), File::relative_to(overlay, "blocks.png")), "write block key image"))
+          File::write_file(buffer.take_data(), File::relative_to(overlay, "blocks.png")), "write block key image"))
     return;
   auto write_structure = [&](String const& file, Json const& key) -> std::expected<void, StarException> {
     auto text = Json(JsonObject{{"blockImage", "blocks.png"}, {"blockKey", JsonArray{key}}}).repr();

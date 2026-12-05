@@ -46,11 +46,11 @@ std::expected<void, StarException> writeReferenceCacheAssets(GameTest& fixture, 
          PngFixture{"base.png", {2, 2}, {255, 255, 255, 255}}, PngFixture{"ordinary.png", {1, 1}, {0, 0, 255, 255}},
          PngFixture{"red.png", {2, 2}, {255, 0, 0, 255}}, PngFixture{"green.png", {2, 2}, {0, 255, 0, 255}},
          PngFixture{"mask.png", {2, 2}, {0, 0, 0, 128}}, PngFixture{"large.png", {3, 2}, {0, 0, 255, 255}}}) {
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     auto written = Image::filled(png.size, png.color).write_png(fixture.root().logger(), buffer);
     if (!written)
       return std::unexpected(std::move(written.error()));
-    auto stored = File::write_file(buffer->take_data(), File::relative_to(directory, png.name));
+    auto stored = File::write_file(buffer.take_data(), File::relative_to(directory, png.name));
     if (!stored)
       return std::unexpected(std::move(stored.error()));
   }

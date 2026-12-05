@@ -267,14 +267,14 @@ namespace {
   }
 
   [[nodiscard]] std::expected<ByteArray, StarException> pngTestBytes(Logger& logger) {
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     auto image = pngTestImage(PixelFormat::RGBA32);
     if (!image)
       return std::unexpected(std::move(image.error()));
     auto written = image->write_png(logger, buffer);
     if (!written)
       return std::unexpected(std::move(written.error()));
-    return buffer->take_data();
+    return buffer.take_data();
   }
 }
 
@@ -486,9 +486,9 @@ const GameTestRegistration metadata_occupancy("AssetsTest", "MetadataOccupancyQu
   for (unsigned y = 0; y < 8; ++y)
     for (unsigned x = 0; x < 8; ++x)
       ASSERT_TRUE(pattern.set(x, y, Vec4B(7, 11, 3, x <= y ? 1 : 0)));
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   ASSERT_TRUE(pattern.write_png(fixture.root().logger(), buffer));
-  auto bytes = buffer->take_data();
+  auto bytes = buffer.take_data();
   ASSERT_TRUE(File::write_file(bytes, File::relative_to(overlay, "pattern.png")));
   ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
   auto settings = fixture.rootSettings();
@@ -3322,15 +3322,15 @@ const GameTestRegistration pngRoundTripPreservesPixelsAndMetadata("ImageTest", "
   for (auto format : {PixelFormat::RGB24, PixelFormat::RGBA32}) {
     auto image = pngTestImage(format);
     ASSERT_TRUE(image);
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     ASSERT_TRUE(image->write_png(fixture.root().logger(), buffer));
-    ASSERT_TRUE(buffer->seek(0));
+    ASSERT_TRUE(buffer.seek(0));
     auto metadata = Image::read_png_metadata(fixture.root().logger(), buffer);
     ASSERT_TRUE(metadata);
     auto [size, decodedFormat] = *metadata;
     EXPECT_EQ(size, image->size());
     EXPECT_EQ(decodedFormat, format);
-    ASSERT_TRUE(buffer->seek(0));
+    ASSERT_TRUE(buffer.seek(0));
     auto decoded = Image::read_png(fixture.root().logger(), buffer);
     ASSERT_TRUE(decoded);
     EXPECT_EQ(decoded->pixel_format(), format);
@@ -3351,19 +3351,21 @@ const GameTestRegistration damagedPngHeaderAndImageDataThrow("ImageTest", "Damag
   auto bytes = std::move(*encoded);
   ASSERT_GT(bytes.size(), 41u);
   ASSERT_EQ(std::memcmp(bytes.span().data() + 37, "IDAT", 4), 0);
-  auto badHeader = bytes;
-  badHeader[29] ^= 1; // IHDR CRC: signature intact, metadata parsing fails.
-  auto badPixels = bytes;
-  badPixels[41] = 0; // Invalid zlib header, reached after Image/rows allocation.
-  auto headerMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badHeader));
+  Buffer badHeader(bytes);
+  badHeader.data()[29] ^= 1; // IHDR CRC: signature intact, metadata parsing fails.
+  Buffer badPixels(std::move(bytes));
+  badPixels.data()[41] = 0; // Invalid zlib header, reached after Image/rows allocation.
+  auto headerMetadata = Image::read_png_metadata(fixture.root().logger(), badHeader);
   ASSERT_FALSE(headerMetadata);
   EXPECT_TRUE(headerMetadata.error().is<ImageException>());
-  auto headerImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(badHeader));
+  ASSERT_TRUE(badHeader.seek(0));
+  auto headerImage = Image::read_png(fixture.root().logger(), badHeader);
   ASSERT_FALSE(headerImage);
   EXPECT_TRUE(headerImage.error().is<ImageException>());
-  auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badPixels));
+  auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), badPixels);
   ASSERT_TRUE(pixelMetadata);
-  auto pixelImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(badPixels));
+  ASSERT_TRUE(badPixels.seek(0));
+  auto pixelImage = Image::read_png(fixture.root().logger(), badPixels);
   ASSERT_FALSE(pixelImage);
   EXPECT_TRUE(pixelImage.error().is<ImageException>());
 });
@@ -3371,29 +3373,29 @@ const GameTestRegistration damagedPngHeaderAndImageDataThrow("ImageTest", "Damag
 const GameTestRegistration pngCallbacksRethrowOriginalIoException("ImageTest", "PngCallbacksRethrowOriginalIoException", [](GameTest& fixture) {
   auto bytes = pngTestBytes(fixture.root().logger());
   ASSERT_TRUE(bytes);
-  auto metadata = std::make_shared<FailingPngBuffer>(*bytes, 8);
+  FailingPngBuffer metadata(*bytes, 8);
   auto metadataResult = Image::read_png_metadata(fixture.root().logger(), metadata);
   ASSERT_FALSE(metadataResult);
   EXPECT_TRUE(metadataResult.error().is<PngIoFailure>());
-  EXPECT_EQ(metadata->unwound, 1u);
-  auto header = std::make_shared<FailingPngBuffer>(*bytes, 8);
+  EXPECT_EQ(metadata.unwound, 1u);
+  FailingPngBuffer header(*bytes, 8);
   auto headerResult = Image::read_png(fixture.root().logger(), header);
   ASSERT_FALSE(headerResult);
   EXPECT_TRUE(headerResult.error().is<PngIoFailure>());
-  EXPECT_EQ(header->unwound, 1u);
-  auto pixels = std::make_shared<FailingPngBuffer>(*bytes, 41);
+  EXPECT_EQ(header.unwound, 1u);
+  FailingPngBuffer pixels(std::move(*bytes), 41);
   auto pixelResult = Image::read_png(fixture.root().logger(), pixels);
   ASSERT_FALSE(pixelResult);
   EXPECT_TRUE(pixelResult.error().is<PngIoFailure>());
-  EXPECT_EQ(pixels->unwound, 1u);
+  EXPECT_EQ(pixels.unwound, 1u);
   for (StreamOffset failAt : {0, 41}) {
-    auto output = std::make_shared<FailingPngBuffer>(ByteArray{}, failAt);
+    FailingPngBuffer output(ByteArray{}, failAt);
     auto image = pngTestImage(PixelFormat::RGBA32);
     ASSERT_TRUE(image);
     auto written = image->write_png(fixture.root().logger(), output);
     ASSERT_FALSE(written);
     EXPECT_TRUE(written.error().is<PngIoFailure>());
-    EXPECT_EQ(output->unwound, 1u);
+    EXPECT_EQ(output.unwound, 1u);
   }
 });
 
@@ -3401,16 +3403,18 @@ const GameTestRegistration pngErrorCallbackContainsDiagnosticExceptions("ImageTe
   auto damaged = pngTestBytes(fixture.root().logger());
   ASSERT_TRUE(damaged);
   (*damaged)[29] ^= 1;
-  auto metadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(*damaged));
+  FailingPngNameBuffer buffer(std::move(*damaged));
+  auto metadata = Image::read_png_metadata(fixture.root().logger(), buffer);
   ASSERT_FALSE(metadata);
   EXPECT_TRUE(metadata.error().is<PngIoFailure>());
-  auto image = Image::read_png(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(*damaged));
+  ASSERT_TRUE(buffer.seek(0));
+  auto image = Image::read_png(fixture.root().logger(), buffer);
   ASSERT_FALSE(image);
   EXPECT_TRUE(image.error().is<PngIoFailure>());
 });
 
 const GameTestRegistration invalidPngWriteThrows("ImageTest", "InvalidPngWriteThrows", [](GameTest& fixture) {
-  auto output = std::make_shared<Buffer>();
+  Buffer output;
   auto written = Image().write_png(fixture.root().logger(), output);
   ASSERT_FALSE(written);
   EXPECT_TRUE(written.error().is<ImageException>());

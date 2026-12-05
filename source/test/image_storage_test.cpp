@@ -199,14 +199,14 @@ TEST(ImageStorageTest, PngUsesThreeRawChannelsForBgrStorageAndRejectsEmptyImages
   Logger logger;
   logger.remove_stdout_sink();
   Image source = patterned_image({3, 2}, PixelFormat::BGR24);
-  auto encoded = std::make_shared<Buffer>();
+  Buffer encoded;
   ASSERT_TRUE(source.write_png(logger, encoded));
-  ASSERT_TRUE(encoded->seek(0));
+  ASSERT_TRUE(encoded.seek(0));
   auto decoded = Image::read_png(logger, encoded);
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded->pixel_format(), PixelFormat::RGB24);
   EXPECT_EQ(decoded->size(), source.size());
   EXPECT_TRUE(std::ranges::equal(decoded->span(), source.span()));
   Image empty(Vec2U(0, UINT_MAX));
-  EXPECT_FALSE(empty.write_png(logger, std::make_shared<Buffer>()));
+  EXPECT_FALSE(empty.write_png(logger, encoded));
 }

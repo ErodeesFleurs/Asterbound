@@ -2328,9 +2328,9 @@ const GameTestRegistration plant_catalog_variants("PlantCatalogTest", "TreeIdent
   for (unsigned y = 0; y < tile_pixels; ++y)
     for (unsigned x = 0; x < tile_pixels; ++x)
       ASSERT_TRUE(image.set(x, y, Vec4B(120, 80, 40, 255)));
-  auto png = std::make_shared<Buffer>();
+  Buffer png;
   ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
-  ASSERT_TRUE(File::write_file(png->take_data(), File::relative_to(overlay, "catalog-stem.png")));
+  ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, "catalog-stem.png")));
 
   auto root = Root::create(std::move(*settings));
   ASSERT_TRUE(root) << root.error().what();
@@ -3742,9 +3742,9 @@ const GameTestRegistration monster_appearance("RootTest", "MonsterAppearanceScal
   Image image(2, 1, PixelFormat::RGBA32);
   ASSERT_TRUE(image.set(0, 0, source_pixels[0]));
   ASSERT_TRUE(image.set(1, 0, source_pixels[1]));
-  auto png = std::make_shared<Buffer>();
+  Buffer png;
   ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
-  ASSERT_TRUE(File::write_file(png->take_data(), File::relative_to(overlay, "appearance-probe.png")));
+  ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, "appearance-probe.png")));
 
   auto root = Root::create(std::move(*settings));
   ASSERT_TRUE(root) << root.error().what();

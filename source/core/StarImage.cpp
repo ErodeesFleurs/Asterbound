@@ -275,19 +275,19 @@ void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> outp
 
 }// namespace
 
-std::expected<bool, StarException> Image::is_png(std::shared_ptr<IODevice> device) {
+std::expected<bool, StarException> Image::is_png(IODevice& device) {
   std::array<char, 8> header{};
-  auto read = device->read_absolute(0, header);
+  auto read = device.read_absolute(0, header);
   if (!read)
     return std::unexpected(std::move(read.error()));
   return *read == header.size() && !png_sig_cmp(reinterpret_cast<png_const_bytep>(header.data()), 0, header.size());
 }
 
-std::expected<Image, StarException> Image::read_png(Logger& logger, std::shared_ptr<IODevice> device) {
-  auto signature = read_png_signature(*device);
+std::expected<Image, StarException> Image::read_png(Logger& logger, IODevice& device) {
+  auto signature = read_png_signature(device);
   if (!signature)
     return std::unexpected(std::move(signature.error()));
-  PngState state{logger, *device, false};
+  PngState state{logger, device, false};
   auto initialized = initialize_png(state);
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
@@ -316,11 +316,11 @@ std::expected<Image, StarException> Image::read_png(Logger& logger, std::shared_
 }
 
 std::expected<std::tuple<Vec2U, PixelFormat>, StarException>
-Image::read_png_metadata(Logger& logger, std::shared_ptr<IODevice> device) {
-  auto signature = read_png_signature(*device);
+Image::read_png_metadata(Logger& logger, IODevice& device) {
+  auto signature = read_png_signature(device);
   if (!signature)
     return std::unexpected(std::move(signature.error()));
-  PngState state{logger, *device, false};
+  PngState state{logger, device, false};
   auto initialized = initialize_png(state);
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
@@ -669,10 +669,10 @@ Image Image::convert(PixelFormat format) const {
   return converted;
 }
 
-std::expected<void, StarException> Image::write_png(Logger& logger, std::shared_ptr<IODevice> device) const {
+std::expected<void, StarException> Image::write_png(Logger& logger, IODevice& device) const {
   if (empty())
     return std::unexpected(ImageException("Cannot write an empty PNG image"));
-  PngState state{logger, *device, true};
+  PngState state{logger, device, true};
   auto initialized = initialize_png(state);
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));

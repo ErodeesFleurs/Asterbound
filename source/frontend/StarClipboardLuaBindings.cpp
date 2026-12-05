@@ -214,9 +214,9 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeClipboardCallbacks(I
   if (auto r = callbacks.register_callback("imageToPng", [&logger](LuaEngine& engine, LuaString const& bytes) -> std::expected<LuaValue, StarException> {
     auto image = decode_thumbnail(bytes.view().utf8());
     if (!image) return lua_nil;
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     if (!image->write_png(logger, buffer)) return lua_nil;
-    return engine.create_string(std::string_view(buffer->span().data(), buffer->data_size()));
+    return engine.create_string(std::string_view(buffer.span()));
   }); !r) return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback("getFileReference", [=]() -> std::optional<std::string> {
     if (!available()) return {};
@@ -241,7 +241,6 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeClipboardCallbacks(I
   }); !r) return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback("setImage", [appController, &root, &logger](LuaValue const& imgOrPath) -> std::expected<bool, StarException> {
     if (!appController->isFocused()) return false;
-    auto buffer = std::make_shared<Buffer>();
     std::optional<std::reference_wrapper<Image const>> image;
     std::shared_ptr<Image const> ownedImage;
     if (std::holds_alternative<LuaUserData>(imgOrPath)) {
@@ -262,9 +261,10 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeClipboardCallbacks(I
       ownedImage = std::move(*loaded);
       image = std::cref(*ownedImage);
     }
+    Buffer buffer;
     if (auto written = image->get().write_png(logger, buffer); !written)
       return std::unexpected(std::move(written.error()));
-    return appController->setClipboardImage(image->get(), std::ref(buffer->data()));
+    return appController->setClipboardImage(image->get(), std::ref(buffer.data()));
   }); !r) return std::unexpected(std::move(r.error()));
   return callbacks;
 }

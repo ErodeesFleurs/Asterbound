@@ -592,7 +592,7 @@ public:
     auto device = File::open(path, IOMode::Read);
     if (!device)
       return std::unexpected(std::move(device.error()));
-    auto image = Image::read_png(m_logger->get(), *device);
+    auto image = Image::read_png(m_logger->get(), **device);
     if (!image)
       return std::unexpected(std::move(image.error()));
     return process_image_operations(List<ImageOperation>{FlipImageOperation{FlipImageOperation::Mode::FlipY}},

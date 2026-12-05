@@ -87,12 +87,12 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
           std::optional<String> const& frames_compression) -> std::expected<String, StarException> {
         auto method = embedded_compression_method(compression);
         if (!method) return std::unexpected(std::move(method.error()));
-        auto buffer = std::make_shared<Buffer>();
+        Buffer buffer;
         Logger logger;
         if (auto written = image.write_png(logger, buffer); !written)
           return std::unexpected(std::move(written.error()));
         std::string output = frames ? "/opensb_data;image;" : "/opensb_data;bin;";
-        if (auto encoded = append_embedded_data(output, buffer->span(), *method); !encoded)
+        if (auto encoded = append_embedded_data(output, buffer.span(), *method); !encoded)
           return std::unexpected(std::move(encoded.error()));
         if (!frames)
           return String(std::move(output));

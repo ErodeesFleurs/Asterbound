@@ -169,7 +169,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
   auto outputFile = File::open("terrain.png", IOMode::Write);
   if (!outputFile)
     return std::unexpected(std::move(outputFile.error()));
-  auto written = outputImage->write_png(root->logger(), *outputFile);
+  auto written = outputImage->write_png(root->logger(), **outputFile);
   if (!written)
     return std::unexpected(std::move(written.error()));
   return (*outputFile)->close();
