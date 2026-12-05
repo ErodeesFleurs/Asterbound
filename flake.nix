@@ -181,6 +181,10 @@
                 buildInputs = [ package.dependencies.gbenchmark ];
                 XCLANG_ROOT = package.dependencies.cc.bundledRuntime;
                 ASTERBOUND_BUILD_RPATH = nixpkgs.lib.makeLibraryPath package.runtimeLibraries;
+                # Only the isolated display launcher consumes these hints. Its
+                # client and Mesa must target the same libc, unlike the X server.
+                ASTERBOUND_MESA_LIB = "${pkgs.mesa}/lib";
+                ASTERBOUND_TEST_VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
                 # Manual CMake invocations can pass $cmakeFlags, or use the
                 # exported source path as the standard FetchContent cache option.
                 FETCHCONTENT_SOURCE_DIR_STAR_LUA = "${package.luaSource}";

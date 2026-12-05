@@ -41,6 +41,18 @@ def run(command, root):
         lease = root / "display"
         lease.write_text(display + "\n", encoding="ascii")
         env.update(DISPLAY=display, ASTERBOUND_RENDER_TEST_DISPLAY=str(lease))
+        # The host Xvfb is already running. Load the project's software drivers
+        # only into the test process and its children (including SDL re-execs).
+        if mesa := env.get("ASTERBOUND_MESA_LIB"):
+            lib = Path(mesa)
+            icds = sorted((lib.parent / "share/vulkan/icd.d").glob("lvp_icd*.json"))
+            if not icds:
+                raise SystemExit(f"No software Vulkan ICD in {lib.parent}")
+            env.update(LIBGL_ALWAYS_SOFTWARE="1", LIBGL_DRIVERS_PATH=str(lib / "dri"),
+                       VK_DRIVER_FILES=os.pathsep.join(map(str, icds)),
+                       LD_LIBRARY_PATH=os.pathsep.join(filter(None, (mesa, env.get("LD_LIBRARY_PATH")))))
+            if layers := env.get("ASTERBOUND_TEST_VK_LAYER_PATH"):
+                env["VK_LAYER_PATH"] = layers
         result = subprocess.run(command, env=env).returncode
         return result if result >= 0 else 128 - result
     finally:

@@ -103,10 +103,11 @@ The launcher allocates a fresh authenticated Xvfb, private HOME/XDG directories
 and a temporary display lease; D-Bus and the invoking desktop are not used.
 Do not export `ASTERBOUND_RENDER_TEST_DISPLAY` yourself. Without a requested
 display the surface cases skip before SDL; a stale or mismatched lease fails.
-Driver overrides, if needed, can be passed via `env` **after** the launcher so
-they apply to the tests, not Xvfb. A host Mesa requiring a newer glibc also
-needs a compatible runtime for the test process and its re-executed children;
-do not change the global loader or `LD_LIBRARY_PATH`.
+In the Nix development shell the launcher selects Mesa, the software Vulkan
+ICD and validation layers from the project's pinned nixpkgs for the test
+process and its re-executed children. Xvfb keeps the host driver environment.
+Outside Nix, pass any necessary driver overrides via `env` **after** the
+launcher. Do not change the global loader or `LD_LIBRARY_PATH`.
 
 The frontend suite re-executes each selected SDL scenario in a fresh process
 because production signal registration is process-scoped. The parent checks
