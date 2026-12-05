@@ -31,7 +31,7 @@ public:
     BaseNetElement::init_net_version(std::cref(m_net_version));
   }
 
-  // The private tag lets make_shared construct a checked publisher in place.
+  // The private tag allows in-place construction before checked initialization.
   template <typename... Params>
     requires requires(Params&&... args) { BaseNetElement(std::forward<Params>(args)...); }
   NetElementTop(InitializeTag, Params&&... args)
@@ -44,8 +44,8 @@ public:
       BaseNetElement(std::forward<Params>(args)...);
       { base.initialize() } -> std::same_as<std::expected<void, StarException>>;
     }
-  [[nodiscard]] static std::expected<std::shared_ptr<NetElementTop>, StarException> create(Params&&... params) {
-    auto element = std::make_shared<NetElementTop>(InitializeTag{}, std::forward<Params>(params)...);
+  [[nodiscard]] static std::expected<std::unique_ptr<NetElementTop>, StarException> create(Params&&... params) {
+    auto element = std::make_unique<NetElementTop>(InitializeTag{}, std::forward<Params>(params)...);
     auto result = element->BaseNetElement::initialize();
     if (!result) return std::unexpected(std::move(result.error()));
     return element;
