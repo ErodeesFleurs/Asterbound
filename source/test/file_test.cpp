@@ -708,27 +708,27 @@ TEST(FileTest, CloneDoesNotRecreateAnUnlinkedOriginal) {
   ASSERT_TRUE(directory);
   auto cleanup = make_scope_exit([&]() { removeTree(*directory); });
   auto path = File::relative_to(*directory, "unlinked");
-  auto opened = File::open(path, IOMode::ReadWrite);
-  ASSERT_TRUE(opened);
-  ASSERT_TRUE((*opened)->write_full(std::span<char const>("kept", 4)));
+  File file{path};
+  ASSERT_TRUE(file.open(IOMode::ReadWrite));
+  ASSERT_TRUE(file.write_full(std::span<char const>("kept", 4)));
   ASSERT_TRUE(File::remove(path));
-  auto cloned = (*opened)->clone();
+  auto cloned = file.clone();
   ASSERT_FALSE(cloned);
   EXPECT_TRUE(cloned.error().is<IOException>());
-  EXPECT_EQ((*opened)->pos(), 4);
+  EXPECT_EQ(file.pos(), 4);
   char bytes[4]{};
-  ASSERT_TRUE((*opened)->read_full_absolute(0, bytes));
+  ASSERT_TRUE(file.read_full_absolute(0, bytes));
   EXPECT_EQ(ByteArray(bytes), ByteArray::from_string("kept"));
-  EXPECT_TRUE((*opened)->close());
+  ASSERT_TRUE(file.close());
   // Windows keeps a delete-pending directory entry until the last handle closes.
   EXPECT_EQ(File::exists(path), false);
 
-  auto ephemeral = File::ephemeral_file(**random);
-  ASSERT_TRUE(ephemeral);
-  auto unnamedClone = (*ephemeral)->clone();
+  ASSERT_TRUE(file.open_temporary(**random, File::TemporaryKind::Ephemeral));
+  EXPECT_TRUE(file.file_name().empty());
+  auto unnamedClone = file.clone();
   ASSERT_FALSE(unnamedClone);
   EXPECT_TRUE(unnamedClone.error().is<IOException>());
-  EXPECT_TRUE((*ephemeral)->close());
+  EXPECT_TRUE(file.close());
 }
 
 TEST(FileTest, WholeReadsPreserveEmptyBinaryLargeAndUtf8Contents) {
@@ -764,9 +764,8 @@ TEST(FileTest, WholeReadsPreserveEmptyBinaryLargeAndUtf8Contents) {
 TEST(FileTest, SizeAndPositionedIoPreserveSequentialCursor) {
   auto random = RandomService::create();
   ASSERT_TRUE(random);
-  auto opened = File::ephemeral_file(**random);
-  ASSERT_TRUE(opened);
-  auto& file = **opened;
+  File file;
+  ASSERT_TRUE(file.open_temporary(**random, File::TemporaryKind::Ephemeral));
   std::string initial(64 + 4 * 4096, '#');
   ASSERT_TRUE(file.write_full(std::span<char const>(initial)));
   ASSERT_TRUE(file.seek(7));
@@ -841,13 +840,12 @@ TEST(FileTest, All) {
   auto randomResult = RandomService::create();
   ASSERT_TRUE(randomResult);
   auto& random = **randomResult;
-  auto fileResult = File::ephemeral_file(random);
-  ASSERT_TRUE(fileResult);
-  auto file = std::move(*fileResult);
-  ASSERT_TRUE(file->resize(1000));
-  ASSERT_TRUE(file->resize(0));
-  ASSERT_TRUE(file->resize(500));
-  auto size = file->size();
+  File file;
+  ASSERT_TRUE(file.open_temporary(random, File::TemporaryKind::Ephemeral));
+  ASSERT_TRUE(file.resize(1000));
+  ASSERT_TRUE(file.resize(0));
+  ASSERT_TRUE(file.resize(500));
+  auto size = file.size();
   ASSERT_TRUE(size);
   EXPECT_EQ(*size, 500);
 
@@ -1317,37 +1315,36 @@ TEST(FileTest, FailedCloseConsumesDescriptorOwnership) {
   auto randomResult = RandomService::create();
   ASSERT_TRUE(randomResult);
   auto& random = **randomResult;
-  auto fileResult = File::temporary_file(random);
-  ASSERT_TRUE(fileResult);
-  auto file = std::move(*fileResult);
-  auto path = file->file_name();
+  File file;
+  ASSERT_TRUE(file.open_temporary(random));
+  auto path = file.file_name();
   auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(File::remove(path)); });
   int descriptor = descriptorForFile(path);
   ASSERT_GE(descriptor, 0);
   ASSERT_EQ(::close(descriptor), 0);
 
-  auto closed = file->close();
+  auto closed = file.close();
   ASSERT_FALSE(closed);
   EXPECT_TRUE(closed.error().is<IOException>());
-  EXPECT_FALSE(file->is_open());
-  EXPECT_TRUE(file->close());
-  // No destructor retry of the invalid or potentially reused descriptor.
-  file.reset();
+  EXPECT_FALSE(file.is_open());
+  EXPECT_TRUE(file.close());
 }
 
 TEST(FileTest, DestructorReportsCloseFailureWithoutTerminating) {
   auto randomResult = RandomService::create();
   ASSERT_TRUE(randomResult);
   auto& random = **randomResult;
-  auto fileResult = File::temporary_file(random);
-  ASSERT_TRUE(fileResult);
-  auto file = std::move(*fileResult);
-  auto path = file->file_name();
-  auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(File::remove(path)); });
+  String path;
+  auto cleanup = make_scope_exit([&] {
+    if (!path.empty())
+      EXPECT_TRUE(File::remove(path));
+  });
+  File file;
+  ASSERT_TRUE(file.open_temporary(random));
+  path = file.file_name();
   int descriptor = descriptorForFile(path);
   ASSERT_GE(descriptor, 0);
   ASSERT_EQ(::close(descriptor), 0);
-  file.reset();
 }
 
 TEST(FileTest, SyncFailureReachesCaller) {

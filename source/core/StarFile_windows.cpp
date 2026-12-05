@@ -239,7 +239,9 @@ std::expected<String, StarException> File::temporary_file_name(RandomService& ra
   return relative_to(*root, Star::format("starbound.tmpfile.{}", hex_encode(random.random_bytes(16))));
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomService& random) {
+std::expected<void, StarException> File::open_temporary(RandomService& random, TemporaryKind kind) {
+  if (is_open())
+    return std::unexpected(IOException("Cannot open temporary file while File is open"));
   for (;;) {
     auto name = temporary_file_name(random);
     if (!name)
@@ -257,26 +259,17 @@ std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomS
       return std::unexpected(IOException::format("Could not create temporary file '{}': {}", *name, error));
     }
     NativeFileHandle owner(reinterpret_cast<std::uintptr_t>(handle));
-    auto file = std::make_shared<File>(std::move(*name));
-    file->m_file.reset(owner.release());
-    file->set_mode(IOMode::ReadWrite);
-    return file;
+    if (kind == TemporaryKind::Ephemeral) {
+      if (!DeleteFileW(path->c_str()))
+        return std::unexpected(IOException::format("Could not delete ephemeral file '{}': {}", *name, GetLastError()));
+      m_filename.clear();
+    } else {
+      m_filename = std::move(*name);
+    }
+    m_file.reset(owner.release());
+    set_mode(IOMode::ReadWrite);
+    return {};
   }
-}
-
-std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomService& random) {
-  auto file = temporary_file(random);
-  if (!file)
-    return std::unexpected(std::move(file.error()));
-  auto& name = (*file)->m_filename;
-  auto path = name.to_wstring();
-  if (!path)
-    return std::unexpected(std::move(path.error()));
-  if (!DeleteFileW(path->c_str()))
-    return std::unexpected(
-      IOException::format("Could not delete ephemeral file '{}': {}", name, GetLastError()));
-  name = "";
-  return std::move(*file);
 }
 
 std::expected<String, StarException> File::temporary_directory(RandomService& random) {

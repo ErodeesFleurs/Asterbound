@@ -119,7 +119,24 @@ std::expected<String, StarException> File::temporary_file_name(RandomService& ra
   return relative_to(P_tmpdir, Star::format("starbound.tmpfile.{}", hex_encode(random.random_bytes(16))));
 }
 
-std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomService& random) {
+std::expected<void, StarException> File::open_temporary(RandomService& random, TemporaryKind kind) {
+  if (is_open())
+    return std::unexpected(IOException("Cannot open temporary file while File is open"));
+  if (kind == TemporaryKind::Ephemeral) {
+    auto filenameTemplate = relative_to(P_tmpdir, "starbound.tmpfile.XXXXXXXX");
+    auto path = ByteArray::from_string_with_null(filenameTemplate.utf8().c_str());
+    NativeFileHandle handle{::mkstemp(path.span().data())};
+    if (!handle)
+      return std::unexpected(IOException::format("tmpfile error: {}", std::strerror(errno)));
+    if (::unlink(path.span().data()) < 0)
+      return std::unexpected(IOException::format("Could not remove mkstemp file when creating ephemeralFile: {}",
+                                                 std::strerror(errno)));
+    m_filename.clear();
+    m_file.reset(handle.release());
+    set_mode(IOMode::ReadWrite);
+    return {};
+  }
+
   for (;;) {
     auto path = temporary_file_name(random);
     if (!path)
@@ -132,26 +149,11 @@ std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomS
       return std::unexpected(
         IOException::format("Could not create temporary file '{}': {}", *path, std::strerror(error)));
     }
-    auto file = std::make_shared<File>(std::move(*path));
-    file->m_file.reset(handle.release());
-    file->set_mode(IOMode::ReadWrite);
-    return file;
+    m_filename = std::move(*path);
+    m_file.reset(handle.release());
+    set_mode(IOMode::ReadWrite);
+    return {};
   }
-}
-
-std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomService&) {
-  auto file = std::make_shared<File>();
-  auto filename_template = relative_to(P_tmpdir, "starbound.tmpfile.XXXXXXXX");
-  auto path = ByteArray::from_string_with_null(filename_template.utf8().c_str());
-  NativeFileHandle handle(::mkstemp(path.span().data()));
-  if (!handle)
-    return std::unexpected(IOException::format("tmpfile error: {}", std::strerror(errno)));
-  if (::unlink(path.span().data()) < 0)
-    return std::unexpected(IOException::format("Could not remove mkstemp file when creating ephemeralFile: {}",
-                                               std::strerror(errno)));
-  file->m_file.reset(handle.release());
-  file->set_mode(IOMode::ReadWrite);
-  return file;
 }
 
 std::expected<String, StarException> File::temporary_directory(RandomService& random) {

@@ -61,8 +61,7 @@ public:
   // be closed and re-opened.  Will not be removed automatically.
   [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> temporary_file(RandomService& random);
 
-  // Creates and opens new ReadWrite temporary file and opens it.  This file
-  // has no filename and will be removed on close.
+  // Creates an unnamed ReadWrite file that is removed on close.
   [[nodiscard]] static std::expected<std::shared_ptr<File>, StarException> ephemeral_file(RandomService& random);
 
   // Creates a new temporary directory and returns the path. Will not be
@@ -144,6 +143,13 @@ public:
 
   String file_name() const;
   [[nodiscard]] std::expected<void, StarException> set_filename(String filename);
+
+  enum class TemporaryKind { Named, Ephemeral };
+  // Open a new ReadWrite temporary file in this closed File. Named files
+  // persist until removed; ephemeral files have no name to reopen. On
+  // failure the existing filename and handle are unchanged.
+  [[nodiscard]] std::expected<void, StarException> open_temporary(RandomService& random,
+                                                                  TemporaryKind kind = TemporaryKind::Named);
 
   // File is closed before removal.
   [[nodiscard]] std::expected<void, StarException> remove();

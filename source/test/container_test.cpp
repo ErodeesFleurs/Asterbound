@@ -974,19 +974,25 @@ TEST_F(FileNativeTest, NamedTemporaryAcquisitionRetriesOnlyCollisions) {
   auto seed = (*entropy)->next_u64();
   RandomService first(seed);
   RandomService repeated(seed);
-  auto candidate_file = File::temporary_file(first);
-  ASSERT_TRUE(candidate_file);
-  auto candidate = (*candidate_file)->file_name();
+  File file;
+  ASSERT_TRUE(file.open_temporary(first));
+  auto candidate = file.file_name();
   NativePathCleanup candidate_cleanup{candidate};
-  ASSERT_TRUE((*candidate_file)->write_full(String("do not truncate").utf8()));
-  ASSERT_TRUE((*candidate_file)->close());
-  auto temporary = File::temporary_file(repeated);
-  ASSERT_TRUE(temporary);
-  NativePathCleanup temporary_cleanup{(*temporary)->file_name()};
-  EXPECT_NE((*temporary)->file_name(), candidate);
+  ASSERT_TRUE(file.write_full(String("do not truncate").utf8()));
+  for (auto kind : {File::TemporaryKind::Named, File::TemporaryKind::Ephemeral}) {
+    auto rejected = file.open_temporary(first, kind);
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().is<IOException>());
+    EXPECT_EQ(file.file_name(), candidate);
+    EXPECT_EQ(file.pos(), 15);
+  }
+  ASSERT_TRUE(file.close());
+  ASSERT_TRUE(file.open_temporary(repeated));
+  NativePathCleanup temporary_cleanup{file.file_name()};
+  EXPECT_NE(file.file_name(), candidate);
   EXPECT_EQ(File::read_file_string(candidate), String("do not truncate"));
-  EXPECT_EQ((*temporary)->size(), 0);
-  ASSERT_TRUE((*temporary)->close());
+  EXPECT_EQ(file.size(), 0);
+  ASSERT_TRUE(file.close());
 }
 
 TEST_F(FileNativeTest, TemporaryDirectoriesDoNotAdoptExistingDirectory) {

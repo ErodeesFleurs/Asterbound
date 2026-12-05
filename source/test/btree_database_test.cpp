@@ -444,11 +444,9 @@ TEST(BTreeDatabaseTest, Threading) {
 TEST(BTreeDatabaseTest, FullBlockReplacementDoesNotReadDiscardedPayload) {
   auto random_result = RandomService::create();
   ASSERT_TRUE(random_result);
-  auto temporary_result = File::temporary_file(**random_result);
-  ASSERT_TRUE(temporary_result);
-  auto temporary = std::move(*temporary_result);
-  auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
-  auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
+  auto device = std::make_shared<ReadBudgetFile>();
+  ASSERT_TRUE(device->open_temporary(**random_result));
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
@@ -494,11 +492,10 @@ TEST(BTreeDatabaseTest, FullBlockReplacementDoesNotReadDiscardedPayload) {
 TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
   auto random_result = RandomService::create();
   ASSERT_TRUE(random_result);
-  auto temporary_result = File::temporary_file(**random_result);
-  ASSERT_TRUE(temporary_result);
-  auto temporary = std::move(*temporary_result);
-  auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
-  auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
+  File temporary;
+  ASSERT_TRUE(temporary.open_temporary(**random_result));
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(temporary.remove()); });
+  auto device = std::make_shared<ReadBudgetFile>(temporary.file_name());
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);
   ASSERT_TRUE(db.set_auto_commit(false));
@@ -522,9 +519,9 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
   ASSERT_TRUE(absent) << absent.error().what();
   EXPECT_FALSE(*absent);
 
-  auto file_size = temporary->size();
+  auto file_size = temporary.size();
   ASSERT_TRUE(file_size) << file_size.error().what();
-  auto before = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
+  auto before = temporary.read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
   ASSERT_TRUE(before) << before.error().what();
   ASSERT_TRUE(db.insert(key_bytes(1), small_value));
   ASSERT_TRUE(db.insert(key_bytes(2), other_value));
@@ -537,7 +534,7 @@ TEST(BTreeDatabaseTest, FreeIndexStagingPreservesPayloadAndRollback) {
   ASSERT_TRUE(committed) << committed.error().what();
   EXPECT_EQ(device->full_block_reads, 1u);
   device->remaining_full_reads.reset();
-  auto after = temporary->read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
+  auto after = temporary.read_bytes_absolute(0, static_cast<std::size_t>(*file_size));
   ASSERT_TRUE(after) << after.error().what();
   unsigned free_index_blocks = 0;
   for (std::size_t offset = 512; offset < after->size(); offset += device->block_size) {
@@ -577,10 +574,9 @@ TEST(BTreeDatabaseTest, FreeIndexPaddingReadFailureKeepsEveryBlockForRetryOrRoll
   for (unsigned successful_reads : {0u, 1u, 2u}) {
     for (bool retry : {false, true}) {
       SCOPED_TRACE(::testing::Message() << "prior FF blocks=" << successful_reads << " retry=" << retry);
-      auto file = File::temporary_file(**random);
-      ASSERT_TRUE(file);
-      auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*file)->remove()); });
-      auto device = std::make_shared<ReadBudgetFile>((*file)->file_name());
+      auto device = std::make_shared<ReadBudgetFile>();
+      ASSERT_TRUE(device->open_temporary(**random));
+      auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
       device->block_size = 64;
       Logger logger;
       BTreeDatabase db(logger, "TestDB", 4);
@@ -670,11 +666,10 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
                                         << " partial=" << fault.partial_root << " retry=" << retry);
       auto random_result = RandomService::create();
       ASSERT_TRUE(random_result);
-      auto temporary_result = File::temporary_file(**random_result);
-      ASSERT_TRUE(temporary_result);
-      auto temporary = std::move(*temporary_result);
-      auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
-      auto device = std::make_shared<CommitFaultFile>(temporary->file_name());
+      File temporary;
+      ASSERT_TRUE(temporary.open_temporary(**random_result));
+      auto cleanup = make_scope_exit([&] { EXPECT_TRUE(temporary.remove()); });
+      auto device = std::make_shared<CommitFaultFile>(temporary.file_name());
       Logger logger;
       BTreeDatabase db(logger, "TestDB", 4);
       ASSERT_TRUE(db.set_auto_commit(false));
@@ -692,9 +687,9 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
       // write/retry must preserve nonzero legacy padding as well as the prefix.
       std::array<char, 512 - 67> padding;
       padding.fill('\x5a');
-      ASSERT_TRUE(temporary->write_full_absolute(67, padding));
-      ASSERT_TRUE(temporary->sync());
-      auto before = temporary->read_bytes_absolute(0, 512);
+      ASSERT_TRUE(temporary.write_full_absolute(67, padding));
+      ASSERT_TRUE(temporary.sync());
+      auto before = temporary.read_bytes_absolute(0, 512);
       ASSERT_TRUE(before) << before.error().what();
       ASSERT_TRUE(db.insert(key_bytes(0), changed));
       ASSERT_TRUE(db.insert(key_bytes(2), added));
@@ -713,7 +708,7 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
       ASSERT_TRUE(*pending_added);
       EXPECT_EQ(**pending_added, added);
 
-      auto failed_header = temporary->read_bytes_absolute(0, 512);
+      auto failed_header = temporary.read_bytes_absolute(0, 512);
       ASSERT_TRUE(failed_header) << failed_header.error().what();
       bool selector_was_written = fault.phase == 2 && !fault.write;
       EXPECT_EQ((*failed_header)[32] != (*before)[32], selector_was_written);
@@ -757,7 +752,7 @@ TEST(BTreeDatabaseTest, CommitPhaseFailuresPreservePendingDataAndRecover) {
       ASSERT_TRUE(subsequent) << subsequent.error().what();
       ASSERT_TRUE(*subsequent);
       EXPECT_EQ(**subsequent, make_block(3));
-      auto final_padding = temporary->read_bytes_absolute(67, padding.size());
+      auto final_padding = temporary.read_bytes_absolute(67, padding.size());
       ASSERT_TRUE(final_padding) << final_padding.error().what();
       EXPECT_EQ(*final_padding, ByteArray(padding));
       EXPECT_TRUE(db.close());
@@ -860,11 +855,9 @@ TEST(BTreeDatabaseTest, FailedDeviceCloseIsConsumedOnce) {
 TEST(BTreeDatabaseTest, IndexInsertionsRespectClampedCacheCapacity) {
   auto random_result = RandomService::create();
   ASSERT_TRUE(random_result);
-  auto temporary_result = File::temporary_file(**random_result);
-  ASSERT_TRUE(temporary_result);
-  auto temporary = std::move(*temporary_result);
-  auto cleanup = make_scope_exit([&]() { EXPECT_TRUE(temporary->remove()); });
-  auto device = std::make_shared<ReadBudgetFile>(temporary->file_name());
+  auto device = std::make_shared<ReadBudgetFile>();
+  ASSERT_TRUE(device->open_temporary(**random_result));
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(device->remove()); });
   device->block_size = 64;
   Logger logger;
   BTreeDatabase db(logger, "TestDB", 4);

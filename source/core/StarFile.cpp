@@ -3,6 +3,7 @@
 import star.file;
 import star.io_device;
 import star.string;
+import star.random;
 import star.format;
 import std;
 import star.byte_array;
@@ -22,6 +23,13 @@ std::expected<std::filesystem::path, StarException> File::filesystem_path(String
 }
 
 namespace {
+
+std::expected<std::shared_ptr<File>, StarException> make_shared_temporary(RandomService& random, File::TemporaryKind kind) {
+  auto file = std::make_shared<File>();
+  if (auto opened = file->open_temporary(random, kind); !opened)
+    return std::unexpected(std::move(opened.error()));
+  return file;
+}
 
 std::expected<std::size_t, StarException> read_file_tail(File& file, ByteArray& bytes, std::size_t amount, char first) {
   auto offset = bytes.size();
@@ -233,6 +241,14 @@ std::expected<void, StarException> File::copy(String const& source, String const
   if (error)
     return std::unexpected(IOException::format("could not copy '{}' to '{}': {}", source, target, error.message()));
   return {};
+}
+
+std::expected<std::shared_ptr<File>, StarException> File::temporary_file(RandomService& random) {
+  return make_shared_temporary(random, TemporaryKind::Named);
+}
+
+std::expected<std::shared_ptr<File>, StarException> File::ephemeral_file(RandomService& random) {
+  return make_shared_temporary(random, TemporaryKind::Ephemeral);
 }
 
 std::expected<std::shared_ptr<File>, StarException> File::open(String const& filename, IOMode mode) {
