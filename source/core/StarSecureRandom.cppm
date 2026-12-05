@@ -55,12 +55,12 @@ std::expected<void, StarException> secure_random_fill(std::span<char> bytes) {
     bytes = bytes.subspan(count);
   }
 #else
-  auto file = File::open("/dev/urandom", IOMode::Read);
-  if (!file)
-    return std::unexpected(std::move(file.error()));
+  File file{"/dev/urandom"};
+  if (auto opened = file.open(IOMode::Read); !opened)
+    return std::unexpected(std::move(opened.error()));
   // File::read already retries EINTR and bounds native read lengths.
   while (!bytes.empty()) {
-    auto count = (*file)->read(bytes);
+    auto count = file.read(bytes);
     if (!count)
       return std::unexpected(std::move(count.error()));
     if (*count == 0)
