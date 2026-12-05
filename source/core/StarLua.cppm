@@ -569,7 +569,8 @@ struct LuaUserDataMethods {
 template <typename T>
 struct LuaUserDataConverter {
   [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, T t);
-  [[nodiscard]] static std::expected<std::optional<T>, StarException> to(LuaStackValue v);
+  [[nodiscard]] static std::expected<std::optional<T>, StarException> to(LuaStackValue v)
+    requires std::constructible_from<T, T&>;
 };
 
 struct LuaProfileEntry {
@@ -2333,7 +2334,9 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] std::expected<std::optional<T>, StarException> LuaUserDataConverter<T>::to(LuaStackValue v) {
+[[nodiscard]] std::expected<std::optional<T>, StarException> LuaUserDataConverter<T>::to(LuaStackValue v)
+  requires std::constructible_from<T, T&>
+{
   auto matches = v.is_userdata<T>();
   if (!matches)
     return std::unexpected(std::move(matches.error()));
@@ -2851,6 +2854,8 @@ export namespace Star {
   using ::Star::operator<<;
   using ::Star::operator==;
   namespace LuaDetail {
+  using ::Star::LuaDetail::lua_pushable;
+  using ::Star::LuaDetail::lua_readable;
   using ::Star::LuaDetail::ArgGet;
   using ::Star::LuaDetail::as_integer;
   using ::Star::LuaDetail::FunctionWrapper;

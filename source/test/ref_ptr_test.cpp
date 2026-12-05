@@ -582,6 +582,22 @@ TEST(IntrusivePtr, MovingFromOwnedMemberReleasesParentButNotChild) {
   EXPECT_EQ(1, child_destructions);
 }
 
+TEST(IntrusivePtr, ConvertingMoveFromOwnedMemberKeepsChildAlive) {
+  using namespace CastingRegression;
+  int parentDestructions = 0;
+  int childDestructions = 0;
+  auto parent = make_ref<ListNode>(parentDestructions);
+  auto& child = parent->next;
+  child = make_ref<ListNode>(childDestructions);
+  RefPtr<RefCounter const> owner = std::move(parent);
+  owner = std::move(child);
+  ASSERT_TRUE(owner);
+  EXPECT_EQ(parentDestructions, 1);
+  EXPECT_EQ(childDestructions, 0);
+  owner.reset();
+  EXPECT_EQ(childDestructions, 1);
+}
+
 TEST(IntrusivePtr, UncountedBaseCanBeBorrowed) {
   using namespace CastingRegression;
   auto owner = make_ref<WithPlainBase>();

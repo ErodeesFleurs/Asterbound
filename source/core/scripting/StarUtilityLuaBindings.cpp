@@ -348,9 +348,9 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_utility_callbacks(R
     return std::unexpected(std::move(result.error()));
 
   if (auto result = callbacks.register_callback("makePromise",
-      []() -> std::pair<RpcPromise<Json>, std::shared_ptr<AutoFailRpcPromiseKeeper<Json>>> {
+      []() -> std::pair<RpcPromise<Json>, std::unique_ptr<AutoFailRpcPromiseKeeper<Json>>> {
         auto [promise, keeper] = RpcPromise<Json>::make_pair();
-        return {std::move(promise), std::make_shared<AutoFailRpcPromiseKeeper<Json>>(std::move(keeper))};
+        return {std::move(promise), std::make_unique<AutoFailRpcPromiseKeeper<Json>>(std::move(keeper))};
       }); !result)
     return std::unexpected(std::move(result.error()));
 

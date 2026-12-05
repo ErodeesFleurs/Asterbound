@@ -168,6 +168,13 @@ private:
   };
 
   struct LeafNode {
+    LeafNode() : LeafNode(invalid_block_index) {}
+    explicit LeafNode(BlockIndex block) : self(block), encoded_size(6) {}
+    LeafNode(LeafNode const&) = delete;
+    LeafNode& operator=(LeafNode const&) = delete;
+    LeafNode(LeafNode&&) = default;
+    LeafNode& operator=(LeafNode&&) = default;
+
     std::size_t size() const;
     ByteArray const& key(std::size_t i) const;
     ByteArray const& data(std::size_t i) const;
@@ -182,7 +189,6 @@ private:
     void shift_right(LeafNode& left, std::size_t count);
 
     // i should be index of element that will be the new start of right node.
-    // Returns right index node.
     void split(LeafNode& right, std::size_t i);
 
     struct Element {
@@ -195,7 +201,7 @@ private:
     BlockIndex self;
     ElementList elements;
     // Magic and element count plus the encoded key/value payload, excluding tails.
-    std::uint32_t encoded_size = 6;
+    std::uint32_t encoded_size;
   };
 
   struct BTreeImpl {
@@ -204,7 +210,7 @@ private:
     using Pointer = BlockIndex;
 
     using Index = std::shared_ptr<IndexNode>;
-    using Leaf = std::unique_ptr<LeafNode>;
+    using Leaf = LeafNode;
 
     explicit BTreeImpl(BTreeDatabase& database) : parent(database) {}
 

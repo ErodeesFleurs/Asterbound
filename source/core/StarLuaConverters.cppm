@@ -17,7 +17,11 @@ namespace Star {
 
 template <typename T1, typename T2>
 struct LuaConverter<std::pair<T1, T2>> {
-  template <typename Pair> [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, Pair&& v) {
+  template <typename Pair>
+  [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, Pair&& v)
+    requires LuaDetail::lua_pushable<decltype((std::forward<Pair>(v).first))>
+          && LuaDetail::lua_pushable<decltype((std::forward<Pair>(v).second))>
+  {
     auto created = stack.create_table(2, 0);
     if (!created)
       return std::unexpected(std::move(created.error()));
@@ -31,7 +35,9 @@ struct LuaConverter<std::pair<T1, T2>> {
     return {};
   }
 
-  [[nodiscard]] static std::expected<std::optional<std::pair<T1, T2>>, StarException> to(LuaStackValue v) {
+  [[nodiscard]] static std::expected<std::optional<std::pair<T1, T2>>, StarException> to(LuaStackValue v)
+    requires LuaDetail::lua_readable<T1> && LuaDetail::lua_readable<T2>
+  {
     if (!v.is<LuaTable>())
       return std::nullopt;
     auto p1 = v.template maybe_get<T1>(1);
@@ -292,40 +298,44 @@ template <typename T>
   return methods;
 }
 
-// all RpcPromiseKeepers should be wrapped in this before being passed to Lua
+// Each userdata owns its wrapper exclusively or shares it with native callers.
 template <typename T>
 struct LuaConverter<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> : LuaUserDataConverter<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> {};
 
 template <typename T>
-struct LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> {
-  [[nodiscard]] static std::expected<LuaMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>, StarException> make();
+struct LuaConverter<std::unique_ptr<AutoFailRpcPromiseKeeper<T>>> : LuaUserDataConverter<std::unique_ptr<AutoFailRpcPromiseKeeper<T>>> {};
+
+template <typename T, typename Owner>
+struct LuaPromiseKeeperMethods {
+  [[nodiscard]] static std::expected<LuaMethods<Owner>, StarException> make() {
+    LuaMethods<Owner> methods;
+    if (auto chain = methods.register_method("chain", [](Owner const& keeper, RpcPromise<T> promise) {
+          return keeper->chain(std::move(promise));
+        }); !chain)
+      return std::unexpected(std::move(chain.error()));
+    if (auto fulfill = methods.register_method("fulfill", [](Owner const& keeper, T result) {
+          return keeper->fulfill(std::move(result));
+        }); !fulfill)
+      return std::unexpected(std::move(fulfill.error()));
+    if (auto fail = methods.register_method("fail", [](Owner const& keeper, String error) {
+          return keeper->fail(std::move(error));
+        }); !fail)
+      return std::unexpected(std::move(fail.error()));
+    if (auto cancel = methods.register_method("cancel", [](Owner const& keeper) {
+          return keeper->cancel("Cancelled");
+        }); !cancel)
+      return std::unexpected(std::move(cancel.error()));
+    return methods;
+  }
 };
 
 template <typename T>
-[[nodiscard]] std::expected<LuaMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>, StarException> LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>::make() {
-  LuaMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> methods;
-  auto chain = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, RpcPromise<T>>("chain", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, RpcPromise<T> const& promise) {
-    return keeper->chain(promise);
-  });
-  if (!chain)
-    return std::unexpected(std::move(chain.error()));
-  auto fulfill = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, T>("fulfill", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, T const& result) {
-    return keeper->fulfill(result);
-  });
-  if (!fulfill)
-    return std::unexpected(std::move(fulfill.error()));
-  auto fail = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, String>("fail", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, String const& error) {
-    return keeper->fail(error);
-  });
-  if (!fail)
-    return std::unexpected(std::move(fail.error()));
-  if (auto registered = methods.register_method(
-        "cancel",
-        [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper) { return keeper->cancel("Cancelled"); });
-      !registered)
-    return std::unexpected(std::move(registered.error()));
-  return methods;
-}
+struct LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>
+  : LuaPromiseKeeperMethods<T, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> {};
+
+template <typename T>
+struct LuaUserDataMethods<std::unique_ptr<AutoFailRpcPromiseKeeper<T>>>
+  : LuaPromiseKeeperMethods<T, std::unique_ptr<AutoFailRpcPromiseKeeper<T>>> {};
 
 }
 
@@ -361,4 +371,8 @@ export namespace Star {
   struct LuaConverter<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>;
   template <typename T>
   struct LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>;
+  template <typename T>
+  struct LuaConverter<std::unique_ptr<AutoFailRpcPromiseKeeper<T>>>;
+  template <typename T>
+  struct LuaUserDataMethods<std::unique_ptr<AutoFailRpcPromiseKeeper<T>>>;
 }

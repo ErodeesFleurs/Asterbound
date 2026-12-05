@@ -71,6 +71,11 @@ concept writable_path = requires(LuaContext& context, T&& value) { context.set_p
 static_assert(readable_path<LuaTable> && !readable_path<LuaStackValue>);
 static_assert(writable_path<std::string_view> && !writable_path<NoMatrixLuaConverter>);
 
+using UniqueKeeper = std::unique_ptr<AutoFailRpcPromiseKeeper<Json>>;
+using FactoryPromisePair = std::pair<RpcPromise<Json>, UniqueKeeper>;
+static_assert(writable_path<UniqueKeeper> && !writable_path<UniqueKeeper&> && !readable_path<UniqueKeeper>);
+static_assert(writable_path<FactoryPromisePair> && !writable_path<FactoryPromisePair&> && !readable_path<FactoryPromisePair>);
+
 template <typename T, typename U>
 void expectLuaAlternative(std::expected<LuaValue, StarException> result, U const& expected) {
   ASSERT_TRUE(result) << result.error().what();
@@ -2504,6 +2509,47 @@ TEST(LuaTest, ProfilingTest) {
   EXPECT_TRUE(names.contains("function3"));
 }
 
+TEST(LuaTest, UtilityPromiseKeeperSettlesOnlyWhenResolvedOrLastAliasCollected) {
+  RandomService random(1);
+  Logger logger;
+  LogMap logMap;
+  auto callbacks = LuaBindings::make_utility_callbacks(random, logger, logMap);
+  ASSERT_TRUE(callbacks);
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  (*engine)->set_auto_garbage_collection(false);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  ASSERT_TRUE(context->set_callbacks("sb", *callbacks));
+
+  auto setup = context->load(R"LUA(
+    local pair, extra = sb.makePromise()
+    assert(type(pair) == "table" and #pair == 2 and extra == nil)
+    abandoned, alias = pair[1], pair[2]
+    local delegated = sb.makePromise()
+    chained = delegated[1]
+    source = sb.makePromise()
+    delegated[2]:chain(source[1])
+    local rejection = sb.makePromise()
+    failed = rejection[1]
+    rejection[2]:fail("bad input")
+    local cancellation = sb.makePromise()
+    cancelled = cancellation[1]
+    assert(cancellation[2]:cancel() and not cancellation[2]:cancel())
+  )LUA");
+  ASSERT_TRUE(setup) << setup.error().what();
+  ASSERT_TRUE((*engine)->collect_garbage());
+  EXPECT_EQ(context->eval<String>("abandoned:status()"), "pending");
+  EXPECT_EQ(context->eval<String>("chained:status()"), "pending");
+  EXPECT_EQ(context->eval<bool>("failed:failed() and failed:error() == 'bad input'"), true);
+  EXPECT_EQ(context->eval<bool>("cancelled:cancelled() and cancelled:error() == 'Cancelled'"), true);
+
+  ASSERT_TRUE(context->load("alias = nil; source[2]:fulfill({answer = 42}); source = nil"));
+  ASSERT_TRUE((*engine)->collect_garbage());
+  EXPECT_EQ(context->eval<bool>("abandoned:failed() and abandoned:error() == 'Keeper destroyed'"), true);
+  EXPECT_EQ(context->eval<bool>("chained:succeeded() and chained:result().answer == 42"), true);
+}
+
 TEST(LuaTest, PromiseUserdataObservesSharedOutcome) {
   auto engineResult = LuaEngine::create();
   ASSERT_TRUE(engineResult);
@@ -2548,11 +2594,15 @@ TEST(LuaTest, PromiseKeeperGarbageCollectionFailsOnlyLastOwner) {
   ASSERT_TRUE((context.set_path("keeper", automatic)));
   ASSERT_TRUE((context.set_path("promise", promise)));
   ASSERT_TRUE((context.load("alias = keeper keeper = nil")));
-  automatic.reset();
-  ASSERT_TRUE(engine->collect_garbage());
-  EXPECT_EQ(promise.finished(), false);
-  ASSERT_TRUE((context.load("alias = nil")));
-  ASSERT_TRUE(engine->collect_garbage());
+  {
+    auto native = context.get_path<std::shared_ptr<AutoFailRpcPromiseKeeper<Json>>>("alias");
+    ASSERT_TRUE(native);
+    EXPECT_EQ(*native, automatic);
+    automatic.reset();
+    ASSERT_TRUE((context.load("alias = nil")));
+    ASSERT_TRUE(engine->collect_garbage());
+    EXPECT_EQ(promise.finished(), false);
+  }
   EXPECT_EQ(promise.failed(), true);
   auto promiseError = promise.error();
   ASSERT_TRUE(promiseError);

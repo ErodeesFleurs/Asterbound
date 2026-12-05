@@ -29,6 +29,10 @@ concept intrusive_constructible =
   intrusive_counted<T> && requires(Args&&... args) { new T(std::forward<Args>(args)...); };
 
 template <intrusive_value T> struct IntrusiveDeleter {
+  IntrusiveDeleter() = default;
+  template <intrusive_value U>
+    requires (!std::same_as<U, T> && intrusive_convertible<U, T>)
+  IntrusiveDeleter(IntrusiveDeleter<U> const&) noexcept {}
   void operator()(T* value) const noexcept { ref_ptr_dec_ref(*value); }
 };
 
@@ -56,7 +60,7 @@ public:
   RefPtr(RefPtr<U> const& other) noexcept { assign_retained(other); }
   template <intrusive_value U>
     requires (!std::same_as<U, T> && intrusive_convertible<U, T>)
-  RefPtr(RefPtr<U>&& other) noexcept : m_owner(other.m_owner.release()) {}
+  RefPtr(RefPtr<U>&& other) noexcept : m_owner(std::move(other.m_owner)) {}
 
   RefPtr& operator=(RefPtr const& other) noexcept {
     assign_retained(other);
@@ -64,7 +68,7 @@ public:
   }
   RefPtr& operator=(RefPtr&& other) noexcept {
     // Consume the source before releasing the old object: it can contain other.
-    m_owner.reset(other.m_owner.release());
+    RefPtr{std::move(other)}.swap(*this);
     return *this;
   }
   template <intrusive_value U>
@@ -76,7 +80,7 @@ public:
   template <intrusive_value U>
     requires (!std::same_as<U, T> && intrusive_convertible<U, T>)
   RefPtr& operator=(RefPtr<U>&& other) noexcept {
-    m_owner.reset(other.m_owner.release());
+    RefPtr{std::move(other)}.swap(*this);
     return *this;
   }
 
