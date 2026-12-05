@@ -35,15 +35,25 @@ float amplitude_to_perceptual(float amp, float normalized_max, float range, floa
 }
 
 namespace {
-  struct WaveData {
-#ifdef STAR_STREAM_AUDIO
-    std::shared_ptr<IODevice> stream;
-#endif
+  struct MemoryPcm {
     std::shared_ptr<ByteArray const> bytes;
+    std::size_t cursor = 0; // Scalar samples, including partial interleaved frames.
+  };
+
+  struct WaveStream {
+    std::variant<std::shared_ptr<IODevice>, std::unique_ptr<IODevice>> owner;
+    StreamOffset start;
+
+    IODevice& device() const {
+      return std::visit([](auto const& handle) -> IODevice& { return *handle; }, owner);
+    }
+  };
+
+  struct WaveData {
+    std::variant<MemoryPcm, WaveStream> source;
     unsigned channels;
     unsigned sample_rate;
     std::size_t data_size;
-    StreamOffset data_start;
   };
 
   template <byte_order_value T> [[nodiscard]] std::expected<T, StarException> read_le_type(IODevice& device) {
@@ -72,7 +82,7 @@ namespace {
     return header.starts_with("RIFF") && header.substr(8) == "WAVE";
   }
 
-  [[nodiscard]] std::expected<WaveData, StarException> parse_wav(std::shared_ptr<IODevice> device) {
+  [[nodiscard]] std::expected<WaveData, StarException> parse_wav(std::shared_ptr<IODevice> device, AudioReadMode mode) {
     auto seek = device->seek(0);
     if (!seek)
       return std::unexpected(std::move(seek.error()));
@@ -153,9 +163,8 @@ namespace {
       return std::unexpected(AudioException("Wav data size is inconsistent with file size"));
     if (*data_size % *alignment != 0)
       return std::unexpected(AudioException("Wav data ends in an incomplete sample frame"));
-#ifdef STAR_STREAM_AUDIO
-    return WaveData{std::move(device), {}, *channels, *rate, *data_size, *data_start};
-#else
+    if (mode == AudioReadMode::Stream)
+      return WaveData{WaveStream{std::move(device), *data_start}, *channels, *rate, *data_size};
     auto bytes = device->read_bytes(*data_size);
     if (!bytes)
       return std::unexpected(std::move(bytes.error()));
@@ -164,9 +173,7 @@ namespace {
       for (std::size_t i = 0; i < pcm.size(); i += 2)
         std::swap(pcm[i], pcm[i + 1]);
     }
-    auto shared = std::make_shared<ByteArray>(std::move(*bytes));
-    return WaveData{std::move(shared), *channels, *rate, *data_size, 0};
-#endif
+    return WaveData{MemoryPcm{std::make_shared<ByteArray>(std::move(*bytes))}, *channels, *rate, *data_size};
   }
 }
 
@@ -174,31 +181,32 @@ class CompressedAudioImpl {
 public:
   CompressedAudioImpl() = default;
 
-  [[nodiscard]] static std::expected<std::unique_ptr<CompressedAudioImpl>, StarException> create(IODevice& device) {
+  [[nodiscard]] static std::expected<std::unique_ptr<CompressedAudioImpl>, StarException> create(IODevice& device, AudioReadMode mode) {
     auto impl = std::make_unique<CompressedAudioImpl>();
-#ifdef STAR_STREAM_AUDIO
-    auto cloned = device.clone();
-    if (!cloned)
-      return std::unexpected(std::move(cloned.error()));
-    impl->m_device = std::move(*cloned);
-    auto open = impl->m_device->open(IOMode::Read);
-    if (!open)
-      return std::unexpected(std::move(open.error()));
-#else
-    auto seek = device.seek(0);
-    if (!seek)
-      return std::unexpected(std::move(seek.error()));
-    auto size = device.size();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    if (*size < 0 || std::uint64_t(*size) > std::numeric_limits<std::size_t>::max())
-      return std::unexpected(AudioException("Audio device size is out of range"));
-    auto bytes = device.read_bytes(static_cast<std::size_t>(*size));
-    if (!bytes)
-      return std::unexpected(std::move(bytes.error()));
-    impl->m_bytes = std::make_shared<ByteArray>(std::move(*bytes));
-    impl->m_device.reset(impl->m_bytes->span());
-#endif
+    if (mode == AudioReadMode::Stream) {
+      auto cloned = device.clone();
+      if (!cloned)
+        return std::unexpected(std::move(cloned.error()));
+      if (!(*cloned)->is_readable()) {
+        auto open = (*cloned)->open(IOMode::Read);
+        if (!open)
+          return std::unexpected(std::move(open.error()));
+      }
+      impl->m_source = std::move(*cloned);
+    } else {
+      auto seek = device.seek(0);
+      if (!seek)
+        return std::unexpected(std::move(seek.error()));
+      auto size = device.size();
+      if (!size)
+        return std::unexpected(std::move(size.error()));
+      if (*size < 0 || std::uint64_t(*size) > std::numeric_limits<std::size_t>::max())
+        return std::unexpected(AudioException("Audio device size is out of range"));
+      auto bytes = device.read_bytes(static_cast<std::size_t>(*size));
+      if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+      impl->m_source.emplace<BufferedInput>(std::make_shared<ByteArray>(std::move(*bytes)));
+    }
     auto opened = impl->open();
     if (!opened)
       return std::unexpected(std::move(opened.error()));
@@ -208,15 +216,14 @@ public:
   [[nodiscard]] std::expected<std::unique_ptr<CompressedAudioImpl>, StarException>
   clone(std::optional<std::uint64_t> frame = {}) const {
     auto impl = std::make_unique<CompressedAudioImpl>();
-#ifdef STAR_STREAM_AUDIO
-    auto device = m_device->clone();
-    if (!device)
-      return std::unexpected(std::move(device.error()));
-    impl->m_device = std::move(*device);
-#else
-    impl->m_bytes = m_bytes;
-    impl->m_device.reset(m_bytes->span());
-#endif
+    if (std::holds_alternative<BufferedInput>(m_source)) {
+      impl->m_source.emplace<BufferedInput>(std::get<BufferedInput>(m_source).bytes);
+    } else {
+      auto cloned = std::get<std::unique_ptr<IODevice>>(m_source)->clone();
+      if (!cloned)
+        return std::unexpected(std::move(cloned.error()));
+      impl->m_source = std::move(*cloned);
+    }
     auto opened = impl->open();
     if (!opened)
       return std::unexpected(std::move(opened.error()));
@@ -308,11 +315,9 @@ public:
 
 private:
   IODevice& device() {
-#ifdef STAR_STREAM_AUDIO
-    return *m_device;
-#else
-    return m_device;
-#endif
+    if (std::holds_alternative<BufferedInput>(m_source))
+      return std::get<BufferedInput>(m_source).cursor;
+    return *std::get<std::unique_ptr<IODevice>>(m_source);
   }
 
   [[nodiscard]] std::expected<void, StarException> open() {
@@ -351,12 +356,13 @@ private:
     return {};
   }
 
-#ifdef STAR_STREAM_AUDIO
-  std::unique_ptr<IODevice> m_device;
-#else
-  std::shared_ptr<ByteArray const> m_bytes;
-  ExternalBuffer m_device;
-#endif
+  struct BufferedInput {
+    explicit BufferedInput(std::shared_ptr<ByteArray const> storage)
+      : bytes(std::move(storage)), cursor(bytes->span()) {}
+    std::shared_ptr<ByteArray const> bytes;
+    ExternalBuffer cursor;
+  };
+  std::variant<std::unique_ptr<IODevice>, BufferedInput> m_source;
   mutable std::optional<IODeviceCallbacks> m_callbacks;
   mutable OggVorbis_File m_file{};
   bool m_open = false;
@@ -392,36 +398,26 @@ public:
       decoded_size += *count;
     }
     bytes.resize(decoded_size);
-    auto shared = std::make_shared<ByteArray>(std::move(bytes));
-#ifdef STAR_STREAM_AUDIO
-    auto memory = std::make_shared<ExternalBuffer>(shared->span());
-#endif
-    auto size = shared->size();
     return std::make_unique<UncompressedAudioImpl>(WaveData{
-#ifdef STAR_STREAM_AUDIO
-      std::move(memory),
-#endif
-      std::move(shared), compressed.channels(), compressed.sample_rate(), size, 0});
+      MemoryPcm{std::make_shared<ByteArray>(std::move(bytes))}, compressed.channels(), compressed.sample_rate(), decoded_size});
   }
 
   [[nodiscard]] std::expected<std::unique_ptr<UncompressedAudioImpl>, StarException> clone() const {
-#ifndef STAR_STREAM_AUDIO
-    auto impl = std::make_unique<UncompressedAudioImpl>(m_data);
-    impl->m_sample_cursor = m_sample_cursor;
-    return impl;
-#else
-    auto device = m_data.stream->clone();
+    if (std::holds_alternative<MemoryPcm>(m_data.source))
+      return std::make_unique<UncompressedAudioImpl>(WaveData{
+        std::get<MemoryPcm>(m_data.source), channels(), sample_rate(), m_data.data_size});
+    auto const& stream = std::get<WaveStream>(m_data.source);
+    auto device = stream.device().clone();
     if (!device)
       return std::unexpected(std::move(device.error()));
-    auto position = m_data.stream->pos();
+    auto position = stream.device().pos();
     if (!position)
       return std::unexpected(std::move(position.error()));
     auto seek = (*device)->seek(*position);
     if (!seek)
       return std::unexpected(std::move(seek.error()));
-    return std::make_unique<UncompressedAudioImpl>(WaveData{std::move(*device), m_data.bytes, m_data.channels,
-                                                            m_data.sample_rate, m_data.data_size, m_data.data_start});
-#endif
+    return std::make_unique<UncompressedAudioImpl>(WaveData{
+      WaveStream{std::move(*device), stream.start}, channels(), sample_rate(), m_data.data_size});
   }
 
   unsigned channels() const { return m_data.channels; }
@@ -441,25 +437,21 @@ public:
   [[nodiscard]] std::expected<void, StarException> seek_sample(std::uint64_t sample) {
     if (sample > total_samples())
       return std::unexpected(AudioException("Cannot seek PCM audio past end of stream"));
-#ifdef STAR_STREAM_AUDIO
-    return m_data.stream->seek(m_data.data_start + static_cast<StreamOffset>(sample * 2 * channels()));
-#else
-    m_sample_cursor = static_cast<std::size_t>(sample * channels());
+    if (std::holds_alternative<WaveStream>(m_data.source)) {
+      auto const& stream = std::get<WaveStream>(m_data.source);
+      return stream.device().seek(stream.start + static_cast<StreamOffset>(sample * 2 * channels()));
+    }
+    std::get<MemoryPcm>(m_data.source).cursor = static_cast<std::size_t>(sample * channels());
     return {};
-#endif
   }
 
   [[nodiscard]] std::expected<std::uint64_t, StarException> current_sample() const {
-#ifdef STAR_STREAM_AUDIO
-    auto position = m_data.stream->pos();
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    if (*position < m_data.data_start || std::uint64_t(*position - m_data.data_start) > m_data.data_size)
-      return std::unexpected(AudioException("PCM audio device position is outside the data chunk"));
-    return static_cast<std::uint64_t>(*position - m_data.data_start) / 2 / channels();
-#else
-    return m_sample_cursor / channels();
-#endif
+    if (std::holds_alternative<MemoryPcm>(m_data.source))
+      return std::get<MemoryPcm>(m_data.source).cursor / channels();
+    auto offset = stream_offset(std::get<WaveStream>(m_data.source));
+    if (!offset)
+      return std::unexpected(std::move(offset.error()));
+    return *offset / 2 / channels();
   }
 
   [[nodiscard]] std::expected<double, StarException> current_time() const {
@@ -470,54 +462,65 @@ public:
   }
 
   [[nodiscard]] std::expected<std::size_t, StarException> read_partial(std::span<std::int16_t> buffer) {
-#ifdef STAR_STREAM_AUDIO
-    auto position = m_data.stream->pos();
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    if (*position < m_data.data_start || std::uint64_t(*position - m_data.data_start) > m_data.data_size)
-      return std::unexpected(AudioException("PCM audio device position is outside the data chunk"));
-    std::size_t remaining = m_data.data_size - static_cast<std::size_t>(*position - m_data.data_start);
+    if (std::holds_alternative<MemoryPcm>(m_data.source)) {
+      auto& memory = std::get<MemoryPcm>(m_data.source);
+      auto count = std::min(buffer.size(), m_data.data_size / sizeof(std::int16_t) - memory.cursor);
+      if (count != 0) {
+        auto source = memory.bytes->span().subspan(memory.cursor * sizeof(std::int16_t), count * sizeof(std::int16_t));
+        std::memcpy(buffer.data(), source.data(), source.size());
+        memory.cursor += count;
+      }
+      return count;
+    }
+    auto const& stream = std::get<WaveStream>(m_data.source);
+    auto offset = stream_offset(stream);
+    if (!offset)
+      return std::unexpected(std::move(offset.error()));
+    auto remaining = m_data.data_size - *offset;
     std::size_t requested = std::min(buffer.size(), remaining / 2) * 2;
     if (requested == 0)
       return 0;
     std::span bytes(reinterpret_cast<char*>(buffer.data()), requested);
-    auto read = m_data.stream->read(bytes);
+    auto read = stream.device().read(bytes);
     if (!read)
       return std::unexpected(std::move(read.error()));
     if (*read == 0)
       return std::unexpected(AudioException("PCM audio data is truncated"));
     if (*read % 2 != 0) {
-      auto tail = m_data.stream->read_full(bytes.subspan(*read, 1));
+      auto tail = stream.device().read_full(bytes.subspan(*read, 1));
       if (!tail)
         return std::unexpected(std::move(tail.error()));
       ++*read;
     }
-    if constexpr (std::endian::native == std::endian::big) {
-      if (!m_data.bytes) {
-        for (auto& sample : buffer.first(*read / 2))
-          sample = std::byteswap(sample);
-      }
-    }
+    if constexpr (std::endian::native == std::endian::big)
+      for (auto& sample : buffer.first(*read / 2))
+        sample = std::byteswap(sample);
     return *read / 2;
-#else
-    std::size_t count = std::min(buffer.size(), m_data.data_size / sizeof(std::int16_t) - m_sample_cursor);
-    if (count != 0) {
-      auto source = m_data.bytes->span().subspan(m_sample_cursor * sizeof(std::int16_t), count * sizeof(std::int16_t));
-      std::memcpy(buffer.data(), source.data(), source.size());
-      m_sample_cursor += count;
-    }
-    return count;
-#endif
   }
 
 private:
   WaveData m_data;
-#ifndef STAR_STREAM_AUDIO
-  std::size_t m_sample_cursor = 0;
-#endif
+
+  [[nodiscard]] std::expected<std::size_t, StarException> stream_offset(WaveStream const& stream) const {
+    auto position = stream.device().pos();
+    if (!position)
+      return std::unexpected(std::move(position.error()));
+    if (*position < stream.start || std::uint64_t(*position - stream.start) > m_data.data_size)
+      return std::unexpected(AudioException("PCM audio device position is outside the data chunk"));
+    return static_cast<std::size_t>(*position - stream.start);
+  }
 };
 
 std::expected<Audio, StarException> Audio::create(std::shared_ptr<IODevice> device, String name) {
+#ifdef STAR_STREAM_AUDIO
+  constexpr auto mode = AudioReadMode::Stream;
+#else
+  constexpr auto mode = AudioReadMode::Buffered;
+#endif
+  return create(std::move(device), std::move(name), mode);
+}
+
+std::expected<Audio, StarException> Audio::create(std::shared_ptr<IODevice> device, String name, AudioReadMode mode) {
   if (!device)
     return std::unexpected(AudioException("Cannot load audio from a null device"));
   if (!device->is_open()) {
@@ -531,12 +534,12 @@ std::expected<Audio, StarException> Audio::create(std::shared_ptr<IODevice> devi
   if (!wav)
     return std::unexpected(std::move(wav.error()));
   if (*wav) {
-    auto data = parse_wav(std::move(device));
+    auto data = parse_wav(std::move(device), mode);
     if (!data)
       return std::unexpected(std::move(data.error()));
     audio.m_uncompressed = std::make_unique<UncompressedAudioImpl>(std::move(*data));
   } else {
-    auto compressed = CompressedAudioImpl::create(*device);
+    auto compressed = CompressedAudioImpl::create(*device, mode);
     if (!compressed)
       return std::unexpected(std::move(compressed.error()));
     audio.m_compressed = std::move(*compressed);

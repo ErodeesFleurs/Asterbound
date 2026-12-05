@@ -98,6 +98,8 @@ add_dependencies(core_tests star_dynamic_lib_fixture)
 target_compile_definitions(core_tests PRIVATE STAR_DYNAMIC_LIB_FIXTURE="$<TARGET_FILE:star_dynamic_lib_fixture>")
 set_property(SOURCE font_bitmap_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   "STAR_BUNDLED_FONTS=\"${PROJECT_SOURCE_DIR}/../assets/asterbound\"")
+set_property(SOURCE audio_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+  "STAR_TEST_STEREO_OGG=\"${PROJECT_SOURCE_DIR}/../assets/asterbound/sfx/interface/voice_on.ogg\"")
 target_include_directories(core_tests SYSTEM PRIVATE ${FREETYPE_INCLUDE_DIRS})
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(core_tests btree_repacker)

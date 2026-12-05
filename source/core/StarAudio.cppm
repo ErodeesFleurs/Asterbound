@@ -3,7 +3,6 @@ import std;
 import star.string;
 import star.format;
 import star.io_device;
-//#define STAR_STREAM_AUDIO
 
 namespace Star {
 
@@ -19,6 +18,8 @@ float amplitude_to_perceptual(float amp, float normalized_max = 1.f, float range
 class CompressedAudioImpl;
 class UncompressedAudioImpl;
 
+enum class AudioReadMode { Buffered, Stream };
+
 struct AudioExceptionTag {
   static constexpr std::string_view name() { return "AudioException"; }
 };
@@ -32,6 +33,8 @@ using AudioException = StarError<AudioExceptionTag, StarException>;
 class Audio {
 public:
   [[nodiscard]] static std::expected<Audio, StarException> create(std::shared_ptr<IODevice> device, String name = "");
+  // Streamed WAV retains its input device; cloning the audio requires a cloneable device.
+  [[nodiscard]] static std::expected<Audio, StarException> create(std::shared_ptr<IODevice> device, String name, AudioReadMode mode);
   Audio(Audio const&) = delete;
   Audio& operator=(Audio const&) = delete;
   Audio(Audio&& audio) noexcept;
@@ -118,6 +121,7 @@ export module star.audio;
 export namespace Star {
 using ::Star::amplitude_to_perceptual;
 using ::Star::Audio;
+using ::Star::AudioReadMode;
 using ::Star::AudioException;
 using ::Star::AudioExceptionTag;
 using ::Star::default_perceptual_boost_range_db;

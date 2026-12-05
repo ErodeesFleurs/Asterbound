@@ -2,9 +2,12 @@ import std;
 import star.audio;
 import star.buffer;
 import star.byte_array;
+import star.file;
 import star.format;
+import star.io_device;
 import star.logging;
 import star.mixer;
+import star.random;
 import star.vector;
 
 #include "gtest/gtest.h"
@@ -12,8 +15,7 @@ import star.vector;
 using namespace Star;
 
 namespace {
-std::expected<Audio, StarException> make_audio(std::span<std::int16_t const> samples, unsigned channels = 1,
-                                               unsigned sample_rate = 8) {
+ByteArray make_wav(std::span<std::int16_t const> samples, unsigned channels, unsigned sampleRate) {
   ByteArray bytes;
   auto append_text = [&](std::string_view text) { bytes.append(std::span(text)); };
   auto append_le = [&](std::uint32_t value, unsigned width) {
@@ -28,40 +30,103 @@ std::expected<Audio, StarException> make_audio(std::span<std::int16_t const> sam
   append_le(16, 4);
   append_le(1, 2);
   append_le(channels, 2);
-  append_le(sample_rate, 4);
-  append_le(sample_rate * channels * 2, 4);
+  append_le(sampleRate, 4);
+  append_le(sampleRate * channels * 2, 4);
   append_le(channels * 2, 2);
   append_le(16, 2);
   append_text("data");
   append_le(data_size, 4);
   for (auto sample : samples)
     append_le(std::bit_cast<std::uint16_t>(sample), 2);
-  return Audio::create(std::make_shared<Buffer>(std::move(bytes)), "audio-regression.wav");
+  return bytes;
+}
+
+std::expected<Audio, StarException> make_audio(std::span<std::int16_t const> samples, unsigned channels = 1,
+                                               unsigned sampleRate = 8) {
+  return Audio::create(std::make_shared<Buffer>(make_wav(samples, channels, sampleRate)), "audio-regression.wav");
 }
 }// namespace
 
+TEST(AudioTest, WavLoadDoesNotRequireCloneableInput) {
+  constexpr std::array<std::int16_t, 4> input{100, -200, 300, -400};
+  auto random = RandomService::create();
+  ASSERT_TRUE(random);
+  auto wav = make_wav(input, 2, 8);
+  for (auto mode : {AudioReadMode::Buffered, AudioReadMode::Stream}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    auto file = File::ephemeral_file(**random);
+    ASSERT_TRUE(file);
+    ASSERT_TRUE((*file)->write_full(wav.span()));
+    auto audio = Audio::create(std::move(*file), "unnamed.wav", mode);
+    ASSERT_TRUE(audio);
+    std::array<std::int16_t, 4> actual{};
+    ASSERT_EQ(audio->read(actual), actual.size());
+    EXPECT_EQ(actual, input);
+  }
+}
+
 TEST(AudioTest, PartialStereoReadAndCloneRetainScalarCursor) {
-  std::array<std::int16_t, 6> input{100, 200, 300, 400, 500, 600};
-  auto audio = make_audio(input, 2);
-  ASSERT_TRUE(audio);
-  std::array<std::int16_t, 3> first{};
-  ASSERT_EQ(audio->read(first), 3u);
-  EXPECT_EQ(first, (std::array<std::int16_t, 3>{100, 200, 300}));
-  EXPECT_EQ(audio->current_sample(), 1u);
-  auto cloned = audio->clone();
-  ASSERT_TRUE(cloned);
-  std::array<std::int16_t, 3> tail{};
-  ASSERT_EQ(cloned->read(tail), 3u);
-  EXPECT_EQ(tail, (std::array<std::int16_t, 3>{400, 500, 600}));
-  EXPECT_EQ(audio->current_sample(), 1u);
-  std::array<std::int16_t, 1> next{};
-  ASSERT_EQ(audio->read(next), 1u);
-  EXPECT_EQ(next[0], 400);
-  ASSERT_TRUE(audio->seek_sample(2));
-  ASSERT_EQ(audio->read(tail), 2u);
-  EXPECT_EQ(tail[0], 500);
-  EXPECT_EQ(tail[1], 600);
-  EXPECT_EQ(audio->read(tail), 0u);
+  constexpr std::array<std::int16_t, 6> input{100, 200, 300, 400, 500, 600};
+  for (auto mode : {AudioReadMode::Buffered, AudioReadMode::Stream}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    std::optional<Audio> survivor;
+    {
+      auto audio = Audio::create(std::make_shared<Buffer>(make_wav(input, 2, 8)), "stereo.wav", mode);
+      ASSERT_TRUE(audio);
+      std::array<std::int16_t, 3> first{};
+      ASSERT_EQ(audio->read(first), first.size());
+      EXPECT_EQ(first, (std::array<std::int16_t, 3>{100, 200, 300}));
+      EXPECT_EQ(audio->current_sample(), 1u);
+      auto cloned = audio->clone();
+      ASSERT_TRUE(cloned);
+      survivor.emplace(std::move(*cloned));
+      ASSERT_TRUE(audio->seek_sample(2));
+      ASSERT_EQ(audio->read(first), 2u);
+      EXPECT_EQ(first[0], 500);
+      EXPECT_EQ(first[1], 600);
+    }
+    std::array<std::int16_t, 3> tail{};
+    EXPECT_EQ(survivor->current_sample(), 1u);
+    ASSERT_EQ(survivor->read(tail), tail.size());
+    EXPECT_EQ(tail, (std::array<std::int16_t, 3>{400, 500, 600}));
+    EXPECT_EQ(survivor->read(tail), 0u);
+  }
+}
+
+TEST(AudioTest, DecompressedVorbisCloneOwnsPcmAndRetainsPartialFrame) {
+  for (auto mode : {AudioReadMode::Buffered, AudioReadMode::Stream}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    std::optional<Audio> survivor;
+    std::array<std::int16_t, 64> reference{};
+    {
+      auto file = File::open(STAR_TEST_STEREO_OGG, IOMode::Read);
+      ASSERT_TRUE(file);
+      auto audio = Audio::create(std::move(*file), "voice_on.ogg", mode);
+      ASSERT_TRUE(audio);
+      ASSERT_TRUE(audio->compressed());
+      ASSERT_EQ(audio->channels(), 2u);
+      auto frames = audio->total_samples();
+      ASSERT_TRUE(frames);
+      auto frame = *frames / 3;
+      ASSERT_TRUE(audio->seek_sample(frame));
+      ASSERT_EQ(audio->read(reference), reference.size());
+      ASSERT_TRUE(audio->seek_sample(frame));
+      ASSERT_TRUE(audio->uncompress());
+      EXPECT_FALSE(audio->compressed());
+      EXPECT_EQ(audio->current_sample(), frame);
+      std::array<std::int16_t, 1> first{};
+      ASSERT_EQ(audio->read(first), 1u);
+      EXPECT_EQ(first.front(), reference.front());
+      auto cloned = audio->clone();
+      ASSERT_TRUE(cloned);
+      survivor.emplace(std::move(*cloned));
+      ASSERT_TRUE(audio->seek_sample(0));
+      EXPECT_EQ(survivor->current_sample(), frame);
+    }
+    std::array<std::int16_t, 63> tail{};
+    ASSERT_EQ(survivor->read(tail), tail.size());
+    EXPECT_TRUE(std::ranges::equal(tail, std::span(reference).subspan(1)));
+  }
 }
 
 TEST(AudioTest, RejectsNonfiniteSeekAndVelocityWithoutConsumingInput) {
