@@ -946,20 +946,22 @@ std::expected<void, StarException> UniverseServer::runLoop(std::stop_token stopT
         if (!server)
           return std::unexpected(std::move(server.error()));
         m_tcpServer = std::move(*server);
-        return m_tcpServer->set_accept_callback([&universe = *this, maxPendingConnections = *pending, stopToken](std::shared_ptr<TcpSocket> socket) -> std::expected<void, StarException> {
+        return m_tcpServer->set_accept_callback([&universe = *this, maxPendingConnections = *pending, stopToken](std::unique_ptr<TcpSocket> socket) -> std::expected<void, StarException> {
           std::unique_lock acceptThreadsLocker(universe.m_connectionAcceptThreadsMutex, std::defer_lock);
           lock_with_diagnostics(acceptThreadsLocker);
           if (stopToken.stop_requested())
             return {};
+          auto remote = socket->remote_address();
           if (universe.m_connectionAcceptThreads.size() >= maxPendingConnections)
-            return universe.m_root.logger().warn("UniverseServer: maximum pending connections, dropping connection from: {}", socket->remote_address().address());
-          if (auto result = universe.m_root.logger().info("UniverseServer: Connection received from: {}", socket->remote_address()); !result)
+            return universe.m_root.logger().warn("UniverseServer: maximum pending connections, dropping connection from: {}", remote.address());
+          if (auto result = universe.m_root.logger().info("UniverseServer: Connection received from: {}", remote); !result)
             return std::unexpected(std::move(result.error()));
-          auto thread = Thread::invoke("UniverseServer::acceptConnection", [&universe, socket]() -> std::expected<void, StarException> {
-            auto packetSocket = TcpPacketSocket::open(universe.m_root.logger(), socket);
+          auto thread = Thread::invoke("UniverseServer::acceptConnection", [&universe, remoteAddress = remote.address(),
+              socket = std::move(socket)]() mutable -> std::expected<void, StarException> {
+            auto packetSocket = TcpPacketSocket::open(universe.m_root.logger(), std::move(socket));
             if (!packetSocket)
               return std::unexpected(std::move(packetSocket.error()));
-            return universe.acceptConnection(UniverseConnection(std::move(*packetSocket)), socket->remote_address().address());
+            return universe.acceptConnection(UniverseConnection(std::move(*packetSocket)), remoteAddress);
           });
           if (!thread)
             return std::unexpected(std::move(thread.error()));

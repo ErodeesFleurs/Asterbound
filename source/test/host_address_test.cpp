@@ -203,6 +203,10 @@ void check_tcp_loopback(NetworkMode mode) {
   auto destination = (*listener)->local_address();
   ASSERT_EQ(destination.address(), host);
   ASSERT_NE(destination.port(), 0);
+  ASSERT_TRUE((*listener)->set_non_blocking(true));
+  auto pending = (*listener)->accept(logger);
+  ASSERT_TRUE(pending) << pending.error().what();
+  EXPECT_FALSE(*pending);
   auto client = TcpSocket::connect_to(destination);
   ASSERT_TRUE(client) << client.error().what();
   auto peer = (*listener)->accept(logger);
@@ -212,6 +216,10 @@ void check_tcp_loopback(NetworkMode mode) {
   EXPECT_EQ((*peer)->local_address(), destination);
   EXPECT_EQ((*peer)->remote_address().address(), host);
   EXPECT_NE((*peer)->remote_address().port(), 0);
+  (*listener)->close();
+  auto closed = (*listener)->accept(logger);
+  ASSERT_FALSE(closed);
+  EXPECT_TRUE(closed.error().is<SocketClosedException>());
 }
 
 TEST(HostAddressWithPort, TcpIPv4Loopback) {

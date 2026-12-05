@@ -529,10 +529,7 @@ const GameTestRegistration universeConnectionsAll("UniverseConnections", "All", 
   auto tcpServer = TcpServer::create(logger, HostAddressWithPort(HostAddress::localhost(), ServerPort));
   ASSERT_TRUE(tcpServer) << tcpServer.error().what();
   auto acceptCallback = (*tcpServer)->set_accept_callback([&logger, &server, &clientId](
-      std::shared_ptr<::Star::TcpSocket> socket) -> std::expected<void, StarException> {
-    auto nonblocking = socket->set_non_blocking(true);
-    if (!nonblocking)
-      return std::unexpected(std::move(nonblocking.error()));
+      std::unique_ptr<::Star::TcpSocket> socket) -> std::expected<void, StarException> {
     auto packetSocket = TcpPacketSocket::open(logger, std::move(socket));
     if (!packetSocket)
       return std::unexpected(std::move(packetSocket.error()));
@@ -562,7 +559,6 @@ const GameTestRegistration universeConnectionsAll("UniverseConnections", "All", 
   for (unsigned i = 0; i < NumRemoteASyncConnections; ++i) {
     auto socket = TcpSocket::connect_to({HostAddress::localhost(), ServerPort});
     ASSERT_TRUE(socket) << socket.error().what();
-    ASSERT_TRUE((*socket)->set_non_blocking(true));
     auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
     ASSERT_TRUE(packetSocket) << packetSocket.error().what();
     auto client = ASyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
@@ -574,7 +570,6 @@ const GameTestRegistration universeConnectionsAll("UniverseConnections", "All", 
   for (unsigned i = 0; i < NumRemoteSyncConnections; ++i) {
     auto socket = TcpSocket::connect_to({HostAddress::localhost(), ServerPort});
     ASSERT_TRUE(socket) << socket.error().what();
-    ASSERT_TRUE((*socket)->set_non_blocking(true));
     auto packetSocket = TcpPacketSocket::open(logger, std::move(*socket));
     ASSERT_TRUE(packetSocket) << packetSocket.error().what();
     auto client = SyncClientThread::create(UniverseConnection(std::move(*packetSocket)));
@@ -600,7 +595,7 @@ const GameTestRegistration universeConnectionsAll("UniverseConnections", "All", 
 
 namespace {
 
-[[nodiscard]] std::expected<std::pair<std::shared_ptr<TcpSocket>, std::shared_ptr<TcpSocket>>, StarException> connectionTestTcpPair(Logger& logger) {
+[[nodiscard]] std::expected<std::pair<std::unique_ptr<TcpSocket>, std::unique_ptr<TcpSocket>>, StarException> connectionTestTcpPair(Logger& logger) {
   auto listener = TcpSocket::listen(logger, {HostAddress::localhost(), 0});
   if (!listener)
     return std::unexpected(std::move(listener.error()));
@@ -701,7 +696,7 @@ const GameTestRegistration rcon_delayed_command("Rcon", "IdleAndFragmentedReques
   ASSERT_TRUE(universe) << universe.error().what();
 
   struct Session {
-    std::shared_ptr<TcpSocket> peer;
+    std::unique_ptr<TcpSocket> peer;
     std::shared_ptr<ServerRconClient> worker;
   };
   std::array<Session, 3> sessions;
@@ -715,9 +710,8 @@ const GameTestRegistration rcon_delayed_command("Rcon", "IdleAndFragmentedReques
     auto& [peer, accepted] = *pair;
     ASSERT_TRUE(peer->set_timeout(5000));
     ASSERT_TRUE(SocketTestAccess::set_buffer_size(*accepted, SO_SNDBUF, 4096));
-    auto worker = ServerRconClient::create(**universe, accepted, 0);
+    auto worker = ServerRconClient::create(**universe, std::move(accepted), 0);
     ASSERT_TRUE(worker) << worker.error().what();
-    sessions[i] = {peer, *worker};
     ASSERT_TRUE((*worker)->start());
     ASSERT_TRUE(write_rcon_bytes(*peer, rcon_packet(8, 3, "incorrect")));
     ASSERT_TRUE(read_rcon_bytes(*peer, rcon_packet(0xffffffff, 2)));
@@ -725,6 +719,7 @@ const GameTestRegistration rcon_delayed_command("Rcon", "IdleAndFragmentedReques
     ASSERT_TRUE(read_rcon_bytes(*peer, rcon_packet(9, 0) + rcon_packet(9, 2)));
     ASSERT_TRUE(write_rcon_bytes(*peer, rcon_packet(0xfedcba00 + i, 2, requests[i])
         + next_request.substr(0, fragments[i])));
+    sessions[i] = {std::move(peer), std::move(*worker)};
   }
   // All three Lua commands have queued real promises; only the universe thread
   // can resolve them. No peer writes again until after its reply is verified.
@@ -760,7 +755,7 @@ const GameTestRegistration rcon_delayed_command("Rcon", "IdleAndFragmentedReques
   auto pair = connectionTestTcpPair((*root)->logger());
   ASSERT_TRUE(pair) << pair.error().what();
   ASSERT_TRUE(pair->first->set_timeout(3000));
-  auto expiring = ServerRconClient::create(**universe, pair->second, 150);
+  auto expiring = ServerRconClient::create(**universe, std::move(pair->second), 150);
   ASSERT_TRUE(expiring) << expiring.error().what();
   ASSERT_TRUE(write_rcon_bytes(*pair->first, std::string_view(next_request).substr(0, 2)));
   ASSERT_TRUE((*expiring)->start());
@@ -858,18 +853,15 @@ private:
 };
 
 std::expected<void, StarException> wait_for_wire_progress(
-    std::shared_ptr<TcpSocket> const& incoming, std::shared_ptr<TcpSocket> const& outgoing,
-    bool pending, std::chrono::steady_clock::time_point deadline) {
-  auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-  if (remaining.count() <= 0)
-    return {};
-  SocketPollQuery query{{incoming, {true, false}}};
-  if (pending)
-    query.emplace(outgoing, SocketPollQueryEntry{false, true});
-  auto ready = Socket::poll(query, static_cast<unsigned>(remaining.count()));
-  if (!ready)
-    return std::unexpected(std::move(ready.error()));
-  return {};
+    TcpSocket const& incoming, TcpPacketSocket& outgoing, std::size_t remaining,
+    std::chrono::steady_clock::time_point deadline) {
+  // After write_data(), both tails contain wire bytes. If any missing bytes
+  // have left the sender, wait to read them before the peer window can fill.
+  // Otherwise nothing can arrive until the sender is writable again.
+  auto unsent = SocketTestAccess::pending_compressed(outgoing).size() + SocketTestAccess::pending_plain(outgoing).size();
+  if (unsent < remaining)
+    return incoming.wait_for_data(false, deadline);
+  return outgoing.wait_for_data(true, deadline);
 }
 
 const GameTestRegistration handshake_version_range("UniverseConnections", "HandshakeVersionRange", [](GameTest&) {
@@ -1075,10 +1067,10 @@ const GameTestRegistration log_map_broadcast("UniverseConnections", "LogMapBroad
 
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
-  auto tcp = TcpPacketSocket::open(fixture.root().logger(), pair->first);
+  auto tcp = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
   ASSERT_TRUE(tcp) << tcp.error().what();
   UniverseConnection sender(std::move(*tcp));
-  auto peer = TcpPacketSocket::open(fixture.root().logger(), pair->second);
+  auto peer = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->second));
   ASSERT_TRUE(peer) << peer.error().what();
   UniverseConnection receiver(std::move(*peer));
   ASSERT_TRUE(sender.pushSingle(batch));
@@ -1132,7 +1124,7 @@ const GameTestRegistration tcp_batch_publication(
     std::string_view mode = streaming ? "TCP streaming" : "TCP legacy";
     auto pair = connectionTestTcpPair(fixture.root().logger());
     if (!fixture.check(bool(pair), pair ? mode : pair.error().what())) return;
-    auto transport = TcpPacketSocket::open(fixture.root().logger(), pair->first);
+    auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
     if (!fixture.check(bool(transport), transport ? mode : transport.error().what())) return;
     auto& socket = **transport;
     socket.set_net_rules(legacy_version);
@@ -1332,7 +1324,7 @@ const GameTestRegistration universeConnectionsTcpPartialDrainPreservesWireAndApp
   auto [outgoing, incoming] = std::move(*pair);
   ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
   ASSERT_TRUE(incoming->set_non_blocking(true));
-  auto transport = TcpPacketSocket::open(fixture.root().logger(), outgoing);
+  auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
   ASSERT_TRUE(transport) << transport.error().what();
   auto parameters = std::make_shared<WorldParametersUpdatePacket>(ByteArray(4 << 20, 'p'));
   parameters->set_compression_mode(PacketCompressionMode::Disabled);
@@ -1369,7 +1361,7 @@ const GameTestRegistration universeConnectionsTcpPartialDrainPreservesWireAndApp
     auto written = (*transport)->write_data();
     ASSERT_TRUE(written) << written.error().what();
     if (*received == 0 && !*written)
-      ASSERT_TRUE(wait_for_wire_progress(incoming, outgoing, (*transport)->sent_packets_pending(), deadline));
+      ASSERT_TRUE(wait_for_wire_progress(*incoming, **transport, expected.size() - wire.size(), deadline));
   }
   ASSERT_EQ(wire, expected.data()) << "received=" << wire.size() << " expected=" << expected.size();
   EXPECT_FALSE((*transport)->sent_packets_pending());
@@ -1404,7 +1396,7 @@ const GameTestRegistration universeConnectionsTcpCompressedTailPrecedesNewPlainF
   auto [outgoing, incoming] = std::move(*pair);
   ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
   ASSERT_TRUE(incoming->set_non_blocking(true));
-  auto transport = TcpPacketSocket::open(fixture.root().logger(), outgoing);
+  auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
   ASSERT_TRUE(transport) << transport.error().what();
   (*transport)->set_compression_stream_enabled(true);
   ByteArray bytes(4 << 20, 0);
@@ -1447,7 +1439,7 @@ const GameTestRegistration universeConnectionsTcpCompressedTailPrecedesNewPlainF
     auto written = (*transport)->write_data();
     ASSERT_TRUE(written) << written.error().what();
     if (*received == 0 && !*written)
-      ASSERT_TRUE(wait_for_wire_progress(incoming, outgoing, (*transport)->sent_packets_pending(), deadline));
+      ASSERT_TRUE(wait_for_wire_progress(*incoming, **transport, expected.size() - wire.size(), deadline));
   }
   ASSERT_EQ(wire, expected) << "received=" << wire.size() << " expected=" << expected.size();
   EXPECT_FALSE((*transport)->sent_packets_pending());
@@ -1466,7 +1458,7 @@ const GameTestRegistration universeConnectionsTcpEnablingCompressionUsesOnlyUnse
   auto [outgoing, incoming] = std::move(*pair);
   ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
   ASSERT_TRUE(incoming->set_non_blocking(true));
-  auto transport = TcpPacketSocket::open(fixture.root().logger(), outgoing);
+  auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
   ASSERT_TRUE(transport) << transport.error().what();
   auto parameters = std::make_shared<WorldParametersUpdatePacket>(ByteArray(4 << 20, 'p'));
   parameters->set_compression_mode(PacketCompressionMode::Disabled);
@@ -1497,7 +1489,7 @@ const GameTestRegistration universeConnectionsTcpEnablingCompressionUsesOnlyUnse
     auto written = (*transport)->write_data();
     ASSERT_TRUE(written) << written.error().what();
     if (*received == 0 && !*written)
-      ASSERT_TRUE(incoming->wait_for_data(false, deadline));
+      ASSERT_TRUE(wait_for_wire_progress(*incoming, **transport, expected.size() - wire.size(), deadline));
   }
   ASSERT_EQ(wire, expected);
   EXPECT_FALSE((*transport)->sent_packets_pending());
@@ -1519,10 +1511,11 @@ const GameTestRegistration universeConnectionsTcpDrainCommitsPrefixBeforeNativeR
     ASSERT_TRUE(SocketTestAccess::reset_on_close(*incoming));
     // A blocking native send returns its successful prefix on peer reset; the
     // next send in the same drain sees the real transport error.
-    auto transport = TcpPacketSocket::open(fixture.root().logger(), outgoing);
+    auto& nativeSender = *outgoing;
+    auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
     ASSERT_TRUE(transport) << transport.error().what();
-    ASSERT_TRUE(outgoing->set_non_blocking(false));
-    ASSERT_TRUE(outgoing->set_timeout(500));
+    ASSERT_TRUE(nativeSender.set_non_blocking(false));
+    ASSERT_TRUE(nativeSender.set_timeout(500));
     (*transport)->set_compression_stream_enabled(compressed);
     ByteArray bytes(8 << 20, 0);
     std::uint32_t state = 0x12345678;
@@ -1547,7 +1540,7 @@ const GameTestRegistration universeConnectionsTcpDrainCommitsPrefixBeforeNativeR
     ASSERT_TRUE(drain) << drain.error().what();
     auto cleanup = make_scope_exit([&] {
       incoming->close();
-      outgoing->shutdown();
+      (*transport)->close();
     });
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     ASSERT_TRUE(incoming->wait_for_data(false, deadline));
@@ -1559,7 +1552,7 @@ const GameTestRegistration universeConnectionsTcpDrainCommitsPrefixBeforeNativeR
     auto written = (*drain)->get();
     ASSERT_TRUE(written) << written.error().what();
     EXPECT_TRUE(*written);
-    EXPECT_FALSE(outgoing->is_active());
+    EXPECT_FALSE((*transport)->is_open());
     auto pending = compressed ? SocketTestAccess::pending_compressed(**transport)
                               : SocketTestAccess::pending_plain(**transport);
     ASSERT_FALSE(pending.empty());
@@ -1573,8 +1566,8 @@ const GameTestRegistration universe_connections_tcp_compressed_batch_backpressur
     "UniverseConnections", "TcpCompressedBatchLargerThanOnePacketBudget", [](GameTest& fixture) {
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
-  auto sender = TcpPacketSocket::open(fixture.root().logger(), pair->first);
-  auto receiver = TcpPacketSocket::open(fixture.root().logger(), pair->second);
+  auto sender = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
+  auto receiver = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->second));
   ASSERT_TRUE(sender);
   ASSERT_TRUE(receiver);
   (*sender)->set_compression_stream_enabled(true);
@@ -1601,7 +1594,7 @@ const GameTestRegistration universe_connections_tcp_compressed_batch_backpressur
       ++received_count;
     }
     if (!*read && received_count != 2)
-      ASSERT_TRUE(pair->second->wait_for_data(false, deadline));
+      ASSERT_TRUE((*receiver)->wait_for_data(false, deadline));
   }
   EXPECT_EQ(received_count, 2u);
   EXPECT_TRUE((*receiver)->is_open());
@@ -1680,21 +1673,22 @@ const GameTestRegistration universeConnectionsTcpPartialHeaderBodyAndZeroDeadlin
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
   auto [sender, socket] = std::move(*pair);
-  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
   ASSERT_TRUE(packetSocket) << packetSocket.error().what();
+  auto& transport = **packetSocket;
   UniverseConnection receiver(std::move(*packetSocket));
   auto frameResult = connectionTestFrame(43);
   ASSERT_TRUE(frameResult) << frameResult.error().what();
   auto& frame = *frameResult;
   ASSERT_GT(frame.size(), 2u);
   ASSERT_EQ(sender->send(std::span<char const>(frame).first(1)), 1u);
-  ASSERT_TRUE(socket->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
+  ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
   EXPECT_EQ(receiver.receiveAny(0), false);
   ASSERT_EQ(sender->send(std::span<char const>(frame).subspan(1, frame.size() - 2)), frame.size() - 2);
-  ASSERT_TRUE(socket->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
+  ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
   EXPECT_EQ(receiver.receiveAny(0), false);
   ASSERT_EQ(sender->send(std::span<char const>(frame).last(1)), 1u);
-  ASSERT_TRUE(socket->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
+  ASSERT_TRUE(transport.wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
   ASSERT_EQ(receiver.receiveAny(0), true);
   EXPECT_EQ(connectionTestVersion(receiver), 43u);
   EXPECT_EQ(receiver.receiveAny(0), false);
@@ -1706,7 +1700,7 @@ const GameTestRegistration universeConnectionsTcpCompletePacketBeforeEofAndTrunc
     auto pair = connectionTestTcpPair(fixture.root().logger());
     ASSERT_TRUE(pair) << pair.error().what();
     auto [sender, socket] = std::move(*pair);
-    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
     ASSERT_TRUE(packetSocket) << packetSocket.error().what();
     UniverseConnection receiver(std::move(*packetSocket));
     auto frameResult = connectionTestFrame(44);
@@ -1723,7 +1717,7 @@ const GameTestRegistration universeConnectionsTcpCompletePacketBeforeEofAndTrunc
     auto pair = connectionTestTcpPair(fixture.root().logger());
     ASSERT_TRUE(pair) << pair.error().what();
     auto [sender, socket] = std::move(*pair);
-    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
     ASSERT_TRUE(packetSocket) << packetSocket.error().what();
     UniverseConnection receiver(std::move(*packetSocket));
     auto frameResult = connectionTestFrame(45);
@@ -1744,7 +1738,7 @@ const GameTestRegistration universeConnectionsTcpCloseWakesNativeReadinessWithou
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
   auto [sender, socket] = std::move(*pair);
-  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
   ASSERT_TRUE(packetSocket) << packetSocket.error().what();
   UniverseConnection receiver(std::move(*packetSocket));
   std::promise<void> starting;
@@ -1813,12 +1807,12 @@ const GameTestRegistration universeConnectionsTcpBufferedPacketSurvivesLocalClos
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
   auto [sender, socket] = std::move(*pair);
-  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
   ASSERT_TRUE(packetSocket) << packetSocket.error().what();
   auto frame = connectionTestFrame(49);
   ASSERT_TRUE(frame) << frame.error().what();
   ASSERT_EQ(sender->send(*frame), frame->size());
-  ASSERT_TRUE(socket->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
+  ASSERT_TRUE((*packetSocket)->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(2)));
   ASSERT_EQ((*packetSocket)->read_data(), true);
 
   UniverseConnection receiver(std::move(*packetSocket));
@@ -1862,7 +1856,7 @@ const GameTestRegistration universeConnectionsTcpPeerCloseWakesReceiveDeadline(
   auto pair = connectionTestTcpPair(fixture.root().logger());
   ASSERT_TRUE(pair) << pair.error().what();
   auto [sender, socket] = std::move(*pair);
-  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+  auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
   ASSERT_TRUE(packetSocket) << packetSocket.error().what();
   UniverseConnection receiver(std::move(*packetSocket));
   auto receiveTask = ConnectionTestAsync<bool>::create([&] { return receiver.receiveAny(2000); });
@@ -1890,7 +1884,7 @@ const GameTestRegistration universeConnectionsLocalAndTcpReadinessRespectFiniteD
     auto pair = connectionTestTcpPair(fixture.root().logger());
     ASSERT_TRUE(pair) << pair.error().what();
     auto [sender, socket] = std::move(*pair);
-    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), socket);
+    auto packetSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(socket));
     ASSERT_TRUE(packetSocket) << packetSocket.error().what();
     UniverseConnection receiver(std::move(*packetSocket));
     auto before = std::chrono::steady_clock::now();
@@ -1908,11 +1902,11 @@ const GameTestRegistration universeConnectionsTcpCompressedBackpressureRetainsAn
   auto [outgoing, incoming] = std::move(*pair);
   ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
   ASSERT_TRUE(SocketTestAccess::set_buffer_size(*incoming, SO_RCVBUF, 65536));
-  auto sendSocket = TcpPacketSocket::open(fixture.root().logger(), outgoing);
+  auto sendSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
   ASSERT_TRUE(sendSocket) << sendSocket.error().what();
   auto& sendTransport = **sendSocket;
   (*sendSocket)->set_compression_stream_enabled(true);
-  auto receiveSocket = TcpPacketSocket::open(fixture.root().logger(), incoming);
+  auto receiveSocket = TcpPacketSocket::open(fixture.root().logger(), std::move(incoming));
   ASSERT_TRUE(receiveSocket) << receiveSocket.error().what();
   (*receiveSocket)->set_compression_stream_enabled(true);
   UniverseConnection sender(std::move(*sendSocket));

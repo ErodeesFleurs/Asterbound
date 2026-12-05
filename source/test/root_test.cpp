@@ -1757,7 +1757,7 @@ const GameTestRegistration lua_http_cancellation("RootTest", "LuaHttpCancellatio
   ASSERT_TRUE((*configuration)->set_path("safe.luaHttp.trustedSites", JsonArray{}));
   ASSERT_TRUE(lua("assert(not http.isTrusted('KNOWN.EXAMPLE'))"));
   auto accept_request = [&](std::string_view method = "GET", std::string_view body = {}, std::string_view expected_header = {})
-      -> std::expected<std::shared_ptr<TcpSocket>, StarException> {
+      -> std::expected<std::unique_ptr<TcpSocket>, StarException> {
     auto ready = (*listener)->wait_for_data(false, std::chrono::steady_clock::now() + std::chrono::seconds(5));
     if (!ready)
       return std::unexpected(std::move(ready.error()));

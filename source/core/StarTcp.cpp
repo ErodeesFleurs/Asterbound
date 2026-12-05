@@ -22,8 +22,8 @@ import star.net_impl;
 
 namespace Star {
 
-std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::connect_to(HostAddressWithPort const& address) {
-  auto socket = std::make_shared<TcpSocket>(ConstructionKey{}, address.address().mode());
+std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::connect_to(HostAddressWithPort const& address) {
+  auto socket = std::make_unique<TcpSocket>(ConstructionKey{}, address.address().mode());
   if (auto status = socket->initialize(SocketType::Tcp); !status)
     return std::unexpected(std::move(status.error()));
   if (auto status = socket->connect(address); !status)
@@ -42,7 +42,7 @@ std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::listen(Logge
   return socket;
 }
 
-std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::accept(Logger& logger) {
+std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::accept(Logger& logger) {
   std::shared_lock locker(m_mutex);
 
   if (m_socket_mode != SocketMode::Bound)
@@ -55,7 +55,7 @@ std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::accept(Logge
   if (invalid_socket_descriptor(accepted.get())) {
     int error = last_socket_error();
     if (is_interrupted(error) || would_block(error))
-      return std::shared_ptr<TcpSocket>{};
+      return std::unique_ptr<TcpSocket>{};
     return std::unexpected(NetworkException::format("Cannot accept connection: {}", socket_error_message(error)));
   }
 
@@ -71,7 +71,7 @@ std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::accept(Logge
     return std::unexpected(std::move(status.error()));
 #endif
 
-  auto socket = std::make_shared<TcpSocket>(ConstructionKey{}, m_network_mode, std::move(socket_impl));
+  auto socket = std::make_unique<TcpSocket>(ConstructionKey{}, m_network_mode, std::move(socket_impl));
   if (auto status = socket->configure(); !status)
     return std::unexpected(std::move(status.error()));
 
@@ -239,14 +239,14 @@ bool TcpServer::is_closed() const {
   return !m_listen_socket->is_open() && m_callback_thread.is_finished();
 }
 
-std::expected<std::shared_ptr<TcpSocket>, StarException> TcpServer::accept(unsigned timeout) {
+std::expected<std::unique_ptr<TcpSocket>, StarException> TcpServer::accept(unsigned timeout) {
   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
   std::lock_guard locker(m_mutex);
   if (auto status = m_listen_socket->wait_for_data(false, deadline); !status)
     return std::unexpected(std::move(status.error()));
   auto socket = m_listen_socket->accept(m_logger);
   if (!socket && socket.error().is<SocketClosedException>())
-    return std::shared_ptr<TcpSocket>{};
+    return std::unique_ptr<TcpSocket>{};
   return socket;
 }
 
@@ -265,7 +265,7 @@ std::expected<void, StarException> TcpServer::set_accept_callback(AcceptCallback
             return std::unexpected(std::move(logged.error()));
           }
         } else if (*connection) {
-          auto status = m_callback(*connection);
+          auto status = m_callback(std::move(*connection));
           if (!status) {
             auto logged = m_logger.error("TcpServer will close, listener callback failed: {}", Star::output_exception(ExceptionDiagnostic(status.error()), true));
             m_listen_socket->close();

@@ -18,10 +18,10 @@ public:
   TcpSocket(ConstructionKey, NetworkMode network_mode);
   TcpSocket(ConstructionKey, NetworkMode network_mode, std::shared_ptr<SocketImpl> impl);
 
-  [[nodiscard]] static std::expected<std::shared_ptr<TcpSocket>, StarException> connect_to(HostAddressWithPort const& address);
+  [[nodiscard]] static std::expected<std::unique_ptr<TcpSocket>, StarException> connect_to(HostAddressWithPort const& address);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpSocket>, StarException> listen(Logger& logger, HostAddressWithPort const& address);
 
-  [[nodiscard]] std::expected<std::shared_ptr<TcpSocket>, StarException> accept(Logger& logger);
+  [[nodiscard]] std::expected<std::unique_ptr<TcpSocket>, StarException> accept(Logger& logger);
 
   // Must be called after connect.  Sets TCP_NODELAY option.
   [[nodiscard]] std::expected<void, StarException> set_no_delay(bool no_delay);
@@ -43,7 +43,7 @@ class TcpServer {
   struct ConstructionKey { explicit ConstructionKey() = default; };
 
 public:
-  using AcceptCallback = std::function<std::expected<void, StarException>(std::shared_ptr<TcpSocket> socket)>;
+  using AcceptCallback = std::function<std::expected<void, StarException>(std::unique_ptr<TcpSocket> socket)>;
 
   TcpServer(ConstructionKey, Logger& logger, std::unique_ptr<TcpSocket> socket);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException> create(Logger& logger, HostAddressWithPort const& address);
@@ -58,7 +58,7 @@ public:
   bool is_closed() const;
 
   // Blocks until a connection or timeout; a closed listener yields a null socket.
-  [[nodiscard]] std::expected<std::shared_ptr<TcpSocket>, StarException> accept(unsigned timeout);
+  [[nodiscard]] std::expected<std::unique_ptr<TcpSocket>, StarException> accept(unsigned timeout);
 
   // Callback failures are logged and close the listener.
   [[nodiscard]] std::expected<void, StarException> set_accept_callback(AcceptCallback callback, unsigned timeout = 20);

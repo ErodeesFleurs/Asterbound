@@ -128,12 +128,6 @@ openSnapshotTransport(Root& root, NetCompatibilityRules rules) {
     return std::unexpected(std::move(incoming.error()));
   if (!*incoming)
     return std::unexpected(StarException("Snapshot benchmark loopback connection was not accepted"));
-  auto outgoingNonblocking = (*outgoing)->set_non_blocking(true);
-  if (!outgoingNonblocking)
-    return std::unexpected(std::move(outgoingNonblocking.error()));
-  auto incomingNonblocking = (*incoming)->set_non_blocking(true);
-  if (!incomingNonblocking)
-    return std::unexpected(std::move(incomingNonblocking.error()));
   auto sender = TcpPacketSocket::open(root.logger(), std::move(*outgoing));
   if (!sender)
     return std::unexpected(std::move(sender.error()));

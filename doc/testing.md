@@ -20,7 +20,11 @@ The [native presets](../source/CMakePresets.json) select asset-free tests:
 ctest --test-dir build/linux-release -L '^NoAssets$' --output-on-failure
 ```
 
-Run `game_tests` and, with `STAR_BUILD_GUI`, `frontend_tests` using owned assets:
+`NoAssets` includes `tcp_loopback_tests`: selected `game_tests` cases for
+partial writes, buffered EOF and concurrent close, using real loopback sockets
+and an isolated boot configuration. Run just this group with `-L '^Network$'`.
+
+Run the full `game_tests` and, with `STAR_BUILD_GUI`, `frontend_tests` using owned assets:
 
 ```sh
 ASTERBOUND_ASSETS=/absolute/path/to/Starbound/assets \

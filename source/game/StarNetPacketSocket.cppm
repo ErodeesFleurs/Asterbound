@@ -179,8 +179,8 @@ public:
   }
   std::string_view dynamic_type_name() const noexcept override { return Star::type_name<TcpPacketSocket>(); }
 
-  [[nodiscard]] static std::expected<std::unique_ptr<TcpPacketSocket>, StarException> open(Logger& logger, std::shared_ptr<TcpSocket> socket);
-  TcpPacketSocket(ConstructionKey, Logger& logger, std::shared_ptr<TcpSocket> socket);
+  [[nodiscard]] static std::expected<std::unique_ptr<TcpPacketSocket>, StarException> open(Logger& logger, std::unique_ptr<TcpSocket> socket);
+  TcpPacketSocket(ConstructionKey, Logger& logger, std::unique_ptr<TcpSocket> socket);
 
   bool is_open() const override;
   void close() override;
@@ -200,7 +200,7 @@ private:
   friend struct SocketTestAccess;
 
   Logger& m_logger;
-  std::shared_ptr<TcpSocket> m_socket;
+  std::unique_ptr<TcpSocket> m_socket;
 
   PacketStatCollector m_incoming_stats;
   PacketStatCollector m_outgoing_stats;

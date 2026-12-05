@@ -320,6 +320,22 @@ endif ()
 set_target_properties (game_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 star_add_asset_test(game_tests)
 
+# These packet/connection cases use real loopback sockets but only need Root's
+# logger. Keep their storage separate from asset tests and installed game data.
+set(tcp_test_dir "${CMAKE_CURRENT_BINARY_DIR}/tcp_loopback")
+file(GENERATE OUTPUT "${tcp_test_dir}/sbinit.config"
+  CONTENT "{ \"storageDirectory\": \"storage\", \"includeUGC\": false }\n")
+string(JOIN ":" tcp_test_filter
+  UniverseConnections.TcpPartialDrainPreservesWireAndAppendOrder
+  UniverseConnections.TcpCompressedTailPrecedesNewPlainFrames
+  UniverseConnections.TcpCloseWakesNativeReadinessWithoutHoldingConnectionLock
+  UniverseConnections.TcpCloseInterruptsBlockingReceive
+  UniverseConnections.TcpShutdownWakesEveryNativeReadinessWaiter
+  UniverseConnections.TcpCompletePacketBeforeEofAndTruncatedPacketAtEof)
+add_test(NAME tcp_loopback_tests WORKING_DIRECTORY "${tcp_test_dir}"
+  COMMAND game_tests -bootconfig sbinit.config "--gtest_filter=${tcp_test_filter}")
+set_tests_properties(tcp_loopback_tests PROPERTIES LABELS "NoAssets;Network")
+
 set_tests_properties(core_tests PROPERTIES
                      LABELS "NoAssets")
 

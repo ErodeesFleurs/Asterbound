@@ -20,10 +20,10 @@ export namespace Star {
 class ServerRconClient : public Thread {
   struct ConstructionKey { explicit ConstructionKey() = default; };
 public:
-  ServerRconClient(ConstructionKey, UniverseServer& universe, std::shared_ptr<TcpSocket> socket, String password,
+  ServerRconClient(ConstructionKey, UniverseServer& universe, std::unique_ptr<TcpSocket> socket, String password,
       std::chrono::milliseconds timeout);
   [[nodiscard]] static std::expected<std::shared_ptr<ServerRconClient>, StarException> create(UniverseServer& universe,
-      std::shared_ptr<TcpSocket> socket, unsigned timeout_ms);
+      std::unique_ptr<TcpSocket> socket, unsigned timeout_ms);
   ~ServerRconClient() override;
 
   [[nodiscard]] std::expected<void, StarException> start();
@@ -61,7 +61,7 @@ private:
   [[nodiscard]] std::expected<ServerCommandResult, StarException> handle_command(String command_line);
 
   std::reference_wrapper<UniverseServer> m_universe;
-  std::shared_ptr<TcpSocket> m_socket;
+  std::unique_ptr<TcpSocket> m_socket;
   DataStreamBuffer m_request;
   DataStreamBuffer m_response;
   std::chrono::milliseconds m_timeout;

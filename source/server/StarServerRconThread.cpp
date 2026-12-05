@@ -22,7 +22,7 @@ import star.universe_server;
 namespace Star {
 
 std::expected<std::shared_ptr<ServerRconClient>, StarException>
-ServerRconClient::create(UniverseServer& universe, std::shared_ptr<TcpSocket> socket, unsigned timeout_ms) {
+ServerRconClient::create(UniverseServer& universe, std::unique_ptr<TcpSocket> socket, unsigned timeout_ms) {
   auto configuration = universe.root().configuration();
   if (!configuration)
     return std::unexpected(std::move(configuration.error()));
@@ -38,7 +38,7 @@ ServerRconClient::create(UniverseServer& universe, std::shared_ptr<TcpSocket> so
       std::chrono::milliseconds(timeout_ms));
 }
 
-ServerRconClient::ServerRconClient(ConstructionKey, UniverseServer& universe, std::shared_ptr<TcpSocket> socket,
+ServerRconClient::ServerRconClient(ConstructionKey, UniverseServer& universe, std::unique_ptr<TcpSocket> socket,
     String password, std::chrono::milliseconds timeout)
     : Thread("RconClient"), m_universe(universe), m_socket(std::move(socket)), m_timeout(timeout),
       m_authed(false), m_rcon_password(std::move(password)) {
@@ -419,7 +419,8 @@ std::expected<void, StarException> ServerRconThread::run() {
         continue;
       if (stop_token.stop_requested())
         break;
-      auto rcon_client = ServerRconClient::create(m_universe.get(), *client, static_cast<unsigned>(*timeout));
+      auto remote_address = (*client)->remote_address().address();
+      auto rcon_client = ServerRconClient::create(m_universe.get(), std::move(*client), static_cast<unsigned>(*timeout));
       if (!rcon_client)
         return std::unexpected(std::move(rcon_client.error()));
       auto started = (*rcon_client)->start();
@@ -429,7 +430,7 @@ std::expected<void, StarException> ServerRconThread::run() {
         std::lock_guard lock(m_clients_mutex);
         if (stop_token.stop_requested())
           break;
-        m_clients[(*client)->remote_address().address()] = std::move(*rcon_client);
+        m_clients[std::move(remote_address)] = std::move(*rcon_client);
       }
       clear_clients();
     }

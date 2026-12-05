@@ -274,7 +274,7 @@ std::expected<void, StarException> LocalPacketSocket::wait_for_data(bool writabl
 LocalPacketSocket::LocalPacketSocket(ConstructionKey, std::shared_ptr<Pipe> incoming_pipe, std::weak_ptr<Pipe> outgoing_pipe)
   : m_incoming_pipe(std::move(incoming_pipe)), m_outgoing_pipe(std::move(outgoing_pipe)) {}
 
-std::expected<std::unique_ptr<TcpPacketSocket>, StarException> TcpPacketSocket::open(Logger& logger, std::shared_ptr<TcpSocket> socket) {
+std::expected<std::unique_ptr<TcpPacketSocket>, StarException> TcpPacketSocket::open(Logger& logger, std::unique_ptr<TcpSocket> socket) {
   auto no_delay = socket->set_no_delay(true);
   if (!no_delay)
     return std::unexpected(std::move(no_delay.error()));
@@ -570,7 +570,7 @@ std::optional<PacketStats> TcpPacketSocket::outgoing_stats() const {
   return m_outgoing_stats.stats();
 }
 
-TcpPacketSocket::TcpPacketSocket(ConstructionKey, Logger& logger, std::shared_ptr<TcpSocket> socket)
+TcpPacketSocket::TcpPacketSocket(ConstructionKey, Logger& logger, std::unique_ptr<TcpSocket> socket)
   : m_logger(logger), m_socket(std::move(socket)) {}
 
 std::expected<std::unique_ptr<P2PPacketSocket>, StarException> P2PPacketSocket::open(Logger& logger, std::unique_ptr<P2PSocket> socket) {
